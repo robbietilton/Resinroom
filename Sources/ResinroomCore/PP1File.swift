@@ -1,0 +1,167 @@
+import Foundation
+
+/// Reader for Anycubic Photon P1 `.pp1` print files as exported by Photon Workshop 4.2.1.
+/// Structure verified against one known-good export; `scene.slice` and `calc_layer_volumes.data` are not interpreted.
+public struct PP1File: Sendable {
+    public struct Machine: Decodable, Sendable {
+        public let name: String
+        public let resolutionX: Int, resolutionY: Int
+        public let pixelX: Double, pixelY: Double // µm, as declared; Y is not yet physically verified.
+        public let printSize: SIMD3<Double>       // mm
+        public let rotateZ: Double
+        enum CodingKeys: String, CodingKey {
+            case name, res_x, res_y, xy_pixel, xy_pixel_y, print_xsize, print_ysize, print_zsize, rotate_z
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            resolutionX = try c.decode(Int.self, forKey: .res_x); resolutionY = try c.decode(Int.self, forKey: .res_y)
+            pixelX = try c.decode(Double.self, forKey: .xy_pixel)
+            pixelY = try c.decodeIfPresent(Double.self, forKey: .xy_pixel_y) ?? pixelX
+            printSize = SIMD3(try c.decode(Double.self, forKey: .print_xsize), try c.decode(Double.self, forKey: .print_ysize),
+                              try c.decode(Double.self, forKey: .print_zsize))
+            rotateZ = try c.decodeIfPresent(Double.self, forKey: .rotate_z) ?? 0
+        }
+    }
+    public struct Layer: Decodable, Sendable, Equatable {
+        public let index: Int
+        public let height: Double      // mm, bottom of layer
+        public let thickness: Double   // mm
+        public let exposure: Double    // s
+        public let liftHeight: Double  // mm
+        public let liftSpeed: Double   // mm/s as declared by Workshop
+        enum CodingKeys: String, CodingKey {
+            case layer_index, layer_minheight, layer_thickness, exposure_time, zup_height, zup_speed
+        }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            index = try c.decode(Int.self, forKey: .layer_index); height = try c.decode(Double.self, forKey: .layer_minheight)
+            thickness = try c.decode(Double.self, forKey: .layer_thickness); exposure = try c.decode(Double.self, forKey: .exposure_time)
+            liftHeight = try c.decode(Double.self, forKey: .zup_height); liftSpeed = try c.decode(Double.self, forKey: .zup_speed)
+        }
+    }
+    public struct Summary: Decodable, Sendable {
+        public let printTime: Double  // s
+        public let volume: Double     // ml
+        public let weight: Double     // g
+        enum CodingKeys: String, CodingKey { case print_time, volume, weight }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            printTime = try c.decode(Double.self, forKey: .print_time)
+            volume = try c.decode(Double.self, forKey: .volume); weight = try c.decode(Double.self, forKey: .weight)
+        }
+    }
+
+    public let machine: Machine
+    public let layers: [Layer]
+    public let summary: Summary?
+    public let activeResin: String?
+    public let softwareVersion: String?
+    public let previewNames: [String]
+    private let archive: ZipArchive
+    private let layerEntries: [String]
+
+    public init(url: URL) throws { try self.init(archive: ZipArchive(url: url)) }
+
+    public init(archive: ZipArchive) throws {
+        self.archive = archive
+        struct Profile: Decodable {
+            struct Extern: Decodable { let active_resins: [String]? }
+            let machine_type: Machine
+            let machine_extern: Extern?
+        }
+        struct Controller: Decodable { let count: Int; let paras: [Layer] }
+        struct Software: Decodable { let version: String? }
+        let profile = try JSONDecoder().decode(Profile.self, from: archive.read("anycubic_photon_resins.pwsp", limit: 16 << 20))
+        let controller = try JSONDecoder().decode(Controller.self, from: archive.read("layers_controller.conf", limit: 64 << 20))
+        machine = profile.machine_type
+        activeResin = profile.machine_extern?.active_resins?.first
+        layers = controller.paras
+        summary = try? JSONDecoder().decode(Summary.self, from: archive.read("print_info.json", limit: 1 << 20))
+        softwareVersion = (try? JSONDecoder().decode(Software.self, from: archive.read("software_info.conf", limit: 1 << 20)))?.version
+        previewNames = archive.names.filter { $0.hasPrefix("preview_images/") && $0.hasSuffix(".png") }
+
+        guard machine.resolutionX > 0, machine.resolutionY > 0, machine.resolutionX * machine.resolutionY <= 200_000_000 else {
+            throw ModelError.invalid("The print file declares an invalid screen resolution.")
+        }
+        guard controller.count == layers.count, layers.enumerated().allSatisfy({ $0.offset == $0.element.index }),
+              layers.allSatisfy({ $0.thickness > 0 && $0.exposure >= 0 && $0.height.isFinite }) else {
+            throw ModelError.invalid("The print file's layer table is inconsistent.")
+        }
+        let entries = layers.indices.map { i in archive.names.first { $0.hasPrefix("layer_images/layer_\(i).") } }
+        guard entries.allSatisfy({ $0 != nil }),
+              archive.names.filter({ $0.hasPrefix("layer_images/") }).count == layers.count else {
+            throw ModelError.invalid("The print file's layer images don't match its layer table.")
+        }
+        layerEntries = entries.compactMap { $0 }
+    }
+
+    /// Decodes one layer to 8-bit grey (0 = dark, 255 = full exposure). Allocates resolutionX × resolutionY bytes.
+    public func layer(_ index: Int) throws -> LayerRaster {
+        guard layerEntries.indices.contains(index) else { throw ModelError.invalid("Layer \(index) is out of range.") }
+        return try PW0.decode(archive.read(layerEntries[index], limit: 2 * machine.resolutionX * machine.resolutionY),
+                              width: machine.resolutionX, height: machine.resolutionY)
+    }
+    public func preview(_ name: String) throws -> Data { try archive.read(name, limit: 16 << 20) }
+}
+
+public struct LayerRaster: Sendable {
+    public let width: Int
+    public let height: Int
+    public let pixels: [UInt8] // Row-major, `width` pixels per row.
+    public var litPixels: Int { pixels.reduce(0) { $0 + ($1 > 0 ? 1 : 0) } }
+    /// Inclusive pixel bounds of exposed pixels, or nil for an empty layer.
+    public var litBounds: (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            let row = y * width
+            guard let first = (0..<width).first(where: { pixels[row + $0] > 0 }) else { continue }
+            let last = (0..<width).last(where: { pixels[row + $0] > 0 })!
+            minX = min(minX, first); maxX = max(maxX, last); minY = min(minY, y); maxY = y
+        }
+        return maxX < 0 ? nil : (minX, minY, maxX, maxY)
+    }
+}
+
+/// Anycubic PW0 run-length layer codec (4-bit grey).
+/// Each run starts with a byte: high nibble = grey level. Levels 0x0 and 0xF carry a 12-bit run length
+/// (low nibble + next byte); other levels carry a 4-bit run length in the low nibble. Lengths are pixel counts.
+public enum PW0 {
+    public static func decode(_ data: Data, width: Int, height: Int) throws -> LayerRaster {
+        let total = width * height
+        var pixels = [UInt8](repeating: 0, count: total)
+        var position = 0
+        try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            var i = 0
+            while i < bytes.count {
+                let byte = bytes[i]; i += 1
+                let level = byte >> 4
+                var run = Int(byte & 0x0f)
+                if level == 0 || level == 0xf {
+                    guard i < bytes.count else { throw ModelError.invalid("A layer image is truncated.") }
+                    run = run << 8 | Int(bytes[i]); i += 1
+                }
+                guard position + run <= total else { throw ModelError.invalid("A layer image has more pixels than the screen.") }
+                if level != 0 { pixels.withUnsafeMutableBufferPointer { _ = $0[position..<(position + run)].update(repeating: level * 17) } }
+                position += run
+            }
+        }
+        guard position == total else { throw ModelError.invalid("A layer image has fewer pixels than the screen.") }
+        return LayerRaster(width: width, height: height, pixels: pixels)
+    }
+
+    /// Encodes 8-bit grey by rounding to 4-bit levels. Used for round-trip tests and, later, export.
+    public static func encode(_ pixels: [UInt8]) -> Data {
+        var out = Data(), i = 0
+        while i < pixels.count {
+            let level = UInt8((Int(pixels[i]) + 8) / 17)
+            let limit = (level == 0 || level == 0xf) ? 0xfff : 0xf
+            var run = 1
+            while i + run < pixels.count, run < limit, UInt8((Int(pixels[i + run]) + 8) / 17) == level { run += 1 }
+            if limit == 0xfff { out.append(level << 4 | UInt8(run >> 8)); out.append(UInt8(run & 0xff)) }
+            else { out.append(level << 4 | UInt8(run)) }
+            i += run
+        }
+        return out
+    }
+}

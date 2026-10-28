@@ -161,3 +161,14 @@ Properties panel printer section now shows read-only live status over LAN Mode: 
 Validation: `bash Scripts/test.sh` 27 tests, 0 failures; `bash Scripts/build.sh` succeeds; shader check passes. Live harness compiled from the same core sources and TLS verify logic against the idle P1: handshake ok, pinned trust true, CONNACK 0, SUBACK all granted, status `free`. The app UI itself was not exercised by the agent (no UI automation). `print/report` fields during an actual print are unverified.
 User test: enter <printer-ip>, Connect, allow Local Network if asked; expect Idle + resin temperature updating every ~5 s; Disconnect; relaunch (should auto-connect).
 User verification (2026-10-28): first Connect failed while the macOS Local Network prompt was pending; after Allow, Disconnect/Connect showed Idle. Expected behaviour (auto-retry would also have recovered after ~5 s).
+
+## PP1 reader — 2026-10-28
+
+- `Sources/ResinroomCore/ZipArchive.swift`: read-only ZIP via memory-mapped file; central directory (handles Workshop's data-descriptor entries with zero local sizes), stored + raw DEFLATE (Compression `COMPRESSION_ZLIB`), CRC-32 and size verified per entry, per-entry memory limits. Rejects ZIP64, encryption, multi-disk, duplicate names.
+- `Sources/ResinroomCore/PP1File.swift`: machine (resolution, declared X/Y pixel µm, print size, rotate_z), per-layer table (height, thickness, exposure, lift height/speed), print summary, active resin, software version, preview names, lazy `layer(i)` → `LayerRaster` (8-bit grey, row-major, lit count/bounds). Validates layer-table indices, count, and one image per layer. `PW0` decode/encode with strict pixel-count checks.
+- Tests (`PP1FileTests.swift`): PW0 round trip incl. 12-bit/4-bit run splitting and malformed input; synthetic Workshop-style ZIP (deflate + stored, data-descriptor flags) through `PP1File`; CRC corruption rejected. Optional real-file test via `RESINROOM_PP1_SAMPLE=<path> bash Scripts/test.sh`.
+- Validation: `bash Scripts/test.sh` 30 tests, 0 failures, 1 skipped (no sample env). With `RESINROOM_PP1_SAMPLE` set to the user's `case-board1-v1.pwscene.pp1` (v2 sample no longer at its path), all 30 pass; first/middle/last layers decode at 13,312 × 5,120. Optimized decode of a full layer: 1–9 ms.
+- Encoder output decodes identically but is not byte-identical to Workshop (ours ~15% smaller): Workshop splits adjacent runs of the same 4-bit level (likely from finer internal grey), and white runs never exceeded 3676 in the sample. Not required for correctness; revisit only if firmware turns out to depend on it.
+- `scene.slice`, `calc_layer_volumes.data` still uninterpreted; required-ness for firmware unknown.
+
+Next: decoded-layer preview in the app (open a .pp1, scrub layers), then the asymmetric calibration PP1 writer cloned from the Workshop structure for user review before any upload.
