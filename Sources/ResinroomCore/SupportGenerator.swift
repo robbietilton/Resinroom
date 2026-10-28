@@ -16,7 +16,27 @@ public enum SLASupports {
         public var tipLength = 1.2      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces support themselves
+        public var bracing = true       // zig-zag rods between neighbouring tall pillars
+        public var braceRadius = 0.35   // mm
+        public var braceSpan = 6.0      // mm; pillars farther apart are not braced
+        public var braceMinHeight = 6.0 // mm of shared straight pillar needed before bracing
         public init() {}
+
+        enum CodingKeys: String, CodingKey {
+            case elevation, padThickness, padMargin, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
+            case bracing, braceRadius, braceSpan, braceMinHeight
+        }
+        /// Missing keys keep their defaults, so settings saved by older builds still load.
+        public init(from decoder: any Decoder) throws {
+            self.init()
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func load(_ key: CodingKeys, _ value: inout Double) throws { if let v = try c.decodeIfPresent(Double.self, forKey: key) { value = v } }
+            try load(.elevation, &elevation); try load(.padThickness, &padThickness); try load(.padMargin, &padMargin)
+            try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
+            try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
+            try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
+            bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
+        }
 
         public enum Preset: String, CaseIterable, Identifiable, Sendable {
             case light = "Light", normal = "Normal", heavy = "Heavy"
@@ -37,6 +57,7 @@ public enum SLASupports {
             (1...10).contains(spacing) && (0.05...1).contains(tipRadius) && (0.2...2).contains(pillarRadius) && tipRadius < pillarRadius
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
+                && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
         }
     }
 
@@ -45,6 +66,11 @@ public enum SLASupports {
         public var top: Double      // print z of the tip contact
         public var bottom: Double   // print z where the pillar starts (pad top or a part surface)
         public var onPart: Bool     // lands on the part instead of the pad (tip at both ends)
+    }
+
+    /// A straight rod between two pillars, `low` below `high`, in print coordinates.
+    public struct Brace: Sendable, Equatable {
+        public var low: SIMD3<Double>, high: SIMD3<Double>
     }
 
     public struct Plan: Sendable {
@@ -92,12 +118,26 @@ public enum SLASupports {
                     band(padLow, padHigh); cap(padLow, p.x, p.y, 0, up: false); cap(padHigh, p.x, p.y, s.padThickness, up: true)
                 }
             }
+            for b in braces {
+                let axis = simd_normalize(b.high - b.low)
+                let side = simd_normalize(simd_cross(axis, abs(axis.z) < 0.9 ? SIMD3(0, 0, 1) : SIMD3(1, 0, 0))), up = simd_cross(axis, side)
+                func rod(_ c: SIMD3<Double>) -> UInt32 {
+                    let start = UInt32(positions.count)
+                    for k in 0..<sides {
+                        let a = Double(k) / Double(sides) * 2 * .pi, p = c + (side * cos(a) + up * sin(a)) * s.braceRadius
+                        positions.append(SIMD3(Float(p.x), Float(p.y), Float(p.z - lift)))
+                    }
+                    return start
+                }
+                band(rod(b.low), rod(b.high))
+            }
             return try Mesh(positions: positions, indices: indices)
         }
 
         public let settings: Settings
         public let lift: Double     // part z 0 is printed at this height
         public let pillars: [Pillar]
+        public var braces: [Brace] = []
 
         /// Pad, pillar and tip cross-sections at print height `z`.
         public func discs(at z: Double) -> [MeshSlicer.Disc] {
@@ -107,7 +147,16 @@ public enum SLASupports {
                 let r = max(s.pillarRadius + s.padMargin, s.spacing * 0.75)
                 return pillars.filter { !$0.onPart }.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
             }
-            return pillars.compactMap { p in
+            // A rod cut by a horizontal plane is an ellipse; three overlapping discs along the rod match it closely.
+            var rods: [MeshSlicer.Disc] = []
+            for b in braces where z >= b.low.z && z <= b.high.z {
+                let t = (z - b.low.z) / (b.high.z - b.low.z), c = b.low + (b.high - b.low) * t
+                let run = SIMD2(b.high.x - b.low.x, b.high.y - b.low.y), length = simd_length(run)
+                let stretch = length > 1e-9 ? (simd_length(b.high - b.low) / (b.high.z - b.low.z) - 1) * s.braceRadius : 0
+                let d = length > 1e-9 ? run / length * stretch : .zero
+                for k in [-1.0, 0, 1] { rods.append(MeshSlicer.Disc(x: c.x + d.x * k, y: c.y + d.y * k, r: s.braceRadius)) }
+            }
+            return rods + pillars.compactMap { p in
                 guard z >= p.bottom, z <= p.top else { return nil }
                 var r = s.pillarRadius
                 if z > p.top - s.tipLength { r = s.tipRadius + (s.pillarRadius - s.tipRadius) * (p.top - z) / s.tipLength }
@@ -176,7 +225,46 @@ public enum SLASupports {
             pillars.append(Pillar(x: p.x, y: p.y, top: top, bottom: bottom, onPart: below != nil))
         }
         guard pillars.count <= 50_000 else { throw ModelError.invalid("This part would need more than 50,000 supports. Check its orientation and size.") }
-        return Plan(settings: settings, lift: lift, pillars: pillars)
+        var plan = Plan(settings: settings, lift: lift, pillars: pillars)
+        if settings.bracing { plan.braces = braces(for: pillars, settings: settings, lift: lift, world: world) }
+        return plan
+    }
+}
+
+extension SLASupports {
+    /// Zig-zag 45° rods between each pillar and its two nearest neighbours within `braceSpan`, over their shared
+    /// straight section, dropping any rod that would pass within 1 mm of the part.
+    static func braces(for pillars: [Pillar], settings s: Settings, lift: Double, world: SupportGeometry) -> [Brace] {
+        var grid: [SIMD2<Int>: [Int]] = [:]
+        func cell(_ p: Pillar) -> SIMD2<Int> { SIMD2(Int((p.x / s.braceSpan).rounded(.down)), Int((p.y / s.braceSpan).rounded(.down))) }
+        for (i, p) in pillars.enumerated() { grid[cell(p), default: []].append(i) }
+        var pairs = Set<SIMD2<Int>>()
+        for (i, p) in pillars.enumerated() {
+            let c = cell(p)
+            var near: [(Int, Double)] = []
+            for dx in -1...1 { for dy in -1...1 { for j in grid[c &+ SIMD2(dx, dy)] ?? [] where j != i {
+                let d = hypot(pillars[j].x - p.x, pillars[j].y - p.y)
+                if d <= s.braceSpan, d > 2 * s.pillarRadius { near.append((j, d)) }
+            } } }
+            for (j, _) in near.sorted(by: { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }).prefix(2) { pairs.insert(SIMD2(min(i, j), max(i, j))) }
+        }
+        var braces: [Brace] = []
+        let clearance = 1.0
+        for pair in pairs.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }) {
+            let a = pillars[pair.x], b = pillars[pair.y]
+            let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
+            let high = min(a.top, b.top) - s.tipLength - 1
+            let run = hypot(a.x - b.x, a.y - b.y)
+            guard high - low >= s.braceMinHeight else { continue }
+            var z = low, fromA = true
+            while z + run <= high {
+                let (p, q) = fromA ? (a, b) : (b, a)
+                let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + run))
+                if world.isClear(brace, radius: s.braceRadius + clearance, lift: lift) { braces.append(brace) }
+                z += run; fromA.toggle()
+            }
+        }
+        return braces
     }
 }
 
@@ -217,6 +305,33 @@ struct SupportGeometry {
             }
         }
         return best
+    }
+
+    /// Lowest triangle surface strictly above `z` at (x, y), and whether it faces up (meaning the point is inside a part).
+    func lowestSurface(aboveX x: Double, y: Double, z: Double) -> (z: Double, facesUp: Bool)? {
+        var best: (z: Double, facesUp: Bool)?
+        for i in buckets[SIMD2(Int((x / cell).rounded(.down)), Int((y / cell).rounded(.down)))] ?? [] {
+            let t = triangles[i]
+            guard let hz = Self.height(of: t, x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
+            best = (hz, simd_cross(t.1 - t.0, t.2 - t.0).z > 0)
+        }
+        return best
+    }
+
+    /// True when a rod (print coordinates) keeps `margin` from the part: sampled along its length and around it,
+    /// no sample is inside a part or has a part surface within `margin` above or below (part z = print z − lift).
+    func isClear(_ b: SLASupports.Brace, radius margin: Double, lift: Double) -> Bool {
+        let steps = max(Int((simd_distance(b.low, b.high) / 0.5).rounded(.up)), 1)
+        for i in 0...steps {
+            let p = b.low + (b.high - b.low) * (Double(i) / Double(steps))
+            for (dx, dy) in [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)] {
+                let x = p.x + dx, y = p.y + dy, z = p.z - lift
+                if let above = lowestSurface(aboveX: x, y: y, z: z), above.facesUp { return false } // Inside a part.
+                if let above = lowestSurface(aboveX: x, y: y, z: z - margin), above.z < z + margin { return false }
+                if let below = highestSurface(belowX: x, y: y, z: z + margin, radius: 0), below.z > z - margin { return false }
+            }
+        }
+        return true
     }
 
     /// Height of the triangle's plane at (x, y) if the point projects inside it.

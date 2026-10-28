@@ -452,6 +452,7 @@ struct SupportSettingsView: View {
             field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
             field("Lift above pad", \.elevation, unit: "mm")
             field("Overhang angle", \.overhangAngle, unit: "°")
+            Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing).toggleStyle(.checkbox)
             if let message = workspace.supportMessage {
                 Text(message).foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
                     .fixedSize(horizontal: false, vertical: true)

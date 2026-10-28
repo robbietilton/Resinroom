@@ -17,7 +17,7 @@ if arguments.first == "supports", arguments.count == 4 {
         object.centerOnPlate()
         let planStart = Date()
         let plan = try SLASupports.plan([object], settings: .init(), thickness: template.layers.last!.thickness)
-        print("\(plan.pillars.count) pillars (\(plan.pillars.filter(\.onPart).count) on the part) planned in \(String(format: "%.2f", Date().timeIntervalSince(planStart))) s")
+        print("\(plan.pillars.count) pillars (\(plan.pillars.filter(\.onPart).count) on the part), \(plan.braces.count) braces, planned in \(String(format: "%.2f", Date().timeIntervalSince(planStart))) s")
         try PlateExport.exportWithSupports([object], template: template).write(to: output, options: .atomic)
         let exported = Date()
         let written = try PP1File(url: output)

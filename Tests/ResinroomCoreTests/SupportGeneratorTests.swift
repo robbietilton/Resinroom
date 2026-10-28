@@ -110,3 +110,50 @@ final class SupportPreviewTests: XCTestCase {
         for _ in 0..<3 { XCTAssertEqual(try SLASupports.plan([tilted], settings: .init(), thickness: 0.05).pillars, first.pillars) }
     }
 }
+
+final class BracingTests: XCTestCase {
+    private func box(_ size: SIMD3<Float>, at offset: SIMD3<Float> = .zero) throws -> SceneObject {
+        let unit = Mesh.calibrationBlock()
+        let positions = unit.positions.map { p in SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + offset }
+        return SceneObject(name: "box", mesh: try Mesh(positions: positions, indices: unit.indices))
+    }
+
+    func testTallPillarsAreBracedAt45Degrees() throws {
+        let plan = try SLASupports.plan([try box([20, 20, 2], at: [0, 0, 20])], settings: .init(), thickness: 0.1)
+        XCTAssertFalse(plan.braces.isEmpty)
+        let s = plan.settings, positions = Set(plan.pillars.map { SIMD2($0.x, $0.y) })
+        let lowestTop = plan.pillars.map(\.top).min()!
+        for b in plan.braces {
+            XCTAssertEqual(b.high.z - b.low.z, hypot(b.high.x - b.low.x, b.high.y - b.low.y), accuracy: 1e-9) // 45°.
+            XCTAssertTrue(positions.contains(SIMD2(b.low.x, b.low.y)) && positions.contains(SIMD2(b.high.x, b.high.y)))
+            XCTAssertGreaterThanOrEqual(b.low.z, s.padThickness + 0.5)
+            XCTAssertLessThanOrEqual(b.high.z, lowestTop - s.tipLength - 1 + 1e-9)
+        }
+        XCTAssertNoThrow(try plan.mesh())
+        let b = plan.braces[0]
+        XCTAssertEqual(plan.discs(at: (b.low.z + b.high.z) / 2).count, plan.pillars.count + 3 * plan.braces.filter { $0.low.z <= (b.low.z + b.high.z) / 2 && $0.high.z >= (b.low.z + b.high.z) / 2 }.count)
+    }
+
+    func testShortPillarsAndDisabledBracingHaveNoBraces() throws {
+        XCTAssertTrue(try SLASupports.plan([try box([20, 20, 2])], settings: .init(), thickness: 0.1).braces.isEmpty)
+        var off = SLASupports.Settings(); off.bracing = false
+        XCTAssertTrue(try SLASupports.plan([try box([20, 20, 2], at: [0, 0, 20])], settings: off, thickness: 0.1).braces.isEmpty)
+    }
+
+    func testBracesKeepClearOfThePart() throws {
+        let plan = try SLASupports.plan([try box([4, 4, 20]), try box([20, 20, 2], at: [0, 0, 20])], settings: .init(), thickness: 0.1)
+        XCTAssertFalse(plan.braces.isEmpty)
+        let reach = 2 + plan.settings.braceRadius
+        for b in plan.braces { for i in 0...20 {
+            let p = b.low + (b.high - b.low) * (Double(i) / 20)
+            XCTAssertFalse(abs(p.x) < reach && abs(p.y) < reach && p.z - plan.lift < 20, "brace passes through the stem at \(p)")
+        } }
+    }
+
+    func testOlderSavedSettingsStillLoad() throws {
+        let saved = #"{"elevation":7,"padThickness":1,"padMargin":2,"pillarRadius":0.5,"tipRadius":0.2,"tipLength":1.2,"spacing":3.5,"overhangAngle":45}"#
+        let settings = try JSONDecoder().decode(SLASupports.Settings.self, from: Data(saved.utf8))
+        XCTAssertEqual(settings.spacing, 3.5); XCTAssertEqual(settings.elevation, 7)
+        XCTAssertTrue(settings.bracing); XCTAssertEqual(settings.braceRadius, 0.35); XCTAssertTrue(settings.isValid)
+    }
+}

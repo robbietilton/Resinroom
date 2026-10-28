@@ -348,7 +348,8 @@ final class Workspace: ObservableObject {
                 }.value
                 guard supportGeneration == revision else { return }
                 supportPlan = plan; supportMesh = mesh
-                supportMessage = "\(plan.pillars.count) supports (\(plan.pillars.filter(\.onPart).count) on the part) · about \(SLASupports.volume(plan).formatted(.number.precision(.fractionLength(1)))) ml"
+                let braces = plan.braces.isEmpty ? "" : ", \(plan.braces.count) braces"
+                supportMessage = "\(plan.pillars.count) supports (\(plan.pillars.filter(\.onPart).count) on the part)\(braces) · about \(SLASupports.volume(plan).formatted(.number.precision(.fractionLength(1)))) ml"
             } catch {
                 guard supportGeneration == revision else { return }
                 supportPlan = nil; supportMesh = nil; supportMessage = error.localizedDescription
