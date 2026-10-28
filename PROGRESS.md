@@ -103,3 +103,18 @@ Properties/inspector panel (printer, material, selection) moved to the left; Obj
 
 User confirmed the grid fix and the panel swap. Transform fields moved out of the properties panel into a tool strip along the top of the viewport: Select/Move/Rotate/Scale (Q/W/E/R), numeric fields for the active tool (apply on Return), Center and Drop to plate. Selected part shows a constant-screen-size gizmo: axis arrows (move), axis boxes (uniform scale about bounds centre), axis rings (rotate about bounds centre, world axes). Shift snaps 1 mm / 15° / 5 %. Esc cancels a drag. A full drag is one undo step. Pivot-preserving rotate/scale and Z·Y·X Euler extraction live in `Transform` with tests. Single selection only; multi-object selection/gizmo is not implemented yet.
 Validation: `bash Scripts/test.sh` 23 tests, 0 failures; `bash Scripts/build.sh` succeeds; `swift Scripts/check-shader.swift` passes; relaunched gracefully. User test: select a part, drag each arrow/ring/box, Shift-drag, Esc mid-drag, Undo/Redo, type values in the strip.
+
+## Phase 0: known-good PP1 inspection — 2026-10-28
+
+Source (read-only, user-provided, not committed): `~/Dropbox/Everyday/2026/2026-06-09-Input-AI-Gamepad-Controller/3D-Print/case-board1-v2.pwscene.pp1` (125 MB), exported by Workshop 4.2.1 (macOS), two OBJ parts (one auto-supported), ABS-Like Resin 2.0 / NFEP / normal_print.
+
+- Container is a plain ZIP (no encryption): `anycubic_photon_resins.pwsp` (full machine + resin JSON incl. `active_resins`), `print_info.json` (time/volume/weight/cost, options), `software_info.conf`, `lcd_function.json` (model list, RERF off), `layers_controller.conf` (per-layer JSON: exposure_time, layer_minheight, layer_thickness, zup_height, zup_speed), `preview_images/preview_{0,1,2}.png` (224×168, 336×252, 800×600), `layer_images/layer_N.pw0Img` (1220), `calc_layer_volumes.data` (binary), `scene.slice` (binary, magic `ANYCUBIC-PWSZ`, "AnycubicPhotonWorkshop Exports").
+- Layer codec confirmed by exact pixel count on layers 0 and 600: byte-oriented PW0 RLE. High nibble = 4-bit grey; codes 0x0/0xF take a 12-bit run (low nibble + next byte), other greys take a 4-bit run in one byte; run = pixel count (no +1). Row-major, 13,312 px per row × 5,120 rows; decoded image matches the preview. 16 grey levels present (`anti_count` 16).
+- Job used bottom layers 1 (25 s), normal 2 s, 0.05 mm, lift 9 mm @ 6 mm/s, 1220 layers to 60.95 mm. Embedded machine: `xy_pixel` 16.8 µm (×13312 = 223.64 mm), `xy_pixel_y` 24.8 µm vs `print_ysize` 125.976 mm (24.605 µm) — Y pitch still unresolved; `rotate_z` 180; profile says image format `pwszImg` while files are `.pw0Img`.
+- Unknown: `scene.slice` and `calc_layer_volumes.data` binary layouts, whether firmware requires them, and image-to-plate orientation/mirroring. Decoding scripts were ad-hoc in the session scratchpad; a Swift decoder + tests are not written yet.
+
+## Phase 0: printer discovery — 2026-10-28
+
+Mac at <mac-ip> (en0, gateway <router-ip>, eero). mDNS browse showed no printer service; ARP-cached hosts did not answer on TCP 18910/9883/80/6000/3030. No full subnet scan, upload, or control attempted. Next: get the printer IP (and firmware version) from its screen, then read-only probe that host.
+
+Next concrete task: Swift PP1 reader (ZIP + PW0 decode + layer JSON) with a round-trip test, then a minimal asymmetric calibration PP1 writer cloned from this file's structure, reviewed with the user before any print.
