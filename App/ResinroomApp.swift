@@ -8,7 +8,7 @@ struct ResinroomApp: App {
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
             WorkspaceView(workspace: workspace)
-                .onAppear { delegate.workspace = workspace }
+                .onAppear { delegate.workspace = workspace; workspace.loadMaterials() }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
         }

@@ -16,6 +16,9 @@ final class Workspace: ObservableObject {
     @Published var canUndo = false
     @Published var canRedo = false
     @Published var materials: [MaterialProfile] = []
+    @Published var isLoadingMaterials = false
+    @Published var materialLibraryError: String?
+    private var attemptedMaterialLoad = false
     @Published var material: MaterialProfile?
     @Published var inspections: [UUID: MeshInspection] = [:]
     private var undoStates: [Project] = []
@@ -48,27 +51,25 @@ final class Workspace: ObservableObject {
         change { _ in }; material = next
     }
     func loadMaterials() {
-        guard busyMessage == nil else { return }
+        guard !attemptedMaterialLoad else { return }
+        attemptedMaterialLoad = true
         let workshop = URL(fileURLWithPath: "/Applications/AnycubicPhotonWorkshop.app")
-        var source = workshop.appendingPathComponent("Contents/MacOS/machines/type/Anycubic Photon P1.pwsp")
-        var version = Bundle(url: workshop)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown version"
-        if !FileManager.default.fileExists(atPath: source.path) {
-            let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pwsp") ?? .data]
-            panel.message = "Choose the Photon P1 printer profile from Photon Workshop."
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            source = url; version = "Imported file"
+        let url = workshop.appendingPathComponent("Contents/MacOS/machines/type/Anycubic Photon P1.pwsp")
+        let sourceVersion = Bundle(url: workshop)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown version"
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            materialLibraryError = "P1 material profiles are unavailable. Install Photon Workshop to make its presets available."
+            return
         }
-        let url = source, sourceVersion = version
-        busyMessage = "Loading material profiles…"
-        job = Task {
+        isLoadingMaterials = true
+        Task {
+            defer { isLoadingMaterials = false }
             do {
                 materials = try await Task.detached(priority: .userInitiated) {
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 16*1024*1024 else { throw ModelError.invalid("Profile file exceeds 16 MB.") }
                     return try WorkshopProfiles.read(Data(contentsOf: url), version: sourceVersion)
                 }.value
-                busyMessage = nil
-            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+            } catch { materialLibraryError = "Could not read material profiles: " + error.localizedDescription }
         }
     }
     func inspectSelected() {

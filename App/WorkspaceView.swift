@@ -141,7 +141,39 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("INSPECTOR").font(.caption.bold()).tracking(1.5)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Photon P1", systemImage: "printer").font(.headline)
+                    Text("Single vat · 14K").font(.caption).foregroundStyle(.secondary)
+                    Text("Offline preparation only. Export calibration has not been verified.").font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Material").font(.headline)
+                    Group {
+                        Picker("Preset", selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial)) {
+                            Text(workspace.isLoadingMaterials ? "Loading materials…" : "Select material").tag("")
+                            if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
+                                Text(saved.label + " (saved)").tag(saved.id)
+                            }
+                            ForEach(workspace.materials) { profile in Text(profile.label).tag(profile.id) }
+                        }.labelsHidden().disabled(workspace.isLoadingMaterials)
+                    }
+                    if let profile = workspace.material {
+                        Text(profile.resin).font(.subheadline.bold())
+                        LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
+                        LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
+                        LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
+                        LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
+                        LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
+                        LabeledContent("Film", value: profile.film)
+                        Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
+                        Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
+                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let message = workspace.materialLibraryError {
+                        Text(message).foregroundStyle(.secondary)
+                    }
+                }.font(.caption)
+                Divider()
                 if let object = workspace.selected {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(object.name).font(.title3.bold())
@@ -176,43 +208,8 @@ struct WorkspaceView: View {
                         Text("Checks exact-coordinate edge connectivity. Self-intersections, resin traps, and support needs are not checked yet.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.font(.caption)
-                } else {
-                    Label("Select a part to edit its dimensions and placement.", systemImage: "cursorarrow").foregroundStyle(.secondary).font(.callout)
                 }
-                Divider()
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Material").font(.headline)
-                    Button(workspace.materials.isEmpty ? "Load Workshop profiles" : "Reload Workshop profiles", action: workspace.loadMaterials)
-                    if !workspace.materials.isEmpty || workspace.material != nil {
-                        Picker("Preset", selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial)) {
-                            Text("No material selected").tag("")
-                            if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
-                                Text(saved.label + " (saved)").tag(saved.id)
-                            }
-                            ForEach(workspace.materials) { profile in Text(profile.label).tag(profile.id) }
-                        }.labelsHidden()
-                    }
-                    if let profile = workspace.material {
-                        Text(profile.resin).font(.subheadline.bold())
-                        LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
-                        LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
-                        LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
-                        LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
-                        LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
-                        LabeledContent("Film", value: profile.film)
-                        Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
-                        Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
-                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("Read presets from your local Workshop installation. No printer connection is made.").foregroundStyle(.secondary)
-                    }
-                }.font(.caption)
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Photon P1", systemImage: "printer").font(.headline)
-                    Text("Single vat · 14K").font(.caption).foregroundStyle(.secondary)
-                    Text("Offline preparation only. Export calibration has not been verified.").font(.caption).foregroundStyle(.secondary)
-                }
+
             }.padding(20).disabled(workspace.busyMessage != nil)
         }
     }

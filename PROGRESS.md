@@ -90,3 +90,7 @@ Implemented deterministic shelf arrangement using transformed bounding boxes, 5 
 - Added graceful relaunch scripts per the user's request. They respect unsaved-change dialogs and do not force termination or inspect the UI.
 - Validation: 21 tests pass, including the actual 42-preset installed library; arm64 Debug app builds. User visual testing remains pending. No printer connection made.
 - Next substantial milestone: evaluate/build a pinned PrusaSlicer SLA worker and local PP1 conversion path, then integrate actual support generation. Continue document recovery and large-mesh performance work alongside that. Do not build placeholder support UI before a working engine exists.
+
+## Inspector simplification — 2026-10-28
+
+Printer identity now leads the right panel, with the material dropdown directly below. Installed P1 presets load once automatically in the background without blocking editing or replacing a saved project selection. Removed load/reload controls and the empty-selection mouse tip. Missing/unreadable profiles show an inline message without opening a dialog. Validation: arm64 Debug build passes; git diff --check passes.

@@ -6,7 +6,7 @@ The first offline workspace is implemented: a native Metal viewport, STL/OBJ imp
 
 Supports, painting, slicing, PP1 output, other import formats, and printer connections are not implemented yet. This app does not communicate with the printer.
 
-The inspector now includes Mesh checks and Material. Mesh checks report boundary/non-manifold edges, winding conflicts, and connected shells using exact-coordinate welding (up to one million triangles). These are connectivity checks, not a printability guarantee or automatic repair. Load Workshop profiles reads the installed P1 library without opening Workshop or connecting to a printer. The four priority resin families appear first. Selecting a material saves its values, source hash/version, and full original preset with the project; the values remain uncalibrated baselines.
+The inspector now includes Mesh checks and Material. Mesh checks report boundary/non-manifold edges, winding conflicts, and connected shells using exact-coordinate welding (up to one million triangles). These are connectivity checks, not a printability guarantee or automatic repair. The material dropdown automatically reads the installed P1 library at launch without opening Workshop or connecting to a printer. The four priority resin families appear first. Selecting a material saves its values, source hash/version, and full original preset with the project; the values remain uncalibrated baselines.
 
 ## Build and test
 
