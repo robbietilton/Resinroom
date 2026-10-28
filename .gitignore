@@ -1,0 +1,51 @@
+# macOS
+.DS_Store
+._*
+
+# Xcode user state (keep shared schemes and Package.resolved tracked)
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+
+# Swift Package Manager local state
+.build/
+.swiftpm/configuration/
+.swiftpm/xcode/xcuserdata/
+
+# CMake and generated build output
+build/
+Build/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+
+# Release artifacts and runtime caches
+dist/
+artifacts/
+.cache/
+SliceCache/
+*.dSYM/
+*.xcarchive/
+
+# Personal models and generated print jobs belong here, not in Git
+LocalModels/
+PrintJobs/
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+.secrets/
+*.p12
+*.p8
+*.keychain
+*.keychain-db
+AuthKey_*.p8
+
+# Local scripting environments
+.venv/
+__pycache__/
+*.py[cod]
