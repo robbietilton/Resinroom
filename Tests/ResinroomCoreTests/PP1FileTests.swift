@@ -14,6 +14,13 @@ final class PP1FileTests: XCTestCase {
         XCTAssertThrowsError(try PW0.decode(Data([0xf0]), width: 1, height: 1)) // Truncated two-byte run.
     }
 
+    func testDownsamplingKeepsSinglePixelFeatures() {
+        var pixels = [UInt8](repeating: 0, count: 10 * 3); pixels[1 * 10 + 9] = 51 // Lone dim pixel in a partial block.
+        let small = LayerRaster(width: 10, height: 3, pixels: pixels).downsampled(factor: 4)
+        XCTAssertEqual(small.width, 3); XCTAssertEqual(small.height, 1)
+        XCTAssertEqual(small.pixels, [0, 0, 51])
+    }
+
     func testSyntheticPP1ReadsMetadataAndLayers() throws {
         let width = 64, height = 8
         var layer = [UInt8](repeating: 0, count: width * height)

@@ -172,3 +172,9 @@ User verification (2026-10-28): first Connect failed while the macOS Local Netwo
 - `scene.slice`, `calc_layer_volumes.data` still uninterpreted; required-ness for firmware unknown.
 
 Next: decoded-layer preview in the app (open a .pp1, scrub layers), then the asymmetric calibration PP1 writer cloned from the Workshop structure for user review before any upload.
+
+## PP1 layer preview window — 2026-10-28
+
+File → Open Print File… (⇧⌘O) opens a read-only Print Preview window: decoded layer image (max-pooled 8× so thin supports stay visible, shown at the physical print-area aspect because P1 pixels are not square), slider + ←/→ stepping, Workshop preview thumbnail, job info (resin, layers, height, print time, volume, exporter), per-layer Z/thickness/exposure/lift and exposed area (declared pixel size), screen resolution/pixel size. Decoding is serialized and catches up to the latest slider position, so at most one full-resolution layer (~68 MB) is in memory. Image is raw LCD orientation (before rotate_z 180).
+Validation: `bash Scripts/test.sh` 31 tests (1 skipped without sample env), 0 failures; build succeeds; headless harness on the same core code + CGImage path rendered layer 792/1585 of `case-board1-v1.pwscene.pp1` correctly (decode 4 ms, downsample 35 ms, lit count 18 ms, optimized). The window UI itself was not exercised by the agent. Relaunched gracefully.
+User test: ⇧⌘O, choose a .pp1, drag the slider and use ←/→.

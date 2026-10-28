@@ -121,6 +121,20 @@ public struct LayerRaster: Sendable {
         }
         return maxX < 0 ? nil : (minX, minY, maxX, maxY)
     }
+    /// Max-pooled reduction for display, so thin features stay visible. `factor` pixels collapse to one.
+    public func downsampled(factor: Int) -> LayerRaster {
+        let f = max(factor, 1), w = (width + f - 1) / f, h = (height + f - 1) / f
+        var out = [UInt8](repeating: 0, count: w * h)
+        pixels.withUnsafeBufferPointer { src in
+            out.withUnsafeMutableBufferPointer { dst in
+                for y in 0..<height {
+                    let row = y * width, outRow = (y / f) * w
+                    for x in 0..<width where src[row + x] > dst[outRow + x / f] { dst[outRow + x / f] = src[row + x] }
+                }
+            }
+        }
+        return LayerRaster(width: w, height: h, pixels: out)
+    }
 }
 
 /// Anycubic PW0 run-length layer codec (4-bit grey).

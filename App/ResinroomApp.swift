@@ -6,6 +6,7 @@ struct ResinroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var workspace = Workspace()
     @StateObject private var printer = PrinterLink()
+    @StateObject private var preview = PrintPreview()
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
             WorkspaceView(workspace: workspace, printer: printer)
@@ -14,6 +15,7 @@ struct ResinroomApp: App {
                 .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1400, height: 900)
+        .commands { PrintPreviewCommands(preview: preview) }
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Import Model…", action: workspace.chooseImport).keyboardShortcut("i")
@@ -36,6 +38,15 @@ struct ResinroomApp: App {
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
             }
         }
+        previewWindow
+    }
+}
+
+extension ResinroomApp {
+    private var previewWindow: some Scene {
+        Window("Print Preview", id: "print-preview") {
+            PrintPreviewView(preview: preview).frame(minWidth: 900, minHeight: 520).preferredColorScheme(.dark)
+        }.defaultSize(width: 1300, height: 720)
     }
 }
 
