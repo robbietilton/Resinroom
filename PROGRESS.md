@@ -118,3 +118,15 @@ Source (read-only, user-provided, not committed): `~/Dropbox/Everyday/2026/2026-
 Mac at <mac-ip> (en0, gateway <router-ip>, eero). mDNS browse showed no printer service; ARP-cached hosts did not answer on TCP 18910/9883/80/6000/3030. No full subnet scan, upload, or control attempted. Next: get the printer IP (and firmware version) from its screen, then read-only probe that host.
 
 Next concrete task: Swift PP1 reader (ZIP + PW0 decode + layer JSON) with a round-trip test, then a minimal asymmetric calibration PP1 writer cloned from this file's structure, reviewed with the user before any print.
+
+## Phase 0: printer LAN probe — 2026-10-28
+
+From the user's photos of the printer screen: Photon P1, system/application firmware v5.0.6.7 (app build -19005666), Wi-Fi, IP <printer-ip> (DHCP, may change), server location Global, LAN Mode menu present (state not confirmed). CN/serial and the access token are deliberately not recorded here.
+
+Read-only probe (ping, TCP connect checks, two HTTP GETs; nothing uploaded or controlled):
+- Only TCP 18910 is open (`Server: httpd/1.3.2`). 9883 (Anycubic LAN MQTT on other models) closed; 80/443/1883/8883/7125/3030 etc. closed.
+- `GET /info` → 200 JSON: deviceName/modelName "Anycubic Photon P1", modelId "131", deviceType "lcd", ctrlType "net", env "prod", zone "cn", `ctrlInfoUrl` = `http://<ip>:18910/ctrl`, plus `cn` and a `token`. The token is a credential: never log or commit it; read it at runtime.
+- `GET /` and `GET /ctrl` → 404. `/ctrl` probably expects a POST (on other Anycubic LAN-mode printers this returns local MQTT broker details); not attempted.
+- Live print state is therefore not yet readable. Likely needs LAN Mode enabled on the printer (which on other models starts the local MQTT broker and may disable cloud control). That is a user decision on the printer itself.
+
+Next: user decides whether to enable LAN Mode; then re-check for 9883 and, with approval, attempt the `/ctrl` handshake read-only. In parallel (no hardware): Swift PP1 reader with tests.
