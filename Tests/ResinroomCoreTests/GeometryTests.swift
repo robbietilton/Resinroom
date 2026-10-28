@@ -86,6 +86,20 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(decoded.objects[0].mesh.indices,object.mesh.indices)
         XCTAssertEqual(decoded.objects[0].id,object.id)
     }
+    func testVersionOneProjectsStillOpen() throws {
+        // Format 1 stored geometry as JSON number arrays.
+        let id = UUID(), objectID = UUID()
+        let json = #"{"formatVersion":1,"objects":[{"id":"\#(objectID)","name":"Tri","transform":{"position":[1,2,3],"rotation":[0,0,0],"scale":1},"mesh":{"id":"\#(id)","positions":[[0,0,0],[1,0,0],[0,1,0]],"indices":[0,1,2]}}]}"#
+        let project = try Project.read(Data(json.utf8))
+        XCTAssertEqual(project.objects[0].mesh.positions, [SIMD3(0,0,0), SIMD3(1,0,0), SIMD3(0,1,0)])
+        XCTAssertEqual(project.objects[0].transform.position, SIMD3(1,2,3))
+        XCTAssertEqual(try Project.read(project.data()).objects[0].mesh.indices, [0,1,2]) // Re-saved as format 2.
+        XCTAssertTrue(String(decoding: try project.data(), as: UTF8.self).contains("\"formatVersion\":2"))
+    }
+    func testTruncatedBinaryMeshRejected() throws {
+        let json = #"{"formatVersion":2,"objects":[{"id":"\#(UUID())","name":"T","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":1},"mesh":{"id":"\#(UUID())","positionData":"AAAA","indexData":""}}]}"#
+        XCTAssertThrowsError(try Project.read(Data(json.utf8)))
+    }
     func testFutureVersionAndDuplicateIDsRejected() throws {
         XCTAssertThrowsError(try Project.read(Data("{\"formatVersion\":999}".utf8)))
         let object = SceneObject(name: "Block",mesh: .calibrationBlock())

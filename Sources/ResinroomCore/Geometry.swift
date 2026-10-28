@@ -38,11 +38,36 @@ public struct Mesh: Codable, Sendable, Identifiable {
         self.id = id; self.positions = positions; self.indices = indices; self.bounds = Bounds(points: positions)
         self.normals = normals.map { simd_length_squared($0) > 1e-16 ? simd_normalize($0) : SIMD3(0,0,1) }
     }
-    enum CodingKeys: String, CodingKey { case id, positions, indices }
+    // Format 2 stores geometry as little-endian binary (base64 in JSON); format 1 used number arrays.
+    enum CodingKeys: String, CodingKey { case id, positions, indices, positionData, indexData }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(positions: c.decode([SIMD3<Float>].self, forKey: .positions),
-                      indices: c.decode([UInt32].self, forKey: .indices), id: c.decode(UUID.self, forKey: .id))
+        let id = try c.decode(UUID.self, forKey: .id)
+        if let positionData = try c.decodeIfPresent(Data.self, forKey: .positionData) {
+            let indexData = try c.decode(Data.self, forKey: .indexData)
+            guard positionData.count % 12 == 0, indexData.count % 4 == 0 else {
+                throw ModelError.invalid("The project's mesh data is truncated.")
+            }
+            let floats = Self.littleEndian(positionData, as: UInt32.self).map { Float(bitPattern: $0) }
+            let positions = stride(from: 0, to: floats.count, by: 3).map { SIMD3(floats[$0], floats[$0 + 1], floats[$0 + 2]) }
+            try self.init(positions: positions, indices: Self.littleEndian(indexData, as: UInt32.self), id: id)
+        } else {
+            try self.init(positions: c.decode([SIMD3<Float>].self, forKey: .positions),
+                          indices: c.decode([UInt32].self, forKey: .indices), id: id)
+        }
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        var floats = [UInt32](); floats.reserveCapacity(positions.count * 3)
+        for p in positions { floats += [p.x.bitPattern.littleEndian, p.y.bitPattern.littleEndian, p.z.bitPattern.littleEndian] }
+        try c.encode(floats.withUnsafeBytes { Data($0) }, forKey: .positionData)
+        try c.encode(indices.map(\.littleEndian).withUnsafeBytes { Data($0) }, forKey: .indexData)
+    }
+    static func littleEndian<T: FixedWidthInteger>(_ data: Data, as: T.Type) -> [T] {
+        var values = [T](repeating: 0, count: data.count / MemoryLayout<T>.size)
+        _ = values.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        return values.map { T(littleEndian: $0) }
     }
     public static func calibrationBlock() -> Mesh {
         let p: [SIMD3<Float>] = [SIMD3(-15,-10,0), SIMD3(15,-10,0), SIMD3(15,10,0), SIMD3(-15,10,0),
@@ -151,11 +176,11 @@ public struct Project: Codable, Sendable {
     public var objects: [SceneObject]
     public var material: MaterialProfile?
     public init(objects: [SceneObject], material: MaterialProfile? = nil) {
-        formatVersion = 1; self.objects = objects; self.material = material
+        formatVersion = 2; self.objects = objects; self.material = material
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
-        guard try JSONDecoder().decode(Header.self, from: data).formatVersion == 1 else {
+        guard [1, 2].contains(try JSONDecoder().decode(Header.self, from: data).formatVersion) else {
             throw ModelError.invalid("This project uses an unsupported format version.")
         }
         let result = try JSONDecoder().decode(Project.self, from: data)
@@ -173,7 +198,8 @@ public struct Project: Codable, Sendable {
         }
         return result
     }
-    public func data() throws -> Data { try JSONEncoder().encode(self) }
+    /// Always writes the current format, even for a project that was read from an older one.
+    public func data() throws -> Data { try JSONEncoder().encode(Project(objects: objects, material: material)) }
 }
 
 extension SIMD3 where Scalar == Float {

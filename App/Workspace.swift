@@ -312,7 +312,9 @@ final class Workspace: ObservableObject {
         guard isDirty else { clearRecovery(); return }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.writeRecovery() } }
         recoveryWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+        // Wait for a pause in editing; big plates (≈0.25 s and 60 MB per million triangles) wait longer.
+        let triangles = objects.reduce(0) { $0 + $1.mesh.triangleCount }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(4, Double(triangles) / 200_000), execute: work)
     }
 
     private func writeRecovery() {
