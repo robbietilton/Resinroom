@@ -6,6 +6,8 @@ The first offline workspace is implemented: a native Metal viewport, STL/OBJ imp
 
 Supports, painting, slicing, PP1 output, other import formats, and printer connections are not implemented yet. This app does not communicate with the printer.
 
+The inspector now includes Mesh checks and Material. Mesh checks report boundary/non-manifold edges, winding conflicts, and connected shells using exact-coordinate welding (up to one million triangles). These are connectivity checks, not a printability guarantee or automatic repair. Load Workshop profiles reads the installed P1 library without opening Workshop or connecting to a printer. The four priority resin families appear first. Selecting a material saves its values, source hash/version, and full original preset with the project; the values remain uncalibrated baselines.
+
 ## Build and test
 
 Requires an Apple silicon Mac, macOS 14 or later, and Xcode with Swift 6 support. The current checkpoint has no third-party package dependencies.
@@ -16,6 +18,8 @@ bash Scripts/build.sh
 swift Scripts/check-shader.swift
 bash Scripts/run.sh
 ```
+
+After rebuilding, `bash Scripts/relaunch.sh` gracefully quits the running app and opens the new build. Unsaved-change dialogs are respected; the script never force-quits.
 
 Alternatively, open `Resinroom.xcodeproj`, select the Resinroom scheme and My Mac, and run. The scripts keep build/test output outside Dropbox in `$TMPDIR/Resinroom-build` and `$TMPDIR/Resinroom-tests`; optional `RESINROOM_BUILD_ROOT` and `RESINROOM_TEST_ROOT` override these locations. Local builds use ad-hoc signing, not distribution signing.
 

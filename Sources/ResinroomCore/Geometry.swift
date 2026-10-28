@@ -119,13 +119,17 @@ public enum ModelError: LocalizedError {
 public struct Project: Codable, Sendable {
     public let formatVersion: Int
     public var objects: [SceneObject]
-    public init(objects: [SceneObject]) { formatVersion = 1; self.objects = objects }
+    public var material: MaterialProfile?
+    public init(objects: [SceneObject], material: MaterialProfile? = nil) {
+        formatVersion = 1; self.objects = objects; self.material = material
+    }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
         guard try JSONDecoder().decode(Header.self, from: data).formatVersion == 1 else {
             throw ModelError.invalid("This project uses an unsupported format version.")
         }
         let result = try JSONDecoder().decode(Project.self, from: data)
+        guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
               result.objects.allSatisfy({ $0.transform.isValid }) else {
             throw ModelError.invalid("The project contains invalid transforms or duplicate object IDs.")

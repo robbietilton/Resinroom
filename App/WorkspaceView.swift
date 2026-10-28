@@ -157,9 +157,56 @@ struct WorkspaceView: View {
                         Button("Center", action: workspace.center)
                         Button("Drop to plate", action: workspace.drop)
                     }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Mesh checks").font(.headline)
+                            Spacer()
+                            Button("Check", action: workspace.inspectSelected)
+                        }
+                        if let report = workspace.inspections[object.mesh.id] {
+                            Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
+                                  systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
+                                .foregroundStyle(report.hasEdgeIssues ? Color.orange : accent).font(.caption)
+                            LabeledContent("Open edges", value: report.boundaryEdges.formatted())
+                            LabeledContent("Non-manifold edges", value: report.nonManifoldEdges.formatted())
+                            LabeledContent("Winding conflicts", value: report.inconsistentEdges.formatted())
+                            LabeledContent("Connected shells", value: report.shells.formatted())
+                        } else { Text("Not checked yet").foregroundStyle(.secondary) }
+                        Text("Checks exact-coordinate edge connectivity. Self-intersections, resin traps, and support needs are not checked yet.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }.font(.caption)
                 } else {
                     Label("Select a part to edit its dimensions and placement.", systemImage: "cursorarrow").foregroundStyle(.secondary).font(.callout)
                 }
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Material").font(.headline)
+                    Button(workspace.materials.isEmpty ? "Load Workshop profiles" : "Reload Workshop profiles", action: workspace.loadMaterials)
+                    if !workspace.materials.isEmpty || workspace.material != nil {
+                        Picker("Preset", selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial)) {
+                            Text("No material selected").tag("")
+                            if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
+                                Text(saved.label + " (saved)").tag(saved.id)
+                            }
+                            ForEach(workspace.materials) { profile in Text(profile.label).tag(profile.id) }
+                        }.labelsHidden()
+                    }
+                    if let profile = workspace.material {
+                        Text(profile.resin).font(.subheadline.bold())
+                        LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
+                        LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
+                        LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
+                        LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
+                        LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
+                        LabeledContent("Film", value: profile.film)
+                        Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
+                        Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
+                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Read presets from your local Workshop installation. No printer connection is made.").foregroundStyle(.secondary)
+                    }
+                }.font(.caption)
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Photon P1", systemImage: "printer").font(.headline)

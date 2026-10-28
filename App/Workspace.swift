@@ -15,27 +15,71 @@ final class Workspace: ObservableObject {
     @Published var cameraCommand: CameraCommand = .init(action: .home)
     @Published var canUndo = false
     @Published var canRedo = false
-    private var undoStates: [[SceneObject]] = []
-    private var redoStates: [[SceneObject]] = []
+    @Published var materials: [MaterialProfile] = []
+    @Published var material: MaterialProfile?
+    @Published var inspections: [UUID: MeshInspection] = [:]
+    private var undoStates: [Project] = []
+    private var redoStates: [Project] = []
     private var job: Task<Void, Never>?
     private var generation = UUID()
     var selected: SceneObject? { objects.first { $0.id == selection } }
     var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
 
     func change(_ edit: (inout [SceneObject]) -> Void) {
-        undoStates.append(objects)
+        undoStates.append(Project(objects: objects, material: material))
         if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); edit(&objects); isDirty = true; refreshUndo()
     }
     private func refreshUndo() { canUndo = !undoStates.isEmpty; canRedo = !redoStates.isEmpty }
     func undo() {
         guard let previous = undoStates.popLast() else { return }
-        redoStates.append(objects); objects = previous; isDirty = true; refreshUndo()
+        redoStates.append(Project(objects: objects, material: material)); objects = previous.objects; material = previous.material; isDirty = true; refreshUndo()
         if !objects.contains(where: { $0.id == selection }) { selection = objects.last?.id }
     }
     func redo() {
         guard let next = redoStates.popLast() else { return }
-        undoStates.append(objects); objects = next; isDirty = true; refreshUndo()
+        undoStates.append(Project(objects: objects, material: material)); objects = next.objects; material = next.material; isDirty = true; refreshUndo()
+        if !objects.contains(where: { $0.id == selection }) { selection = objects.last?.id }
+    }
+    func selectMaterial(_ id: String) {
+        guard busyMessage == nil else { return }
+        let next = materials.first { $0.id == id } ?? (material?.id == id ? material : nil)
+        guard next != material else { return }
+        change { _ in }; material = next
+    }
+    func loadMaterials() {
+        guard busyMessage == nil else { return }
+        let workshop = URL(fileURLWithPath: "/Applications/AnycubicPhotonWorkshop.app")
+        var source = workshop.appendingPathComponent("Contents/MacOS/machines/type/Anycubic Photon P1.pwsp")
+        var version = Bundle(url: workshop)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown version"
+        if !FileManager.default.fileExists(atPath: source.path) {
+            let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pwsp") ?? .data]
+            panel.message = "Choose the Photon P1 printer profile from Photon Workshop."
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            source = url; version = "Imported file"
+        }
+        let url = source, sourceVersion = version
+        busyMessage = "Loading material profiles…"
+        job = Task {
+            do {
+                materials = try await Task.detached(priority: .userInitiated) {
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size <= 16*1024*1024 else { throw ModelError.invalid("Profile file exceeds 16 MB.") }
+                    return try WorkshopProfiles.read(Data(contentsOf: url), version: sourceVersion)
+                }.value
+                busyMessage = nil
+            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+        }
+    }
+    func inspectSelected() {
+        guard busyMessage == nil, let object = selected else { return }
+        busyMessage = "Checking mesh edges…"
+        job = Task {
+            do {
+                let report = try await Task.detached(priority: .userInitiated) { try MeshInspection.inspect(object.mesh) }.value
+                inspections[object.mesh.id] = report; busyMessage = nil
+            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+        }
     }
     func sample() {
         var object = SceneObject(name: "Calibration block", mesh: .calibrationBlock())
@@ -124,7 +168,7 @@ final class Workspace: ObservableObject {
             guard panel.runModal() == .OK else { return }; destination = panel.url
         }
         guard let destination else { return }
-        let snapshot = Project(objects: objects); busyMessage = "Saving project…"
+        let snapshot = Project(objects: objects, material: material); busyMessage = "Saving project…"
         job = Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try snapshot.data().write(to: destination, options: .atomic) }.value
@@ -153,7 +197,8 @@ final class Workspace: ObservableObject {
                     guard size <= 512*1024*1024 else { throw ModelError.invalid("This prototype opens projects up to 512 MB.") }
                     return try Project.read(Data(contentsOf: url))
                 }.value
-                objects = project.objects; selection = objects.first?.id; projectURL = url; isDirty = false
+                objects = project.objects; material = project.material; inspections.removeAll()
+                selection = objects.first?.id; projectURL = url; isDirty = false
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil
                 cameraCommand = .init(action: .home)
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }

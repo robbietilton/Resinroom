@@ -13,7 +13,7 @@ The first offline workspace checkpoint is ready for user testing. No background 
 - Private remote: https://github.com/robbietilton/Resinroom.
 - Apple silicon, single-vat P1. Main Mac M5 Pro/64 GB; secondary M4/16 GB.
 - GitHub Releases and Sparkle are planned; no signing keys or update feed configured yet.
-- No computer-use tools, UI automation, or screen capture. Use terminal builds/tests and let the user test the app. Keep responses and tool output concise to conserve usage.
+- No computer-use tools, UI automation, or screen capture. Use terminal builds/tests and let the user test the app. The user now explicitly requests a graceful quit/relaunch after each completed build; use Scripts/relaunch.sh without force-quitting. Keep responses and tool output concise.
 
 ## Completed before implementation
 
@@ -53,12 +53,12 @@ The preceding session hit its usage limit after the grid source change, before v
 
 ## Known limits of this checkpoint
 
-- STL/OBJ only. OBJ groups are combined; import units are explicit. No mesh repair/full topology validation yet.
+- STL/OBJ only. OBJ groups are combined; import units are explicit. Basic edge connectivity inspection is implemented; no mesh repair/full topology validation yet.
 - Five-million-triangle / 256 MB import ceiling; 512 MB project-open ceiling. Large-model performance has not been benchmarked.
 - Picking is exact triangle traversal in a background task, not BVH accelerated. Initial GPU buffer construction still occurs on the main actor and needs profiling.
 - Inspector numeric transforms are implemented; G/R/S modal transforms, gizmos are not. Basic bounding-box arrangement is now implemented; polygon nesting and locked parts remain future work.
 - JSON project format version 1 stores geometry inline. Autosave/recovery and extensive window-close behavior tests are still needed.
-- No support generation/painting, slicing, PP1 codec, material-profile UI, printer adapter, Sparkle integration, notarization, or GitHub release automation yet.
+- No support generation/painting, slicing, PP1 codec, printer adapter, Sparkle integration, notarization, or GitHub release automation yet.
 - The nominal viewport plate dimensions do not resolve the printer calibration discrepancies in `PLAN.md`.
 
 ## Next after this checkpoint
@@ -81,3 +81,12 @@ Read `AGENTS.md`, inspect `git status` and recent commits, then run the build/te
 ## Arrangement checkpoint — 2026-10-28
 
 Implemented deterministic shelf arrangement using transformed bounding boxes, 5 mm part spacing and 3 mm edge margins. Preserves rotation, scale, object identity and geometry, drops parts to the plate, and centers the packed layout. Runs in a background task and applies as one undo action; failure leaves the layout unchanged. No-fit means this conservative heuristic found no placement, not proof that optimal packing is impossible. Support/raft envelopes are not available yet. Validation: `bash Scripts/test.sh` passes 13 tests; `bash Scripts/build.sh` succeeds. User test: add several samples or duplicate a model, click Arrange, inspect spacing, then Undo/Redo. No printer connection attempted in this checkpoint.
+
+## Material and mesh-inspection checkpoint — 2026-10-28
+
+- Added on-demand background edge inspection (exact-coordinate welding, boundary/non-manifold edges, winding conflicts, connected shells). Results cache by immutable mesh ID. One-million-triangle limit bounds memory; larger meshes are explicitly uninspected. Self-intersections, inverted whole shells, wall thickness, resin traps, and support requirements are not detected.
+- Added local Workshop P1 profile loading; no Workshop launch/network traffic. All 42 installed presets parse. ABS-Like 2.0, Pro 2, 3.0, and 16K families sort first. Displays layer height, exposure, bottom settings, temperature, film, and source version/hash.
+- Project saves freeze the selected material and full source preset, including presently uninterpreted motion/compensation fields. Selection participates in undo/redo; old schema-v1 projects without material still open. No material parameter is sent to the printer or used for slicing yet.
+- Added graceful relaunch scripts per the user's request. They respect unsaved-change dialogs and do not force termination or inspect the UI.
+- Validation: 21 tests pass, including the actual 42-preset installed library; arm64 Debug app builds. User visual testing remains pending. No printer connection made.
+- Next substantial milestone: evaluate/build a pinned PrusaSlicer SLA worker and local PP1 conversion path, then integrate actual support generation. Continue document recovery and large-mesh performance work alongside that. Do not build placeholder support UI before a working engine exists.

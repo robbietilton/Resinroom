@@ -6,6 +6,7 @@ Read `PROGRESS.md` first, then `PLAN.md`. These files are the shared handoff bet
 - The user confirmed on 2026-10-28 that the printer is idle and authorized hardware testing. Check its current state before any upload or control operation; do not interrupt a newly active print. The no-computer-use preference remains in effect.
 - Work on offline app/geometry tasks independently of hardware validation. Never present placeholder supports, slicing, or printer output as functional.
 - Do not use computer-use tools, UI automation, or screen capture. The user prefers to test the UI manually to conserve tokens. Use builds and automated code tests, then provide a short manual checklist. Only change this if the user explicitly requests computer use.
+- After finishing and validating an app change, quit Resinroom gracefully and launch the newly built version yourself (`bash Scripts/relaunch.sh`). The user explicitly requested this lifecycle action; it does not authorize UI inspection or screenshots. Never force-quit or discard unsaved work automatically. If the app needs the user to resolve a save dialog, report that rather than claiming relaunch succeeded.
 - Target native arm64 macOS. Preserve responsiveness and bound memory use. Keep builds/caches outside Dropbox.
 - Never commit credentials, signing keys, personal models, or print jobs.
 - Before editing, check `git status` and `PROGRESS.md` for another contributor's work. Do not overwrite uncommitted changes or run concurrent Git mutations.
