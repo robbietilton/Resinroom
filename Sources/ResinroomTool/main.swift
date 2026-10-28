@@ -6,7 +6,26 @@ import ResinroomCore
 /// `slice <template.pp1> <output.pp1> <model.stl|obj> [mm|cm|in] [preset id]` centres one mesh on the plate and slices it
 /// (no supports, antialiased like the app), optionally with a factory preset from the installed Photon Workshop library.
 /// Both re-read and verify every written layer.
+/// `supports <template.pp1> <output.pp1> <model.stl|obj> <prusa-slicer binary>` adds PrusaSlicer supports and a pad.
 let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "supports", arguments.count == 5 {
+    do {
+        let started = Date()
+        let template = try PP1File(url: URL(fileURLWithPath: arguments[1])), output = URL(fileURLWithPath: arguments[2])
+        var object = SceneObject(name: URL(fileURLWithPath: arguments[3]).lastPathComponent,
+                                 mesh: try MeshImporter.load(url: URL(fileURLWithPath: arguments[3]), unit: .millimeters))
+        object.centerOnPlate()
+        try PlateExport.exportWithSupports([object], template: template, prusaSlicer: URL(fileURLWithPath: arguments[4])).write(to: output, options: .atomic)
+        let exported = Date()
+        let written = try PP1File(url: output)
+        let pixel = template.machine.pixelX * template.machine.pixelY / 1_000_000
+        var volume = 0.0
+        for i in written.layers.indices { volume += try written.layer(i).coveredPixels * pixel * written.layers[i].thickness }
+        print("\(written.layers.count) layers, \(String(format: "%.2f", volume / 1000)) ml incl. supports; export \(String(format: "%.1f", exported.timeIntervalSince(started))) s")
+        print("verified: every layer decodes → \(output.path)")
+        exit(0)
+    } catch { print("error: \(error.localizedDescription)"); exit(1) }
+}
 if arguments.first == "slice", (4...6).contains(arguments.count) {
     do {
         let started = Date()

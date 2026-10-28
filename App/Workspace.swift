@@ -214,8 +214,27 @@ final class Workspace: ObservableObject {
         } catch { errorMessage = "That print file can’t be used as a template: \(error.localizedDescription)"; return nil }
     }
 
+    /// PrusaSlicer CLI used for supports: a chosen binary, else the installed copy in Application Support
+    /// (outside Dropbox; temporary folders get purged), else the local build in the temporary folder.
+    var supportEngine: URL? {
+        let chosen = UserDefaults.standard.string(forKey: "prusaSlicerPath").map(URL.init(fileURLWithPath:))
+        let installed = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Resinroom/SupportEngine/prusa-slicer")
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-prusa/build/src/prusa-slicer")
+        return [chosen, installed, local].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+    func chooseSupportEngine() {
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.treatsFilePackagesAsDirectories = true
+        panel.message = "Choose a PrusaSlicer command-line binary (prusa-slicer) to generate supports. It runs as a separate process."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard FileManager.default.isExecutableFile(atPath: url.path) else { errorMessage = "That file isn’t an executable program."; return }
+        UserDefaults.standard.set(url.path, forKey: "prusaSlicerPath")
+    }
+
     func exportPrint() {
         guard busyMessage == nil, !objects.isEmpty else { return }
+        let engine = supportEngine
+        var withSupports = engine != nil
         var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
         if template == nil { template = chooseTemplate() }
         guard var template else { return }
@@ -232,16 +251,21 @@ final class Workspace: ObservableObject {
                 let resin = template.activeResin?.split(separator: "@").dropFirst().joined(separator: " · ") ?? "unknown resin"
                 summary = "No material selected, so settings come from \((path as NSString).lastPathComponent): \(resin), \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers, bottom \(bottom?.exposure.formatted() ?? "?") s, normal \(normal?.exposure.formatted() ?? "?") s."
             }
-            let alert = NSAlert(); alert.messageText = "Export a print file without supports?"
+            let alert = NSAlert(); alert.messageText = "Export a print file"
             alert.informativeText = """
-            Slices \(objects.count == 1 ? "1 part" : "\(objects.count) parts") with 16-level antialiased edges. Parts must rest flat on the plate; overhangs will not print.
+            \(objects.count == 1 ? "1 part" : "\(objects.count) parts"). With supports, PrusaSlicer adds supports and a pad and lifts every part 5 mm above it. Without, parts must rest flat on the plate and overhangs won’t print.
 
             \(summary)
 
             Plate orientation is unverified until the calibration print has been checked.
             """
+            let toggle = NSButton(checkboxWithTitle: engine == nil ? "Generate supports (support engine not found — File → Choose Support Engine…)"
+                                                                   : "Generate supports with PrusaSlicer", target: nil, action: nil)
+            toggle.state = withSupports ? .on : .off; toggle.isEnabled = engine != nil
+            alert.accessoryView = toggle
             alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Change Template…")
             let answer = alert.runModal()
+            withSupports = toggle.state == .on
             if answer == .alertThirdButtonReturn { if let next = chooseTemplate() { template = next }; continue }
             guard answer == .alertFirstButtonReturn else { return }
             break
@@ -250,13 +274,17 @@ final class Workspace: ObservableObject {
         panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         let snapshot = objects, cancel = CancelFlag(), revision = UUID(), file = template
+        let supportBinary = withSupports ? engine : nil
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
         job = Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    let data = try PlateExport.export(snapshot, template: file, material: chosen, antialias: true, progress: { fraction in
+                    let report: @Sendable (Double) -> Void = { fraction in
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
-                    }, isCancelled: cancel.isSet)
+                    }
+                    let data = try supportBinary.map {
+                        try PlateExport.exportWithSupports(snapshot, template: file, material: chosen, prusaSlicer: $0, progress: report, isCancelled: cancel.isSet)
+                    } ?? PlateExport.export(snapshot, template: file, material: chosen, antialias: true, progress: report, isCancelled: cancel.isSet)
                     try data.write(to: destination, options: .atomic)
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
                     // Re-read what was written: every entry's CRC and every layer's pixel count must check out.

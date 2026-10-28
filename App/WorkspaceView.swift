@@ -21,7 +21,7 @@ struct WorkspaceView: View {
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.exportPrint) { Label("Export .pp1", systemImage: "square.and.arrow.up") }
-                    .help("Slice the plate into a Photon P1 print file (no supports yet).")
+                    .help("Slice the plate into a Photon P1 print file, optionally with PrusaSlicer supports.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)

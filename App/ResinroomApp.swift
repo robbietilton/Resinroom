@@ -28,6 +28,7 @@ struct ResinroomApp: App {
                 Button("Export Print File…", action: workspace.exportPrint).keyboardShortcut("e")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button("Choose Print Template…") { _ = workspace.chooseTemplate() }
+                Button("Choose Support Engine…", action: workspace.chooseSupportEngine)
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo", action: workspace.undo).keyboardShortcut("z").disabled(!workspace.canUndo || workspace.busyMessage != nil)
