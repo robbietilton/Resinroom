@@ -140,3 +140,14 @@ Signed credential handshake works (scheme per MIT-licensed stribor/anycubic_kobr
 Topics seen in Workshop libraries: printer reports `anycubic/anycubicCloud/v1/printer/public/{modeId}/{deviceId}/#`; commands `anycubic/anycubicCloud/v1/slicer/printer/{modeId}/{deviceId}/{type}` with JSON `{type, action, timestamp(ms), msgid(uuid), ...}`.
 
 Paused before connecting to MQTT because the user may start a print with Anycubic software. Next: native Swift MQTT-over-TLS read-only client (subscribe to reports, then `status`/`info` query only), run when the printer is idle or with the user's OK during a print. No upload/control yet.
+
+## Phase 0: read-only MQTT status — 2026-10-28
+
+Working read-only status path verified on the P1 (firmware v5.0.6.7, LAN Mode on, printer idle):
+- MQTT 3.1.1 over TLS to the bundle's `broker` (`<ip>:8883`), clientId/username/password from the decrypted `/ctrl` bundle; CONNACK 0. Probe accepted the self-signed cert unconditionally; the app should pin the bundle's `cacrt` instead.
+- The broker ACL rejects every wildcard filter (`#`, `+`, trailing `/#`) with SUBACK 0x80, and rejects the cloud printer ID. It accepts only exact topics with the bundle `deviceId`: `anycubic/anycubicCloud/v1/printer/public/131/<deviceId>/{status,print,properties,info}/report` (all granted QoS 0).
+- Without any query, `properties/report` arrives every ~5 s: `{"type":"properties","action":"report","state":"done","code":200,"data":{"resin_temp":21.17}}`.
+- Publishing `{"type":"status","action":"query","timestamp","msgid","data":null}` to `anycubic/anycubicCloud/v1/{slicer,web}/printer/131/<deviceId>/status` produced `status/report` `{"action":"workReport","state":"free","data":null}`. An `info` query to the slicer topic produced no reply on `info/report` within ~19 s.
+- Probe was an ad-hoc Swift script (Network.framework) in the session scratchpad; no upload, print, motion, or settings command was sent.
+
+Next: native `PrinterLink` in the app (handshake + MQTT read-only status, credentials kept in memory, CA pinning), then the Swift PP1 reader; file upload (`fileUploadUrl` `/upload/`) only after a reviewed calibration PP1 and explicit user approval.
