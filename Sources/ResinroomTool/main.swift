@@ -6,16 +6,19 @@ import ResinroomCore
 /// `slice <template.pp1> <output.pp1> <model.stl|obj> [mm|cm|in] [preset id]` centres one mesh on the plate and slices it
 /// (no supports, antialiased like the app), optionally with a factory preset from the installed Photon Workshop library.
 /// Both re-read and verify every written layer.
-/// `supports <template.pp1> <output.pp1> <model.stl|obj> <prusa-slicer binary>` adds PrusaSlicer supports and a pad.
+/// `supports <template.pp1> <output.pp1> <model.stl|obj>` adds Resinroom's own supports and a pad.
 let arguments = Array(CommandLine.arguments.dropFirst())
-if arguments.first == "supports", arguments.count == 5 {
+if arguments.first == "supports", arguments.count == 4 {
     do {
         let started = Date()
         let template = try PP1File(url: URL(fileURLWithPath: arguments[1])), output = URL(fileURLWithPath: arguments[2])
         var object = SceneObject(name: URL(fileURLWithPath: arguments[3]).lastPathComponent,
                                  mesh: try MeshImporter.load(url: URL(fileURLWithPath: arguments[3]), unit: .millimeters))
         object.centerOnPlate()
-        try PlateExport.exportWithSupports([object], template: template, prusaSlicer: URL(fileURLWithPath: arguments[4])).write(to: output, options: .atomic)
+        let planStart = Date()
+        let plan = try SLASupports.plan([object], settings: .init(), thickness: template.layers.last!.thickness)
+        print("\(plan.pillars.count) pillars (\(plan.pillars.filter(\.onPart).count) on the part) planned in \(String(format: "%.2f", Date().timeIntervalSince(planStart))) s")
+        try PlateExport.exportWithSupports([object], template: template).write(to: output, options: .atomic)
         let exported = Date()
         let written = try PP1File(url: output)
         let pixel = template.machine.pixelX * template.machine.pixelY / 1_000_000

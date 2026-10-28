@@ -21,7 +21,7 @@ struct WorkspaceView: View {
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.exportPrint) { Label("Export .pp1", systemImage: "square.and.arrow.up") }
-                    .help("Slice the plate into a Photon P1 print file, optionally with PrusaSlicer supports.")
+                    .help("Slice the plate into a Photon P1 print file, with or without supports.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
@@ -167,7 +167,7 @@ struct WorkspaceView: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Text("WORKSPACE PREVIEW").font(.system(size: 10, weight: .bold)).tracking(1.2).foregroundStyle(accent)
-                Text("Supports and sending jobs to the printer are coming next.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Supports are new and unproven in prints. Sending jobs to the printer is coming next.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Add sample block", action: workspace.sample).disabled(workspace.busyMessage != nil)
             }.padding(16)
         }

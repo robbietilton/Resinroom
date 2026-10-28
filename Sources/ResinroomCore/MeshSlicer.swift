@@ -52,44 +52,18 @@ public struct MeshSlicer: Sendable {
         return out
     }
 
-    public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false) -> EncodedLayer {
-        let segments = segments(at: (Double(index) + 0.5) * thickness)
-        if antialias { return antialiased(segments, raster: raster) }
-        // Bucket each segment's crossings by row (pixel centres, half-open in y).
-        var crossings = [[(x: Double, winding: Int)]](repeating: [], count: raster.height)
-        for s in segments where s.p.y != s.q.y {
-            let (lowY, highY) = (min(s.p.y, s.q.y), max(s.p.y, s.q.y))
-            let winding = s.q.y < s.p.y ? 1 : -1 // Downward edges are left boundaries of CCW outlines.
-            for row in raster.rows(lowY, highY) {
-                let y = raster.y(row: row) + raster.pitchY / 2
-                crossings[row].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))
-            }
-        }
-        var runs: [(level: UInt8, count: Int)] = []
-        func emit(_ level: UInt8, _ count: Int) {
-            guard count > 0 else { return }
-            if let last = runs.last, last.level == level { runs[runs.count - 1].count += count } else { runs.append((level, count)) }
-        }
-        var lit = 0, minC = Int.max, maxC = -1, minR = Int.max, maxR = -1
-        for row in 0..<raster.height {
-            var cursor = 0, winding = 0, start = 0.0
-            for crossing in crossings[row].sorted(by: { $0.x < $1.x }) {
-                let before = winding; winding += crossing.winding
-                if before == 0 && winding != 0 { start = crossing.x }
-                else if before != 0 && winding == 0 {
-                    let columns = raster.columns(start, crossing.x)
-                    let from = max(columns.lowerBound, cursor)
-                    guard columns.upperBound > from else { continue }
-                    emit(0, from - cursor); emit(0xf, columns.upperBound - from); lit += columns.upperBound - from
-                    minC = min(minC, from); maxC = max(maxC, columns.upperBound - 1); minR = min(minR, row); maxR = row
-                    cursor = columns.upperBound
-                }
-            }
-            emit(0, raster.width - cursor)
-        }
-        let bounds = maxC < 0 ? nil : PlateRect(x0: raster.x(column: minC), y0: raster.y(row: minR),
-                                                x1: raster.x(column: maxC + 1), y1: raster.y(row: maxR + 1))
-        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: Self.loops(segments))
+    /// A filled circle drawn with the part (support pillars, tips and pad), in plate mm.
+    public struct Disc: Sendable, Equatable {
+        public var x, y, r: Double
+        public init(x: Double, y: Double, r: Double) { self.x = x; self.y = y; self.r = r }
+    }
+
+    /// Layer `index` of the print. The part is raised by `lift` mm (for supports); `discs` are unioned with it.
+    public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false,
+                      lift: Double = 0, discs: [Disc] = []) -> EncodedLayer {
+        let z = (Double(index) + 0.5) * thickness - lift
+        let segments = z > 0 ? segments(at: z) : []
+        return Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
     }
 
     static let subrows = 4
@@ -104,29 +78,63 @@ public struct MeshSlicer: Sendable {
         return out
     }
 
-    private func antialiased(_ segments: [Segment], raster: PlateRaster) -> EncodedLayer {
-        let n = Self.subrows, lines = raster.height * n, pitch = raster.pitchY / Double(n)
+    /// Sorted, non-overlapping union of intervals.
+    static func union(_ intervals: [(Double, Double)]) -> [(Double, Double)] {
+        var out: [(Double, Double)] = []
+        for (a, b) in intervals.sorted(by: { $0.0 < $1.0 }) where b > a {
+            if let last = out.last, a <= last.1 { out[out.count - 1].1 = max(last.1, b) } else { out.append((a, b)) }
+        }
+        return out
+    }
+
+    /// One sample line per row (hard edges, pixel-centre rule) or `subrows` lines per row with exact horizontal
+    /// coverage mapped to 4-bit grey.
+    static func rasterize(_ segments: [Segment], discs: [Disc], raster: PlateRaster, subrows n: Int) -> EncodedLayer {
+        let lines = raster.height * n, pitch = raster.pitchY / Double(n)
         let sub = PlateRaster(width: 1, height: lines, pitchX: 1, pitchY: pitch)
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: lines)
         for s in segments where s.p.y != s.q.y {
-            let winding = s.q.y < s.p.y ? 1 : -1
+            let winding = s.q.y < s.p.y ? 1 : -1 // Downward edges are left boundaries of CCW outlines.
             for line in sub.rows(min(s.p.y, s.q.y), max(s.p.y, s.q.y)) {
                 let y = sub.y(row: line) + pitch / 2
                 crossings[line].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))
             }
         }
-        var coverage = [Double](repeating: 0, count: raster.width)
+        var extra = [[(Double, Double)]](repeating: [], count: discs.isEmpty ? 0 : lines)
+        for d in discs where d.r > 0 {
+            for line in sub.rows(d.y - d.r, d.y + d.r) {
+                let dy = sub.y(row: line) + pitch / 2 - d.y, half = (d.r * d.r - dy * dy).squareRoot()
+                if half > 0 { extra[line].append((d.x - half, d.x + half)) }
+            }
+        }
+        func filled(_ line: Int) -> [(Double, Double)] {
+            let model = spans(crossings[line])
+            return extra.isEmpty || extra[line].isEmpty ? model : union(model + extra[line])
+        }
         var runs: [(level: UInt8, count: Int)] = []
         func emit(_ level: UInt8, _ count: Int) {
             guard count > 0 else { return }
             if let last = runs.last, last.level == level { runs[runs.count - 1].count += count } else { runs.append((level, count)) }
         }
-        let half = Double(raster.width) / 2
         var lit = 0, minC = Int.max, maxC = -1, minR = Int.max, maxR = -1
+        var coverage = [Double](repeating: 0, count: n > 1 ? raster.width : 0)
+        let half = Double(raster.width) / 2
         for row in 0..<raster.height {
+            if n == 1 {
+                var cursor = 0
+                for (x0, x1) in filled(row) {
+                    let columns = raster.columns(x0, x1), from = max(columns.lowerBound, cursor)
+                    guard columns.upperBound > from else { continue }
+                    emit(0, from - cursor); emit(0xf, columns.upperBound - from); lit += columns.upperBound - from
+                    minC = min(minC, from); maxC = max(maxC, columns.upperBound - 1); minR = min(minR, row); maxR = row
+                    cursor = columns.upperBound
+                }
+                emit(0, raster.width - cursor)
+                continue
+            }
             var low = Int.max, high = Int.min // Columns touched this row.
             for k in 0..<n {
-                for (x0, x1) in Self.spans(crossings[row * n + k]) {
+                for (x0, x1) in filled(row * n + k) {
                     // Pixel-space coordinates; each sub-row contributes 1/n of a pixel's height.
                     let a = max(x0 / raster.pitchX + half, 0), b = min(x1 / raster.pitchX + half, Double(raster.width))
                     guard b > a else { continue }
@@ -146,7 +154,7 @@ public struct MeshSlicer: Sendable {
         }
         let bounds = maxC < 0 ? nil : PlateRect(x0: raster.x(column: minC), y0: raster.y(row: minR),
                                                 x1: raster.x(column: maxC + 1), y1: raster.y(row: maxR + 1))
-        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: Self.loops(segments))
+        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: loops(segments) + (discs.isEmpty ? 0 : 1))
     }
 
     /// Number of closed outlines, found by chaining segment endpoints (quantized to 0.1 µm).

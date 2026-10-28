@@ -1,0 +1,224 @@
+import Foundation
+
+import simd
+
+/// Resinroom's own SLA supports: straight pillars with cone tips on a pad. Contacts come from the mesh itself
+/// (downward faces flatter than the overhang angle, sampled at the support spacing, plus downward-pointing
+/// vertices); each pillar drops straight down to the pad or the first part surface below. Pillars, tips and
+/// pad are drawn into the print layers as discs. No external engine. Not yet validated in prints.
+public enum SLASupports {
+    public struct Settings: Sendable, Equatable {
+        public var elevation = 5.0      // mm between the pad top and the part's lowest point
+        public var padThickness = 1.0   // mm
+        public var padMargin = 2.0      // mm the pad extends around each pillar
+        public var pillarRadius = 0.5   // mm
+        public var tipRadius = 0.2      // mm where a tip touches the part
+        public var tipLength = 1.2      // mm of cone at each contact
+        public var spacing = 3.0        // mm between support points under an overhang
+        public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces support themselves
+        public init() {}
+    }
+
+    public struct Pillar: Sendable, Equatable {
+        public var x, y: Double     // plate mm
+        public var top: Double      // print z of the tip contact
+        public var bottom: Double   // print z where the pillar starts (pad top or a part surface)
+        public var onPart: Bool     // lands on the part instead of the pad (tip at both ends)
+    }
+
+    public struct Plan: Sendable {
+        public let settings: Settings
+        public let lift: Double     // part z 0 is printed at this height
+        public let pillars: [Pillar]
+
+        /// Pad, pillar and tip cross-sections at print height `z`.
+        public func discs(at z: Double) -> [MeshSlicer.Disc] {
+            let s = settings
+            if z < s.padThickness {
+                // At least 0.75 × spacing so lattice neighbours (diagonals included) overlap into one continuous slab.
+                let r = max(s.pillarRadius + s.padMargin, s.spacing * 0.75)
+                return pillars.filter { !$0.onPart }.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
+            }
+            return pillars.compactMap { p in
+                guard z >= p.bottom, z <= p.top else { return nil }
+                var r = s.pillarRadius
+                if z > p.top - s.tipLength { r = s.tipRadius + (s.pillarRadius - s.tipRadius) * (p.top - z) / s.tipLength }
+                if p.onPart, z < p.bottom + s.tipLength { r = min(r, s.tipRadius + (s.pillarRadius - s.tipRadius) * (z - p.bottom) / s.tipLength) }
+                return MeshSlicer.Disc(x: p.x, y: p.y, r: max(r, s.tipRadius))
+            }
+        }
+    }
+
+    /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
+    public static func plan(_ objects: [SceneObject], settings: Settings, thickness: Double,
+                            isCancelled: @Sendable () -> Bool = { false }) throws -> Plan {
+        let world = SupportGeometry(objects)
+        guard !world.triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
+        let lift = settings.padThickness + settings.elevation, cover = settings.spacing * 0.75
+        let threshold = -cos(settings.overhangAngle * .pi / 180) // Normal z below this: too flat to self-support.
+        var points = PointGrid(cell: cover)
+
+        // 1. Lowest points and edges (no lower neighbour) need tips even when their faces are steep enough to
+        //    hold themselves: a downward point, or the bottom edge of a tilted part. Placed first so faces
+        //    fill in around these exact contacts rather than crowding them out.
+        let minima = world.localMinima()
+        for vertex in minima.points { points.insert(vertex, minimumDistance: cover) }
+        for (a, b) in minima.edges {
+            let steps = max(Int((simd_distance(a, b) / (settings.spacing / 2)).rounded(.up)), 1)
+            for i in 0...steps { points.insert(a + (b - a) * (Double(i) / Double(steps)), minimumDistance: cover) }
+        }
+
+        // 2. Overhang faces: sample each downward face at half the spacing, keeping points at least `cover` apart.
+        for (index, t) in world.triangles.enumerated() {
+            if index.isMultiple(of: 4096), isCancelled() { throw CancellationError() }
+            let n = simd_cross(t.1 - t.0, t.2 - t.0), length = simd_length(n)
+            guard length > 1e-12, n.z / length < threshold else { continue }
+            let longest = max(simd_distance(t.0, t.1), simd_distance(t.1, t.2), simd_distance(t.2, t.0))
+            let steps = max(Int((longest / (settings.spacing / 2)).rounded(.up)), 1)
+            // Centroid first so small faces still get a candidate.
+            points.insert((t.0 + t.1 + t.2) / 3, minimumDistance: cover)
+            for i in 0...steps { for j in 0...(steps - i) {
+                let u = Double(i) / Double(steps), v = Double(j) / Double(steps)
+                points.insert(t.0 + (t.1 - t.0) * u + (t.2 - t.0) * v, minimumDistance: cover)
+            } }
+        }
+        // 3. Drop each contact straight down to the first part surface, or to the pad.
+        var pillars: [Pillar] = []
+        for (index, p) in points.all.enumerated() {
+            if index.isMultiple(of: 1024), isCancelled() { throw CancellationError() }
+            let hit = world.highestSurface(belowX: p.x, y: p.y, z: p.z - 0.05, radius: settings.pillarRadius)
+            // The first surface below facing down means the contact is inside a part (touching/overlapping parts).
+            if hit?.facesDown == true { continue }
+            let below = hit?.z
+            let top = p.z + lift, bottom = below.map { $0 + lift } ?? settings.padThickness
+            // A part surface within one tip length below already holds this point up.
+            guard below == nil || top - bottom >= settings.tipLength else { continue }
+            pillars.append(Pillar(x: p.x, y: p.y, top: top, bottom: bottom, onPart: below != nil))
+        }
+        guard pillars.count <= 50_000 else { throw ModelError.invalid("This part would need more than 50,000 supports. Check its orientation and size.") }
+        return Plan(settings: settings, lift: lift, pillars: pillars)
+    }
+}
+
+/// World-space triangles of the plate with an XY bucket grid for downward ray casts.
+struct SupportGeometry {
+    let triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]
+    private let cell = 2.0
+    private var buckets: [SIMD2<Int>: [Int]] = [:]
+
+    init(_ objects: [SceneObject]) {
+        var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = []
+        for object in objects {
+            let m = object.transform.matrix, mesh = object.mesh
+            let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
+            for i in stride(from: 0, to: mesh.indices.count, by: 3) {
+                triangles.append((world[Int(mesh.indices[i])], world[Int(mesh.indices[i + 1])], world[Int(mesh.indices[i + 2])]))
+            }
+        }
+        self.triangles = triangles
+        for (i, t) in triangles.enumerated() {
+            let lo = simd_min(simd_min(t.0, t.1), t.2), hi = simd_max(simd_max(t.0, t.1), t.2)
+            for x in Int((lo.x / cell).rounded(.down))...Int((hi.x / cell).rounded(.down)) {
+                for y in Int((lo.y / cell).rounded(.down))...Int((hi.y / cell).rounded(.down)) { buckets[SIMD2(x, y), default: []].append(i) }
+            }
+        }
+    }
+
+    /// Where a pillar from (x, y, z) straight down lands. `facesDown` is true when the first surface under the
+    /// centre faces down, meaning the start point is inside a part. Rim samples (at `radius`) only look for
+    /// upward-facing surfaces, so a sloped contact face doesn't count as an obstacle for its own pillar.
+    func highestSurface(belowX x: Double, y: Double, z: Double, radius: Double) -> (z: Double, facesDown: Bool)? {
+        var best: (z: Double, facesDown: Bool)?
+        for (k, (sx, sy)) in [(x, y), (x + radius, y), (x - radius, y), (x, y + radius), (x, y - radius)].enumerated() {
+            for i in buckets[SIMD2(Int((sx / cell).rounded(.down)), Int((sy / cell).rounded(.down)))] ?? [] {
+                let t = triangles[i], down = simd_cross(t.1 - t.0, t.2 - t.0).z < 0
+                guard k == 0 || !down, let hz = Self.height(of: t, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
+                best = (hz, down)
+            }
+        }
+        return best
+    }
+
+    /// Height of the triangle's plane at (x, y) if the point projects inside it.
+    static func height(of t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>), x: Double, y: Double) -> Double? {
+        let (a, b, c) = t
+        let d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
+        guard abs(d) > 1e-14 else { return nil }
+        let u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / d
+        let v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / d
+        guard u >= -1e-9, v >= -1e-9, u + v <= 1 + 1e-9 else { return nil }
+        return u * a.z + v * b.z + (1 - u - v) * c.z
+    }
+
+    /// Vertices with no lower neighbour, and edges joining two of them (matched by position, since importers
+    /// don't share vertices between triangles).
+    func localMinima() -> (points: [SIMD3<Double>], edges: [(SIMD3<Double>, SIMD3<Double>)]) {
+        func key(_ p: SIMD3<Double>) -> SIMD3<Int64> { SIMD3(Int64((p.x * 1e4).rounded()), Int64((p.y * 1e4).rounded()), Int64((p.z * 1e4).rounded())) }
+        var lowest: [SIMD3<Int64>: (point: SIMD3<Double>, isMinimum: Bool)] = [:]
+        for t in triangles {
+            for (p, others) in [(t.0, [t.1, t.2]), (t.1, [t.0, t.2]), (t.2, [t.0, t.1])] {
+                let entry = lowest[key(p)] ?? (p, true)
+                lowest[key(p)] = (p, entry.isMinimum && others.allSatisfy { $0.z >= p.z - 1e-6 })
+            }
+        }
+        var edges: [SIMD3<Int64>: (SIMD3<Double>, SIMD3<Double>)] = [:]
+        for t in triangles {
+            for (a, b) in [(t.0, t.1), (t.1, t.2), (t.2, t.0)] where lowest[key(a)]?.isMinimum == true && lowest[key(b)]?.isMinimum == true {
+                let (ka, kb) = (key(a), key(b))
+                edges[(ka.x, ka.y, ka.z) < (kb.x, kb.y, kb.z) ? ka &+ kb &* 3 : kb &+ ka &* 3] = (a, b)
+            }
+        }
+        return (lowest.values.filter(\.isMinimum).map(\.point), Array(edges.values))
+    }
+}
+
+/// Points kept at least a minimum distance apart, found through a uniform hash grid.
+struct PointGrid {
+    let cell: Double
+    private(set) var all: [SIMD3<Double>] = []
+    private var cells: [SIMD2<Int>: [Int]] = [:]
+    init(cell: Double) { self.cell = max(cell, 0.01) }
+    mutating func insert(_ p: SIMD3<Double>, minimumDistance: Double) {
+        let cx = Int((p.x / cell).rounded(.down)), cy = Int((p.y / cell).rounded(.down)), reach = Int((minimumDistance / cell).rounded(.up))
+        for dx in -reach...reach { for dy in -reach...reach {
+            for i in cells[SIMD2(cx + dx, cy + dy)] ?? [] where simd_distance(all[i], p) < minimumDistance { return }
+        } }
+        cells[SIMD2(cx, cy), default: []].append(all.count); all.append(p)
+    }
+}
+
+extension PlateExport {
+    /// Plans Resinroom's own supports and writes a P1 file: pad, pillars and tips unioned with the lifted part.
+    public static func exportWithSupports(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil,
+                                          settings: SLASupports.Settings = .init(), antialias: Bool = true,
+                                          progress: @escaping @Sendable (Double) -> Void = { _ in },
+                                          isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
+        guard !objects.isEmpty else { throw ModelError.invalid("There is nothing on the plate to export.") }
+        let lift = settings.padThickness + settings.elevation
+        for object in objects {
+            let b = object.worldBounds
+            guard b.minimum.x >= -BuildPlate.size.x / 2, b.maximum.x <= BuildPlate.size.x / 2,
+                  b.minimum.y >= -BuildPlate.size.y / 2, b.maximum.y <= BuildPlate.size.y / 2, b.minimum.z >= -0.001,
+                  Double(b.maximum.z) + lift <= Double(BuildPlate.size.z) else {
+                throw ModelError.invalid("“\(object.name)” plus its supports doesn’t fit the build volume.")
+            }
+        }
+        guard let templateThickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
+        let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? templateThickness
+        let plan = try SLASupports.plan(objects, settings: settings, thickness: thickness, isCancelled: isCancelled)
+        progress(0.1)
+        let raster = PlateRaster(machine: template.machine), slicer = try MeshSlicer(objects: objects)
+        let count = Int(((slicer.height + lift) / thickness).rounded(.up))
+        let results = LayerResults(count: count)
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            guard !isCancelled() else { return }
+            let z = (Double(i) + 0.5) * thickness
+            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, lift: lift, discs: plan.discs(at: z)))
+            progress(0.1 + results.fraction * 0.9)
+        }
+        guard !isCancelled() else { throw CancellationError() }
+        let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
+        let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
+        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.layers.map { $0! }, preview: preview, material: material), template: template)
+    }
+}

@@ -1,0 +1,75 @@
+import XCTest
+@testable import ResinroomCore
+
+final class SupportGeneratorTests: XCTestCase {
+    private func box(_ size: SIMD3<Float>, at offset: SIMD3<Float> = .zero) throws -> SceneObject {
+        let unit = Mesh.calibrationBlock() // 30 × 20 × 40, centred in XY, z from 0.
+        let positions = unit.positions.map { p in SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + offset }
+        return SceneObject(name: "box", mesh: try Mesh(positions: positions, indices: unit.indices))
+    }
+    private let s = SLASupports.Settings()
+
+    func testFlatBottomIsCoveredByPillarsToThePad() throws {
+        let plan = try SLASupports.plan([try box([30, 20, 4])], settings: s, thickness: 0.05)
+        XCTAssertEqual(plan.lift, 6) // 1 mm pad + 5 mm elevation.
+        XCTAssertTrue((40...120).contains(plan.pillars.count), "\(plan.pillars.count) pillars")
+        XCTAssertTrue(plan.pillars.allSatisfy { !$0.onPart && $0.bottom == s.padThickness && abs($0.top - plan.lift) < 1e-9 })
+        XCTAssertTrue(plan.pillars.allSatisfy { abs($0.x) <= 15.01 && abs($0.y) <= 10.01 })
+        // Every point of the underside is within the cover distance (0.75 × spacing) of a tip, plus grid rounding.
+        var worst = 0.0
+        for x in stride(from: -14.9, through: 14.9, by: 0.5) { for y in stride(from: -9.9, through: 9.9, by: 0.5) {
+            worst = max(worst, plan.pillars.map { hypot($0.x - x, $0.y - y) }.min()!)
+        } }
+        XCTAssertLessThan(worst, s.spacing * 0.75 + 0.3)
+    }
+
+    func testOverhangsGetSupportsButTheStemDoesNot() throws {
+        // A 4 × 4 stem (z 0–20) under a 20 × 20 cap (z 20–22). The stem sits on supports too: it starts at z 0.
+        let plan = try SLASupports.plan([try box([4, 4, 20]), try box([20, 20, 2], at: [0, 0, 20])], settings: s, thickness: 0.1)
+        let capContacts = plan.pillars.filter { abs($0.top - (20 + plan.lift)) < 0.15 }
+        XCTAssertGreaterThan(capContacts.count, 10)
+        XCTAssertTrue(capContacts.allSatisfy { max(abs($0.x), abs($0.y)) > 2 }, "no cap pillar inside the stem")
+        XCTAssertTrue(capContacts.allSatisfy { !$0.onPart }) // Nothing below the cap's overhang but the pad.
+    }
+
+    func testFloatingPartLandsOnThePartBelow() throws {
+        let base = try box([20, 20, 2]), cap = try box([10, 10, 1], at: [0, 0, 8]) // Separate parts, cap floating at z 8.
+        let plan = try SLASupports.plan([base, cap], settings: s, thickness: 0.1)
+        let capPillars = plan.pillars.filter { abs($0.top - (8 + plan.lift)) < 0.15 }
+        XCTAssertFalse(capPillars.isEmpty)
+        XCTAssertTrue(capPillars.allSatisfy { $0.onPart && abs($0.bottom - (2 + plan.lift)) < 0.15 })
+        // Discs: pad below the pad top, tips taper to the contact radius at both ends, nothing above the contact.
+        let p = try XCTUnwrap(capPillars.first)
+        XCTAssertEqual(plan.discs(at: p.top - 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, s.tipRadius, accuracy: 0.01)
+        XCTAssertEqual(plan.discs(at: p.bottom + 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, s.tipRadius, accuracy: 0.01)
+        XCTAssertEqual(plan.discs(at: (p.top + p.bottom) / 2).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, s.pillarRadius)
+        XCTAssertNil(plan.discs(at: p.top + 0.5).first { $0.x == p.x && $0.y == p.y })
+        XCTAssertEqual(plan.discs(at: 0.5).count, plan.pillars.filter { !$0.onPart }.count) // Pad only under pad-landing pillars.
+    }
+
+    func testSupportedExportReadsBackWithPadPillarsAndPart() throws {
+        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template())) // 1 mm pixels, 0.5 mm layers.
+        var settings = s; settings.spacing = 6
+        let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([try box([20, 12, 4])], template: template,
+                                                                                       settings: settings, antialias: false)))
+        XCTAssertEqual(file.layers.count, 20) // (4 mm part + 6 mm lift) / 0.5 mm.
+        let pad = try file.layer(0).litPixels, pillars = try file.layer(5).litPixels, part = try file.layer(15).litPixels
+        XCTAssertGreaterThan(pad, 20 * 12)          // Pad discs reach past the part's footprint.
+        XCTAssertGreaterThan(pillars, 0); XCTAssertLessThan(pillars, 20 * 12 / 2) // Thin pillars only.
+        XCTAssertEqual(part, 20 * 12)               // Above the tips, just the part.
+    }
+
+    func testTiltedPartsUseTheOverhangAngle() throws {
+        // Tilted 20°: the bottom face is flatter than 45°, so it is supported across its whole area.
+        var shallow = try box([30, 20, 4]); shallow.transform.rotation.x = 20; shallow.dropToPlate()
+        let a = try SLASupports.plan([shallow], settings: s, thickness: 0.05)
+        XCTAssertGreaterThan(a.pillars.count, 40)
+        // Tilted 60°: the bottom face holds itself, but its lowest edge still gets a row of tips along X.
+        var steep = try box([30, 20, 4]); steep.transform.rotation.x = 60; steep.dropToPlate()
+        let b = try SLASupports.plan([steep], settings: s, thickness: 0.05)
+        let low = b.pillars.filter { $0.top < b.lift + 0.1 }
+        XCTAssertGreaterThanOrEqual(low.count, 10)
+        XCTAssertLessThan(b.pillars.count, a.pillars.count / 2)
+        XCTAssertEqual((low.map(\.x).max() ?? 0) - (low.map(\.x).min() ?? 0), 30, accuracy: 0.5) // Spans the whole edge.
+    }
+}
