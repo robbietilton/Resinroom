@@ -211,3 +211,9 @@ Toolbar **Export .pp1** / File → Export Print File… (⌘E), File → Choose 
 Core `PlateExport.export` (shared with `ResinroomTool slice`): refuses empty plates, parts outside the build volume, and parts whose bottom is >0.01 mm above the plate; parallel layer slicing with progress/cancellation. Test: floating/outside refused; resting block exports 80 layers and layer 40 reads back at 30×20 px on the 1 mm test template. 39 tests pass. Real OBJ through the shared path: airpod-case 366 layers, 26.33 ml, 1.1 s export.
 The app UI path was not exercised by the agent. User test: add a sample block (or import a flat-bottomed part), Drop to plate, Export .pp1, choose `case-board1-v1.pwscene.pp1` as template, save, then open the result with ⇧⌘O.
 Known gaps: supports, antialiasing, shrinkage compensation, material-picker → exposure mapping, generated pwsp (template copied), LAN upload, physical validation.
+
+## Multi-object selection and group gizmo — 2026-10-28
+
+Selection is now a set. Viewport: click selects one, Shift-click toggles, ⌘A (viewport focused) selects all; Objects list supports ⌘/Shift-click multi-select. Gizmo pivots on the union bounds centre and moves/rotates/scales every selected part together (rotate/scale use the pivot-preserving `Transform` helpers per part); Esc restores all starting transforms; one undo step per drag. Duplicate/Delete act on all selected; Center moves the group as a unit (lowest point to plate); Drop lowers each selected part. Tool strip numeric fields and mesh checks remain single-selection; with several parts the strip and properties panel show a count and overall size.
+Validation: build succeeds; 39 tests pass; shader check passes; relaunched. UI not exercised by the agent.
+User test: add three sample blocks, Shift-click two, drag Move/Rotate/Scale handles, Esc mid-drag, Undo/Redo, ⌘A, Duplicate, Delete, Center, Drop.

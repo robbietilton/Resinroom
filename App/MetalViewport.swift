@@ -47,21 +47,22 @@ final class ViewportView: MTKView {
         guard !event.modifierFlags.contains(.option), let renderer, let workspace else { return }
         let point = convert(event.locationInWindow, from: nil)
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
-           let object = workspace.selected, let pivot = renderer.gizmoPivot {
+           !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
             picking?.cancel()
-            drag = GizmoDrag(tool: workspace.tool, axis: axis, start: object.transform, pivot: pivot)
+            let starts = Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id, $0.transform) })
+            drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot)
             drag?.reference = dragParameter(point: point)
             renderer.dragPivot = workspace.tool == .rotate ? pivot : nil; renderer.highlightedAxis = axis
             workspace.beginInteraction(); return
         }
         let ray = renderer.ray(point: point, size: bounds.size)
-        let objects = workspace.objects
+        let objects = workspace.objects, extend = event.modifierFlags.contains(.shift)
         picking?.cancel()
         picking = Task {
             let worker = Task.detached(priority: .userInitiated) { try pick(objects: objects, origin: ray.0, direction: ray.1) }
             do {
                 let id = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                guard !Task.isCancelled else { return }; workspace.selection = id
+                guard !Task.isCancelled else { return }; workspace.select(id, extend: extend)
             } catch { /* A newer selection superseded this request. */ }
         }
     }
@@ -90,15 +91,15 @@ final class ViewportView: MTKView {
     private func updateDrag(point: NSPoint, snap: Bool) {
         guard var drag, let renderer, let workspace, let reference = drag.reference, let value = dragParameter(point: point) else { return }
         let a = axisVector(drag.axis)
-        var result = drag.start
+        let update: (Transform) -> Transform
         switch drag.tool {
         case .move:
             var delta = value - reference; if snap { delta = delta.rounded() }
-            result.position += a*delta
+            update = { var t = $0; t.position += a*delta; return t }
         case .scale:
             guard abs(reference) > 1e-4 else { return }
             var factor = max(value/reference, 0.01); if snap { factor = max((factor*20).rounded()/20, 0.05) }
-            result = drag.start.scaled(by: factor, about: drag.pivot)
+            update = { $0.scaled(by: factor, about: drag.pivot) }
         case .rotate:
             var step = value - (drag.lastAngle ?? reference)
             if step > .pi { step -= 2 * .pi } else if step < -.pi { step += 2 * .pi }
@@ -107,10 +108,11 @@ final class ViewportView: MTKView {
             let facing: Float = simd_dot(a, renderer.toCamera(from: drag.pivot)) >= 0 ? 1 : -1
             var angle = drag.accumulated*facing
             if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
-            result = drag.start.rotated(by: simd_quatf(angle: angle, axis: a), about: drag.pivot)
+            let rotation = simd_quatf(angle: angle, axis: a)
+            update = { $0.rotated(by: rotation, about: drag.pivot) }
         case .select: return
         }
-        workspace.preview(result)
+        workspace.preview(drag.starts.mapValues(update))
     }
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
@@ -119,6 +121,7 @@ final class ViewportView: MTKView {
         else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
         needsDisplay = true
     }
+    override func selectAll(_ sender: Any?) { workspace?.selectAll() } // ⌘A while the viewport has focus.
     override func scrollWheel(with event: NSEvent) {
         renderer?.camera.zoom(-Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08)); needsDisplay = true
     }
@@ -135,7 +138,7 @@ final class ViewportView: MTKView {
         case "e": workspace?.tool = .rotate
         case "r": workspace?.tool = .scale
         case "\u{1b}":
-            if let drag { workspace?.preview(drag.start); finishDrag() } else { super.keyDown(with: event) }
+            if let drag { workspace?.preview(drag.starts); finishDrag() } else { super.keyDown(with: event) }
         default: super.keyDown(with: event)
         }
     }
@@ -144,7 +147,7 @@ final class ViewportView: MTKView {
 private struct GizmoDrag {
     let tool: TransformTool
     let axis: Int
-    let start: Transform
+    let starts: [UUID: Transform] // Every selected object's transform when the drag began.
     let pivot: SIMD3<Float>
     var reference: Float?
     var lastAngle: Float?
@@ -201,7 +204,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let depth: MTLDepthStencilState
     private var cache: [UUID: GPUMesh] = [:]
     private var objects: [SceneObject] = []
-    private var selection: UUID?
+    private var selection: Set<UUID> = []
     private var tool: TransformTool = .move
     var highlightedAxis: Int?
     var dragPivot: SIMD3<Float>?
@@ -235,7 +238,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
         super.init()
     }
-    func update(objects: [SceneObject], selection: UUID?, tool: TransformTool, command: CameraCommand) {
+    func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand) {
         self.objects = objects; self.selection = selection; self.tool = tool
         let ids = Set(objects.map { $0.mesh.id }); cache = cache.filter { ids.contains($0.key) }
         for object in objects where cache[object.mesh.id] == nil {
@@ -276,7 +279,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
-            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : object.id == selection ? SIMD4(0.42,0.83,0.68,1) : SIMD4(0.52,0.62,0.74,1)
+            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : selection.contains(object.id) ? SIMD4(0.42,0.83,0.68,1) : SIMD4(0.52,0.62,0.74,1)
             uniforms(object.transform.matrix,color)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
@@ -304,8 +307,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     // MARK: Transform gizmo
 
     var gizmoPivot: SIMD3<Float>? {
-        guard tool != .select, let object = objects.first(where: { $0.id == selection }) else { return nil }
-        return dragPivot ?? object.worldBounds.center
+        let boxes = objects.filter { selection.contains($0.id) }.map(\.worldBounds)
+        guard tool != .select, !boxes.isEmpty else { return nil }
+        return dragPivot ?? Bounds(points: boxes.flatMap { [$0.minimum, $0.maximum] }).center
     }
     func toCamera(from point: SIMD3<Float>) -> SIMD3<Float> { camera.orthographic ? camera.back : simd_normalize(camera.eye - point) }
     func screen(_ point: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {

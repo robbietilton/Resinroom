@@ -94,7 +94,7 @@ struct WorkspaceView: View {
                 Circle().fill(accent).frame(width: 6, height: 6)
                 Text("\(workspace.objects.count) parts · \(workspace.objects.reduce(0) { $0 + $1.mesh.triangleCount }.formatted()) triangles")
                 Spacer()
-                Text("Q W E R tools   ·   Shift snaps   ·   MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
+                Text("Q W E R tools   ·   Shift-click multi-select   ·   Shift snaps   ·   MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
         }
         .background(Color(red: 0.075, green: 0.085, blue: 0.10))
@@ -125,11 +125,16 @@ struct WorkspaceView: View {
                 }
             }.pickerStyle(.segmented).labelsHidden().frame(width: 150)
             Divider().frame(height: 20)
-            if let object = workspace.selected {
-                TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
+            if !workspace.selection.isEmpty {
+                if let object = workspace.selected {
+                    TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
+                } else {
+                    Text("\(workspace.selection.count) parts selected · drag the handles to transform them together")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Divider().frame(height: 20)
-                Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center on plate")
-                Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop to plate")
+                Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
+                Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
             } else {
                 Text("Select a part to transform it").font(.caption).foregroundStyle(.secondary)
             }
@@ -145,7 +150,7 @@ struct WorkspaceView: View {
             List(selection: $workspace.selection) {
                 ForEach(workspace.objects) { object in
                     HStack(spacing: 10) {
-                        Image(systemName: "cube").foregroundStyle(object.id == workspace.selection ? accent : .secondary)
+                        Image(systemName: "cube").foregroundStyle(workspace.selection.contains(object.id) ? accent : .secondary)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(object.name).lineLimit(1)
                             Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
@@ -158,7 +163,7 @@ struct WorkspaceView: View {
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected")
                 Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected")
                 Spacer()
-            }.disabled(workspace.selection == nil || workspace.busyMessage != nil).padding(.horizontal, 16)
+            }.disabled(workspace.selection.isEmpty || workspace.busyMessage != nil).padding(.horizontal, 16)
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Text("WORKSPACE PREVIEW").font(.system(size: 10, weight: .bold)).tracking(1.2).foregroundStyle(accent)
@@ -201,6 +206,14 @@ struct WorkspaceView: View {
                     }
                 }.font(.caption)
                 Divider()
+                if workspace.selection.count > 1, let bounds = workspace.selectionBounds {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\(workspace.selection.count) parts selected").font(.title3.bold())
+                        Text("\(bounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(bounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(bounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm overall")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("Select a single part to edit exact values or check its mesh.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if let object = workspace.selected {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(object.name).font(.title3.bold())

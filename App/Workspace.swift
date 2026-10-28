@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = []
-    @Published var selection: UUID?
+    @Published var selection: Set<UUID> = []
     @Published var pendingImport: URL?
     @Published var errorMessage: String?
     @Published var busyMessage: String?
@@ -29,7 +29,22 @@ final class Workspace: ObservableObject {
     private var recoveryWork: DispatchWorkItem?
     private var recoveryWriting = false, recoveryPending = false
     private var generation = UUID()
-    var selected: SceneObject? { objects.first { $0.id == selection } }
+    /// The single selected object, when exactly one is selected (numeric fields, mesh checks).
+    var selected: SceneObject? { selection.count == 1 ? objects.first { selection.contains($0.id) } : nil }
+    var selectedObjects: [SceneObject] { objects.filter { selection.contains($0.id) } }
+    var selectionBounds: Bounds? {
+        let boxes = selectedObjects.map(\.worldBounds)
+        return boxes.isEmpty ? nil : Bounds(points: boxes.flatMap { [$0.minimum, $0.maximum] })
+    }
+    func select(_ id: UUID?, extend: Bool = false) {
+        guard let id else { if !extend { selection = [] }; return }
+        if extend { if selection.contains(id) { selection.remove(id) } else { selection.insert(id) } } else { selection = [id] }
+    }
+    func selectAll() { selection = Set(objects.map(\.id)) }
+    private func pruneSelection() {
+        selection = selection.intersection(objects.map(\.id))
+        if selection.isEmpty, let last = objects.last { selection = [last.id] }
+    }
     var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
 
     func change(_ edit: (inout [SceneObject]) -> Void) {
@@ -41,12 +56,12 @@ final class Workspace: ObservableObject {
     func undo() {
         guard let previous = undoStates.popLast() else { return }
         redoStates.append(Project(objects: objects, material: material)); objects = previous.objects; material = previous.material; isDirty = true; refreshUndo()
-        if !objects.contains(where: { $0.id == selection }) { selection = objects.last?.id }
+        pruneSelection()
     }
     func redo() {
         guard let next = redoStates.popLast() else { return }
         undoStates.append(Project(objects: objects, material: material)); objects = next.objects; material = next.material; isDirty = true; refreshUndo()
-        if !objects.contains(where: { $0.id == selection }) { selection = objects.last?.id }
+        pruneSelection()
     }
     func selectMaterial(_ id: String) {
         guard busyMessage == nil else { return }
@@ -89,18 +104,19 @@ final class Workspace: ObservableObject {
     func sample() {
         var object = SceneObject(name: "Calibration block", mesh: .calibrationBlock())
         object.transform.position.x = Float(objects.count)*35
-        change { $0.append(object) }; selection = object.id; frameSelection()
+        change { $0.append(object) }; selection = [object.id]; frameSelection()
     }
     func apply(_ transform: Transform) {
         guard transform.isValid else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
-        guard let i = objects.firstIndex(where: { $0.id == selection }), objects[i].transform != transform else { return }
+        guard let id = selected?.id, let i = objects.firstIndex(where: { $0.id == id }), objects[i].transform != transform else { return }
         change { $0[i].transform = transform }
     }
     /// Live gizmo drags update the scene directly and record a single undo step when they end.
     func beginInteraction() { interactionStart = Project(objects: objects, material: material) }
-    func preview(_ transform: Transform) {
-        guard interactionStart != nil, transform.isValid, let i = objects.firstIndex(where: { $0.id == selection }) else { return }
-        objects[i].transform = transform
+    /// Applies live transforms by object ID; the whole batch is skipped if any value is invalid.
+    func preview(_ transforms: [UUID: Transform]) {
+        guard interactionStart != nil, transforms.values.allSatisfy(\.isValid) else { return }
+        for i in objects.indices { if let t = transforms[objects[i].id] { objects[i].transform = t } }
     }
     func endInteraction() {
         guard let start = interactionStart else { return }; interactionStart = nil
@@ -108,9 +124,11 @@ final class Workspace: ObservableObject {
         undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); isDirty = true; refreshUndo()
     }
+    /// Centres the selection as a group, keeping the parts' relative positions, with its lowest point on the plate.
     func center() {
-        guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
-        change { $0[i].centerOnPlate() }
+        guard let bounds = selectionBounds else { return }
+        let shift = SIMD3(bounds.center.x, bounds.center.y, bounds.minimum.z), ids = selection
+        change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].transform.position -= shift } }
     }
     func arrange() {
         guard busyMessage == nil, !objects.isEmpty else { return }
@@ -129,20 +147,24 @@ final class Workspace: ObservableObject {
         }
     }
     func drop() {
-        guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
-        change { $0[i].dropToPlate() }
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].dropToPlate() } }
     }
     func duplicate() {
-        guard var copy = selected else { return }
-        copy.id = UUID(); copy.name += " copy"; copy.transform.position.x += 10
-        change { $0.append(copy) }; selection = copy.id
+        let copies = selectedObjects.map { original -> SceneObject in
+            var copy = original; copy.id = UUID(); copy.name += " copy"; copy.transform.position.x += 10; return copy
+        }
+        guard !copies.isEmpty else { return }
+        change { $0.append(contentsOf: copies) }; selection = Set(copies.map(\.id))
     }
     func deleteSelection() {
-        guard let id = selection else { return }
-        change { $0.removeAll { $0.id == id } }; selection = objects.last?.id
+        guard !selection.isEmpty else { return }
+        let ids = selection
+        change { $0.removeAll { ids.contains($0.id) } }; selection = objects.last.map { [$0.id] } ?? []
     }
     func frameSelection() {
-        if let selected { cameraCommand = .init(action: .frame(selected.worldBounds)) }
+        if let bounds = selectionBounds { cameraCommand = .init(action: .frame(bounds)) }
         else { cameraCommand = .init(action: .home) }
     }
     func chooseImport() {
@@ -165,7 +187,7 @@ final class Workspace: ObservableObject {
                 let mesh = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, generation == revision else { return }
                 var object = SceneObject(name: url.deletingPathExtension().lastPathComponent, mesh: mesh)
-                object.centerOnPlate(); change { $0.append(object) }; selection = object.id
+                object.centerOnPlate(); change { $0.append(object) }; selection = [object.id]
                 busyMessage = nil; frameSelection()
             } catch {
                 guard generation == revision else { return }
@@ -322,7 +344,7 @@ final class Workspace: ObservableObject {
         job = Task {
             do {
                 let project = try await Task.detached(priority: .userInitiated) { try Project.read(Data(contentsOf: url)) }.value
-                objects = project.objects; material = project.material; selection = objects.first?.id; projectURL = nil
+                objects = project.objects; material = project.material; selection = objects.first.map { [$0.id] } ?? []; projectURL = nil
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil; isDirty = true
                 cameraCommand = .init(action: .home)
             } catch { busyMessage = nil; errorMessage = "The recovered plate couldn’t be read: \(error.localizedDescription)" }
@@ -351,7 +373,7 @@ final class Workspace: ObservableObject {
                     return try Project.read(Data(contentsOf: url))
                 }.value
                 objects = project.objects; material = project.material; inspections.removeAll()
-                selection = objects.first?.id; projectURL = url; isDirty = false
+                selection = objects.first.map { [$0.id] } ?? []; projectURL = url; isDirty = false
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil
                 cameraCommand = .init(action: .home)
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
