@@ -2,7 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build_root="${RESINROOM_BUILD_ROOT:-${TMPDIR:-/tmp}/Resinroom-build}"
-if [ ! -d "$build_root/Build/Products/Debug/Resinroom.app" ]; then
+# Release by default: slicing is ~100x slower unoptimized. RESINROOM_CONFIGURATION=Debug for debugging.
+configuration="${RESINROOM_CONFIGURATION:-Release}"
+if [ ! -d "$build_root/Build/Products/$configuration/Resinroom.app" ]; then
   printf '%s\n' 'Build first with: bash Scripts/build.sh' >&2
   exit 1
 fi

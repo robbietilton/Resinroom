@@ -239,3 +239,15 @@ Next, in order:
 2. Apply the measured physical orientation to `PlateRaster`/viewport (or confirm identity) and record it; then mark exports as orientation-verified.
 3. LAN upload to `fileUploadUrl` (`http://<ip>:18910/upload/`) — protocol not yet probed; needs explicit user approval for the first upload.
 4. Supports (evaluate PrusaSlicer SLA worker per PLAN.md) before claiming general printability; generated pwsp instead of template copy; shrinkage compensation (`material_scale_xyz`).
+
+## LAN upload research — 2026-10-28 (parked)
+
+User reported the printer is busy printing (LAN Mode off for it): no printer contact of any kind until they say it is idle.
+- P1 bundle advertises `fileUploadUrl` = `http://<ip>:18910/upload/`.
+- MIT ChestnutLabs/printer-protocol-orchard `protocols/anycubic.md` (Kobra FDM): multipart `POST <fileUploadurl>` with file field `gcode`, a `filename` field, header `X-File-Length: <bytes>`; success `{"code":200,"data":{"gcode":<stored>}}`; printing then needs a separate MQTT `print:start` (filename, md5). ianloic/anycubic-orca-plugin notes Kobra URLs carry `?s=<token>` (401 without).
+- Workshop builds its form through libcurl mime at runtime; P1 field names are not visible as strings.
+- Not implemented: the P1 field names/URL form are unverified and an upload is a write to the printer. Plan: when idle and approved, one upload-only test of `resinroom-calibration-L.pp1` (no `print:start`), then check the result via MQTT `file` reports / printer screen.
+
+## Release builds by default — 2026-10-28
+
+Found the user-facing app was an unoptimized Debug build: antialiased slicing measured 2,231 ms/layer at -Onone vs ~20 ms optimized (hard-edged 7 vs ~1 ms), so exports would take minutes. `Scripts/build.sh`, `run.sh`, `relaunch.sh` now default to Release (`RESINROOM_CONFIGURATION=Debug` to opt back in). Verified the Release build compiles every module with `-O` (no `-Onone`), built, and relaunched; the app now runs from `…/Build/Products/Release/Resinroom.app`. macOS may ask for Local Network permission again for this binary. Printer auto-connect was already off, so the relaunch made no printer contact while it is printing.
