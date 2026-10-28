@@ -264,3 +264,10 @@ User verification (2026-10-28): gizmo handles work in the fixed Release build.
 
 - User confirmed FBX and STEP import are needed eventually (already PLAN.md Phase 4: ufbx for FBX, Open CASCADE for STEP).
 - Next agreed milestone: supports. Step 1 is a PrusaSlicer SLA-support feasibility build (native arm64, outside Dropbox). This machine reports 10 cores / 16 GB (likely the M4); no cmake/ninja installed yet — installing them and the multi-GB dependency build needs the user's go-ahead.
+
+## Printer setup flow — 2026-10-28
+
+Per the user's design: fresh installs start with **no printer**; the left panel shows "No printer" + **Add Printer…**. The sheet asks for the model (only Anycubic Photon P1 for now), then shows the LAN Mode instructions (Settings → Network → LAN Mode, note the IP; LAN Mode blocks the cloud app), a name and an IPv4 field with validation. **Add** saves, selects, and connects (read-only status). The printer menu in the panel switches between saved printers, adds another, or opens **Edit** (rename, change IP; Remove with confirmation, "Nothing on the printer changes"). Connect/Disconnect sets the printer's per-printer auto-connect, so launch reconnects only printers the user left connected.
+`App/PrinterStore.swift` (`PrinterModel`, `PrinterConfig`, `PrinterStore`, UserDefaults `printers.v1`); `PrinterLink` no longer persists its own host/auto-connect. The earlier prototype's single `printerHost` migrates once into a saved P1 with its previous auto-connect value (this user's: <printer-ip>, off — so no printer contact on relaunch). To see the empty first-run state, remove that printer via Edit.
+Validation: Release build ok; relaunched via discard handler; migrated record inspected in defaults. UI not exercised by the agent.
+User test: Edit → Remove the migrated printer → panel shows Add Printer… → Add → pick Photon P1 → enter IP → Add → status connects (needs LAN Mode on; fails gracefully with LAN off) → printer menu → Edit name/IP → Disconnect → relaunch (stays disconnected).

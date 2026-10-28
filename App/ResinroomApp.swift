@@ -5,12 +5,12 @@ import AppKit
 struct ResinroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var workspace = Workspace()
-    @StateObject private var printer = PrinterLink()
+    @StateObject private var printers = PrinterStore(link: PrinterLink())
     @StateObject private var preview = PrintPreview()
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
-            WorkspaceView(workspace: workspace, printer: printer)
-                .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printer.resume(); workspace.offerRecovery() }
+            WorkspaceView(workspace: workspace, printers: printers)
+                .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printers.resume(); workspace.offerRecovery() }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
         }

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
-    @ObservedObject var printer: PrinterLink
+    @ObservedObject var printers: PrinterStore
     @State private var importUnit: ImportUnit = .millimeters
     private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
 
@@ -167,7 +167,7 @@ struct WorkspaceView: View {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
                 Text("WORKSPACE PREVIEW").font(.system(size: 10, weight: .bold)).tracking(1.2).foregroundStyle(accent)
-                Text("Supports, slicing, and printer delivery are coming next.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Supports and sending jobs to the printer are coming next.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Add sample block", action: workspace.sample).disabled(workspace.busyMessage != nil)
             }.padding(16)
         }
@@ -176,7 +176,7 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                PrinterStatusView(printer: printer, accent: accent)
+                PrinterStatusView(store: printers, printer: printers.link, accent: accent)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Material").font(.headline)
@@ -287,38 +287,59 @@ struct TransformBar: View {
 }
 
 struct PrinterStatusView: View {
+    @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink
     let accent: Color
+    @State private var sheet: PrinterSheet.Mode?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Photon P1", systemImage: "printer").font(.headline)
-            Text("Single vat · 14K").font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 7) {
-                Circle().fill(dotColor).frame(width: 7, height: 7)
-                Text(printer.statusText).font(.caption.bold()).fixedSize(horizontal: false, vertical: true)
+            if let selected = store.selected {
+                HStack {
+                    Menu {
+                        ForEach(store.printers) { p in
+                            Button { store.select(p.id, connect: p.autoConnect) } label: {
+                                if p.id == selected.id { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
+                            }
+                        }
+                        Divider()
+                        Button("Add Printer…") { sheet = .add }
+                        Button("Edit \(selected.name)…") { sheet = .edit(selected) }
+                    } label: { Label(selected.name, systemImage: "printer").font(.headline) }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    Spacer()
+                }
+                Text("\(selected.model.details) · \(selected.host)").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 7) {
+                    Circle().fill(dotColor).frame(width: 7, height: 7)
+                    Text(printer.statusText).font(.caption.bold()).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    if printer.phase == .off { Button("Connect", action: store.connect).controlSize(.small) }
+                    else { Button("Disconnect", action: store.disconnect).controlSize(.small) }
+                }
+                if printer.phase == .online {
+                    Group {
+                        if let temperature = printer.resinTemperature {
+                            LabeledContent("Resin temperature", value: "\(temperature.formatted(.number.precision(.fractionLength(1)))) °C")
+                        }
+                        ForEach(printer.printFields.keys.sorted(), id: \.self) { key in
+                            LabeledContent(key.replacingOccurrences(of: "_", with: " ").capitalized, value: printer.printFields[key] ?? "")
+                        }
+                        if let date = printer.lastUpdate {
+                            Text("Updated \(date.formatted(date: .omitted, time: .standard))").foregroundStyle(.secondary)
+                        }
+                    }.font(.caption)
+                }
+                Text("Live status is read-only. Resinroom doesn’t send jobs or control the printer yet.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Label("No printer", systemImage: "printer").font(.headline).foregroundStyle(.secondary)
+                Text("Add your printer to see its live status here.").font(.caption).foregroundStyle(.secondary)
+                Button { sheet = .add } label: { Label("Add Printer…", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
             }
-            if printer.phase == .online {
-                Group {
-                    if let temperature = printer.resinTemperature {
-                        LabeledContent("Resin temperature", value: "\(temperature.formatted(.number.precision(.fractionLength(1)))) °C")
-                    }
-                    ForEach(printer.printFields.keys.sorted(), id: \.self) { key in
-                        LabeledContent(key.replacingOccurrences(of: "_", with: " ").capitalized, value: printer.printFields[key] ?? "")
-                    }
-                    if let date = printer.lastUpdate {
-                        Text("Updated \(date.formatted(date: .omitted, time: .standard))").foregroundStyle(.secondary)
-                    }
-                }.font(.caption)
-            }
-            HStack {
-                TextField("Printer IP", text: $printer.host).textFieldStyle(.roundedBorder).controlSize(.small)
-                    .onSubmit(printer.connect).disabled(printer.phase == .online || printer.phase == .connecting)
-                if printer.phase == .off { Button("Connect", action: printer.connect).controlSize(.small) }
-                else { Button("Disconnect", action: printer.disconnect).controlSize(.small) }
-            }
-            Text("Live status is read-only over LAN Mode. Resinroom doesn’t send jobs or control the printer yet.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+        .sheet(item: $sheet) { mode in PrinterSheet(store: store, mode: mode, accent: accent) }
     }
     private var dotColor: Color {
         switch printer.phase {
@@ -327,5 +348,84 @@ struct PrinterStatusView: View {
         case .failed: .orange
         case .off: .secondary
         }
+    }
+}
+
+/// Add or edit a printer: choose the model, then follow the LAN Mode instructions and enter its IP.
+struct PrinterSheet: View {
+    enum Mode: Identifiable {
+        case add, edit(PrinterConfig)
+        var id: String { if case .edit(let p) = self { return p.id.uuidString }; return "add" }
+    }
+    @ObservedObject var store: PrinterStore
+    let mode: Mode
+    let accent: Color
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: PrinterModel?
+    @State private var name = ""
+    @State private var host = ""
+    @State private var confirmRemove = false
+
+    private var editing: PrinterConfig? { if case .edit(let p) = mode { return p }; return nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(editing == nil ? "Add a printer" : "Edit printer").font(.title2.bold())
+            if let model {
+                HStack(spacing: 10) {
+                    Image(systemName: "printer").font(.title2).foregroundStyle(accent)
+                    VStack(alignment: .leading) { Text(model.rawValue).font(.headline); Text(model.details).font(.caption).foregroundStyle(.secondary) }
+                    Spacer()
+                    if editing == nil { Button("Change") { self.model = nil } }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("On the printer").font(.headline)
+                    Text("1. Open Settings → Network and turn on **LAN Mode**.")
+                    Text("2. Note the IP address shown under LAN Mode (or Settings → Network → IP).")
+                    Text("LAN Mode stops the Anycubic cloud app from reaching the printer until you turn it off again.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+                TextField("IP address, e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
+                if !host.isEmpty, let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
+            } else {
+                Text("Choose your printer").font(.headline)
+                ForEach(PrinterModel.allCases) { candidate in
+                    Button { model = candidate; if name.isEmpty { name = candidate.defaultName } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "printer").font(.title2).foregroundStyle(accent)
+                            VStack(alignment: .leading) { Text(candidate.rawValue).font(.headline); Text(candidate.details).font(.caption).foregroundStyle(.secondary) }
+                            Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Text("More printers will be added later.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                if let editing {
+                    Button("Remove Printer", role: .destructive) { confirmRemove = true }
+                        .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmRemove) {
+                            Button("Remove", role: .destructive) { store.remove(editing.id); dismiss() }
+                        } message: { Text("Resinroom forgets this printer. Nothing on the printer changes.") }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(editing == nil ? "Add" : "Save", action: commit).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .disabled(model == nil || PrinterStore.validate(host: host) != nil)
+            }
+        }
+        .padding(28).frame(width: 460)
+        .onAppear {
+            if let editing { model = editing.model; name = editing.name; host = editing.host }
+        }
+    }
+
+    private func commit() {
+        guard let model, PrinterStore.validate(host: host) == nil else { return }
+        if var printer = editing {
+            printer.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? model.defaultName : name
+            printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer)
+        } else { store.add(model: model, name: name, host: host) }
+        dismiss()
     }
 }

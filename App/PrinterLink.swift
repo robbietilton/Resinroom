@@ -9,14 +9,15 @@ import ResinroomCore
 final class PrinterLink: ObservableObject {
     enum Phase: Equatable { case off, connecting, online, failed(String) }
 
-    @Published var host: String { didSet { UserDefaults.standard.set(host, forKey: "printerHost") } }
+    /// Set by `PrinterStore` from the selected printer; not persisted here.
+    var host = ""
     @Published private(set) var phase: Phase = .off
     @Published private(set) var workState: String?
     @Published private(set) var resinTemperature: Double?
     @Published private(set) var printFields: [String: String] = [:]
     @Published private(set) var lastUpdate: Date?
 
-    private var wantsConnection: Bool { didSet { UserDefaults.standard.set(wantsConnection, forKey: "printerAutoConnect") } }
+    private(set) var wantsConnection = false
     private var handshake: Task<Void, Never>?
     private var connection: NWConnection?
     private var parser = MQTT.Parser()
@@ -24,11 +25,6 @@ final class PrinterLink: ObservableObject {
     private var timer: Timer?
     private var retryDelay: TimeInterval = 5
     private var generation = UUID()
-
-    init() {
-        host = UserDefaults.standard.string(forKey: "printerHost") ?? ""
-        wantsConnection = UserDefaults.standard.bool(forKey: "printerAutoConnect")
-    }
 
     var statusText: String {
         switch phase {
@@ -43,8 +39,6 @@ final class PrinterLink: ObservableObject {
             }
         }
     }
-
-    func resume() { if wantsConnection { connect() } }
 
     func connect() {
         let host = host.trimmingCharacters(in: .whitespaces)
