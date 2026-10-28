@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class Workspace: ObservableObject {
-    @Published var objects: [SceneObject] = []
+    @Published var objects: [SceneObject] = [] { didSet { scheduleSupportPlan() } }
     @Published var selection: Set<UUID> = []
     @Published var pendingImport: URL?
     @Published var errorMessage: String?
@@ -19,9 +19,23 @@ final class Workspace: ObservableObject {
     @Published var isLoadingMaterials = false
     @Published var materialLibraryError: String?
     private var attemptedMaterialLoad = false
-    @Published var material: MaterialProfile?
+    @Published var material: MaterialProfile? { didSet { scheduleSupportPlan() } }
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published var tool: TransformTool = .move
+    // Supports preview: settings are saved; the plan follows the plate a moment after each change.
+    @Published var supportSettings: SLASupports.Settings = {
+        guard let data = UserDefaults.standard.data(forKey: "supportSettings"),
+              let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
+        return saved
+    }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
+    @Published var showSupports = UserDefaults.standard.bool(forKey: "showSupports") {
+        didSet { UserDefaults.standard.set(showSupports, forKey: "showSupports"); scheduleSupportPlan() }
+    }
+    @Published private(set) var supportPlan: SLASupports.Plan?
+    @Published private(set) var supportMesh: Mesh?
+    @Published private(set) var supportMessage: String?
+    private var supportWork: DispatchWorkItem?
+    private var supportGeneration = UUID()
     private var interactionStart: Project?
     private var undoStates: [Project] = []
     private var redoStates: [Project] = []
@@ -255,7 +269,8 @@ final class Workspace: ObservableObject {
         panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         let snapshot = objects, cancel = CancelFlag(), revision = UUID(), file = template
-        let supported = withSupports
+        let supported = withSupports, supportSettingsSnapshot = supportSettings
+        guard !supported || supportSettings.isValid else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
         job = Task {
             do {
@@ -264,7 +279,8 @@ final class Workspace: ObservableObject {
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }
                     let data = supported
-                        ? try PlateExport.exportWithSupports(snapshot, template: file, material: chosen, progress: report, isCancelled: cancel.isSet)
+                        ? try PlateExport.exportWithSupports(snapshot, template: file, material: chosen, settings: supportSettingsSnapshot,
+                                                             progress: report, isCancelled: cancel.isSet)
                         : try PlateExport.export(snapshot, template: file, material: chosen, antialias: true, progress: report, isCancelled: cancel.isSet)
                     try data.write(to: destination, options: .atomic)
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
@@ -308,6 +324,38 @@ final class Workspace: ObservableObject {
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
         }
     }
+    // MARK: Supports preview
+
+    private func scheduleSupportPlan() {
+        supportWork?.cancel()
+        let revision = UUID(); supportGeneration = revision
+        guard showSupports, !objects.isEmpty else { supportPlan = nil; supportMesh = nil; supportMessage = nil; return }
+        guard supportSettings.isValid else { supportMessage = "Some support values are out of range."; return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.planSupports(revision) } }
+        supportWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    private func planSupports(_ revision: UUID) {
+        let snapshot = objects, settings = supportSettings
+        let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset: $0).thickness } ?? 0.05
+        supportMessage = "Planning supports…"
+        Task {
+            do {
+                let (plan, mesh) = try await Task.detached(priority: .userInitiated) { () -> (SLASupports.Plan, Mesh?) in
+                    let plan = try SLASupports.plan(snapshot, settings: settings, thickness: thickness)
+                    return (plan, try plan.mesh())
+                }.value
+                guard supportGeneration == revision else { return }
+                supportPlan = plan; supportMesh = mesh
+                supportMessage = "\(plan.pillars.count) supports (\(plan.pillars.filter(\.onPart).count) on the part) · about \(SLASupports.volume(plan).formatted(.number.precision(.fractionLength(1)))) ml"
+            } catch {
+                guard supportGeneration == revision else { return }
+                supportPlan = nil; supportMesh = nil; supportMessage = error.localizedDescription
+            }
+        }
+    }
+
     // MARK: Crash recovery
 
     /// Unsaved plates are snapshotted a few seconds after each change, outside Dropbox, and offered back on launch.

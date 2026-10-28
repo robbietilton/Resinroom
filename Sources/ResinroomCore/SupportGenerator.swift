@@ -7,7 +7,7 @@ import simd
 /// vertices); each pillar drops straight down to the pad or the first part surface below. Pillars, tips and
 /// pad are drawn into the print layers as discs. No external engine. Not yet validated in prints.
 public enum SLASupports {
-    public struct Settings: Sendable, Equatable {
+    public struct Settings: Sendable, Equatable, Codable {
         public var elevation = 5.0      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
         public var padMargin = 2.0      // mm the pad extends around each pillar
@@ -17,6 +17,27 @@ public enum SLASupports {
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces support themselves
         public init() {}
+
+        public enum Preset: String, CaseIterable, Identifiable, Sendable {
+            case light = "Light", normal = "Normal", heavy = "Heavy"
+            public var id: String { rawValue }
+        }
+        /// Starting points only; none has been validated in a print yet.
+        public init(preset: Preset) {
+            self.init()
+            switch preset {
+            case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4
+            case .normal: break
+            case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7
+            }
+        }
+        public var preset: Preset? { Preset.allCases.first { Settings(preset: $0) == self } }
+        /// Ranges keep pillars printable and the tip narrower than the pillar.
+        public var isValid: Bool {
+            (1...10).contains(spacing) && (0.05...1).contains(tipRadius) && (0.2...2).contains(pillarRadius) && tipRadius < pillarRadius
+                && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
+                && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
+        }
     }
 
     public struct Pillar: Sendable, Equatable {
@@ -27,6 +48,53 @@ public enum SLASupports {
     }
 
     public struct Plan: Sendable {
+        /// Pillars, tips and pad as a triangle mesh for previews, in plate space (print z minus `lift`).
+        public func mesh(sides: Int = 10) throws -> Mesh? {
+            guard !pillars.isEmpty else { return nil }
+            let s = settings
+            var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
+            func ring(_ x: Double, _ y: Double, _ z: Double, _ r: Double) -> UInt32 {
+                let start = UInt32(positions.count)
+                for k in 0..<sides {
+                    let a = Double(k) / Double(sides) * 2 * .pi
+                    positions.append(SIMD3(Float(x + r * cos(a)), Float(y + r * sin(a)), Float(z - lift)))
+                }
+                return start
+            }
+            func band(_ low: UInt32, _ high: UInt32) {
+                for k in 0..<UInt32(sides) {
+                    let n = (k + 1) % UInt32(sides)
+                    indices += [low + k, low + n, high + n, low + k, high + n, high + k]
+                }
+            }
+            func cap(_ ringStart: UInt32, _ x: Double, _ y: Double, _ z: Double, up: Bool) {
+                let centre = UInt32(positions.count); positions.append(SIMD3(Float(x), Float(y), Float(z - lift)))
+                for k in 0..<UInt32(sides) {
+                    let n = (k + 1) % UInt32(sides)
+                    indices += up ? [centre, ringStart + k, ringStart + n] : [centre, ringStart + n, ringStart + k]
+                }
+            }
+            for p in pillars {
+                // Bottom (pad top or a tip on the part), shaft, top tip.
+                let base = p.onPart ? ring(p.x, p.y, p.bottom, s.tipRadius) : ring(p.x, p.y, p.bottom, s.pillarRadius)
+                cap(base, p.x, p.y, p.bottom, up: false)
+                var low = base
+                if p.onPart, p.top - p.bottom > 2 * s.tipLength {
+                    let shaftStart = ring(p.x, p.y, p.bottom + s.tipLength, s.pillarRadius); band(low, shaftStart); low = shaftStart
+                }
+                // Short pillars are all tip: rings at the same height would make zero-area faces.
+                let shaftTop = p.top - s.tipLength, lowZ = Double(positions[Int(low)].z) + lift
+                if shaftTop > lowZ + 1e-3 { let shaftEnd = ring(p.x, p.y, shaftTop, s.pillarRadius); band(low, shaftEnd); low = shaftEnd }
+                let tip = ring(p.x, p.y, p.top, s.tipRadius); band(low, tip); cap(tip, p.x, p.y, p.top, up: true)
+                if !p.onPart {
+                    let r = max(s.pillarRadius + s.padMargin, s.spacing * 0.75)
+                    let padLow = ring(p.x, p.y, 0, r), padHigh = ring(p.x, p.y, s.padThickness, r)
+                    band(padLow, padHigh); cap(padLow, p.x, p.y, 0, up: false); cap(padHigh, p.x, p.y, s.padThickness, up: true)
+                }
+            }
+            return try Mesh(positions: positions, indices: indices)
+        }
+
         public let settings: Settings
         public let lift: Double     // part z 0 is printed at this height
         public let pillars: [Pillar]
@@ -47,6 +115,18 @@ public enum SLASupports {
                 return MeshSlicer.Disc(x: p.x, y: p.y, r: max(r, s.tipRadius))
             }
         }
+    }
+
+    /// Approximate resin in the supports (pillars, tips and pad discs, overlaps counted once per disc), in ml.
+    public static func volume(_ plan: Plan) -> Double {
+        let s = plan.settings
+        let tip = Double.pi * s.tipLength / 3 * (s.pillarRadius * s.pillarRadius + s.pillarRadius * s.tipRadius + s.tipRadius * s.tipRadius)
+        var total = 0.0
+        for p in plan.pillars {
+            let tips = p.onPart ? 2.0 : 1.0, shaft = max(p.top - p.bottom - tips * s.tipLength, 0)
+            total += Double.pi * s.pillarRadius * s.pillarRadius * shaft + tips * tip
+        }
+        return total / 1000
     }
 
     /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
@@ -168,7 +248,10 @@ struct SupportGeometry {
                 edges[(ka.x, ka.y, ka.z) < (kb.x, kb.y, kb.z) ? ka &+ kb &* 3 : kb &+ ka &* 3] = (a, b)
             }
         }
-        return (lowest.values.filter(\.isMinimum).map(\.point), Array(edges.values))
+        // Sorted so the same plate always gets the same supports (dictionary order varies between runs).
+        func before(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { (a.z, a.x, a.y) < (b.z, b.x, b.y) }
+        return (lowest.values.filter(\.isMinimum).map(\.point).sorted(by: before),
+                edges.values.sorted { before($0.0, $1.0) || ($0.0 == $1.0 && before($0.1, $1.1)) })
     }
 }
 

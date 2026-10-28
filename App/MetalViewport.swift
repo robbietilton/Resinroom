@@ -15,7 +15,9 @@ struct MetalViewport: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: ViewportView, context: Context) {
-        view.renderer?.update(objects: workspace.objects, selection: workspace.selection, tool: workspace.tool, command: workspace.cameraCommand)
+        view.renderer?.update(objects: workspace.objects, selection: workspace.selection, tool: workspace.tool, command: workspace.cameraCommand,
+                              supports: workspace.showSupports ? workspace.supportMesh : nil,
+                              plateDrop: workspace.showSupports && workspace.supportMesh != nil ? Float(workspace.supportPlan?.lift ?? 0) : 0)
         view.needsDisplay = true
     }
 }
@@ -241,11 +243,16 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
         super.init()
     }
-    func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand) {
-        self.objects = objects; self.selection = selection; self.tool = tool
-        let ids = Set(objects.map { $0.mesh.id }); cache = cache.filter { ids.contains($0.key) }
-        for object in objects where cache[object.mesh.id] == nil {
-            let mesh = object.mesh
+    /// Support preview geometry (plate space) and how far the plate is drawn below the parts while it shows.
+    private var supports: Mesh?
+    private var plateDrop: Float = 0
+
+    func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand,
+                supports: Mesh? = nil, plateDrop: Float = 0) {
+        self.objects = objects; self.selection = selection; self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
+        let meshes = objects.map(\.mesh) + (supports.map { [$0] } ?? [])
+        let ids = Set(meshes.map(\.id)); cache = cache.filter { ids.contains($0.key) }
+        for mesh in meshes where cache[mesh.id] == nil {
             let vertices = zip(mesh.positions,mesh.normals).map { Vertex(position: $0,normal: $1) }
             guard let vb = device.makeBuffer(bytes: vertices, length: vertices.count*MemoryLayout<Vertex>.stride),
                   let ib = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count*MemoryLayout<UInt32>.stride) else {
@@ -274,16 +281,23 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
         }
-        uniforms(matrix_identity_float4x4,SIMD4(0.085,0.11,0.135,1),mode: 2)
+        // With supports shown, the plate is drawn lower so the parts sit on their pillars as they will print.
+        var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
+        uniforms(lowered,SIMD4(0.085,0.11,0.135,1),mode: 2)
         encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
         for i in 0..<3 {
-            uniforms(matrix_identity_float4x4,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
+            uniforms(lowered,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
             encoder.setVertexBuffer(axis,offset: 0,index: 0); encoder.drawPrimitives(type: .line,vertexStart: i*2,vertexCount: 2)
         }
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
             let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : selection.contains(object.id) ? SIMD4(0.42,0.83,0.68,1) : SIMD4(0.52,0.62,0.74,1)
             uniforms(object.transform.matrix,color)
+            encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+            encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+        }
+        if let supports, let mesh = cache[supports.id] {
+            uniforms(matrix_identity_float4x4,SIMD4(0.80,0.78,0.70,1))
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }

@@ -206,6 +206,8 @@ struct WorkspaceView: View {
                     }
                 }.font(.caption)
                 Divider()
+                SupportSettingsView(workspace: workspace)
+                Divider()
                 if workspace.selection.count > 1, let bounds = workspace.selectionBounds {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(workspace.selection.count) parts selected").font(.title3.bold())
@@ -427,5 +429,49 @@ struct PrinterSheet: View {
             printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer)
         } else { store.add(model: model, name: name, host: host) }
         dismiss()
+    }
+}
+
+/// Support preview toggle, presets, and the values export uses. Diameters are shown; radii are stored.
+struct SupportSettingsView: View {
+    @ObservedObject var workspace: Workspace
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Supports").font(.headline)
+                Spacer()
+                Toggle("Show", isOn: $workspace.showSupports).toggleStyle(.switch).controlSize(.small)
+            }
+            Picker("Preset", selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
+                                                set: { name in if let p = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: p) } })) {
+                ForEach(SLASupports.Settings.Preset.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                if workspace.supportSettings.preset == nil { Text("Custom").tag("Custom") }
+            }
+            field("Spacing", \.spacing, unit: "mm")
+            field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
+            field("Lift above pad", \.elevation, unit: "mm")
+            field("Overhang angle", \.overhangAngle, unit: "°")
+            if let message = workspace.supportMessage {
+                Text(message).foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !workspace.showSupports {
+                Text("Turn on Show to preview supports. Export uses these values either way.").foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Resinroom’s own supports aren’t proven in a print yet. Start with Normal.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.font(.caption)
+    }
+    private func field(_ label: String, _ path: WritableKeyPath<SLASupports.Settings, Double>, unit: String, scale: Double = 1) -> some View {
+        LabeledContent(label) {
+            HStack(spacing: 4) {
+                TextField("", value: Binding(get: { workspace.supportSettings[keyPath: path] * scale },
+                                             set: { workspace.supportSettings[keyPath: path] = $0 / scale }),
+                          format: .number.precision(.fractionLength(0...2)))
+                    .textFieldStyle(.roundedBorder).frame(width: 58).multilineTextAlignment(.trailing)
+                Text(unit).foregroundStyle(.secondary).frame(width: 22, alignment: .leading)
+            }
+        }
     }
 }

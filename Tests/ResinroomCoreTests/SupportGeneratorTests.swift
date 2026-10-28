@@ -73,3 +73,40 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual((low.map(\.x).max() ?? 0) - (low.map(\.x).min() ?? 0), 30, accuracy: 0.5) // Spans the whole edge.
     }
 }
+
+final class SupportPreviewTests: XCTestCase {
+    func testPresetsAndValidation() {
+        XCTAssertEqual(SLASupports.Settings(preset: .normal), SLASupports.Settings())
+        XCTAssertEqual(SLASupports.Settings(preset: .heavy).preset, .heavy)
+        var custom = SLASupports.Settings(); custom.spacing = 3.3
+        XCTAssertNil(custom.preset); XCTAssertTrue(custom.isValid)
+        custom.tipRadius = 0.6 // Wider than the 0.5 mm pillar.
+        XCTAssertFalse(custom.isValid)
+        XCTAssertTrue(SLASupports.Settings.Preset.allCases.allSatisfy { SLASupports.Settings(preset: $0).isValid })
+    }
+
+    func testPreviewMeshSitsBelowThePartInPlateSpace() throws {
+        let cap = SceneObject(name: "cap", mesh: .calibrationBlock()) // 30 × 20 × 40, resting on the plate.
+        let plan = try SLASupports.plan([cap], settings: .init(), thickness: 0.05)
+        let mesh = try XCTUnwrap(try plan.mesh())
+        XCTAssertEqual(mesh.bounds.minimum.z, Float(-plan.lift), accuracy: 1e-4) // Pad bottom at the lowered plate.
+        XCTAssertEqual(mesh.bounds.maximum.z, 0, accuracy: 1e-4)                  // Tips touch the part's underside.
+        XCTAssertGreaterThan(SLASupports.volume(plan), 0)
+        XCTAssertNil(try SLASupports.Plan(settings: .init(), lift: 6, pillars: []).mesh())
+    }
+
+    func testShortPillarsStillMakeAValidMesh() throws {
+        let s = SLASupports.Settings()
+        let plan = SLASupports.Plan(settings: s, lift: 6, pillars: [
+            .init(x: 0, y: 0, top: 1.5, bottom: 1, onPart: false),        // Shorter than a tip.
+            .init(x: 5, y: 0, top: 8.2, bottom: 7, onPart: true),         // Exactly one tip length.
+            .init(x: 10, y: 0, top: 9, bottom: 7, onPart: true)])         // Two tips, no shaft.
+        XCTAssertNoThrow(try plan.mesh())
+    }
+
+    func testPlanningIsDeterministic() throws {
+        var tilted = SceneObject(name: "t", mesh: .calibrationBlock()); tilted.transform.rotation = SIMD3(25, 10, 5); tilted.dropToPlate()
+        let first = try SLASupports.plan([tilted], settings: .init(), thickness: 0.05)
+        for _ in 0..<3 { XCTAssertEqual(try SLASupports.plan([tilted], settings: .init(), thickness: 0.05).pillars, first.pillars) }
+    }
+}
