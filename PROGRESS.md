@@ -98,3 +98,8 @@ Printer identity now leads the right panel, with the material dropdown directly 
 ## Panel swap — 2026-10-28
 
 Properties/inspector panel (printer, material, selection) moved to the left; Objects list moved to the right. Added a divider between the printer and material sections. Validation: `bash Scripts/build.sh` succeeds; app relaunched gracefully via `Scripts/relaunch.sh`. Awaiting user visual check.
+
+## Viewport tools and transform gizmo — 2026-10-28
+
+User confirmed the grid fix and the panel swap. Transform fields moved out of the properties panel into a tool strip along the top of the viewport: Select/Move/Rotate/Scale (Q/W/E/R), numeric fields for the active tool (apply on Return), Center and Drop to plate. Selected part shows a constant-screen-size gizmo: axis arrows (move), axis boxes (uniform scale about bounds centre), axis rings (rotate about bounds centre, world axes). Shift snaps 1 mm / 15° / 5 %. Esc cancels a drag. A full drag is one undo step. Pivot-preserving rotate/scale and Z·Y·X Euler extraction live in `Transform` with tests. Single selection only; multi-object selection/gizmo is not implemented yet.
+Validation: `bash Scripts/test.sh` 23 tests, 0 failures; `bash Scripts/build.sh` succeeds; `swift Scripts/check-shader.swift` passes; relaunched gracefully. User test: select a part, drag each arrow/ring/box, Shift-drag, Esc mid-drag, Undo/Redo, type values in the strip.

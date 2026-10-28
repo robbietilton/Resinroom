@@ -74,6 +74,36 @@ public struct Transform: Codable, Sendable, Equatable {
         result.columns.3 = SIMD4(position, 1)
         return result
     }
+    public var orientation: simd_quatf {
+        let r = rotation * (.pi / 180)
+        return simd_quatf(angle: r.z, axis: SIMD3(0,0,1)) * simd_quatf(angle: r.y, axis: SIMD3(0,1,0)) * simd_quatf(angle: r.x, axis: SIMD3(1,0,0))
+    }
+    /// Applies a world-space rotation, keeping `pivot` fixed in world space.
+    public func rotated(by delta: simd_quatf, about pivot: SIMD3<Float>) -> Transform {
+        var result = self
+        result.position = pivot + delta.act(position - pivot)
+        result.rotation = Transform.eulerDegrees(delta * orientation)
+        return result
+    }
+    /// Applies a uniform scale factor, keeping `pivot` fixed in world space.
+    public func scaled(by factor: Float, about pivot: SIMD3<Float>) -> Transform {
+        var result = self
+        result.scale = scale * factor
+        result.position = pivot + (position - pivot) * factor
+        return result
+    }
+    /// Euler angles (degrees) for the Z·Y·X convention used by `matrix`.
+    public static func eulerDegrees(_ q: simd_quatf) -> SIMD3<Float> {
+        let m = simd_float3x3(q.normalized)
+        let sy = Swift.max(-1, Swift.min(1, -m.columns.0.z))
+        let y = asin(sy), x: Float, z: Float
+        if abs(sy) < 0.99999 {
+            x = atan2(m.columns.1.z, m.columns.2.z); z = atan2(m.columns.0.y, m.columns.0.x)
+        } else {
+            x = 0; z = atan2(-m.columns.1.x, m.columns.1.y)
+        }
+        return SIMD3(x, y, z) * (180 / .pi)
+    }
 }
 
 public struct SceneObject: Codable, Sendable, Identifiable {

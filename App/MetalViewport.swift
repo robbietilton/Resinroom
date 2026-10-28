@@ -15,7 +15,7 @@ struct MetalViewport: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: ViewportView, context: Context) {
-        view.renderer?.update(objects: workspace.objects, selection: workspace.selection, command: workspace.cameraCommand)
+        view.renderer?.update(objects: workspace.objects, selection: workspace.selection, tool: workspace.tool, command: workspace.cameraCommand)
         view.needsDisplay = true
     }
 }
@@ -25,7 +25,18 @@ final class ViewportView: MTKView {
     var renderer: Renderer?
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
+    private var drag: GizmoDrag?
     override var acceptsFirstResponder: Bool { true }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) {
+        guard drag == nil, let renderer else { return }
+        let hovered = renderer.hitGizmo(point: convert(event.locationInWindow, from: nil), size: bounds.size)
+        if hovered != renderer.highlightedAxis { renderer.highlightedAxis = hovered; needsDisplay = true }
+    }
     override func otherMouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
     override func otherMouseDragged(with event: NSEvent) {
         guard event.buttonNumber == 2 else { return }
@@ -35,6 +46,14 @@ final class ViewportView: MTKView {
         window?.makeFirstResponder(self)
         guard !event.modifierFlags.contains(.option), let renderer, let workspace else { return }
         let point = convert(event.locationInWindow, from: nil)
+        if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
+           let object = workspace.selected, let pivot = renderer.gizmoPivot {
+            picking?.cancel()
+            drag = GizmoDrag(tool: workspace.tool, axis: axis, start: object.transform, pivot: pivot)
+            drag?.reference = dragParameter(point: point)
+            renderer.dragPivot = workspace.tool == .rotate ? pivot : nil; renderer.highlightedAxis = axis
+            workspace.beginInteraction(); return
+        }
         let ray = renderer.ray(point: point, size: bounds.size)
         let objects = workspace.objects
         picking?.cancel()
@@ -46,7 +65,53 @@ final class ViewportView: MTKView {
             } catch { /* A newer selection superseded this request. */ }
         }
     }
-    override func mouseDragged(with event: NSEvent) { if event.modifierFlags.contains(.option) { navigate(event) } }
+    override func mouseDragged(with event: NSEvent) {
+        if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.shift)) }
+        else if event.modifierFlags.contains(.option) { navigate(event) }
+    }
+    override func mouseUp(with event: NSEvent) { finishDrag() }
+    private func finishDrag() {
+        guard drag != nil else { return }
+        drag = nil; renderer?.dragPivot = nil; workspace?.endInteraction(); needsDisplay = true
+    }
+    /// Move/scale: distance along the axis. Rotate: screen-space angle around the pivot.
+    private func dragParameter(point: NSPoint) -> Float? {
+        guard let renderer, let drag else { return nil }
+        let a = axisVector(drag.axis)
+        if drag.tool == .rotate {
+            guard let centre = renderer.screen(drag.pivot, size: bounds.size) else { return nil }
+            return atan2(Float(point.y) - centre.y, Float(point.x) - centre.x)
+        }
+        let (o, d) = renderer.ray(point: point, size: bounds.size)
+        let w = drag.pivot - o, b = simd_dot(a, d), denominator = 1 - b*b
+        guard denominator > 1e-5 else { return nil } // Axis points straight at the camera.
+        return (b*simd_dot(d, w) - simd_dot(a, w)) / denominator
+    }
+    private func updateDrag(point: NSPoint, snap: Bool) {
+        guard var drag, let renderer, let workspace, let reference = drag.reference, let value = dragParameter(point: point) else { return }
+        let a = axisVector(drag.axis)
+        var result = drag.start
+        switch drag.tool {
+        case .move:
+            var delta = value - reference; if snap { delta = delta.rounded() }
+            result.position += a*delta
+        case .scale:
+            guard abs(reference) > 1e-4 else { return }
+            var factor = max(value/reference, 0.01); if snap { factor = max((factor*20).rounded()/20, 0.05) }
+            result = drag.start.scaled(by: factor, about: drag.pivot)
+        case .rotate:
+            var step = value - (drag.lastAngle ?? reference)
+            if step > .pi { step -= 2 * .pi } else if step < -.pi { step += 2 * .pi }
+            drag.accumulated += step; drag.lastAngle = value; self.drag = drag
+            // Screen angles are counter-clockwise; flip when the axis points away from the viewer.
+            let facing: Float = simd_dot(a, renderer.toCamera(from: drag.pivot)) >= 0 ? 1 : -1
+            var angle = drag.accumulated*facing
+            if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
+            result = drag.start.rotated(by: simd_quatf(angle: angle, axis: a), about: drag.pivot)
+        case .select: return
+        }
+        workspace.preview(result)
+    }
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(bounds.height)) }
@@ -65,10 +130,28 @@ final class ViewportView: MTKView {
         case "3": renderer?.camera.yaw = .pi/2; renderer?.camera.pitch = 0; needsDisplay = true
         case "7": renderer?.camera.pitch = .pi/2-0.001; needsDisplay = true
         case "5": renderer?.camera.orthographic.toggle(); needsDisplay = true
+        case "q": workspace?.tool = .select
+        case "w": workspace?.tool = .move
+        case "e": workspace?.tool = .rotate
+        case "r": workspace?.tool = .scale
+        case "\u{1b}":
+            if let drag { workspace?.preview(drag.start); finishDrag() } else { super.keyDown(with: event) }
         default: super.keyDown(with: event)
         }
     }
 }
+
+private struct GizmoDrag {
+    let tool: TransformTool
+    let axis: Int
+    let start: Transform
+    let pivot: SIMD3<Float>
+    var reference: Float?
+    var lastAngle: Float?
+    var accumulated: Float = 0
+}
+
+private func axisVector(_ axis: Int) -> SIMD3<Float> { [SIMD3<Float>(1,0,0), SIMD3(0,1,0), SIMD3(0,0,1)][axis] }
 
 struct Camera {
     var target = SIMD3<Float>(0,0,20)
@@ -119,6 +202,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var cache: [UUID: GPUMesh] = [:]
     private var objects: [SceneObject] = []
     private var selection: UUID?
+    private var tool: TransformTool = .move
+    var highlightedAxis: Int?
+    var dragPivot: SIMD3<Float>?
+    private let overlay: MTLDepthStencilState
     private var lastCommand: UUID?
     private let plate: MTLBuffer
     private let axis: MTLBuffer
@@ -139,6 +226,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .lessEqual; d.isDepthWriteEnabled = true
         guard let state = device.makeDepthStencilState(descriptor: d) else { throw ModelError.invalid("Could not create depth state.") }; depth = state
+        let o = MTLDepthStencilDescriptor(); o.depthCompareFunction = .always; o.isDepthWriteEnabled = false
+        guard let overlayState = device.makeDepthStencilState(descriptor: o) else { throw ModelError.invalid("Could not create overlay state.") }; overlay = overlayState
         func vertex(_ x: Float, _ y: Float, _ z: Float) -> Vertex { Vertex(position: SIMD3(x,y,z), normal: SIMD3(0,0,1)) }
         let p = [vertex(-111.5,-63,-0.05),vertex(111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,63,-0.05)]
         guard let plateBuffer = device.makeBuffer(bytes: p, length: p.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate plate.") }; plate = plateBuffer
@@ -146,8 +235,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
         super.init()
     }
-    func update(objects: [SceneObject], selection: UUID?, command: CameraCommand) {
-        self.objects = objects; self.selection = selection
+    func update(objects: [SceneObject], selection: UUID?, tool: TransformTool, command: CameraCommand) {
+        self.objects = objects; self.selection = selection; self.tool = tool
         let ids = Set(objects.map { $0.mesh.id }); cache = cache.filter { ids.contains($0.key) }
         for object in objects where cache[object.mesh.id] == nil {
             let mesh = object.mesh
@@ -192,6 +281,15 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }
+        if let handles = gizmoGeometry(size: view.bounds.size) {
+            encoder.setDepthStencilState(overlay)
+            for (axis, vertices) in handles.enumerated() where !vertices.isEmpty {
+                guard let buffer = device.makeBuffer(bytes: vertices, length: vertices.count*MemoryLayout<Vertex>.stride) else { continue }
+                let color = axis == highlightedAxis ? SIMD4<Float>(1,0.86,0.35,1) : [SIMD4<Float>(0.93,0.32,0.36,1),SIMD4(0.40,0.85,0.50,1),SIMD4(0.38,0.58,1,1)][axis]
+                uniforms(matrix_identity_float4x4,color,mode: 1)
+                encoder.setVertexBuffer(buffer,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: vertices.count)
+            }
+        }
         encoder.endEncoding()
         command.present(drawable); command.commit()
     }
@@ -203,6 +301,82 @@ final class Renderer: NSObject, MTKViewDelegate {
         let p = SIMD3(a.x,a.y,a.z)/a.w, q = SIMD3(b.x,b.y,b.z)/b.w
         return (p,simd_normalize(q-p))
     }
+    // MARK: Transform gizmo
+
+    var gizmoPivot: SIMD3<Float>? {
+        guard tool != .select, let object = objects.first(where: { $0.id == selection }) else { return nil }
+        return dragPivot ?? object.worldBounds.center
+    }
+    func toCamera(from point: SIMD3<Float>) -> SIMD3<Float> { camera.orthographic ? camera.back : simd_normalize(camera.eye - point) }
+    func screen(_ point: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
+        let c = camera.matrix(aspect: Float(size.width/max(size.height,1)))*SIMD4(point,1)
+        guard c.w > 1e-5 else { return nil }
+        return SIMD2((c.x/c.w+1)*0.5*Float(size.width), (c.y/c.w+1)*0.5*Float(size.height))
+    }
+    /// World-space length of one view point at the pivot, so handles keep a constant screen size.
+    private func worldPerPoint(at point: SIMD3<Float>, height: CGFloat) -> Float {
+        let h = Float(max(height,1))
+        if camera.orthographic { return 2*camera.distance*0.45/h }
+        return 2*max(simd_dot(point-camera.eye, -camera.back),0.01)*tan(45 * .pi/360)/h
+    }
+    private static let handleLength: Float = 95, ringRadius: Float = 80
+    /// Each axis as a world-space polyline used for both drawing and hit testing.
+    private func gizmoPaths(size: CGSize) -> (pivot: SIMD3<Float>, unit: Float, paths: [[SIMD3<Float>]])? {
+        guard let pivot = gizmoPivot else { return nil }
+        let unit = worldPerPoint(at: pivot, height: size.height)
+        let paths = (0..<3).map { axis -> [SIMD3<Float>] in
+            if tool == .rotate {
+                let u = axisVector((axis+1)%3), v = axisVector((axis+2)%3), r = Self.ringRadius*unit
+                return (0...64).map { i in let a = Float(i)/64*2 * .pi; return pivot + (u*cos(a)+v*sin(a))*r }
+            }
+            return [pivot, pivot+axisVector(axis)*Self.handleLength*unit]
+        }
+        return (pivot, unit, paths)
+    }
+    func hitGizmo(point: NSPoint, size: CGSize) -> Int? {
+        guard let gizmo = gizmoPaths(size: size) else { return nil }
+        let p = SIMD2(Float(point.x), Float(point.y))
+        var best: (axis: Int, distance: Float)?
+        for (axis, path) in gizmo.paths.enumerated() {
+            let points = path.compactMap { screen($0, size: size) }
+            guard points.count == path.count else { continue }
+            for (a, b) in zip(points, points.dropFirst()) {
+                let ab = b-a, t = simd_clamp(simd_dot(p-a, ab)/max(simd_length_squared(ab),1e-6), 0, 1)
+                let distance = simd_distance(p, a+ab*t)
+                if distance < 9, distance < best?.distance ?? .infinity { best = (axis, distance) }
+            }
+        }
+        return best?.axis
+    }
+    /// Camera-facing ribbons (plus arrow or box tips) so handles stay legible at any zoom.
+    private func gizmoGeometry(size: CGSize) -> [[Vertex]]? {
+        guard let gizmo = gizmoPaths(size: size) else { return nil }
+        func vertex(_ p: SIMD3<Float>) -> Vertex { Vertex(position: p, normal: SIMD3(0,0,1)) }
+        return gizmo.paths.enumerated().map { axis, path in
+            let width = (axis == highlightedAxis ? 2.4 : 1.6)*gizmo.unit
+            var out: [Vertex] = []
+            for (a, b) in zip(path, path.dropFirst()) {
+                let side = simd_cross(simd_normalize(b-a), toCamera(from: a))
+                guard simd_length_squared(side) > 1e-8 else { continue }
+                let s = simd_normalize(side)*width
+                out += [a-s, a+s, b+s, a-s, b+s, b-s].map(vertex)
+            }
+            guard tool != .rotate, let tip = path.last else { return out }
+            let direction = axisVector(axis)
+            if tool == .scale {
+                let r = camera.right*6*gizmo.unit, u = camera.up*6*gizmo.unit
+                out += [tip-r-u, tip+r-u, tip+r+u, tip-r-u, tip+r+u, tip-r+u].map(vertex)
+            } else {
+                let side = simd_cross(direction, toCamera(from: tip))
+                if simd_length_squared(side) > 1e-8 {
+                    let s = simd_normalize(side)*6*gizmo.unit
+                    out += [tip-s, tip+s, tip+direction*16*gizmo.unit].map(vertex)
+                }
+            }
+            return out
+        }
+    }
+
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;

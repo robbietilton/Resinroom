@@ -95,4 +95,27 @@ final class GeometryTests: XCTestCase {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock()); object.transform.scale = -1
         XCTAssertThrowsError(try Project.read(Project(objects: [object]).data()))
     }
+    func testGizmoRotationKeepsPivotAndMatchesWorldRotation() {
+        var t = Transform(); t.position = SIMD3(10,-4,3); t.rotation = SIMD3(20,-35,70); t.scale = 1.5
+        let pivot = SIMD3<Float>(4,2,8), local = SIMD4<Float>(3,-1,2,1)
+        for axis in [SIMD3<Float>(1,0,0), SIMD3(0,1,0), SIMD3(0,0,1)] {
+            let delta = simd_quatf(angle: 0.6, axis: axis)
+            let rotated = t.rotated(by: delta, about: pivot)
+            let expected = pivot + delta.act(SIMD3((t.matrix*local).x,(t.matrix*local).y,(t.matrix*local).z) - pivot)
+            let actual = rotated.matrix*local
+            XCTAssertEqual(simd_distance(SIMD3(actual.x,actual.y,actual.z),expected),0,accuracy: 0.001)
+        }
+        // Gimbal-lock orientation still reproduces the same matrix.
+        let locked = Transform.eulerDegrees(simd_quatf(angle: .pi/2, axis: SIMD3(0,1,0)) * simd_quatf(angle: 0.3, axis: SIMD3(0,0,1)))
+        var check = Transform(); check.rotation = locked
+        let q = simd_float3x3(simd_quatf(angle: .pi/2, axis: SIMD3(0,1,0)) * simd_quatf(angle: 0.3, axis: SIMD3(0,0,1)))
+        for c in 0..<3 { XCTAssertEqual(simd_distance(SIMD3(check.matrix[c].x,check.matrix[c].y,check.matrix[c].z),q[c]),0,accuracy: 0.001) }
+    }
+    func testGizmoScaleKeepsPivot() {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock()); object.transform.position = SIMD3(12,5,0)
+        let before = object.worldBounds
+        object.transform = object.transform.scaled(by: 2,about: before.center)
+        XCTAssertEqual(simd_distance(object.worldBounds.center,before.center),0,accuracy: 0.001)
+        XCTAssertEqual(object.worldBounds.size.x,before.size.x*2,accuracy: 0.001)
+    }
 }

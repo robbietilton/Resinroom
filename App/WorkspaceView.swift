@@ -27,6 +27,9 @@ struct WorkspaceView: View {
             HStack(spacing: 0) {
                 inspector.frame(width: 280)
                 Divider()
+                VStack(spacing: 0) {
+                toolStrip
+                Divider()
                 ZStack(alignment: .topLeading) {
                     MetalViewport(workspace: workspace)
                     VStack(alignment: .leading, spacing: 5) {
@@ -78,6 +81,7 @@ struct WorkspaceView: View {
                     }
                     return true
                 }
+                }
                 Divider()
                 sidebar.frame(width: 220)
             }
@@ -86,7 +90,7 @@ struct WorkspaceView: View {
                 Circle().fill(accent).frame(width: 6, height: 6)
                 Text("\(workspace.objects.count) parts · \(workspace.objects.reduce(0) { $0 + $1.mesh.triangleCount }.formatted()) triangles")
                 Spacer()
-                Text("MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
+                Text("Q W E R tools   ·   Shift snaps   ·   MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
         }
         .background(Color(red: 0.075, green: 0.085, blue: 0.10))
@@ -107,6 +111,28 @@ struct WorkspaceView: View {
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
+    }
+
+    private var toolStrip: some View {
+        HStack(spacing: 12) {
+            Picker("Tool", selection: $workspace.tool) {
+                ForEach(TransformTool.allCases) { tool in
+                    Image(systemName: tool.symbol).help("\(tool.rawValue) (\(tool.key))").tag(tool)
+                }
+            }.pickerStyle(.segmented).labelsHidden().frame(width: 150)
+            Divider().frame(height: 20)
+            if let object = workspace.selected {
+                TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
+                Divider().frame(height: 20)
+                Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center on plate")
+                Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop to plate")
+            } else {
+                Text("Select a part to transform it").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .disabled(workspace.busyMessage != nil)
+        .padding(.horizontal, 12).frame(height: 40)
     }
 
     private var sidebar: some View {
@@ -185,12 +211,6 @@ struct WorkspaceView: View {
                         }
                     }
                     Divider()
-                    TransformEditor(object: object, apply: workspace.apply).id(object.id)
-                    HStack {
-                        Button("Center", action: workspace.center)
-                        Button("Drop to plate", action: workspace.drop)
-                    }
-                    Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("Mesh checks").font(.headline)
@@ -216,34 +236,39 @@ struct WorkspaceView: View {
     }
 }
 
-struct TransformEditor: View {
+/// Numeric entry for the active tool; values apply on Return.
+struct TransformBar: View {
     let object: SceneObject
+    let tool: TransformTool
     let apply: (Transform) -> Void
     @State private var draft = Transform()
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            vector("Position · mm", value: $draft.position)
-            vector("Rotation · degrees", value: $draft.rotation)
-            HStack {
-                Text("Scale").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                TextField("Scale", value: $draft.scale, format: .number).frame(width: 80).textFieldStyle(.roundedBorder)
-            }
-            Button("Apply transform") { apply(draft) }.frame(maxWidth: .infinity)
-        }.onAppear { draft = object.transform }.onChange(of: object.transform) { _, value in draft = value }
-    }
-    private func vector(_ title: String, value: Binding<SIMD3<Float>>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 7) {
-                ForEach(0..<3) { axis in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(["X","Y","Z"][axis]).font(.system(size: 10, weight: .bold)).foregroundStyle([Color.red,.green,.blue][axis])
-                        TextField("", value: Binding(get: { value.wrappedValue[axis] }, set: { value.wrappedValue[axis] = $0 }), format: .number)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }
+        HStack(spacing: 8) {
+            switch tool {
+            case .select, .move: vector(\.position, unit: "mm")
+            case .rotate: vector(\.rotation, unit: "°")
+            case .scale:
+                Text("Uniform").font(.caption).foregroundStyle(.secondary)
+                field(Binding(get: { draft.scale*100 }, set: { draft.scale = $0/100 }))
+                Text("%").font(.caption).foregroundStyle(.secondary)
             }
         }
+        .onAppear { draft = object.transform }.onChange(of: object.transform) { _, value in draft = value }
+    }
+    private func vector(_ path: WritableKeyPath<Transform, SIMD3<Float>>, unit: String) -> some View {
+        HStack(spacing: 8) {
+            ForEach(0..<3) { axis in
+                HStack(spacing: 3) {
+                    Text(["X","Y","Z"][axis]).font(.system(size: 10, weight: .bold)).foregroundStyle([Color.red,.green,.blue][axis])
+                    field(Binding(get: { draft[keyPath: path][axis] }, set: { draft[keyPath: path][axis] = $0 }))
+                }
+            }
+            Text(unit).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func field(_ value: Binding<Float>) -> some View {
+        TextField("", value: value, format: .number.precision(.fractionLength(0...2)))
+            .textFieldStyle(.roundedBorder).frame(width: 64).controlSize(.small)
+            .onSubmit { apply(draft) }
     }
 }

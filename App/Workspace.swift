@@ -21,6 +21,8 @@ final class Workspace: ObservableObject {
     private var attemptedMaterialLoad = false
     @Published var material: MaterialProfile?
     @Published var inspections: [UUID: MeshInspection] = [:]
+    @Published var tool: TransformTool = .move
+    private var interactionStart: Project?
     private var undoStates: [Project] = []
     private var redoStates: [Project] = []
     private var job: Task<Void, Never>?
@@ -91,6 +93,18 @@ final class Workspace: ObservableObject {
         guard transform.isValid else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
         guard let i = objects.firstIndex(where: { $0.id == selection }), objects[i].transform != transform else { return }
         change { $0[i].transform = transform }
+    }
+    /// Live gizmo drags update the scene directly and record a single undo step when they end.
+    func beginInteraction() { interactionStart = Project(objects: objects, material: material) }
+    func preview(_ transform: Transform) {
+        guard interactionStart != nil, transform.isValid, let i = objects.firstIndex(where: { $0.id == selection }) else { return }
+        objects[i].transform = transform
+    }
+    func endInteraction() {
+        guard let start = interactionStart else { return }; interactionStart = nil
+        guard zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) else { return }
+        undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
+        redoStates.removeAll(); isDirty = true; refreshUndo()
     }
     func center() {
         guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
@@ -205,6 +219,13 @@ final class Workspace: ObservableObject {
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
         }
     }
+}
+
+enum TransformTool: String, CaseIterable, Identifiable {
+    case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
+    var id: String { rawValue }
+    var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
+    var key: String { switch self { case .select: "Q"; case .move: "W"; case .rotate: "E"; case .scale: "R" } }
 }
 
 struct CameraCommand {
