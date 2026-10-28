@@ -259,3 +259,8 @@ Relaunch after this checkpoint was NOT completed: the running app had unsaved ch
 - **Crash fixed:** the user's 11:32 crash report (SIGABRT, `_swift_reportExclusivityConflict` in `ViewportView.dragParameter` from `mouseDown`) — grabbing any gizmo handle crashed. `drag?.reference = dragParameter(point:)` held write access to `drag` while `dragParameter` read it; Swift enforces exclusivity at runtime in optimized builds too. Now computed first, then assigned. Reproduced the exact pattern in a standalone -O program (old traps with "Simultaneous accesses…", fixed runs). This means the gizmo checkpoints above were never usable until now; the user should re-test handle dragging.
 Validation: Release build ok; 46 tests pass; relaunched via the discard handler.
 User verification (2026-10-28): gizmo handles work in the fixed Release build.
+
+## Requests — 2026-10-28
+
+- User confirmed FBX and STEP import are needed eventually (already PLAN.md Phase 4: ufbx for FBX, Open CASCADE for STEP).
+- Next agreed milestone: supports. Step 1 is a PrusaSlicer SLA-support feasibility build (native arm64, outside Dropbox). This machine reports 10 cores / 16 GB (likely the M4); no cmake/ninja installed yet — installing them and the multi-GB dependency build needs the user's go-ahead.
