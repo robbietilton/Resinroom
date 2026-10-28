@@ -1,0 +1,109 @@
+import Foundation
+import simd
+
+/// Slices plate objects into hard-edged P1 layers. Each layer is cut at its mid-height; pixels whose
+/// centres have non-zero winding are exposed, so overlapping parts merge and correctly wound holes stay open.
+/// No supports, antialiasing, or shrinkage compensation: parts must sit flat on the plate.
+public struct MeshSlicer: Sendable {
+    struct Triangle { var a, b, c: SIMD3<Double>; var zMin, zMax: Double }
+    struct Segment { var p, q: SIMD2<Double> } // Oriented so the solid is on the left (CCW outer boundaries).
+
+    private let triangles: [Triangle] // Sorted by zMin.
+    public let height: Double
+
+    public init(objects: [SceneObject]) throws {
+        var triangles: [Triangle] = []
+        for object in objects {
+            let m = object.transform.matrix, mesh = object.mesh
+            let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
+            for i in stride(from: 0, to: mesh.indices.count, by: 3) {
+                let a = world[Int(mesh.indices[i])], b = world[Int(mesh.indices[i + 1])], c = world[Int(mesh.indices[i + 2])]
+                triangles.append(Triangle(a: a, b: b, c: c, zMin: min(a.z, b.z, c.z), zMax: max(a.z, b.z, c.z)))
+            }
+        }
+        guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
+        guard triangles.allSatisfy({ $0.zMin >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
+        self.triangles = triangles.sorted { $0.zMin < $1.zMin }
+        height = triangles.map(\.zMax).max() ?? 0
+    }
+
+    public func layerCount(thickness: Double) -> Int { max(Int((height / thickness).rounded(.up)), 1) }
+
+    /// Cross-section segments at height `z`.
+    func segments(at z: Double) -> [Segment] {
+        var out: [Segment] = []
+        // Binary search the first triangle that could start above z, then scan back over candidates.
+        var lo = 0, hi = triangles.count
+        while lo < hi { let mid = (lo + hi) / 2; if triangles[mid].zMin <= z { lo = mid + 1 } else { hi = mid } }
+        for t in triangles[..<lo] where t.zMax > z {
+            var points: [SIMD3<Double>] = []
+            for (u, v) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] where (u.z <= z) != (v.z <= z) {
+                points.append(u + (v - u) * ((z - u.z) / (v.z - u.z)))
+            }
+            guard points.count == 2 else { continue }
+            let normal = simd_cross(t.b - t.a, t.c - t.a)
+            var p = SIMD2(points[0].x, points[0].y), q = SIMD2(points[1].x, points[1].y)
+            let d = q - p
+            // Outward normal must point to the right of travel: (d.y, -d.x)·n > 0.
+            if d.y * normal.x - d.x * normal.y < 0 { swap(&p, &q) }
+            if simd_length_squared(q - p) > 1e-18 { out.append(Segment(p: p, q: q)) }
+        }
+        return out
+    }
+
+    public func layer(_ index: Int, thickness: Double, raster: PlateRaster) -> EncodedLayer {
+        let segments = segments(at: (Double(index) + 0.5) * thickness)
+        // Bucket each segment's crossings by row (pixel centres, half-open in y).
+        var crossings = [[(x: Double, winding: Int)]](repeating: [], count: raster.height)
+        for s in segments where s.p.y != s.q.y {
+            let (lowY, highY) = (min(s.p.y, s.q.y), max(s.p.y, s.q.y))
+            let winding = s.q.y < s.p.y ? 1 : -1 // Downward edges are left boundaries of CCW outlines.
+            for row in raster.rows(lowY, highY) {
+                let y = raster.y(row: row) + raster.pitchY / 2
+                crossings[row].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))
+            }
+        }
+        var runs: [(level: UInt8, count: Int)] = []
+        func emit(_ level: UInt8, _ count: Int) {
+            guard count > 0 else { return }
+            if let last = runs.last, last.level == level { runs[runs.count - 1].count += count } else { runs.append((level, count)) }
+        }
+        var lit = 0, minC = Int.max, maxC = -1, minR = Int.max, maxR = -1
+        for row in 0..<raster.height {
+            var cursor = 0, winding = 0, start = 0.0
+            for crossing in crossings[row].sorted(by: { $0.x < $1.x }) {
+                let before = winding; winding += crossing.winding
+                if before == 0 && winding != 0 { start = crossing.x }
+                else if before != 0 && winding == 0 {
+                    let columns = raster.columns(start, crossing.x)
+                    let from = max(columns.lowerBound, cursor)
+                    guard columns.upperBound > from else { continue }
+                    emit(0, from - cursor); emit(0xf, columns.upperBound - from); lit += columns.upperBound - from
+                    minC = min(minC, from); maxC = max(maxC, columns.upperBound - 1); minR = min(minR, row); maxR = row
+                    cursor = columns.upperBound
+                }
+            }
+            emit(0, raster.width - cursor)
+        }
+        let bounds = maxC < 0 ? nil : PlateRect(x0: raster.x(column: minC), y0: raster.y(row: minR),
+                                                x1: raster.x(column: maxC + 1), y1: raster.y(row: maxR + 1))
+        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: Self.loops(segments))
+    }
+
+    /// Number of closed outlines, found by chaining segment endpoints (quantized to 0.1 µm).
+    static func loops(_ segments: [Segment]) -> Int {
+        func key(_ p: SIMD2<Double>) -> SIMD2<Int64> { SIMD2(Int64((p.x * 10_000).rounded()), Int64((p.y * 10_000).rounded())) }
+        var next: [SIMD2<Int64>: [Int]] = [:]
+        for (i, s) in segments.enumerated() { next[key(s.p), default: []].append(i) }
+        var used = [Bool](repeating: false, count: segments.count), count = 0
+        for start in segments.indices where !used[start] {
+            count += 1; var current = start
+            while !used[current] {
+                used[current] = true
+                guard let candidates = next[key(segments[current].q)], let n = candidates.first(where: { !used[$0] }) else { break }
+                current = n
+            }
+        }
+        return count
+    }
+}
