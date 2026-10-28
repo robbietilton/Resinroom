@@ -174,7 +174,85 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    func cancelJob() { generation = UUID(); job?.cancel(); job = nil; busyMessage = nil }
+    func cancelJob() { generation = UUID(); exportCancel?.set(); job?.cancel(); job = nil; busyMessage = nil }
+
+    // MARK: Print export
+
+    private var exportCancel: CancelFlag?
+    private var exportPercent = -1
+
+    /// A Workshop .pp1 export whose printer profile and per-layer exposure/lift settings are reused.
+    func chooseTemplate() -> PP1File? {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
+        panel.message = "Choose a print file exported by Photon Workshop for your P1. Resinroom reuses its printer profile and resin exposure settings."
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        do {
+            let file = try PP1File(url: url)
+            UserDefaults.standard.set(url.path, forKey: "printTemplatePath"); return file
+        } catch { errorMessage = "That print file can’t be used as a template: \(error.localizedDescription)"; return nil }
+    }
+
+    func exportPrint() {
+        guard busyMessage == nil, !objects.isEmpty else { return }
+        var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
+        if template == nil { template = chooseTemplate() }
+        guard var template else { return }
+        while true {
+            let path = UserDefaults.standard.string(forKey: "printTemplatePath") ?? ""
+            let bottom = template.layers.first, normal = template.layers.last
+            let resin = template.activeResin?.split(separator: "@").dropFirst().joined(separator: " · ") ?? "unknown resin"
+            let alert = NSAlert(); alert.messageText = "Export a print file without supports?"
+            alert.informativeText = """
+            Slices \(objects.count == 1 ? "1 part" : "\(objects.count) parts") into \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers. \
+            Parts must rest flat on the plate; overhangs will not print.
+
+            Settings from \((path as NSString).lastPathComponent): \(resin), bottom \(bottom?.exposure.formatted() ?? "?") s, \
+            normal \(normal?.exposure.formatted() ?? "?") s, lift \(normal?.liftHeight.formatted() ?? "?") mm. \
+            The material picker is not applied yet.
+
+            Plate orientation is unverified until the calibration print has been checked.
+            """
+            alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Change Template…")
+            let answer = alert.runModal()
+            if answer == .alertThirdButtonReturn { if let next = chooseTemplate() { template = next }; continue }
+            guard answer == .alertFirstButtonReturn else { return }
+            break
+        }
+        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
+        panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let snapshot = objects, cancel = CancelFlag(), revision = UUID(), file = template
+        exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
+        job = Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    let data = try PlateExport.export(snapshot, template: file, progress: { fraction in
+                        Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
+                    }, isCancelled: cancel.isSet)
+                    try data.write(to: destination, options: .atomic)
+                    Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
+                    // Re-read what was written: every entry's CRC and every layer's pixel count must check out.
+                    let written = try PP1File(url: destination)
+                    for i in written.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try written.layer(i) }
+                }.value
+                guard generation == revision else { return }
+                busyMessage = nil; exportCancel = nil
+                let done = NSAlert(); done.messageText = "Print file exported"
+                done.informativeText = "\(destination.lastPathComponent) was written and re-read; every layer decodes. Open it with File → Open Print File… to inspect the layers before printing."
+                done.runModal()
+            } catch {
+                guard generation == revision else { return }
+                busyMessage = nil; exportCancel = nil
+                if !(error is CancellationError) { errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    private func showExportProgress(_ fraction: Double, revision: UUID) {
+        let percent = Int(fraction * 100)
+        guard generation == revision, busyMessage != nil, percent != exportPercent else { return }
+        exportPercent = percent; busyMessage = "Slicing… \(percent)%"
+    }
 
     func save(asNew: Bool = false) {
         guard busyMessage == nil else { return }
@@ -286,6 +364,13 @@ enum TransformTool: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
     var key: String { switch self { case .select: "Q"; case .move: "W"; case .rotate: "E"; case .scale: "R" } }
+}
+
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    @Sendable func isSet() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
 struct CameraCommand {

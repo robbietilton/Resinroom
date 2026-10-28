@@ -107,3 +107,43 @@ public struct MeshSlicer: Sendable {
         return count
     }
 }
+
+/// Slices the plate and packages it with a Workshop template's printer/resin settings.
+public enum PlateExport {
+    public static func export(_ objects: [SceneObject], template: PP1File,
+                              progress: @escaping @Sendable (Double) -> Void = { _ in },
+                              isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
+        guard !objects.isEmpty else { throw ModelError.invalid("There is nothing on the plate to export.") }
+        for object in objects {
+            let b = object.worldBounds
+            guard BuildPlate.contains(b) else { throw ModelError.invalid("“\(object.name)” is outside the build volume.") }
+            // Without supports, anything not resting on the plate would print into the vat.
+            guard b.minimum.z <= 0.01 else {
+                throw ModelError.invalid("“\(object.name)” is floating above the plate. Supports aren’t available yet; use Drop to plate.")
+            }
+        }
+        let raster = PlateRaster(machine: template.machine)
+        guard let thickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
+        let slicer = try MeshSlicer(objects: objects)
+        let count = slicer.layerCount(thickness: thickness)
+        let results = LayerResults(count: count)
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            guard !isCancelled() else { return }
+            results.set(i, slicer.layer(i, thickness: thickness, raster: raster))
+            progress(results.fraction)
+        }
+        guard !isCancelled() else { throw CancellationError() }
+        let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
+        let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
+        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.layers.map { $0! }, preview: preview), template: template)
+    }
+}
+
+final class LayerResults: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = 0
+    private(set) var layers: [EncodedLayer?]
+    init(count: Int) { layers = Array(repeating: nil, count: count) }
+    func set(_ index: Int, _ layer: EncodedLayer) { lock.lock(); layers[index] = layer; done += 1; lock.unlock() }
+    var fraction: Double { lock.lock(); defer { lock.unlock() }; return Double(done) / Double(max(layers.count, 1)) }
+}

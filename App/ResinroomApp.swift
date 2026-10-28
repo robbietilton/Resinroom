@@ -24,6 +24,10 @@ struct ResinroomApp: App {
             CommandGroup(replacing: .saveItem) {
                 Button("Save Project") { workspace.save() }.keyboardShortcut("s")
                 Button("Save Project As…") { workspace.save(asNew: true) }.keyboardShortcut("s", modifiers: [.command,.shift])
+                Divider()
+                Button("Export Print File…", action: workspace.exportPrint).keyboardShortcut("e")
+                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
+                Button("Choose Print Template…") { _ = workspace.chooseTemplate() }
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo", action: workspace.undo).keyboardShortcut("z").disabled(!workspace.canUndo || workspace.busyMessage != nil)

@@ -45,4 +45,16 @@ final class MeshSlicerTests: XCTestCase {
         XCTAssertThrowsError(try MeshSlicer(objects: [sunk]))
         XCTAssertThrowsError(try MeshSlicer(objects: []))
     }
+
+    func testExportRefusesUnsupportedPlacements() throws {
+        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
+        var floating = SceneObject(name: "float", mesh: .calibrationBlock()); floating.transform.position.z = 2
+        XCTAssertThrowsError(try PlateExport.export([floating], template: template))
+        var outside = SceneObject(name: "far", mesh: .calibrationBlock()); outside.transform.position.x = 500
+        XCTAssertThrowsError(try PlateExport.export([outside], template: template))
+        // A resting part exports and reads back with one layer per 0.5 mm of the 40 mm block.
+        let file = try PP1File(archive: ZipArchive(data: PlateExport.export([SceneObject(name: "ok", mesh: .calibrationBlock())], template: template)))
+        XCTAssertEqual(file.layers.count, 80)
+        XCTAssertEqual(try file.layer(40).litPixels, 30 * 20) // 1 mm pixels in the test template.
+    }
 }
