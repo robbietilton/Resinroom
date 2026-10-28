@@ -51,6 +51,22 @@ final class Workspace: ObservableObject {
         guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
         change { $0[i].centerOnPlate() }
     }
+    func arrange() {
+        guard busyMessage == nil, !objects.isEmpty else { return }
+        let snapshot = objects
+        busyMessage = "Arranging parts…"
+        job = Task {
+            do {
+                let arranged = try await Task.detached(priority: .userInitiated) {
+                    try PlateArranger.arrange(snapshot)
+                }.value
+                if zip(objects, arranged).contains(where: { $0.transform != $1.transform }) {
+                    change { $0 = arranged }
+                }
+                busyMessage = nil; cameraCommand = .init(action: .home)
+            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+        }
+    }
     func drop() {
         guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
         change { $0[i].dropToPlate() }

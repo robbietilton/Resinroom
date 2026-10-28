@@ -8,7 +8,7 @@ The first offline workspace checkpoint is ready for user testing. No background 
 
 ## Constraints
 
-- **Printer is busy. No printer network access, discovery, upload, or control.** Wait for explicit user permission before hardware testing.
+- The user confirmed the printer is idle and authorized hardware testing on 2026-10-28. Check current device state before uploads/control; no computer use remains the preference.
 - Repository and working files stay in Dropbox/Tools/Resinroom.
 - Private remote: https://github.com/robbietilton/Resinroom.
 - Apple silicon, single-vat P1. Main Mac M5 Pro/64 GB; secondary M4/16 GB.
@@ -56,7 +56,7 @@ The preceding session hit its usage limit after the grid source change, before v
 - STL/OBJ only. OBJ groups are combined; import units are explicit. No mesh repair/full topology validation yet.
 - Five-million-triangle / 256 MB import ceiling; 512 MB project-open ceiling. Large-model performance has not been benchmarked.
 - Picking is exact triangle traversal in a background task, not BVH accelerated. Initial GPU buffer construction still occurs on the main actor and needs profiling.
-- Inspector numeric transforms are implemented; G/R/S modal transforms, gizmos, and auto-arrangement are not.
+- Inspector numeric transforms are implemented; G/R/S modal transforms, gizmos are not. Basic bounding-box arrangement is now implemented; polygon nesting and locked parts remain future work.
 - JSON project format version 1 stores geometry inline. Autosave/recovery and extensive window-close behavior tests are still needed.
 - No support generation/painting, slicing, PP1 codec, material-profile UI, printer adapter, Sparkle integration, notarization, or GitHub release automation yet.
 - The nominal viewport plate dimensions do not resolve the printer calibration discrepancies in `PLAN.md`.
@@ -77,3 +77,7 @@ Firmware query, LAN discovery/handshake, file upload, and physical calibration r
 ## Resume instructions
 
 Read `AGENTS.md`, inspect `git status` and recent commits, then run the build/test commands documented in README. Reconcile any uncommitted changes before editing. Update this file before ending each implementation session.
+
+## Arrangement checkpoint — 2026-10-28
+
+Implemented deterministic shelf arrangement using transformed bounding boxes, 5 mm part spacing and 3 mm edge margins. Preserves rotation, scale, object identity and geometry, drops parts to the plate, and centers the packed layout. Runs in a background task and applies as one undo action; failure leaves the layout unchanged. No-fit means this conservative heuristic found no placement, not proof that optimal packing is impossible. Support/raft envelopes are not available yet. Validation: `bash Scripts/test.sh` passes 13 tests; `bash Scripts/build.sh` succeeds. User test: add several samples or duplicate a model, click Arrange, inspect spacing, then Undo/Redo. No printer connection attempted in this checkpoint.

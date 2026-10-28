@@ -2,7 +2,7 @@
 
 Planning baseline: October 27, 2026. This is a proposed architecture and implementation sequence, not a claim of tested printer compatibility.
 
-Current implementation status and session handoff are in `PROGRESS.md`. The project is named Resinroom, with its checkout in Dropbox/Tools/Resinroom and private remote at https://github.com/robbietilton/Resinroom. Offline app work proceeds while hardware tests remain deferred because the printer is in use.
+Current implementation status and session handoff are in `PROGRESS.md`. The project is named Resinroom, with its checkout in Dropbox/Tools/Resinroom and private remote at https://github.com/robbietilton/Resinroom. Offline app work has begun. The user confirmed on October 28 that the printer is idle and authorized hardware testing; actual compatibility tests remain unstarted.
 
 **Recommendation:** Build an open-source, Apple-silicon-native Mac application with a SwiftUI/AppKit interface, a Metal viewport, and a C++ resin-processing engine based on a pinned, SLA-capable PrusaSlicer release. Develop P1 file export and LAN communication as separately testable adapters. Prove printer compatibility early, then build the interactive workflow around that foundation.
 

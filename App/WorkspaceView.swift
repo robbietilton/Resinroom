@@ -16,6 +16,9 @@ struct WorkspaceView: View {
                 Text(workspace.title).foregroundStyle(.secondary)
                 Spacer()
                 Label("Offline workspace", systemImage: "wifi.slash").font(.callout).foregroundStyle(.secondary)
+                Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
+                    .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
+                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
                     .disabled(workspace.busyMessage != nil)

@@ -23,7 +23,7 @@ Alternatively, open `Resinroom.xcodeproj`, select the Resinroom scheme and My Ma
 
 Quit the previous app before running a rebuilt version. Check the plate grid while zooming and orbiting, including shallow angles. Then try a sample or import an STL/OBJ, change its transform, duplicate it, undo/redo, and save/reopen a `.resinroom` project.
 
-Middle-drag or Option-left-drag orbits; Shift with those gestures pans; wheel/pinch or Ctrl-middle-drag zooms. `.` frames the selection; `1`, `3`, `7`, and `5` select front, right, top, and perspective/orthographic views while the viewport has focus. Numeric inspector fields apply together with Apply transform. G/R/S modal transforms and gizmos are planned.
+Middle-drag or Option-left-drag orbits; Shift with those gestures pans; wheel/pinch or Ctrl-middle-drag zooms. `.` frames the selection; `1`, `3`, `7`, and `5` select front, right, top, and perspective/orthographic views while the viewport has focus. Numeric inspector fields apply together with Apply transform. Arrange packs all parts with 5 mm spacing and 3 mm edge margins, preserves orientation, and drops parts to the plate. Undo reverses the entire arrangement. G/R/S modal transforms and gizmos are planned.
 
 For this checkpoint, imports are limited to 256 MB / five million triangles, and project opens to 512 MB. OBJ groups are currently combined into one part, material appearance is ignored, and project geometry is stored in JSON. Mesh repair, full topology validation, a picking BVH, and large-model performance benchmarks are future work. Existing prototype projects with the old file extension can be renamed to `.resinroom`; the JSON schema remains version 1.
 

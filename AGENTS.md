@@ -3,7 +3,7 @@
 Read `PROGRESS.md` first, then `PLAN.md`. These files are the shared handoff between Codex, Claude Code, and humans.
 
 - Work in this Dropbox folder. Keep Git here and use the private `robbietilton/Resinroom` remote. Do not move the checkout or change repository visibility.
-- The user's Photon P1 is printing. **Do not discover, probe, connect to, upload to, or control any printer. Do not open Workshop or change its connection.** Hardware work stays blocked until the user explicitly says testing is safe.
+- The user confirmed on 2026-10-28 that the printer is idle and authorized hardware testing. Check its current state before any upload or control operation; do not interrupt a newly active print. The no-computer-use preference remains in effect.
 - Work on offline app/geometry tasks independently of hardware validation. Never present placeholder supports, slicing, or printer output as functional.
 - Do not use computer-use tools, UI automation, or screen capture. The user prefers to test the UI manually to conserve tokens. Use builds and automated code tests, then provide a short manual checklist. Only change this if the user explicitly requests computer use.
 - Target native arm64 macOS. Preserve responsiveness and bound memory use. Keep builds/caches outside Dropbox.
