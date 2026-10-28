@@ -229,3 +229,13 @@ Validation: 42 tests pass (2 real-data tests skipped without env). With `RESINRO
 Tests: pixel-aligned block identical to hard-edged output; 0.4-px shift gives exact edge greys (153/102); a 17°-rotated block's summed coverage = 600 mm² within 0.2%. 44 tests pass.
 Real meshes (release tool, every layer re-read): airpod-case 366 layers, grey-weighted 26.31 ml = true mesh volume 26.31 ml (hard edges 26.33), export 2.3 s; v1-right 20.55 ml vs exact mid-layer staircase 20.547 ml, export 3.3 s. One antialiased P1 layer ≈ 20 ms vs ≈ 1 ms hard-edged.
 Pitfall found: per-pixel closures in Swift 6 top-level (main-actor) code ran an executor check per call and made the tool's verification take >10 min; keep pixel loops in ResinroomCore.
+
+## Where things stand / next — 2026-10-28 (end of session)
+
+Working and verified by automated checks: viewport tool strip + multi-object gizmo, crash recovery, read-only live printer status (LAN Mode), PP1 reader + layer preview window, PP1 writer, calibration L file (`~/Downloads/resinroom-calibration-L.pp1`), mesh slicer (hard or antialiased), plate export with the selected material preset. Not yet exercised in the UI by the agent; user manual tests are listed per section above.
+
+Next, in order:
+1. **User:** print `~/Downloads/resinroom-calibration-L.pp1` (USB or Workshop LAN; ~9 min, ABS-Like 2.0 settings). Before printing, optionally open it with ⇧⌘O in Resinroom, and in Photon Workshop to see whether Workshop accepts it. Report: did the printer accept/print it; where the L sits and which way the arms point (viewed from the front); X arm 40.00 mm, Y arm 30.00 mm, bar 5.00 mm, heights 2 + 2 mm.
+2. Apply the measured physical orientation to `PlateRaster`/viewport (or confirm identity) and record it; then mark exports as orientation-verified.
+3. LAN upload to `fileUploadUrl` (`http://<ip>:18910/upload/`) — protocol not yet probed; needs explicit user approval for the first upload.
+4. Supports (evaluate PrusaSlicer SLA worker per PLAN.md) before claiming general printability; generated pwsp instead of template copy; shrinkage compensation (`material_scale_xyz`).
