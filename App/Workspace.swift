@@ -219,18 +219,24 @@ final class Workspace: ObservableObject {
         var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
         if template == nil { template = chooseTemplate() }
         guard var template else { return }
+        let chosen = material
+        let settings: PP1Writer.LayerSettings?
+        do { settings = try chosen.map(PP1Writer.LayerSettings.init(preset:)) } catch { errorMessage = error.localizedDescription; return }
         while true {
             let path = UserDefaults.standard.string(forKey: "printTemplatePath") ?? ""
-            let bottom = template.layers.first, normal = template.layers.last
-            let resin = template.activeResin?.split(separator: "@").dropFirst().joined(separator: " · ") ?? "unknown resin"
+            let summary: String
+            if let chosen, let s = settings {
+                summary = "Material: \(chosen.label) (\(chosen.film)) — \(s.thickness.formatted()) mm layers, bottom \(s.bottomExposure.formatted()) s × \(s.bottomLayers), normal \(s.exposure.formatted()) s, lift \(s.liftHeight.formatted()) mm. Printer profile from \((path as NSString).lastPathComponent)."
+            } else {
+                let bottom = template.layers.first, normal = template.layers.last
+                let resin = template.activeResin?.split(separator: "@").dropFirst().joined(separator: " · ") ?? "unknown resin"
+                summary = "No material selected, so settings come from \((path as NSString).lastPathComponent): \(resin), \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers, bottom \(bottom?.exposure.formatted() ?? "?") s, normal \(normal?.exposure.formatted() ?? "?") s."
+            }
             let alert = NSAlert(); alert.messageText = "Export a print file without supports?"
             alert.informativeText = """
-            Slices \(objects.count == 1 ? "1 part" : "\(objects.count) parts") into \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers. \
-            Parts must rest flat on the plate; overhangs will not print.
+            Slices \(objects.count == 1 ? "1 part" : "\(objects.count) parts"). Parts must rest flat on the plate; overhangs will not print.
 
-            Settings from \((path as NSString).lastPathComponent): \(resin), bottom \(bottom?.exposure.formatted() ?? "?") s, \
-            normal \(normal?.exposure.formatted() ?? "?") s, lift \(normal?.liftHeight.formatted() ?? "?") mm. \
-            The material picker is not applied yet.
+            \(summary)
 
             Plate orientation is unverified until the calibration print has been checked.
             """
@@ -248,7 +254,7 @@ final class Workspace: ObservableObject {
         job = Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    let data = try PlateExport.export(snapshot, template: file, progress: { fraction in
+                    let data = try PlateExport.export(snapshot, template: file, material: chosen, progress: { fraction in
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }, isCancelled: cancel.isSet)
                     try data.write(to: destination, options: .atomic)

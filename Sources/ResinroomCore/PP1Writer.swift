@@ -73,19 +73,71 @@ public enum PP1Writer {
         public var modelName: String
         public var layers: [EncodedLayer]
         public var preview: [PlateRect] // Top-view outline for the thumbnails.
-        public init(modelName: String, layers: [EncodedLayer], preview: [PlateRect]) {
-            self.modelName = modelName; self.layers = layers; self.preview = preview
+        /// When set, per-layer settings and the file's active resin come from this preset instead of the template.
+        public var material: MaterialProfile?
+        public init(modelName: String, layers: [EncodedLayer], preview: [PlateRect], material: MaterialProfile? = nil) {
+            self.modelName = modelName; self.layers = layers; self.preview = preview; self.material = material
         }
+    }
+
+    /// Per-layer values Workshop 4.2.1 derives from a preset: layers below `bott_layers` use `bott_time`,
+    /// the rest `exposure_time`; thickness `zthick`; lift `zup_height` at `zup_speed`. Verified against a
+    /// Workshop export for ABS-Like 2.0. Presets using transition or per-layer modes are refused.
+    public struct LayerSettings: Equatable, Sendable {
+        public let bottomLayers: Int, bottomExposure: Double, exposure: Double
+        public let thickness: Double, liftHeight: Double, liftSpeed: Double
+        public init(preset: MaterialProfile) throws {
+            guard let root = try JSONSerialization.jsonObject(with: preset.originalPreset) as? [String: Any],
+                  let slice = root["slicepara"] as? [String: Any],
+                  let bottomLayers = slice["bott_layers"] as? Int, let bottom = slice["bott_time"] as? Double,
+                  let exposure = slice["exposure_time"] as? Double, let thickness = slice["zthick"] as? Double,
+                  let lift = slice["zup_height"] as? Double, let speed = slice["zup_speed"] as? Double else {
+                throw ModelError.invalid("The \(preset.label) preset is missing layer settings.")
+            }
+            let extra = root["slice_extpara"] as? [String: Any]
+            guard (extra?["transition_type"] as? Int ?? 0) == 0, (slice["use_indivi_layerpara"] as? Int ?? 0) == 0 else {
+                throw ModelError.invalid("The \(preset.label) preset uses transition or per-layer settings, which Resinroom can’t reproduce yet.")
+            }
+            guard bottomLayers >= 1, bottom > 0, exposure > 0, thickness > 0, thickness <= 0.2, lift > 0, speed > 0 else {
+                throw ModelError.invalid("The \(preset.label) preset has out-of-range layer settings.")
+            }
+            self.bottomLayers = bottomLayers; bottomExposure = bottom; self.exposure = exposure
+            self.thickness = thickness; liftHeight = lift; liftSpeed = speed
+        }
+    }
+
+    /// Replaces only the `active_resins` list in Workshop's profile text, leaving every other byte as exported.
+    static func activating(_ id: String, in profile: Data) throws -> Data {
+        guard var text = String(data: profile, encoding: .utf8),
+              let range = text.range(of: #""active_resins"\s*:\s*\[[^\]]*\]"#, options: .regularExpression),
+              text.range(of: #""name"\s*:\s*"\#(NSRegularExpression.escapedPattern(for: id))""#, options: .regularExpression) != nil else {
+            throw ModelError.invalid("The template’s printer profile doesn’t contain the selected resin preset.")
+        }
+        let escaped = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let block = String(text[range])
+        // Keep Workshop's own whitespace: swap the single quoted entry when there is one.
+        if let first = block.range(of: #""(?:[^"\\]|\\.)*""#, options: .regularExpression, range: block.index(block.startIndex, offsetBy: 15)..<block.endIndex),
+           block[first.upperBound...].range(of: "\"") == nil {
+            text.replaceSubrange(range, with: block.replacingCharacters(in: first, with: "\"\(escaped)\""))
+        } else {
+            text.replaceSubrange(range, with: "\"active_resins\": [\"\(escaped)\"]")
+        }
+        return Data(text.utf8)
     }
 
     public static func write(_ job: Job, template: PP1File) throws -> Data {
         guard !job.layers.isEmpty, !template.layers.isEmpty else { throw ModelError.invalid("A print needs at least one layer.") }
         let machine = template.machine
         let pixelArea = machine.pixelX * machine.pixelY / 1_000_000 // mm²
-        // Layer i takes the template's settings for layer i (bottom/transition layers included), then its last layer's.
+        // Layer i takes the preset's rule if a material is chosen, otherwise the template's layer i (then its last layer).
+        let settings = try job.material.map(LayerSettings.init(preset:))
         var height = 0.0
         let layers: [(z: Double, thickness: Double, source: PP1File.Layer)] = job.layers.indices.map { i in
-            let source = template.layers[min(i, template.layers.count - 1)]
+            var source = template.layers[min(i, template.layers.count - 1)]
+            if let s = settings {
+                source = PP1File.Layer(index: i, height: height, thickness: s.thickness, exposure: i < s.bottomLayers ? s.bottomExposure : s.exposure,
+                                       liftHeight: s.liftHeight, liftSpeed: s.liftSpeed)
+            }
             defer { height += source.thickness }
             return (height, source.thickness, source)
         }
@@ -93,7 +145,8 @@ public enum PP1Writer {
         let total = layers.last.map { $0.z + $0.thickness } ?? 0
 
         var archive = ZipWriter()
-        try archive.add("anycubic_photon_resins.pwsp", template.entry("anycubic_photon_resins.pwsp"))
+        let profile = try template.entry("anycubic_photon_resins.pwsp")
+        try archive.add("anycubic_photon_resins.pwsp", try job.material.map { try activating($0.id, in: profile) } ?? profile)
         let volume = Swift.zip(areas, layers).reduce(0) { $0 + $1.0 * $1.1.thickness } / 1000 // ml
         let time = layers.reduce(0.0) { $0 + $1.source.exposure + 2 + 2 * $1.source.liftHeight / max($1.source.liftSpeed, 0.1) }
         try archive.add("print_info.json", printInfo(template: template, layers: job.layers.count, volume: volume, time: time))

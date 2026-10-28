@@ -110,7 +110,7 @@ public struct MeshSlicer: Sendable {
 
 /// Slices the plate and packages it with a Workshop template's printer/resin settings.
 public enum PlateExport {
-    public static func export(_ objects: [SceneObject], template: PP1File,
+    public static func export(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil,
                               progress: @escaping @Sendable (Double) -> Void = { _ in },
                               isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         guard !objects.isEmpty else { throw ModelError.invalid("There is nothing on the plate to export.") }
@@ -123,7 +123,8 @@ public enum PlateExport {
             }
         }
         let raster = PlateRaster(machine: template.machine)
-        guard let thickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
+        guard let templateThickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
+        let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? templateThickness
         let slicer = try MeshSlicer(objects: objects)
         let count = slicer.layerCount(thickness: thickness)
         let results = LayerResults(count: count)
@@ -135,7 +136,7 @@ public enum PlateExport {
         guard !isCancelled() else { throw CancellationError() }
         let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
         let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
-        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.layers.map { $0! }, preview: preview), template: template)
+        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.layers.map { $0! }, preview: preview, material: material), template: template)
     }
 }
 

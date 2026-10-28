@@ -33,6 +33,10 @@ public struct PP1File: Sendable {
         enum CodingKeys: String, CodingKey {
             case layer_index, layer_minheight, layer_thickness, exposure_time, zup_height, zup_speed
         }
+        public init(index: Int, height: Double, thickness: Double, exposure: Double, liftHeight: Double, liftSpeed: Double) {
+            self.index = index; self.height = height; self.thickness = thickness; self.exposure = exposure
+            self.liftHeight = liftHeight; self.liftSpeed = liftSpeed
+        }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             index = try c.decode(Int.self, forKey: .layer_index); height = try c.decode(Double.self, forKey: .layer_minheight)

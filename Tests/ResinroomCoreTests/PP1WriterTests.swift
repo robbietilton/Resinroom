@@ -78,3 +78,46 @@ final class WorkshopJSONTests: XCTestCase {
         XCTAssertEqual(String(decoding: WorkshopJSON.double(Double(Float(0.05))).data, as: UTF8.self), "0.05000000074505806")
     }
 }
+
+final class MaterialExportTests: XCTestCase {
+    static func preset(_ id: String, bottomLayers: Int = 2, transition: Int = 0) -> MaterialProfile {
+        let json = #"{"property":{"name":"\#(id)"},"slicepara":{"bott_layers":\#(bottomLayers),"bott_time":30.0,"exposure_time":3.5,"zthick":0.5,"zup_height":7.0,"zup_speed":4.0,"use_indivi_layerpara":0},"slice_extpara":{"transition_type":\#(transition)}}"#
+        return MaterialProfile(id: id, resin: "Test", variant: "Normal", film: "NFEP", layerHeight: 0.5, exposure: 3.5, bottomExposure: 30,
+                               bottomLayers: bottomLayers, temperature: 25, sourceVersion: "t", sourceHash: "h", originalPreset: Data(json.utf8))
+    }
+
+    func testActiveResinSwapPreservesOtherBytes() throws {
+        let text = "{\n    \"factory_resins\": [{\"name\": \"A@x\"}, {\"name\": \"B@y\"}],\n    \"active_resins\": [\n            \"B@y\"\n        ],\n    \"z\": 1\n}"
+        let swapped = String(decoding: try PP1Writer.activating("A@x", in: Data(text.utf8)), as: UTF8.self)
+        XCTAssertEqual(swapped, text.replacingOccurrences(of: "\"active_resins\": [\n            \"B@y\"", with: "\"active_resins\": [\n            \"A@x\""))
+        XCTAssertEqual(try PP1Writer.activating("B@y", in: Data(text.utf8)), Data(text.utf8))
+        XCTAssertThrowsError(try PP1Writer.activating("C@z", in: Data(text.utf8)))
+    }
+
+    func testMaterialDrivesLayersAndRejectsTransitionPresets() throws {
+        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
+        XCTAssertThrowsError(try PP1Writer.LayerSettings(preset: Self.preset("t", transition: 1)))
+        // The synthetic template's profile doesn't list this preset, so the resin swap must refuse.
+        let job = PP1Writer.Job(modelName: "m", layers: CalibrationPattern.job(raster: PlateRaster(machine: template.machine), thickness: 0.5).layers,
+                                preview: [], material: Self.preset("Missing@preset"))
+        XCTAssertThrowsError(try PP1Writer.write(job, template: template))
+    }
+
+    /// With RESINROOM_PP1_SAMPLE and Photon Workshop installed: the preset rule must reproduce the export's own layer table.
+    func testPresetRuleReproducesWorkshopExportIfAvailable() throws {
+        let library = URL(fileURLWithPath: "/Applications/AnycubicPhotonWorkshop.app/Contents/MacOS/machines/type/Anycubic Photon P1.pwsp")
+        guard let path = ProcessInfo.processInfo.environment["RESINROOM_PP1_SAMPLE"], FileManager.default.fileExists(atPath: library.path) else {
+            throw XCTSkip("RESINROOM_PP1_SAMPLE or Photon Workshop not available")
+        }
+        let template = try PP1File(url: URL(fileURLWithPath: path))
+        let preset = try XCTUnwrap(try WorkshopProfiles.read(Data(contentsOf: library), version: "installed").first { $0.id == template.activeResin })
+        let s = try PP1Writer.LayerSettings(preset: preset)
+        for layer in template.layers {
+            XCTAssertEqual(layer.exposure, layer.index < s.bottomLayers ? s.bottomExposure : s.exposure, accuracy: 1e-6, "layer \(layer.index)")
+            XCTAssertEqual(layer.thickness, s.thickness, accuracy: 1e-6); XCTAssertEqual(layer.liftHeight, s.liftHeight, accuracy: 1e-6)
+            XCTAssertEqual(layer.liftSpeed, s.liftSpeed, accuracy: 1e-6)
+        }
+        let profile = try template.entry("anycubic_photon_resins.pwsp")
+        XCTAssertEqual(try PP1Writer.activating(preset.id, in: profile), profile)
+    }
+}
