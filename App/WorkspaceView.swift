@@ -25,7 +25,7 @@ struct WorkspaceView: View {
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
             HStack(spacing: 0) {
-                sidebar.frame(width: 220)
+                inspector.frame(width: 280)
                 Divider()
                 ZStack(alignment: .topLeading) {
                     MetalViewport(workspace: workspace)
@@ -79,7 +79,7 @@ struct WorkspaceView: View {
                     return true
                 }
                 Divider()
-                inspector.frame(width: 280)
+                sidebar.frame(width: 220)
             }
             Divider()
             HStack {
@@ -146,6 +146,7 @@ struct WorkspaceView: View {
                     Text("Single vat · 14K").font(.caption).foregroundStyle(.secondary)
                     Text("Offline preparation only. Export calibration has not been verified.").font(.caption).foregroundStyle(.secondary)
                 }
+                Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Material").font(.headline)
                     Group {

@@ -94,3 +94,7 @@ Implemented deterministic shelf arrangement using transformed bounding boxes, 5 
 ## Inspector simplification — 2026-10-28
 
 Printer identity now leads the right panel, with the material dropdown directly below. Installed P1 presets load once automatically in the background without blocking editing or replacing a saved project selection. Removed load/reload controls and the empty-selection mouse tip. Missing/unreadable profiles show an inline message without opening a dialog. Validation: arm64 Debug build passes; git diff --check passes.
+
+## Panel swap — 2026-10-28
+
+Properties/inspector panel (printer, material, selection) moved to the left; Objects list moved to the right. Added a divider between the printer and material sections. Validation: `bash Scripts/build.sh` succeeds; app relaunched gracefully via `Scripts/relaunch.sh`. Awaiting user visual check.
