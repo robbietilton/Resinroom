@@ -1,0 +1,152 @@
+import AppKit
+import Combine
+import ResinroomCore
+import UniformTypeIdentifiers
+
+@MainActor
+final class Workspace: ObservableObject {
+    @Published var objects: [SceneObject] = []
+    @Published var selection: UUID?
+    @Published var pendingImport: URL?
+    @Published var errorMessage: String?
+    @Published var busyMessage: String?
+    @Published var isDirty = false
+    @Published var projectURL: URL?
+    @Published var cameraCommand: CameraCommand = .init(action: .home)
+    @Published var canUndo = false
+    @Published var canRedo = false
+    private var undoStates: [[SceneObject]] = []
+    private var redoStates: [[SceneObject]] = []
+    private var job: Task<Void, Never>?
+    private var generation = UUID()
+    var selected: SceneObject? { objects.first { $0.id == selection } }
+    var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
+
+    func change(_ edit: (inout [SceneObject]) -> Void) {
+        undoStates.append(objects)
+        if undoStates.count > 40 { undoStates.removeFirst() }
+        redoStates.removeAll(); edit(&objects); isDirty = true; refreshUndo()
+    }
+    private func refreshUndo() { canUndo = !undoStates.isEmpty; canRedo = !redoStates.isEmpty }
+    func undo() {
+        guard let previous = undoStates.popLast() else { return }
+        redoStates.append(objects); objects = previous; isDirty = true; refreshUndo()
+        if !objects.contains(where: { $0.id == selection }) { selection = objects.last?.id }
+    }
+    func redo() {
+        guard let next = redoStates.popLast() else { return }
+        undoStates.append(objects); objects = next; isDirty = true; refreshUndo()
+    }
+    func sample() {
+        var object = SceneObject(name: "Calibration block", mesh: .calibrationBlock())
+        object.transform.position.x = Float(objects.count)*35
+        change { $0.append(object) }; selection = object.id; frameSelection()
+    }
+    func apply(_ transform: Transform) {
+        guard transform.isValid else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
+        guard let i = objects.firstIndex(where: { $0.id == selection }), objects[i].transform != transform else { return }
+        change { $0[i].transform = transform }
+    }
+    func center() {
+        guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
+        change { $0[i].centerOnPlate() }
+    }
+    func drop() {
+        guard let i = objects.firstIndex(where: { $0.id == selection }) else { return }
+        change { $0[i].dropToPlate() }
+    }
+    func duplicate() {
+        guard var copy = selected else { return }
+        copy.id = UUID(); copy.name += " copy"; copy.transform.position.x += 10
+        change { $0.append(copy) }; selection = copy.id
+    }
+    func deleteSelection() {
+        guard let id = selection else { return }
+        change { $0.removeAll { $0.id == id } }; selection = objects.last?.id
+    }
+    func frameSelection() {
+        if let selected { cameraCommand = .init(action: .frame(selected.worldBounds)) }
+        else { cameraCommand = .init(action: .home) }
+    }
+    func chooseImport() {
+        guard busyMessage == nil else { return }
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [UTType(filenameExtension: "stl")!, UTType(filenameExtension: "obj")!]
+        panel.message = "Import mesh geometry. You’ll choose the file’s units next."
+        if panel.runModal() == .OK { pendingImport = panel.url }
+    }
+    func importModel(url: URL, unit: ImportUnit) {
+        pendingImport = nil; busyMessage = "Importing \(url.lastPathComponent)…"
+        let revision = UUID(); generation = revision
+        job = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                return try MeshImporter.load(url: url, unit: unit)
+            }
+            do {
+                let mesh = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, generation == revision else { return }
+                var object = SceneObject(name: url.deletingPathExtension().lastPathComponent, mesh: mesh)
+                object.centerOnPlate(); change { $0.append(object) }; selection = object.id
+                busyMessage = nil; frameSelection()
+            } catch {
+                guard generation == revision else { return }
+                busyMessage = nil
+                if !(error is CancellationError) { errorMessage = error.localizedDescription }
+            }
+        }
+    }
+    func cancelJob() { generation = UUID(); job?.cancel(); job = nil; busyMessage = nil }
+
+    func save(asNew: Bool = false) {
+        guard busyMessage == nil else { return }
+        var destination = asNew ? nil : projectURL
+        if destination == nil {
+            let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
+            panel.nameFieldStringValue = "Untitled.resinroom"
+            guard panel.runModal() == .OK else { return }; destination = panel.url
+        }
+        guard let destination else { return }
+        let snapshot = Project(objects: objects); busyMessage = "Saving project…"
+        job = Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try snapshot.data().write(to: destination, options: .atomic) }.value
+                projectURL = destination; isDirty = false; busyMessage = nil
+            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+        }
+    }
+    func confirmDiscard() -> Bool {
+        guard !isDirty else {
+            let alert = NSAlert(); alert.messageText = "Discard unsaved changes?"
+            alert.informativeText = "Save your project first if you want to keep this plate."
+            alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Discard Changes")
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+        return true
+    }
+    func openProject() {
+        guard busyMessage == nil, confirmDiscard() else { return }
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        busyMessage = "Opening project…"
+        job = Task {
+            do {
+                let project = try await Task.detached(priority: .userInitiated) {
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    guard size <= 512*1024*1024 else { throw ModelError.invalid("This prototype opens projects up to 512 MB.") }
+                    return try Project.read(Data(contentsOf: url))
+                }.value
+                objects = project.objects; selection = objects.first?.id; projectURL = url; isDirty = false
+                undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil
+                cameraCommand = .init(action: .home)
+            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+        }
+    }
+}
+
+struct CameraCommand {
+    enum Action { case home, frame(Bounds), front, right, top, toggleProjection }
+    var id = UUID()
+    var action: Action
+}

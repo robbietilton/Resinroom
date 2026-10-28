@@ -1,6 +1,8 @@
-# Native macOS resin slicer for Anycubic Photon P1
+# Resinroom — native macOS resin slicer for Anycubic Photon P1
 
 Planning baseline: October 27, 2026. This is a proposed architecture and implementation sequence, not a claim of tested printer compatibility.
+
+Current implementation status and session handoff are in `PROGRESS.md`. The project is named Resinroom, with its checkout in Dropbox/Tools/Resinroom and private remote at https://github.com/robbietilton/Resinroom. Offline app work proceeds while hardware tests remain deferred because the printer is in use.
 
 **Recommendation:** Build an open-source, Apple-silicon-native Mac application with a SwiftUI/AppKit interface, a Metal viewport, and a C++ resin-processing engine based on a pinned, SLA-capable PrusaSlicer release. Develop P1 file export and LAN communication as separately testable adapters. Prove printer compatibility early, then build the interactive workflow around that foundation.
 
@@ -198,4 +200,4 @@ If public downloads are wanted later, an explicitly authorized public distributi
 
 Release acceptance checks include updating version A to B on both Macs, invalid-signature rejection, revoked credentials, interrupted downloads, beta/stable selection, saved-project preservation, and safe installation deferral during active work. Keep old releases available for deliberate manual recovery and make document migrations versioned and recoverable.
 
-Implementation inputs still needed: GitHub owner/repository name and Apple Developer signing/notarization access. Do not request secrets in chat; configure them through Keychain or GitHub Secrets. This planning update does not create a remote repository, publish a release, or change any visibility.
+Implementation inputs still needed: Apple Developer signing/notarization access and the private update-feed credentials. The private GitHub repository is established at robbietilton/Resinroom. Do not request secrets in chat; configure them through Keychain or GitHub Secrets. No releases have been published.

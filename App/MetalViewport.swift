@@ -1,0 +1,263 @@
+import SwiftUI
+import MetalKit
+import simd
+import ResinroomCore
+
+struct MetalViewport: NSViewRepresentable {
+    @ObservedObject var workspace: Workspace
+    func makeNSView(context: Context) -> ViewportView {
+        let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        view.workspace = workspace
+        do { view.renderer = try Renderer(view: view); view.delegate = view.renderer }
+        catch {
+            DispatchQueue.main.async { workspace.errorMessage = error.localizedDescription }
+        }
+        return view
+    }
+    func updateNSView(_ view: ViewportView, context: Context) {
+        view.renderer?.update(objects: workspace.objects, selection: workspace.selection, command: workspace.cameraCommand)
+        view.needsDisplay = true
+    }
+}
+
+@MainActor
+final class ViewportView: MTKView {
+    var renderer: Renderer?
+    weak var workspace: Workspace?
+    private var picking: Task<Void, Never>?
+    override var acceptsFirstResponder: Bool { true }
+    override func otherMouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return }
+        navigate(event)
+    }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard !event.modifierFlags.contains(.option), let renderer, let workspace else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let ray = renderer.ray(point: point, size: bounds.size)
+        let objects = workspace.objects
+        picking?.cancel()
+        picking = Task {
+            let worker = Task.detached(priority: .userInitiated) { try pick(objects: objects, origin: ray.0, direction: ray.1) }
+            do {
+                let id = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled else { return }; workspace.selection = id
+            } catch { /* A newer selection superseded this request. */ }
+        }
+    }
+    override func mouseDragged(with event: NSEvent) { if event.modifierFlags.contains(.option) { navigate(event) } }
+    private func navigate(_ event: NSEvent) {
+        guard let renderer else { return }
+        if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(bounds.height)) }
+        else if event.modifierFlags.contains(.control) { renderer.camera.zoom(Float(event.deltaY)*0.025) }
+        else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
+        needsDisplay = true
+    }
+    override func scrollWheel(with event: NSEvent) {
+        renderer?.camera.zoom(-Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08)); needsDisplay = true
+    }
+    override func magnify(with event: NSEvent) { renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true }
+    override func keyDown(with event: NSEvent) {
+        switch event.charactersIgnoringModifiers {
+        case ".": workspace?.frameSelection()
+        case "1": renderer?.camera.yaw = 0; renderer?.camera.pitch = 0; needsDisplay = true
+        case "3": renderer?.camera.yaw = .pi/2; renderer?.camera.pitch = 0; needsDisplay = true
+        case "7": renderer?.camera.pitch = .pi/2-0.001; needsDisplay = true
+        case "5": renderer?.camera.orthographic.toggle(); needsDisplay = true
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+struct Camera {
+    var target = SIMD3<Float>(0,0,20)
+    var distance: Float = 330
+    var yaw: Float = 0.65
+    var pitch: Float = 0.65
+    var orthographic = false
+    var eye: SIMD3<Float> { target+distance*SIMD3(sin(yaw)*cos(pitch),-cos(yaw)*cos(pitch),sin(pitch)) }
+    var back: SIMD3<Float> { simd_normalize(eye-target) }
+    var right: SIMD3<Float> { simd_normalize(simd_cross(SIMD3(0,0,1),back)) }
+    var up: SIMD3<Float> { simd_cross(back,right) }
+    mutating func orbit(dx: Float, dy: Float) { yaw -= dx*0.007; pitch = min(.pi/2-0.001,max(-.pi/2+0.001,pitch+dy*0.007)) }
+    mutating func zoom(_ delta: Float) { distance = min(30_000,max(1,distance*exp(delta))) }
+    mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
+    func matrix(aspect: Float) -> simd_float4x4 {
+        let r = right, u = up, b = back, e = eye
+        let view = simd_float4x4(columns: (SIMD4(r.x,u.x,b.x,0), SIMD4(r.y,u.y,b.y,0), SIMD4(r.z,u.z,b.z,0), SIMD4(-simd_dot(r,e),-simd_dot(u,e),-simd_dot(b,e),1)))
+        // Keep depth precision proportional to the view instead of using a huge fixed frustum.
+        let near: Float = max(0.01,distance*0.001), far: Float = max(1000,distance*10)
+        let projection: simd_float4x4
+        if orthographic {
+            let h = distance*0.45
+            projection = simd_float4x4(columns: (SIMD4(1/(h*aspect),0,0,0), SIMD4(0,1/h,0,0), SIMD4(0,0,1/(near-far),0), SIMD4(0,0,near/(near-far),1)))
+        } else {
+            let y: Float = 1/tan(45 * .pi/360)
+            projection = simd_float4x4(columns: (SIMD4(y/aspect,0,0,0), SIMD4(0,y,0,0), SIMD4(0,0,far/(near-far),-1), SIMD4(0,0,near*far/(near-far),0)))
+        }
+        return projection*view
+    }
+}
+
+private struct Vertex { var position: SIMD3<Float>; var normal: SIMD3<Float> }
+private struct Uniforms {
+    var viewProjection: simd_float4x4
+    var model: simd_float4x4
+    var color: SIMD4<Float>
+    var options: SIMD4<Float> // x: 0 = lit mesh, 1 = unlit, 2 = analytic plate grid
+}
+private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
+
+@MainActor
+final class Renderer: NSObject, MTKViewDelegate {
+    var camera = Camera()
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLRenderPipelineState
+    private let depth: MTLDepthStencilState
+    private var cache: [UUID: GPUMesh] = [:]
+    private var objects: [SceneObject] = []
+    private var selection: UUID?
+    private var lastCommand: UUID?
+    private let plate: MTLBuffer
+    private let axis: MTLBuffer
+    private weak var view: ViewportView?
+
+    init(view: ViewportView) throws {
+        guard let device = view.device, let queue = device.makeCommandQueue() else { throw ModelError.invalid("Metal is unavailable on this Mac.") }
+        self.device = device; self.queue = queue; self.view = view
+        view.colorPixelFormat = .bgra8Unorm_srgb; view.depthStencilPixelFormat = .depth32Float
+        view.clearColor = MTLClearColor(red: 0.045,green: 0.055,blue: 0.072,alpha: 1)
+        view.isPaused = true; view.enableSetNeedsDisplay = true
+        let library = try device.makeLibrary(source: Self.shader, options: nil)
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "vertexMain")
+        descriptor.fragmentFunction = library.makeFunction(name: "fragmentMain")
+        descriptor.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+        pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .lessEqual; d.isDepthWriteEnabled = true
+        guard let state = device.makeDepthStencilState(descriptor: d) else { throw ModelError.invalid("Could not create depth state.") }; depth = state
+        func vertex(_ x: Float, _ y: Float, _ z: Float) -> Vertex { Vertex(position: SIMD3(x,y,z), normal: SIMD3(0,0,1)) }
+        let p = [vertex(-111.5,-63,-0.05),vertex(111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,63,-0.05)]
+        guard let plateBuffer = device.makeBuffer(bytes: p, length: p.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate plate.") }; plate = plateBuffer
+        let axes = [vertex(0,0,0.1),vertex(35,0,0.1),vertex(0,0,0.1),vertex(0,35,0.1),vertex(0,0,0.1),vertex(0,0,35)]
+        guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
+        super.init()
+    }
+    func update(objects: [SceneObject], selection: UUID?, command: CameraCommand) {
+        self.objects = objects; self.selection = selection
+        let ids = Set(objects.map { $0.mesh.id }); cache = cache.filter { ids.contains($0.key) }
+        for object in objects where cache[object.mesh.id] == nil {
+            let mesh = object.mesh
+            let vertices = zip(mesh.positions,mesh.normals).map { Vertex(position: $0,normal: $1) }
+            guard let vb = device.makeBuffer(bytes: vertices, length: vertices.count*MemoryLayout<Vertex>.stride),
+                  let ib = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count*MemoryLayout<UInt32>.stride) else {
+                DispatchQueue.main.async { [weak view] in view?.workspace?.errorMessage = "Not enough GPU memory to display the mesh." }; continue
+            }
+            cache[mesh.id] = GPUMesh(vertices: vb,indices: ib,count: mesh.indices.count)
+        }
+        guard command.id != lastCommand else { return }; lastCommand = command.id
+        switch command.action {
+        case .home: camera = Camera()
+        case .frame(let bounds): camera.target = bounds.center; camera.distance = max(bounds.size.maxComponent*2.3,5)
+        case .front: camera.yaw = 0; camera.pitch = 0
+        case .right: camera.yaw = .pi/2; camera.pitch = 0
+        case .top: camera.pitch = .pi/2-0.001
+        case .toggleProjection: camera.orthographic.toggle()
+        }
+    }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    func draw(in view: MTKView) {
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+              let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
+        encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
+        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0) {
+            var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,0,0,0))
+            encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+            encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+        }
+        uniforms(matrix_identity_float4x4,SIMD4(0.085,0.11,0.135,1),mode: 2)
+        encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+        for i in 0..<3 {
+            uniforms(matrix_identity_float4x4,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
+            encoder.setVertexBuffer(axis,offset: 0,index: 0); encoder.drawPrimitives(type: .line,vertexStart: i*2,vertexCount: 2)
+        }
+        for object in objects {
+            guard let mesh = cache[object.mesh.id] else { continue }
+            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : object.id == selection ? SIMD4(0.42,0.83,0.68,1) : SIMD4(0.52,0.62,0.74,1)
+            uniforms(object.transform.matrix,color)
+            encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+            encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+        }
+        encoder.endEncoding()
+        command.present(drawable); command.commit()
+    }
+
+    func ray(point: NSPoint, size: CGSize) -> (SIMD3<Float>, SIMD3<Float>) {
+        let inverse = camera.matrix(aspect: Float(size.width/max(size.height,1))).inverse
+        let x = Float(point.x/max(size.width,1))*2-1, y = Float(point.y/max(size.height,1))*2-1
+        let a = inverse*SIMD4(x,y,0,1), b = inverse*SIMD4(x,y,1,1)
+        let p = SIMD3(a.x,a.y,a.z)/a.w, q = SIMD3(b.x,b.y,b.z)/b.w
+        return (p,simd_normalize(q-p))
+    }
+    private static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Vertex { float3 position; float3 normal; };
+    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; };
+    struct Out { float4 position [[position]]; float3 normal; float2 plateXY; };
+    vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+        Out o; o.position = u.vp * u.model * float4(v[id].position,1);
+        o.normal = normalize((u.model * float4(v[id].normal,0)).xyz);
+        o.plateXY = v[id].position.xy; return o;
+    }
+    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]]) {
+        if (u.options.x > 1.5) {
+            // Grid and plate share one fragment/depth value: no competing line primitives.
+            float2 cell = in.plateXY / 10.0;
+            float2 footprint = max(fwidth(cell),float2(0.000001));
+            float2 distanceToLine = abs(fract(cell + 0.5) - 0.5) / footprint;
+            float2 coverage = 1.0 - smoothstep(float2(0.35),float2(1.35),distanceToLine);
+            // Fade each axis separately when cells become smaller than a few pixels.
+            coverage *= 1.0 - smoothstep(float2(0.12),float2(0.5),footprint);
+            float grid = max(coverage.x,coverage.y);
+            float2 edgePixels = (float2(111.5,63.0)-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
+            float edge = 1.0 - smoothstep(0.5,1.5,min(edgePixels.x,edgePixels.y));
+            float3 color = mix(u.color.rgb,float3(0.19,0.24,0.29),grid);
+            return float4(mix(color,float3(0.30,0.38,0.43),edge),1);
+        }
+        if (u.options.x > 0.5) return u.color;
+        float3 normal = normalize(in.normal) * (front ? 1.0 : -1.0);
+        float diffuse = max(dot(normal,normalize(float3(-0.4,-0.6,1.0))),0.0);
+        float rim = max(dot(normal,normalize(float3(0.7,0.4,0.2))),0.0);
+        return float4(u.color.rgb*(0.30+0.62*diffuse+0.15*rim),1);
+    }
+    """
+}
+
+// Exact triangle picking runs off the UI thread. A BVH is the next optimization.
+private func pick(objects: [SceneObject], origin: SIMD3<Float>, direction: SIMD3<Float>) throws -> UUID? {
+    var nearest: Float = .infinity; var selected: UUID?
+    for object in objects {
+        let inverse = object.transform.matrix.inverse
+        let o4 = inverse*SIMD4(origin,1), d4 = inverse*SIMD4(direction,0)
+        let o = SIMD3(o4.x,o4.y,o4.z), d = SIMD3(d4.x,d4.y,d4.z)
+        let mesh = object.mesh
+        for i in stride(from: 0,to: mesh.indices.count,by: 3) {
+            if i.isMultiple(of: 12288) { try Task.checkCancellation() }
+            let a = mesh.positions[Int(mesh.indices[i])], b = mesh.positions[Int(mesh.indices[i+1])], c = mesh.positions[Int(mesh.indices[i+2])]
+            let e1 = b-a, e2 = c-a, h = simd_cross(d,e2), determinant = simd_dot(e1,h)
+            if abs(determinant) < 1e-10 { continue }
+            let f = 1/determinant, s = o-a, u = f*simd_dot(s,h)
+            if u < 0 || u > 1 { continue }
+            let q = simd_cross(s,e1), v = f*simd_dot(d,q)
+            if v < 0 || u+v > 1 { continue }
+            let t = f*simd_dot(e2,q)
+            if t > 0 && t < nearest { nearest = t; selected = object.id }
+        }
+    }
+    return selected
+}

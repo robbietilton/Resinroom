@@ -1,0 +1,147 @@
+import Foundation
+import simd
+
+public struct Bounds: Sendable, Equatable {
+    public var minimum: SIMD3<Float>
+    public var maximum: SIMD3<Float>
+    public var size: SIMD3<Float> { maximum - minimum }
+    public var center: SIMD3<Float> { (minimum + maximum) * 0.5 }
+    public init(points: [SIMD3<Float>]) {
+        minimum = points.first ?? .zero; maximum = minimum
+        for p in points { minimum = simd_min(minimum, p); maximum = simd_max(maximum, p) }
+    }
+}
+
+public struct Mesh: Codable, Sendable, Identifiable {
+    public let id: UUID
+    public let positions: [SIMD3<Float>]
+    public let normals: [SIMD3<Float>]
+    public let indices: [UInt32]
+    public var triangleCount: Int { indices.count / 3 }
+    public let bounds: Bounds
+
+    public init(positions: [SIMD3<Float>], indices: [UInt32], id: UUID = UUID()) throws {
+        guard !positions.isEmpty, !indices.isEmpty, indices.count.isMultiple(of: 3),
+              positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && simd_reduce_max(abs($0)) < 1_000_000 }),
+              indices.allSatisfy({ Int($0) < positions.count }) else {
+            throw ModelError.invalid("The mesh has missing, invalid, or out-of-range geometry.")
+        }
+        var normals = Array(repeating: SIMD3<Float>.zero, count: positions.count)
+        for i in stride(from: 0, to: indices.count, by: 3) {
+            let a = Int(indices[i]), b = Int(indices[i+1]), c = Int(indices[i+2])
+            let n = simd_cross(positions[b] - positions[a], positions[c] - positions[a])
+            guard simd_length_squared(n) > 1e-16 else {
+                throw ModelError.invalid("The mesh contains zero-area triangles. Repair the source mesh before importing.")
+            }
+            normals[a] += n; normals[b] += n; normals[c] += n
+        }
+        self.id = id; self.positions = positions; self.indices = indices; self.bounds = Bounds(points: positions)
+        self.normals = normals.map { simd_length_squared($0) > 1e-16 ? simd_normalize($0) : SIMD3(0,0,1) }
+    }
+    enum CodingKeys: String, CodingKey { case id, positions, indices }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(positions: c.decode([SIMD3<Float>].self, forKey: .positions),
+                      indices: c.decode([UInt32].self, forKey: .indices), id: c.decode(UUID.self, forKey: .id))
+    }
+    public static func calibrationBlock() -> Mesh {
+        let p: [SIMD3<Float>] = [SIMD3(-15,-10,0), SIMD3(15,-10,0), SIMD3(15,10,0), SIMD3(-15,10,0),
+                                SIMD3(-15,-10,40), SIMD3(15,-10,40), SIMD3(15,10,40), SIMD3(-15,10,40)]
+        let faces = [[0,3,2,1], [4,5,6,7], [0,1,5,4], [1,2,6,5], [2,3,7,6], [3,0,4,7]]
+        var vertices: [SIMD3<Float>] = []; var indices: [UInt32] = []
+        for f in faces {
+            let start = UInt32(vertices.count); vertices += f.map { p[$0] }
+            indices += [start,start+1,start+2,start,start+2,start+3]
+        }
+        return try! Mesh(positions: vertices, indices: indices)
+    }
+}
+
+public struct Transform: Codable, Sendable, Equatable {
+    public var position: SIMD3<Float> = .zero
+    public var rotation: SIMD3<Float> = .zero
+    public var scale: Float = 1
+    public init() {}
+    public var isValid: Bool {
+        [position.x,position.y,position.z,rotation.x,rotation.y,rotation.z,scale].allSatisfy(\.isFinite)
+            && scale >= 0.0001 && scale <= 10_000 && simd_reduce_max(abs(position)) < 1_000_000
+    }
+    public var matrix: simd_float4x4 {
+        let r = rotation * (.pi / 180)
+        let qx = simd_quatf(angle: r.x, axis: SIMD3(1,0,0)), qy = simd_quatf(angle: r.y, axis: SIMD3(0,1,0)), qz = simd_quatf(angle: r.z, axis: SIMD3(0,0,1))
+        var result = simd_float4x4(qz * qy * qx)
+        result.columns.0 *= scale; result.columns.1 *= scale; result.columns.2 *= scale
+        result.columns.3 = SIMD4(position, 1)
+        return result
+    }
+}
+
+public struct SceneObject: Codable, Sendable, Identifiable {
+    public var id = UUID()
+    public var name: String
+    public let mesh: Mesh
+    public var transform: Transform
+    public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
+        self.name = name; self.mesh = mesh; self.transform = transform
+    }
+    public var worldBounds: Bounds {
+        let b = mesh.bounds; let m = transform.matrix
+        return Bounds(points: [b.minimum.x,b.maximum.x].flatMap { x in
+            [b.minimum.y,b.maximum.y].flatMap { y in
+                [b.minimum.z,b.maximum.z].map { z in
+                    let p = m * SIMD4(x,y,z,1); return SIMD3(p.x,p.y,p.z)
+                }
+            }
+        })
+    }
+    public mutating func centerOnPlate() {
+        let b = worldBounds; transform.position -= SIMD3(b.center.x,b.center.y,b.minimum.z)
+    }
+    public mutating func dropToPlate() { transform.position.z -= worldBounds.minimum.z }
+}
+
+public enum BuildPlate {
+    // Nominal viewport size only. Export coordinates are not calibrated yet.
+    public static let size = SIMD3<Float>(223,126,230)
+    public static func contains(_ b: Bounds) -> Bool {
+        let e: Float = 0.001
+        return b.minimum.x >= -size.x/2-e && b.maximum.x <= size.x/2+e
+            && b.minimum.y >= -size.y/2-e && b.maximum.y <= size.y/2+e
+            && b.minimum.z >= -e && b.maximum.z <= size.z+e
+    }
+}
+
+public enum ModelError: LocalizedError {
+    case invalid(String)
+    public var errorDescription: String? { switch self { case .invalid(let message): message } }
+}
+
+public struct Project: Codable, Sendable {
+    public let formatVersion: Int
+    public var objects: [SceneObject]
+    public init(objects: [SceneObject]) { formatVersion = 1; self.objects = objects }
+    public static func read(_ data: Data) throws -> Project {
+        struct Header: Decodable { let formatVersion: Int }
+        guard try JSONDecoder().decode(Header.self, from: data).formatVersion == 1 else {
+            throw ModelError.invalid("This project uses an unsupported format version.")
+        }
+        let result = try JSONDecoder().decode(Project.self, from: data)
+        guard Set(result.objects.map(\.id)).count == result.objects.count,
+              result.objects.allSatisfy({ $0.transform.isValid }) else {
+            throw ModelError.invalid("The project contains invalid transforms or duplicate object IDs.")
+        }
+        var meshes: [UUID: Mesh] = [:]
+        for object in result.objects {
+            if let other = meshes[object.mesh.id], other.positions != object.mesh.positions || other.indices != object.mesh.indices {
+                throw ModelError.invalid("The project contains conflicting geometry IDs.")
+            }
+            meshes[object.mesh.id] = object.mesh
+        }
+        return result
+    }
+    public func data() throws -> Data { try JSONEncoder().encode(self) }
+}
+
+extension SIMD3 where Scalar == Float {
+    public var maxComponent: Float { Swift.max(x,Swift.max(y,z)) }
+}

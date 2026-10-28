@@ -1,8 +1,33 @@
-# OpenSLA
+# Resinroom
 
 A native macOS resin slicer for the Anycubic Photon P1, designed for Apple silicon and responsive model preparation.
 
-The project is currently in planning. No application or printer integration has been implemented yet. See [PLAN.md](PLAN.md) for the architecture, compatibility research, and implementation milestones.
+The first offline workspace is implemented: a native Metal viewport, STL/OBJ import with explicit units, selection, numeric transforms, duplicate/delete, center/drop-to-plate, undo/redo, and versioned project save/open. See [PROGRESS.md](PROGRESS.md) for tested status and next tasks, and [PLAN.md](PLAN.md) for the full roadmap.
+
+Supports, painting, slicing, PP1 output, other import formats, and printer connections are not implemented yet. This app does not communicate with the printer.
+
+## Build and test
+
+Requires an Apple silicon Mac, macOS 14 or later, and Xcode with Swift 6 support. The current checkpoint has no third-party package dependencies.
+
+```sh
+bash Scripts/test.sh
+bash Scripts/build.sh
+swift Scripts/check-shader.swift
+bash Scripts/run.sh
+```
+
+Alternatively, open `Resinroom.xcodeproj`, select the Resinroom scheme and My Mac, and run. The scripts keep build/test output outside Dropbox in `$TMPDIR/Resinroom-build` and `$TMPDIR/Resinroom-tests`; optional `RESINROOM_BUILD_ROOT` and `RESINROOM_TEST_ROOT` override these locations. Local builds use ad-hoc signing, not distribution signing.
+
+## Manual checks
+
+Quit the previous app before running a rebuilt version. Check the plate grid while zooming and orbiting, including shallow angles. Then try a sample or import an STL/OBJ, change its transform, duplicate it, undo/redo, and save/reopen a `.resinroom` project.
+
+Middle-drag or Option-left-drag orbits; Shift with those gestures pans; wheel/pinch or Ctrl-middle-drag zooms. `.` frames the selection; `1`, `3`, `7`, and `5` select front, right, top, and perspective/orthographic views while the viewport has focus. Numeric inspector fields apply together with Apply transform. G/R/S modal transforms and gizmos are planned.
+
+For this checkpoint, imports are limited to 256 MB / five million triangles, and project opens to 512 MB. OBJ groups are currently combined into one part, material appearance is ignored, and project geometry is stored in JSON. Mesh repair, full topology validation, a picking BVH, and large-model performance benchmarks are future work. Existing prototype projects with the old file extension can be renamed to `.resinroom`; the JSON schema remains version 1.
+
+The user tests the UI manually; contributors must not use computer-use tools, UI automation, or screen capture. Shared handoff instructions are in `AGENTS.md` and `CLAUDE.md`.
 
 ## Planned workflow
 
@@ -12,11 +37,11 @@ The project is currently in planning. No application or printer integration has 
 - Slice, inspect the exported layers, and transfer jobs to the printer over the local network.
 - Manage material profiles with source history and personal calibration.
 
-The initial target is single-vat Photon P1 printing on M4 and M5 Pro Macs. The proposed stack combines SwiftUI/AppKit, Metal, and a C++ resin engine based on a verified SLA-capable PrusaSlicer release.
+The initial target is single-vat Photon P1 printing on M4 and M5 Pro Macs. The UI uses SwiftUI/AppKit and Metal. A C++ resin engine based on a verified SLA-capable PrusaSlicer release is planned.
 
 ## Development and distribution
 
-The working folder and Git repository stay in Dropbox. Git history is pushed to the private [OpenSLA repository](https://github.com/robbietilton/OpenSLA). Finish Git operations and allow Dropbox to sync before switching Macs.
+The working folder and Git repository stay in Dropbox. Git history is pushed to the private [Resinroom repository](https://github.com/robbietilton/Resinroom). Finish Git operations and allow Dropbox to sync before switching Macs.
 
 Signed and notarized builds will be distributed through GitHub Releases, with Sparkle automatic updates. The private update authentication path will be verified before release.
 

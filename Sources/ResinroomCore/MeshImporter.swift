@@ -1,0 +1,149 @@
+import Foundation
+import simd
+
+public enum ImportUnit: String, CaseIterable, Identifiable, Sendable {
+    case millimeters = "Millimeters", centimeters = "Centimeters", meters = "Meters", inches = "Inches"
+    public var id: String { rawValue }
+    public var millimetersPerUnit: Float {
+        switch self { case .millimeters: 1; case .centimeters: 10; case .meters: 1000; case .inches: 25.4 }
+    }
+}
+
+public enum MeshImporter {
+    public static let maximumFileBytes = 256 * 1024 * 1024
+    public static let maximumTriangles = 5_000_000
+    public static func load(url: URL, unit: ImportUnit) throws -> Mesh {
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= maximumFileBytes else { throw ModelError.invalid("This prototype imports files up to 256 MB.") }
+        return try load(data: Data(contentsOf: url), fileExtension: url.pathExtension, unit: unit)
+    }
+    public static func load(data: Data, fileExtension: String, unit: ImportUnit = .millimeters) throws -> Mesh {
+        guard data.count <= maximumFileBytes else { throw ModelError.invalid("This prototype imports files up to 256 MB.") }
+        switch fileExtension.lowercased() {
+        case "stl": return try stl(data, unit.millimetersPerUnit)
+        case "obj": return try obj(data, unit.millimetersPerUnit)
+        default: throw ModelError.invalid("Only STL and OBJ are implemented in this checkpoint.")
+        }
+    }
+    private static func stl(_ data: Data, _ scale: Float) throws -> Mesh {
+        if data.count >= 84 {
+            let count = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 80, as: UInt32.self)) }
+            if 84 + UInt64(count) * 50 == UInt64(data.count) {
+                guard count > 0, count <= maximumTriangles else { throw ModelError.invalid("Invalid or oversized STL triangle count.") }
+                var points: [SIMD3<Float>] = []; points.reserveCapacity(Int(count)*3)
+                try data.withUnsafeBytes { bytes in
+                    for i in 0..<Int(count) {
+                        if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+                        for v in 0..<3 {
+                            let offset = 84+i*50+12+v*12
+                            func value(_ n: Int) -> Float {
+                                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset+n, as: UInt32.self))) * scale
+                            }
+                            points.append(SIMD3(value(0),value(4),value(8)))
+                        }
+                    }
+                }
+                return try Mesh(positions: points, indices: Array(0..<UInt32(points.count)))
+            }
+        }
+        guard let source = String(data: data, encoding: .utf8), source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("solid") else {
+            throw ModelError.invalid("The STL is truncated or has an invalid binary triangle count.")
+        }
+        var points: [SIMD3<Float>] = []
+        var inFacet = false; var loop = false; var count = 0; var sawEnd = false
+        for (lineNumber,line) in source.split(whereSeparator: \.isNewline).enumerated() {
+            if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation() }
+            let t = line.split(whereSeparator: \.isWhitespace)
+            guard let key = t.first else { continue }
+            switch key {
+            case "solid": guard !inFacet else { throw malformedSTL() }
+            case "facet": guard !inFacet, t.count == 5, t[1] == "normal" else { throw malformedSTL() }; inFacet = true; count = 0
+            case "outer": guard inFacet, !loop, count == 0, t.count == 2, t[1] == "loop" else { throw malformedSTL() }; loop = true
+            case "vertex":
+                guard inFacet, loop, count < 3, t.count == 4, let x = Float(t[1]), let y = Float(t[2]), let z = Float(t[3]) else { throw malformedSTL() }
+                points.append(SIMD3(x,y,z)*scale); count += 1
+                guard points.count <= maximumTriangles*3 else { throw ModelError.invalid("Too many STL triangles.") }
+            case "endloop": guard loop, count == 3 else { throw malformedSTL() }; loop = false
+            case "endfacet": guard inFacet, !loop, count == 3 else { throw malformedSTL() }; inFacet = false
+            case "endsolid": guard !inFacet else { throw malformedSTL() }; sawEnd = true
+            default: throw malformedSTL()
+            }
+        }
+        guard sawEnd, !inFacet, !points.isEmpty else { throw malformedSTL() }
+        return try Mesh(positions: points, indices: Array(0..<UInt32(points.count)))
+    }
+    private static func malformedSTL() -> ModelError { .invalid("The ASCII STL has malformed or incomplete facets.") }
+
+    private static func obj(_ data: Data, _ scale: Float) throws -> Mesh {
+        guard let source = String(data: data, encoding: .utf8) else { throw ModelError.invalid("OBJ must contain UTF-8 text.") }
+        var points: [SIMD3<Float>] = []; var indices: [UInt32] = []
+        for (lineNumber,line) in source.split(whereSeparator: \.isNewline).enumerated() {
+            if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation() }
+            let t = line.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0].split(whereSeparator: \.isWhitespace)
+            guard let key = t.first else { continue }
+            switch key {
+            case "v":
+                guard t.count >= 4, let x = Float(t[1]), let y = Float(t[2]), let z = Float(t[3]), x.isFinite, y.isFinite, z.isFinite else {
+                    throw ModelError.invalid("Invalid OBJ vertex on line \(lineNumber+1).")
+                }
+                var w: Float = 1
+                if t.count == 5 {
+                    guard let value = Float(t[4]), value.isFinite, abs(value) > 1e-12 else { throw ModelError.invalid("Invalid OBJ homogeneous coordinate.") }
+                    w = value
+                }
+                points.append(SIMD3(x,y,z)*(scale/w))
+                guard points.count <= maximumTriangles*3 else { throw ModelError.invalid("Too many OBJ vertices.") }
+            case "f":
+                guard t.count >= 4, t.count <= 257 else { throw ModelError.invalid("OBJ faces need 3–256 vertices.") }
+                let polygon: [Int] = try t.dropFirst().map { token in
+                    guard let head = token.split(separator: "/", omittingEmptySubsequences: false).first,
+                          let index = Int(head), index != 0 else { throw ModelError.invalid("Invalid OBJ face index.") }
+                    let resolved = index > 0 ? index-1 : points.count+index
+                    guard resolved >= 0, resolved < points.count else { throw ModelError.invalid("OBJ face references a missing vertex.") }
+                    return resolved
+                }
+                indices += try triangulate(polygon, points).map(UInt32.init)
+                guard indices.count/3 <= maximumTriangles else { throw ModelError.invalid("Too many OBJ triangles.") }
+            case "l", "p", "curv", "surf": throw ModelError.invalid("OBJ curves, points, and surfaces are not printable meshes. Export polygon geometry.")
+            default: break
+            }
+        }
+        return try Mesh(positions: points, indices: indices)
+    }
+
+    // Ear clipping handles concave planar faces; triangle fans silently fill concavities.
+    private static func triangulate(_ face: [Int], _ positions: [SIMD3<Float>]) throws -> [Int] {
+        if face.count == 3 { return face }
+        var n = SIMD3<Float>.zero
+        for i in face.indices { n += simd_cross(positions[face[i]], positions[face[(i+1)%face.count]]) }
+        guard simd_length(n) > 1e-8 else { throw ModelError.invalid("OBJ contains a degenerate polygon.") }
+        let normal = simd_normalize(n), origin = positions[face[0]]
+        let extent = max(Bounds(points: face.map { positions[$0] }).size.maxComponent,1)
+        guard face.allSatisfy({ abs(simd_dot(positions[$0]-origin,normal)) <= extent*1e-4 }) else {
+            throw ModelError.invalid("OBJ contains a non-planar polygon. Triangulate it in the source application.")
+        }
+        let axis = abs(n.x) > abs(n.y) ? (abs(n.x) > abs(n.z) ? 0 : 2) : (abs(n.y) > abs(n.z) ? 1 : 2)
+        func project(_ p: SIMD3<Float>) -> SIMD2<Float> {
+            switch axis { case 0: SIMD2(p.y,p.z); case 1: SIMD2(p.z,p.x); default: SIMD2(p.x,p.y) }
+        }
+        let p = face.map { project(positions[$0]) }
+        func cross(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x*b.y-a.y*b.x }
+        let area = p.indices.reduce(Float(0)) { $0+cross(p[$1],p[($1+1)%p.count]) }
+        let sign: Float = area >= 0 ? 1 : -1, epsilon: Float = extent*extent*1e-8
+        var remaining = Array(face.indices); var output: [Int] = []
+        while remaining.count > 3 {
+            var clipped = false
+            for i in remaining.indices {
+                let a = remaining[(i+remaining.count-1)%remaining.count], b = remaining[i], c = remaining[(i+1)%remaining.count]
+                guard sign*cross(p[b]-p[a],p[c]-p[b]) > epsilon else { continue }
+                let occupied = remaining.contains { k in
+                    guard k != a && k != b && k != c else { return false }
+                    return sign*cross(p[b]-p[a],p[k]-p[a]) >= -epsilon && sign*cross(p[c]-p[b],p[k]-p[b]) >= -epsilon && sign*cross(p[a]-p[c],p[k]-p[c]) >= -epsilon
+                }
+                if !occupied { output += [face[a],face[b],face[c]]; remaining.remove(at: i); clipped = true; break }
+            }
+            guard clipped else { throw ModelError.invalid("OBJ polygon cannot be triangulated. Check overlapping edges or duplicate vertices.") }
+        }
+        return output+remaining.map { face[$0] }
+    }
+}

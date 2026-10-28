@@ -1,0 +1,53 @@
+import SwiftUI
+import AppKit
+
+@main
+struct ResinroomApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var workspace = Workspace()
+    var body: some Scene {
+        Window("Resinroom", id: "workspace") {
+            WorkspaceView(workspace: workspace)
+                .onAppear { delegate.workspace = workspace }
+                .frame(minWidth: 1050, minHeight: 680)
+                .preferredColorScheme(.dark)
+        }
+        .defaultSize(width: 1400, height: 900)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Import Model…", action: workspace.chooseImport).keyboardShortcut("i")
+                Button("Open Project…", action: workspace.openProject).keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save Project") { workspace.save() }.keyboardShortcut("s")
+                Button("Save Project As…") { workspace.save(asNew: true) }.keyboardShortcut("s", modifiers: [.command,.shift])
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo", action: workspace.undo).keyboardShortcut("z").disabled(!workspace.canUndo || workspace.busyMessage != nil)
+                Button("Redo", action: workspace.redo).keyboardShortcut("z", modifiers: [.command,.shift]).disabled(!workspace.canRedo || workspace.busyMessage != nil)
+            }
+            CommandMenu("Viewport") {
+                Button("Frame Selected", action: workspace.frameSelection).keyboardShortcut(".", modifiers: [])
+                Button("Home") { workspace.cameraCommand = .init(action: .home) }
+                Button("Front") { workspace.cameraCommand = .init(action: .front) }
+                Button("Right") { workspace.cameraCommand = .init(action: .right) }
+                Button("Top") { workspace.cameraCommand = .init(action: .top) }
+                Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
+            }
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var workspace: Workspace?
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if workspace?.busyMessage != nil {
+            let alert = NSAlert(); alert.messageText = "An operation is still running"
+            alert.informativeText = "Wait for it to finish, or cancel the import before quitting."
+            alert.runModal(); return .terminateCancel
+        }
+        return workspace?.confirmDiscard() == false ? .terminateCancel : .terminateNow
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}

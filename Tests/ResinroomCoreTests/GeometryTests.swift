@@ -1,0 +1,98 @@
+import XCTest
+import simd
+@testable import ResinroomCore
+
+final class GeometryTests: XCTestCase {
+    private let triangle = """
+    solid triangle
+      facet normal 0 0 1
+        outer loop
+          vertex 0 0 0
+          vertex 1 0 0
+          vertex 0 1 0
+        endloop
+      endfacet
+    endsolid triangle
+    """
+    func testASCIISTLUnits() throws {
+        let mesh = try MeshImporter.load(data: Data(triangle.utf8),fileExtension: "STL",unit: .inches)
+        XCTAssertEqual(mesh.triangleCount,1)
+        XCTAssertEqual(mesh.bounds.size.x,25.4,accuracy: 0.0001)
+        XCTAssertEqual(mesh.bounds.size.y,25.4,accuracy: 0.0001)
+    }
+    func testBinarySTLWithSolidHeader() throws {
+        var data = Data(repeating: 0,count: 80)
+        data.replaceSubrange(0..<5,with: Data("solid".utf8))
+        var count: UInt32 = 1
+        withUnsafeBytes(of: &count) { data.append(contentsOf: $0) }
+        for value: Float in [0,0,1, 0,0,0, 2,0,0, 0,3,0] {
+            var bits = value.bitPattern.littleEndian
+            withUnsafeBytes(of: &bits) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: [0,0])
+        let mesh = try MeshImporter.load(data: data,fileExtension: "stl")
+        XCTAssertEqual(mesh.bounds.size,SIMD3(2,3,0))
+        XCTAssertThrowsError(try MeshImporter.load(data: data.dropLast(),fileExtension: "stl"))
+    }
+    func testMalformedAndNonFiniteSTLRejected() {
+        XCTAssertThrowsError(try MeshImporter.load(data: Data(triangle.replacingOccurrences(of: "endfacet",with: "").utf8),fileExtension: "stl"))
+        XCTAssertThrowsError(try MeshImporter.load(data: Data(triangle.replacingOccurrences(of: "vertex 1",with: "vertex nan").utf8),fileExtension: "stl"))
+    }
+    func testOBJNegativeIndicesAndConcavePolygon() throws {
+        let obj = """
+        v 0 0 0
+        v 3 0 0
+        v 3 1 0
+        v 1 1 0
+        v 1 3 0
+        v 0 3 0
+        f -6 -5 -4 -3 -2 -1
+        """
+        let mesh = try MeshImporter.load(data: Data(obj.utf8),fileExtension: "obj")
+        XCTAssertEqual(mesh.triangleCount,4)
+        var area: Float = 0
+        for i in stride(from: 0,to: mesh.indices.count,by: 3) {
+            let p = (0..<3).map { mesh.positions[Int(mesh.indices[i+$0])] }
+            area += simd_length(simd_cross(p[1]-p[0],p[2]-p[0]))/2
+        }
+        XCTAssertEqual(area,5,accuracy: 0.0001)
+    }
+    func testOBJInvalidReferencesAndDegenerateFacesRejected() {
+        for face in ["f 0 2 3","f 1 2 9","f 1 1 2"] {
+            let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\n"+face
+            XCTAssertThrowsError(try MeshImporter.load(data: Data(obj.utf8),fileExtension: "obj"))
+        }
+    }
+    func testTransformAndDropUseRotatedBounds() {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation.y = 90
+        object.transform.scale = 2
+        object.transform.position = SIMD3(80,10,15)
+        object.centerOnPlate()
+        XCTAssertEqual(object.worldBounds.center.x,0,accuracy: 0.001)
+        XCTAssertEqual(object.worldBounds.center.y,0,accuracy: 0.001)
+        XCTAssertEqual(object.worldBounds.minimum.z,0,accuracy: 0.001)
+        XCTAssertEqual(object.worldBounds.size.x,80,accuracy: 0.001)
+        XCTAssertTrue(BuildPlate.contains(object.worldBounds))
+        object.transform.position.x = 500
+        XCTAssertFalse(BuildPlate.contains(object.worldBounds))
+    }
+    func testProjectRoundTripPreservesGeometryAndTransforms() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(15,30,45); object.transform.position = SIMD3(4,5,6)
+        let decoded = try Project.read(Project(objects: [object]).data())
+        XCTAssertEqual(decoded.objects[0].transform,object.transform)
+        XCTAssertEqual(decoded.objects[0].mesh.positions,object.mesh.positions)
+        XCTAssertEqual(decoded.objects[0].mesh.indices,object.mesh.indices)
+        XCTAssertEqual(decoded.objects[0].id,object.id)
+    }
+    func testFutureVersionAndDuplicateIDsRejected() throws {
+        XCTAssertThrowsError(try Project.read(Data("{\"formatVersion\":999}".utf8)))
+        let object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        XCTAssertThrowsError(try Project.read(Project(objects: [object,object]).data()))
+    }
+    func testInvalidScaleRejectedOnLoad() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock()); object.transform.scale = -1
+        XCTAssertThrowsError(try Project.read(Project(objects: [object]).data()))
+    }
+}
