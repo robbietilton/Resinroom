@@ -57,7 +57,22 @@ extension ResinroomApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace?
+    /// Posted by `Scripts/quit.swift --discard` so a rebuild can relaunch without prompts (the user's standing preference).
+    static let discardAndQuit = Notification.Name("com.robbietilton.Resinroom.discardAndQuit")
+    private var discarding = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DistributedNotificationCenter.default().addObserver(forName: Self.discardAndQuit, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                self.discarding = true
+                if NSApp.modalWindow != nil { NSApp.abortModal() } // Close any open dialog first.
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if discarding { workspace?.cancelJob(); workspace?.clearRecovery(); return .terminateNow }
         if workspace?.busyMessage != nil {
             let alert = NSAlert(); alert.messageText = "An operation is still running"
             alert.informativeText = "Wait for it to finish, or cancel the import before quitting."

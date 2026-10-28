@@ -51,7 +51,10 @@ final class ViewportView: MTKView {
             picking?.cancel()
             let starts = Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id, $0.transform) })
             drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot)
-            drag?.reference = dragParameter(point: point)
+            // Compute before assigning: `drag?.reference = dragParameter(…)` holds write access to `drag`
+            // while dragParameter reads it, which traps at runtime (exclusivity violation).
+            let reference = dragParameter(point: point)
+            drag?.reference = reference
             renderer.dragPivot = workspace.tool == .rotate ? pivot : nil; renderer.highlightedAxis = axis
             workspace.beginInteraction(); return
         }

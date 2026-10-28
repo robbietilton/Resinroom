@@ -8,6 +8,7 @@ if [ ! -d "$build_root/Build/Products/$configuration/Resinroom.app" ]; then
   printf '%s\n' 'Build first with: bash Scripts/build.sh' >&2
   exit 1
 fi
-swift Scripts/quit.swift
+# The user prefers relaunches to discard unsaved changes rather than prompt (2026-10-28).
+swift Scripts/quit.swift --discard
 bash Scripts/run.sh
 printf '%s\n' 'Launched the latest Resinroom build.'

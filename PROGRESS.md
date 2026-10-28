@@ -13,7 +13,7 @@ The first offline workspace checkpoint is ready for user testing. No background 
 - Private remote: https://github.com/robbietilton/Resinroom.
 - Apple silicon, single-vat P1. Main Mac M5 Pro/64 GB; secondary M4/16 GB.
 - GitHub Releases and Sparkle are planned; no signing keys or update feed configured yet.
-- No computer-use tools, UI automation, or screen capture. Use terminal builds/tests and let the user test the app. The user now explicitly requests a graceful quit/relaunch after each completed build; use Scripts/relaunch.sh without force-quitting. Keep responses and tool output concise.
+- No computer-use tools, UI automation, or screen capture. Use terminal builds/tests and let the user test the app. The user requests a relaunch after each completed build and (2026-10-28) wants it to discard unsaved changes without prompting; `Scripts/relaunch.sh` does this via `quit.swift --discard`. Keep responses and tool output concise.
 
 ## Completed before implementation
 
@@ -252,3 +252,9 @@ User reported the printer is busy printing (LAN Mode off for it): no printer con
 
 Found the user-facing app was an unoptimized Debug build: antialiased slicing measured 2,231 ms/layer at -Onone vs ~20 ms optimized (hard-edged 7 vs ~1 ms), so exports would take minutes. `Scripts/build.sh`, `run.sh`, `relaunch.sh` now default to Release (`RESINROOM_CONFIGURATION=Debug` to opt back in). Verified the Release build compiles every module with `-O` (no `-Onone`), built, and relaunched; the app now runs from `…/Build/Products/Release/Resinroom.app`. macOS may ask for Local Network permission again for this binary. Printer auto-connect was already off, so the relaunch made no printer contact while it is printing.
 Relaunch after this checkpoint was NOT completed: the running app had unsaved changes, so the graceful quit showed its discard dialog to the user; no force-quit. The new Release build loads on the user's next quit/launch.
+
+## Relaunch discards unsaved work; gizmo crash fix — 2026-10-28
+
+- User instruction (2026-10-28): relaunches should close Resinroom and discard unsaved changes without prompting. App now observes the distributed notification `com.robbietilton.Resinroom.discardAndQuit`: it aborts any open modal dialog, cancels running jobs, clears the recovery snapshot, and terminates. `Scripts/quit.swift --discard` posts it (falls back to terminating builds that predate the handler, then removes their recovery file); `relaunch.sh` uses `--discard`. AGENTS.md updated. Verified: new build closed and relaunched in ~1 s via the handler (new PID, no fallback).
+- **Crash fixed:** the user's 11:32 crash report (SIGABRT, `_swift_reportExclusivityConflict` in `ViewportView.dragParameter` from `mouseDown`) — grabbing any gizmo handle crashed. `drag?.reference = dragParameter(point:)` held write access to `drag` while `dragParameter` read it; Swift enforces exclusivity at runtime in optimized builds too. Now computed first, then assigned. Reproduced the exact pattern in a standalone -O program (old traps with "Simultaneous accesses…", fixed runs). This means the gizmo checkpoints above were never usable until now; the user should re-test handle dragging.
+Validation: Release build ok; 46 tests pass; relaunched via the discard handler.
