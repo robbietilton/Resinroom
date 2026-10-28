@@ -10,7 +10,7 @@ final class Workspace: ObservableObject {
     @Published var pendingImport: URL?
     @Published var errorMessage: String?
     @Published var busyMessage: String?
-    @Published var isDirty = false
+    @Published var isDirty = false { didSet { scheduleRecovery() } }
     @Published var projectURL: URL?
     @Published var cameraCommand: CameraCommand = .init(action: .home)
     @Published var canUndo = false
@@ -26,6 +26,8 @@ final class Workspace: ObservableObject {
     private var undoStates: [Project] = []
     private var redoStates: [Project] = []
     private var job: Task<Void, Never>?
+    private var recoveryWork: DispatchWorkItem?
+    private var recoveryWriting = false, recoveryPending = false
     private var generation = UUID()
     var selected: SceneObject? { objects.first { $0.id == selection } }
     var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
@@ -191,6 +193,64 @@ final class Workspace: ObservableObject {
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
         }
     }
+    // MARK: Crash recovery
+
+    /// Unsaved plates are snapshotted a few seconds after each change, outside Dropbox, and offered back on launch.
+    static let recoveryURL: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Resinroom/Recovery/unsaved-plate.resinroom")
+    }()
+
+    private func scheduleRecovery() {
+        recoveryWork?.cancel()
+        guard isDirty else { clearRecovery(); return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.writeRecovery() } }
+        recoveryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    private func writeRecovery() {
+        guard isDirty, !objects.isEmpty else { return }
+        guard !recoveryWriting else { recoveryPending = true; return }
+        recoveryWriting = true
+        let snapshot = Project(objects: objects, material: material), url = Self.recoveryURL
+        Task {
+            try? await Task.detached(priority: .utility) {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try snapshot.data().write(to: url, options: .atomic)
+            }.value
+            recoveryWriting = false
+            // A save or discard that happened during the write wins; otherwise catch up with newer edits.
+            if !isDirty { clearRecovery() } else if recoveryPending { recoveryPending = false; writeRecovery() }
+        }
+    }
+
+    func clearRecovery() {
+        recoveryWork?.cancel(); recoveryWork = nil; recoveryPending = false
+        try? FileManager.default.removeItem(at: Self.recoveryURL)
+    }
+
+    func offerRecovery() {
+        let url = Self.recoveryURL
+        guard objects.isEmpty, let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let size = values.fileSize, size > 0 else { return }
+        let alert = NSAlert(); alert.messageText = "Recover your unsaved plate?"
+        let when = values.contentModificationDate?.formatted(date: .abbreviated, time: .shortened) ?? "earlier"
+        alert.informativeText = "Resinroom didn’t quit normally. An unsaved plate from \(when) can be restored."
+        alert.addButton(withTitle: "Restore"); alert.addButton(withTitle: "Discard")
+        guard alert.runModal() == .alertFirstButtonReturn else { clearRecovery(); return }
+        guard size <= 512*1024*1024 else { errorMessage = "The recovered plate is too large to open."; return }
+        busyMessage = "Restoring plate…"
+        job = Task {
+            do {
+                let project = try await Task.detached(priority: .userInitiated) { try Project.read(Data(contentsOf: url)) }.value
+                objects = project.objects; material = project.material; selection = objects.first?.id; projectURL = nil
+                undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil; isDirty = true
+                cameraCommand = .init(action: .home)
+            } catch { busyMessage = nil; errorMessage = "The recovered plate couldn’t be read: \(error.localizedDescription)" }
+        }
+    }
+
     func confirmDiscard() -> Bool {
         guard !isDirty else {
             let alert = NSAlert(); alert.messageText = "Discard unsaved changes?"

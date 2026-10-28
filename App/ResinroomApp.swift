@@ -10,7 +10,7 @@ struct ResinroomApp: App {
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
             WorkspaceView(workspace: workspace, printer: printer)
-                .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printer.resume() }
+                .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printer.resume(); workspace.offerRecovery() }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
         }
@@ -59,7 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = "Wait for it to finish, or cancel the import before quitting."
             alert.runModal(); return .terminateCancel
         }
-        return workspace?.confirmDiscard() == false ? .terminateCancel : .terminateNow
+        guard workspace?.confirmDiscard() != false else { return .terminateCancel }
+        workspace?.clearRecovery() // Saved or deliberately discarded: nothing to recover next launch.
+        return .terminateNow
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
