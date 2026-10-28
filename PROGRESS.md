@@ -130,3 +130,13 @@ Read-only probe (ping, TCP connect checks, two HTTP GETs; nothing uploaded or co
 - Live print state is therefore not yet readable. Likely needs LAN Mode enabled on the printer (which on other models starts the local MQTT broker and may disable cloud control). That is a user decision on the printer itself.
 
 Next: user decides whether to enable LAN Mode; then re-check for 9883 and, with approval, attempt the `/ctrl` handshake read-only. In parallel (no hardware): Swift PP1 reader with tests.
+
+## Phase 0: LAN Mode handshake — 2026-10-28
+
+User enabled LAN Mode on the printer (screen: "LAN mode is on - <printer-ip>"). Afterwards `/info` reports `ctrlType: "lan"` and TCP 8883 opens (TLS, self-signed cert issued by "TLS Project Dodgy Certificate Authority", CN = printer IP). Unlike Kobra notes (9883), the P1 broker is 8883.
+
+Signed credential handshake works (scheme per MIT-licensed stribor/anycubic_kobrax `lan_credentials.py`): `POST <ctrlInfoUrl>?ts=<ms>&nonce=<6 alnum>&sign=md5(md5(token[0:16]) + ts + nonce)&did=<uuid hex upper>` with empty body → `{"code":200,"data":{"info":<base64>,"token":<iv>}}`; AES-128-CBC/PKCS7, key = token[16:32] (ASCII), IV = data.token (ASCII). Unsigned JSON/form bodies return code 19002. Decrypted fields: deviceType, broker (`<ip>:8883`), clientId, deviceId, username, password, cacrt, modeId 131, modelName, ip, mac, fileUploadUrl (`http://<ip>:18910/upload/`), rtsp (empty), accountDeleteUrl. No client cert/key fields on P1 (Kobra returns devicecrt/devicepk). Credentials are only in the session scratchpad; never commit/log them. Note: Xcode's python3 gets "No route to host" on the LAN (macOS Local Network permission); curl/nc work.
+
+Topics seen in Workshop libraries: printer reports `anycubic/anycubicCloud/v1/printer/public/{modeId}/{deviceId}/#`; commands `anycubic/anycubicCloud/v1/slicer/printer/{modeId}/{deviceId}/{type}` with JSON `{type, action, timestamp(ms), msgid(uuid), ...}`.
+
+Paused before connecting to MQTT because the user may start a print with Anycubic software. Next: native Swift MQTT-over-TLS read-only client (subscribe to reports, then `status`/`info` query only), run when the printer is idle or with the user's OK during a print. No upload/control yet.
