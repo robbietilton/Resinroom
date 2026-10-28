@@ -234,7 +234,7 @@ final class Workspace: ObservableObject {
             }
             let alert = NSAlert(); alert.messageText = "Export a print file without supports?"
             alert.informativeText = """
-            Slices \(objects.count == 1 ? "1 part" : "\(objects.count) parts"). Parts must rest flat on the plate; overhangs will not print.
+            Slices \(objects.count == 1 ? "1 part" : "\(objects.count) parts") with 16-level antialiased edges. Parts must rest flat on the plate; overhangs will not print.
 
             \(summary)
 
@@ -254,7 +254,7 @@ final class Workspace: ObservableObject {
         job = Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    let data = try PlateExport.export(snapshot, template: file, material: chosen, progress: { fraction in
+                    let data = try PlateExport.export(snapshot, template: file, material: chosen, antialias: true, progress: { fraction in
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }, isCancelled: cancel.isSet)
                     try data.write(to: destination, options: .atomic)

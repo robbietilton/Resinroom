@@ -58,3 +58,30 @@ final class MeshSlicerTests: XCTestCase {
         XCTAssertEqual(try file.layer(40).litPixels, 30 * 20) // 1 mm pixels in the test template.
     }
 }
+
+final class AntialiasTests: XCTestCase {
+    private let raster = PlateRaster(width: 400, height: 300, pitchX: 0.1, pitchY: 0.1)
+
+    func testPixelAlignedEdgesMatchHardEdges() throws {
+        let slicer = try MeshSlicer(objects: [SceneObject(name: "block", mesh: .calibrationBlock())])
+        let hard = slicer.layer(5, thickness: 0.05, raster: raster), soft = slicer.layer(5, thickness: 0.05, raster: raster, antialias: true)
+        XCTAssertEqual(try PW0.decode(soft.image, width: 400, height: 300).pixels, try PW0.decode(hard.image, width: 400, height: 300).pixels)
+        XCTAssertEqual(soft.litPixels, hard.litPixels)
+    }
+
+    func testPartialPixelsGetProportionalGreyAndAreaIsPreserved() throws {
+        var shifted = SceneObject(name: "block", mesh: .calibrationBlock())
+        shifted.transform.position = SIMD3(0.04, 0.025, 0) // 0.4 pixel in X (clear of rounding ties), a quarter in Y.
+        let layer = try MeshSlicer(objects: [shifted]).layer(5, thickness: 0.05, raster: raster, antialias: true)
+        let pixels = try PW0.decode(layer.image, width: 400, height: 300).pixels
+        let midRow = 150 * 400
+        XCTAssertEqual(pixels[midRow + 50], 153)  // Left edge column 60% covered → level 9 × 17.
+        XCTAssertEqual(pixels[midRow + 350], 102) // Right edge column 40% covered → level 6 × 17.
+        XCTAssertEqual(pixels[midRow + 200], 255)
+        // Rotated block: summed grey coverage matches the exact 600 mm² cross-section within 0.2%.
+        var rotated = SceneObject(name: "rot", mesh: .calibrationBlock()); rotated.transform.rotation.z = 17
+        let r = try MeshSlicer(objects: [rotated]).layer(5, thickness: 0.05, raster: raster, antialias: true)
+        let covered = try PW0.decode(r.image, width: 400, height: 300).pixels.reduce(0.0) { $0 + Double($1) / 255 } * 0.01
+        XCTAssertEqual(covered, 600, accuracy: 1.2)
+    }
+}

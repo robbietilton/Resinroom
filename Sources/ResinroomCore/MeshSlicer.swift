@@ -3,7 +3,8 @@ import simd
 
 /// Slices plate objects into hard-edged P1 layers. Each layer is cut at its mid-height; pixels whose
 /// centres have non-zero winding are exposed, so overlapping parts merge and correctly wound holes stay open.
-/// No supports, antialiasing, or shrinkage compensation: parts must sit flat on the plate.
+/// Optional antialiasing uses four sub-scanlines per row with exact horizontal coverage, mapped to 4-bit grey.
+/// No supports or shrinkage compensation: parts must sit flat on the plate.
 public struct MeshSlicer: Sendable {
     struct Triangle { var a, b, c: SIMD3<Double>; var zMin, zMax: Double }
     struct Segment { var p, q: SIMD2<Double> } // Oriented so the solid is on the left (CCW outer boundaries).
@@ -51,8 +52,9 @@ public struct MeshSlicer: Sendable {
         return out
     }
 
-    public func layer(_ index: Int, thickness: Double, raster: PlateRaster) -> EncodedLayer {
+    public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false) -> EncodedLayer {
         let segments = segments(at: (Double(index) + 0.5) * thickness)
+        if antialias { return antialiased(segments, raster: raster) }
         // Bucket each segment's crossings by row (pixel centres, half-open in y).
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: raster.height)
         for s in segments where s.p.y != s.q.y {
@@ -90,6 +92,63 @@ public struct MeshSlicer: Sendable {
         return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: Self.loops(segments))
     }
 
+    static let subrows = 4
+
+    /// Filled x-intervals (non-zero winding) along a horizontal line at `y`.
+    static func spans(_ crossings: [(x: Double, winding: Int)]) -> [(Double, Double)] {
+        var out: [(Double, Double)] = [], winding = 0, start = 0.0
+        for crossing in crossings.sorted(by: { $0.x < $1.x }) {
+            let before = winding; winding += crossing.winding
+            if before == 0 && winding != 0 { start = crossing.x } else if before != 0 && winding == 0 { out.append((start, crossing.x)) }
+        }
+        return out
+    }
+
+    private func antialiased(_ segments: [Segment], raster: PlateRaster) -> EncodedLayer {
+        let n = Self.subrows, lines = raster.height * n, pitch = raster.pitchY / Double(n)
+        let sub = PlateRaster(width: 1, height: lines, pitchX: 1, pitchY: pitch)
+        var crossings = [[(x: Double, winding: Int)]](repeating: [], count: lines)
+        for s in segments where s.p.y != s.q.y {
+            let winding = s.q.y < s.p.y ? 1 : -1
+            for line in sub.rows(min(s.p.y, s.q.y), max(s.p.y, s.q.y)) {
+                let y = sub.y(row: line) + pitch / 2
+                crossings[line].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))
+            }
+        }
+        var coverage = [Double](repeating: 0, count: raster.width)
+        var runs: [(level: UInt8, count: Int)] = []
+        func emit(_ level: UInt8, _ count: Int) {
+            guard count > 0 else { return }
+            if let last = runs.last, last.level == level { runs[runs.count - 1].count += count } else { runs.append((level, count)) }
+        }
+        let half = Double(raster.width) / 2
+        var lit = 0, minC = Int.max, maxC = -1, minR = Int.max, maxR = -1
+        for row in 0..<raster.height {
+            var low = Int.max, high = Int.min // Columns touched this row.
+            for k in 0..<n {
+                for (x0, x1) in Self.spans(crossings[row * n + k]) {
+                    // Pixel-space coordinates; each sub-row contributes 1/n of a pixel's height.
+                    let a = max(x0 / raster.pitchX + half, 0), b = min(x1 / raster.pitchX + half, Double(raster.width))
+                    guard b > a else { continue }
+                    let first = Int(a), last = min(Int(b.rounded(.up)) - 1, raster.width - 1)
+                    for c in first...last { coverage[c] += (min(b, Double(c + 1)) - max(a, Double(c))) / Double(n) }
+                    low = min(low, first); high = max(high, last + 1)
+                }
+            }
+            guard low < high else { emit(0, raster.width); continue }
+            emit(0, low)
+            for c in low..<high {
+                let level = UInt8(min(max((coverage[c] * 15).rounded(), 0), 15)); coverage[c] = 0
+                emit(level, 1)
+                if level > 0 { lit += 1; minC = min(minC, c); maxC = max(maxC, c); minR = min(minR, row); maxR = row }
+            }
+            emit(0, raster.width - high)
+        }
+        let bounds = maxC < 0 ? nil : PlateRect(x0: raster.x(column: minC), y0: raster.y(row: minR),
+                                                x1: raster.x(column: maxC + 1), y1: raster.y(row: maxR + 1))
+        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: Self.loops(segments))
+    }
+
     /// Number of closed outlines, found by chaining segment endpoints (quantized to 0.1 µm).
     static func loops(_ segments: [Segment]) -> Int {
         func key(_ p: SIMD2<Double>) -> SIMD2<Int64> { SIMD2(Int64((p.x * 10_000).rounded()), Int64((p.y * 10_000).rounded())) }
@@ -110,7 +169,7 @@ public struct MeshSlicer: Sendable {
 
 /// Slices the plate and packages it with a Workshop template's printer/resin settings.
 public enum PlateExport {
-    public static func export(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil,
+    public static func export(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil, antialias: Bool = false,
                               progress: @escaping @Sendable (Double) -> Void = { _ in },
                               isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         guard !objects.isEmpty else { throw ModelError.invalid("There is nothing on the plate to export.") }
@@ -130,7 +189,7 @@ public enum PlateExport {
         let results = LayerResults(count: count)
         DispatchQueue.concurrentPerform(iterations: count) { i in
             guard !isCancelled() else { return }
-            results.set(i, slicer.layer(i, thickness: thickness, raster: raster))
+            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias))
             progress(results.fraction)
         }
         guard !isCancelled() else { throw CancellationError() }

@@ -4,7 +4,7 @@ import ResinroomCore
 /// Developer tool, using a known-good Workshop export as the template:
 /// `calibration <template.pp1> <output.pp1>` writes the asymmetric L calibration job;
 /// `slice <template.pp1> <output.pp1> <model.stl|obj> [mm|cm|in] [preset id]` centres one mesh on the plate and slices it
-/// (no supports), optionally with a factory preset from the installed Photon Workshop library.
+/// (no supports, antialiased like the app), optionally with a factory preset from the installed Photon Workshop library.
 /// Both re-read and verify every written layer.
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "slice", (4...6).contains(arguments.count) {
@@ -22,13 +22,13 @@ if arguments.first == "slice", (4...6).contains(arguments.count) {
         guard output.standardizedFileURL != URL(fileURLWithPath: arguments[1]).standardizedFileURL else { throw ModelError.invalid("Refusing to overwrite the template.") }
         var object = SceneObject(name: model.lastPathComponent, mesh: try MeshImporter.load(url: model, unit: unit)); object.centerOnPlate()
         guard BuildPlate.contains(object.worldBounds) else { throw ModelError.invalid("The model does not fit the build volume.") }
-        try PlateExport.export([object], template: template, material: material).write(to: output, options: .atomic)
+        try PlateExport.export([object], template: template, material: material, antialias: true).write(to: output, options: .atomic)
         let sliced = Date()
         // Verify by decoding every layer of the written file.
         let written = try PP1File(url: output)
         let pixel = template.machine.pixelX * template.machine.pixelY / 1_000_000
-        var volume = 0.0
-        for i in written.layers.indices { volume += Double(try written.layer(i).litPixels) * pixel * written.layers[i].thickness }
+        var volume = 0.0 // Grey-weighted, so antialiased edges count by coverage.
+        for i in written.layers.indices { volume += try written.layer(i).coveredPixels * pixel * written.layers[i].thickness }
         print("\(object.mesh.triangleCount) triangles, \(written.layers.count) layers, \(String(format: "%.2f", volume / 1000)) ml; export \(String(format: "%.1f", sliced.timeIntervalSince(started))) s, total \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         print("active resin \(written.activeResin ?? "?"); exposures \(Set(written.layers.map(\.exposure)).sorted()) s; layer \(written.layers[0].thickness) mm")
         print("verified: every layer decodes → \(output.path)")

@@ -116,7 +116,9 @@ public struct LayerRaster: Sendable {
     public let width: Int
     public let height: Int
     public let pixels: [UInt8] // Row-major, `width` pixels per row.
-    public var litPixels: Int { pixels.reduce(0) { $0 + ($1 > 0 ? 1 : 0) } }
+    public var litPixels: Int { pixels.withUnsafeBufferPointer { p in var n = 0; for v in p where v > 0 { n += 1 }; return n } }
+    /// Exposure-weighted pixel count: antialiased edge pixels count by their grey level.
+    public var coveredPixels: Double { pixels.withUnsafeBufferPointer { p in var n = 0; for v in p { n += Int(v) }; return Double(n) / 255 } }
     /// Inclusive pixel bounds of exposed pixels, or nil for an empty layer.
     public var litBounds: (minX: Int, minY: Int, maxX: Int, maxY: Int)? {
         var minX = width, minY = height, maxX = -1, maxY = -1
