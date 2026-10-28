@@ -103,6 +103,9 @@ public struct PP1File: Sendable {
                               width: machine.resolutionX, height: machine.resolutionY)
     }
     public func preview(_ name: String) throws -> Data { try archive.read(name, limit: 16 << 20) }
+    /// Raw bytes of a metadata entry, for building new files from a known-good template.
+    public func entry(_ name: String) throws -> Data { try archive.read(name, limit: 64 << 20) }
+    public var entryNames: [String] { archive.names }
 }
 
 public struct LayerRaster: Sendable {
@@ -164,17 +167,28 @@ public enum PW0 {
         return LayerRaster(width: width, height: height, pixels: pixels)
     }
 
-    /// Encodes 8-bit grey by rounding to 4-bit levels. Used for round-trip tests and, later, export.
+    /// Encodes 8-bit grey by rounding to 4-bit levels.
     public static func encode(_ pixels: [UInt8]) -> Data {
-        var out = Data(), i = 0
-        while i < pixels.count {
-            let level = UInt8((Int(pixels[i]) + 8) / 17)
+        var runs: [(level: UInt8, count: Int)] = []
+        for pixel in pixels {
+            let level = UInt8((Int(pixel) + 8) / 17)
+            if let last = runs.last, last.level == level { runs[runs.count - 1].count += 1 } else { runs.append((level, 1)) }
+        }
+        return encode(runs: runs)
+    }
+
+    /// Encodes (4-bit level, pixel count) runs, splitting each at the codec's per-run maximum.
+    public static func encode(runs: [(level: UInt8, count: Int)]) -> Data {
+        var out = Data()
+        for (level, count) in runs {
             let limit = (level == 0 || level == 0xf) ? 0xfff : 0xf
-            var run = 1
-            while i + run < pixels.count, run < limit, UInt8((Int(pixels[i + run]) + 8) / 17) == level { run += 1 }
-            if limit == 0xfff { out.append(level << 4 | UInt8(run >> 8)); out.append(UInt8(run & 0xff)) }
-            else { out.append(level << 4 | UInt8(run)) }
-            i += run
+            var remaining = count
+            while remaining > 0 {
+                let run = min(remaining, limit)
+                if limit == 0xfff { out.append(level << 4 | UInt8(run >> 8)); out.append(UInt8(run & 0xff)) }
+                else { out.append(level << 4 | UInt8(run)) }
+                remaining -= run
+            }
         }
         return out
     }

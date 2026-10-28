@@ -7,6 +7,7 @@ let package = Package(
     products: [.library(name: "ResinroomCore", targets: ["ResinroomCore"])],
     targets: [
         .target(name: "ResinroomCore", path: "Sources/ResinroomCore"),
+        .executableTarget(name: "ResinroomTool", dependencies: ["ResinroomCore"], path: "Sources/ResinroomTool"),
         .testTarget(name: "ResinroomCoreTests", dependencies: ["ResinroomCore"], path: "Tests/ResinroomCoreTests")
     ]
 )
