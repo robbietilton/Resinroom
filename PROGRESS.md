@@ -151,3 +151,12 @@ Working read-only status path verified on the P1 (firmware v5.0.6.7, LAN Mode on
 - Probe was an ad-hoc Swift script (Network.framework) in the session scratchpad; no upload, print, motion, or settings command was sent.
 
 Next: native `PrinterLink` in the app (handshake + MQTT read-only status, credentials kept in memory, CA pinning), then the Swift PP1 reader; file upload (`fileUploadUrl` `/upload/`) only after a reviewed calibration PP1 and explicit user approval.
+
+## Live printer status in the app — 2026-10-28
+
+Properties panel printer section now shows read-only live status over LAN Mode: status dot + state (Idle/Printing/…/errors), resin temperature, any `print/report` scalar fields, last update time, IP field with Connect/Disconnect. Host and auto-connect preference persist in UserDefaults; reconnects with 5→60 s backoff and treats >45 s of silence as a dead link.
+- `Sources/ResinroomCore/AnycubicLAN.swift`: signed handshake, AES-CBC bundle decode (credentials redacted in `description`), exact report topics, status query, minimal MQTT 3.1.1 framing/streaming parser, `PrinterReport`. Tests in `AnycubicLANTests.swift` (independent md5 vector, encrypt→decrypt round trip, partial-read framing, malformed length, report flattening).
+- `App/PrinterLink.swift`: only ever contacts the user-entered IPv4 host (ignores advertised ctrl URL/broker host); TLS pinned to the printer-supplied `cacrt` (basic X.509 chain, anchor-only, no hostname check because the leaf names an IP); sends only CONNECT, SUBSCRIBE, PINGREQ, DISCONNECT and status queries. Credentials in memory only.
+- Info.plist: `NSLocalNetworkUsageDescription`, `NSAllowsLocalNetworking`. First connect may trigger the macOS Local Network prompt; denial surfaces as an error with the Settings path.
+Validation: `bash Scripts/test.sh` 27 tests, 0 failures; `bash Scripts/build.sh` succeeds; shader check passes. Live harness compiled from the same core sources and TLS verify logic against the idle P1: handshake ok, pinned trust true, CONNACK 0, SUBACK all granted, status `free`. The app UI itself was not exercised by the agent (no UI automation). `print/report` fields during an actual print are unverified.
+User test: enter <printer-ip>, Connect, allow Local Network if asked; expect Idle + resin temperature updating every ~5 s; Disconnect; relaunch (should auto-connect).

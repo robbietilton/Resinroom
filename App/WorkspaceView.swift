@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
+    @ObservedObject var printer: PrinterLink
     @State private var importUnit: ImportUnit = .millimeters
     private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
 
@@ -167,11 +168,7 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Photon P1", systemImage: "printer").font(.headline)
-                    Text("Single vat · 14K").font(.caption).foregroundStyle(.secondary)
-                    Text("Offline preparation only. Export calibration has not been verified.").font(.caption).foregroundStyle(.secondary)
-                }
+                PrinterStatusView(printer: printer, accent: accent)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Material").font(.headline)
@@ -270,5 +267,49 @@ struct TransformBar: View {
         TextField("", value: value, format: .number.precision(.fractionLength(0...2)))
             .textFieldStyle(.roundedBorder).frame(width: 64).controlSize(.small)
             .onSubmit { apply(draft) }
+    }
+}
+
+struct PrinterStatusView: View {
+    @ObservedObject var printer: PrinterLink
+    let accent: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Photon P1", systemImage: "printer").font(.headline)
+            Text("Single vat · 14K").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                Circle().fill(dotColor).frame(width: 7, height: 7)
+                Text(printer.statusText).font(.caption.bold()).fixedSize(horizontal: false, vertical: true)
+            }
+            if printer.phase == .online {
+                Group {
+                    if let temperature = printer.resinTemperature {
+                        LabeledContent("Resin temperature", value: "\(temperature.formatted(.number.precision(.fractionLength(1)))) °C")
+                    }
+                    ForEach(printer.printFields.keys.sorted(), id: \.self) { key in
+                        LabeledContent(key.replacingOccurrences(of: "_", with: " ").capitalized, value: printer.printFields[key] ?? "")
+                    }
+                    if let date = printer.lastUpdate {
+                        Text("Updated \(date.formatted(date: .omitted, time: .standard))").foregroundStyle(.secondary)
+                    }
+                }.font(.caption)
+            }
+            HStack {
+                TextField("Printer IP", text: $printer.host).textFieldStyle(.roundedBorder).controlSize(.small)
+                    .onSubmit(printer.connect).disabled(printer.phase == .online || printer.phase == .connecting)
+                if printer.phase == .off { Button("Connect", action: printer.connect).controlSize(.small) }
+                else { Button("Disconnect", action: printer.disconnect).controlSize(.small) }
+            }
+            Text("Live status is read-only over LAN Mode. Resinroom doesn’t send jobs or control the printer yet.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private var dotColor: Color {
+        switch printer.phase {
+        case .online: accent
+        case .connecting: .yellow
+        case .failed: .orange
+        case .off: .secondary
+        }
     }
 }
