@@ -271,3 +271,12 @@ Per the user's design: fresh installs start with **no printer**; the left panel 
 `App/PrinterStore.swift` (`PrinterModel`, `PrinterConfig`, `PrinterStore`, UserDefaults `printers.v1`); `PrinterLink` no longer persists its own host/auto-connect. The earlier prototype's single `printerHost` migrates once into a saved P1 with its previous auto-connect value (this user's: <printer-ip>, off — so no printer contact on relaunch). To see the empty first-run state, remove that printer via Edit.
 Validation: Release build ok; relaunched via discard handler; migrated record inspected in defaults. UI not exercised by the agent.
 User test: Edit → Remove the migrated printer → panel shows Add Printer… → Add → pick Photon P1 → enter IP → Add → status connects (needs LAN Mode on; fails gracefully with LAN off) → printer menu → Edit name/IP → Disconnect → relaunch (stays disconnected).
+
+## Deferred after checking — 2026-10-28
+
+- Shrinkage compensation: all 42 installed P1 factory presets have `material_scale_xyz` = (1, 1, 1) (40 with mode 1, 2 without the field), so it would change nothing today; implement when user presets with non-unit factors matter.
+- Picking BVH: lower priority now that the app is an optimized build; revisit with measured click latency on multi-million-triangle plates.
+
+## Supports feasibility (in progress)
+
+PrusaSlicer pinned at tag `version_2.9.6` (tag object 37388c3…, commit b028299c770b8380ee81c921a2867d522f288123, 2026-06-25), cloned to `$TMPDIR/Resinroom-prusa/src` (outside Dropbox). cmake 4.4.5 + ninja 1.13.2 installed via Homebrew (user approved). Deps superbuild: Release, arm64, macOS 14.0, `CMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4), excluding wxWidgets|GLEW|OpenCSG|CURL|OpenSSL; 22 packages incl. Boost, TBB, CGAL, OpenVDB, OCCT (also useful for STEP), install prefix `build-deps/destdir/usr/local`; log `build-deps.log`. Next: configure PrusaSlicer with `SLIC3R_GUI=OFF`, build the CLI, run SLA export with supports on a real model, time it, inspect the output.
