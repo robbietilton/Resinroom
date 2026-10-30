@@ -7,7 +7,15 @@ import ResinroomCore
 /// never holds more than one full-resolution layer (~68 MB on the P1) in memory.
 @MainActor
 final class PrintPreview: ObservableObject {
+    @Published private(set) var plate: PlateSlice?
     @Published private(set) var file: PP1File?
+    @Published private(set) var plateError: String?
+    @Published private(set) var currentIssues: [String] = []
+    private var plateRevision: UUID?
+    private var plateTask: Task<Void, Never>?
+    var layerCount: Int { plate?.count ?? file?.layers.count ?? 0 }
+    var aspect: CGSize { if let file { return CGSize(width: file.machine.printSize.x, height: file.machine.printSize.y) }; return CGSize(width: 223, height: 126) }
+
     @Published private(set) var name = ""
     @Published private(set) var sourceURL: URL?
     @Published private(set) var thumbnail: NSImage?
@@ -30,6 +38,32 @@ final class PrintPreview: ObservableObject {
     private var rendering = false
     private var generation = UUID()
 
+    func slicePlate(objects: [SceneObject], material: MaterialProfile?, settings: SLASupports.Settings?, revision: UUID) {
+        guard plateRevision != revision || (plate == nil && !isOpening) else { return }
+        plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
+        generation = UUID(); let token = generation
+        plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil
+        renderedIndex = nil; currentIssues = []; issues = []; issueCount = 0; isChecking = false
+        name = "Current plate"; isOpening = !objects.isEmpty
+        guard !objects.isEmpty else { plateError = "Add models in Prepare to preview their layers."; return }
+        let thickness = material?.layerHeight ?? 0.05
+        plateTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                try PlateSlice(objects: objects, thickness: thickness, supports: settings,
+                               isCancelled: { Task.isCancelled })
+            }
+            do {
+                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard generation == token, !Task.isCancelled else { return }
+                plate = result; isOpening = false
+                layerIndex = min(max(layerIndex, 0), result.count-1); requestRender()
+            } catch {
+                guard generation == token else { return }
+                isOpening = false; plateError = error.localizedDescription
+            }
+        }
+    }
+
     func choose() -> Bool {
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
@@ -39,6 +73,7 @@ final class PrintPreview: ObservableObject {
     }
 
     func open(_ url: URL) {
+        plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil
         checkTask?.cancel(); issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
         isOpening = true; file = nil; image = nil; renderedIndex = nil; litPixels = nil; thumbnail = nil
@@ -63,8 +98,8 @@ final class PrintPreview: ObservableObject {
     }
 
     func step(_ delta: Int) {
-        guard let file else { return }
-        layerIndex = min(max(layerIndex + delta, 0), file.layers.count - 1)
+        guard layerCount > 0 else { return }
+        layerIndex = min(max(layerIndex + delta, 0), layerCount - 1)
     }
 
     private func checkLayers(_ file: PP1File, revision: UUID) {
@@ -102,20 +137,24 @@ final class PrintPreview: ObservableObject {
     }
 
     private func requestRender() {
-        guard !rendering, let file, file.layers.indices.contains(layerIndex) else { return }
+        guard !rendering, layerCount > 0, (0..<layerCount).contains(layerIndex) else { return }
+        let file = file, plate = plate
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String]), Error> in
                 Result {
-                    let raster = try file.layer(index)
-                    return (Self.image(raster.downsampled(factor: 8)), raster.litPixels)
+                    let raster: LayerRaster
+                    if let plate { raster = try plate.layer(index) }
+                    else if let file { raster = try file.layer(index).downsampled(factor: 8) }
+                    else { throw CancellationError() }
+                    return (Self.image(raster), raster.litPixels, raster.basicIssues)
                 }
             }.value
             rendering = false
             guard generation == revision else { requestRender(); return }
             switch result {
-            case .success(let (image, lit)): self.image = image; litPixels = lit; renderedIndex = index
+            case .success(let (image, lit, warnings)): self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
             case .failure(let error): errorMessage = error.localizedDescription
             }
             if layerIndex != index { requestRender() } // Catch up with the latest scrub position.
@@ -139,18 +178,17 @@ struct PrintPreviewView: View {
             VStack(spacing: 0) {
                 ZStack {
                     Color.black
-                    if let file = preview.file, let image = preview.image {
+                    if let image = preview.image {
                         // Physical aspect from the declared print area; the P1's LCD pixels are not square.
                         Image(decorative: image, scale: 1).resizable().interpolation(.none)
-                            .aspectRatio(CGSize(width: file.machine.printSize.x, height: file.machine.printSize.y), contentMode: .fit)
+                            .aspectRatio(preview.aspect, contentMode: .fit)
                             .border(Color.white.opacity(0.15)).padding(16)
-                    } else if preview.isOpening || preview.file != nil {
-                        ProgressView(preview.isOpening ? "Reading print file…" : "Decoding layer…")
+                    } else if preview.isOpening || preview.file != nil || preview.plate != nil {
+                        ProgressView(preview.isOpening ? "Slicing plate…" : "Rendering layer…")
                     } else {
                         VStack(spacing: 12) {
                             Image(systemName: "square.3.layers.3d").font(.system(size: 34, weight: .light)).foregroundStyle(accent)
-                            Text("Inspect a print file").font(.title3)
-                            Button("Open .pp1…") { _ = preview.choose() }
+                            Text(preview.plateError ?? "Preparing layer preview…").font(.title3).multilineTextAlignment(.center)
                         }
                     }
                 }
@@ -170,12 +208,15 @@ struct PrintPreviewView: View {
         HStack(spacing: 12) {
             Button { preview.step(-1) } label: { Image(systemName: "chevron.left") }.keyboardShortcut(.leftArrow, modifiers: [])
             Button { preview.step(1) } label: { Image(systemName: "chevron.right") }.keyboardShortcut(.rightArrow, modifiers: [])
-            if let file = preview.file, file.layers.count > 1 {
+            if preview.layerCount > 0 {
                 Slider(value: Binding(get: { Double(preview.layerIndex) }, set: { preview.layerIndex = Int($0.rounded()) }),
-                       in: 0...Double(file.layers.count - 1))
-                Text("Layer \(preview.layerIndex + 1) of \(file.layers.count)").monospacedDigit().frame(width: 140, alignment: .trailing)
+                       in: 0...Double(max(preview.layerCount - 1, 1))).disabled(preview.layerCount < 2)
+                Text("Layer")
+                TextField("Layer", value: Binding(get: { preview.layerIndex+1 }, set: { preview.layerIndex = min(max($0-1,0),preview.layerCount-1) }), format: .number)
+                    .textFieldStyle(.roundedBorder).frame(width: 65)
+                Text("/ \(preview.layerCount)").monospacedDigit()
             } else { Spacer() }
-        }.disabled(preview.file == nil)
+        }.disabled(preview.layerCount == 0)
     }
 
     private var details: some View {
@@ -184,6 +225,22 @@ struct PrintPreviewView: View {
                 Text(preview.name.isEmpty ? "No file" : preview.name).font(.headline).lineLimit(2)
                 if let thumbnail = preview.thumbnail {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                if let plate = preview.plate {
+                    section("Layers") {
+                        row("Total", plate.count.formatted())
+                        row("Layer height", "\(plate.thickness.formatted()) mm")
+                        row("Current Z", "\((Double(preview.layerIndex+1)*plate.thickness).formatted()) mm")
+                        row("Supports", plate.supports == nil ? "Off" : "Included")
+                        Text("Display resolution: \(plate.raster.width) × \(plate.raster.height)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    section("Current layer checks") {
+                        if preview.renderedIndex == preview.layerIndex {
+                            if preview.currentIssues.isEmpty { Text("No empty-layer or edge warnings.").font(.caption).foregroundStyle(.secondary) }
+                            ForEach(preview.currentIssues, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+                        } else { Text("Rendering layer…").font(.caption) }
+                        Text("Island and cavity checks are pending.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if let file = preview.file {
                     section("Slice checks") {
@@ -249,7 +306,7 @@ struct PrintPreviewCommands: Commands {
     let workspace: Workspace
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Open Print File…") { if preview.choose() { workspace.tab = .preview } }
+            Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true; workspace.tab = .preview } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
         }
     }

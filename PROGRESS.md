@@ -341,3 +341,12 @@ User corrected the tab names and responsibilities: Prepare / Preview / Device. R
 Device continues to show existing printer status/progress fields and printer management. Pause/stop/resume and camera are explicitly future work in Device. Island detection is also still future work in Preview; the existing empty/edge/decode checks are not island analysis. Do not invent control buttons or claim these features are working.
 
 Validation: Release build passed; no geometry/codec code changed. User visual testing remains manual. Relaunch requested after checkpoint.
+
+## Automatic current-plate preview — 2026-10-30
+
+- Preview now prepares a template-independent PlateSlice automatically when entered or when geometry/material/support settings change. No importer, template chooser, export confirmation, or save dialog is required to view the plate's layers. Empty plates prompt the user to add models in Prepare.
+- PlateSlice uses the existing MeshSlicer/SLASupports geometry and actual material layer height (0.05 mm default when no resin is selected). It includes support lift/pads/pillars/braces when Generate supports is enabled in Prepare. The Generate supports setting is shared with export; Show remains a viewport visibility toggle.
+- Layer stack/count is prepared in the background; individual cross-sections are rasterized on demand, serialized and latest-request-wins while scrubbing. No full-resolution stack accumulates in RAM. Display uses a 1664×640 raster over the nominal 223×126 mm plate; it is a reduced-resolution geometric preview, not a full-resolution PP1 validation. Full-resolution print export is still separate and requires the verified template workflow.
+- Scrubber has previous/next, slider, exact layer entry, total layers and Z-height details. Current-layer empty/edge warnings are shown; island detection remains pending. Existing .pp1 inspection remains in the File menu as a secondary flow.
+- Revision cache avoids rebuilding an unchanged plate, cancels superseded preparation, and regenerates after settings changes. Export no longer dictates the primary preview state.
+- Added PlateSlice tests for template-free area/count, support lift, material layer height, out-of-bounds parts and invalid inputs. Final validation: 65 tests executed, 2 optional integration tests skipped, 0 failures; Release build and git diff --check pass.

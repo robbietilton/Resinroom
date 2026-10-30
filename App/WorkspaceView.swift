@@ -29,7 +29,7 @@ struct WorkspaceView: View {
                     .disabled(workspace.busyMessage != nil)
                 }
                 if workspace.tab == .preview {
-                Button(action: workspace.exportPrint) { Label("Slice plate", systemImage: "square.and.arrow.up") }
+                Button(action: workspace.exportPrint) { Label("Export .pp1", systemImage: "square.and.arrow.up") }
                     .help("Slice the plate into a Photon P1 print file, with or without supports.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 }
@@ -56,13 +56,9 @@ struct WorkspaceView: View {
                             Text(message).font(.caption)
                             if message.hasPrefix("Slicing") { Button("Cancel", action: workspace.cancelJob) }
                         }
-                        Button("Open .pp1…") { _ = preview.choose() }
+
                     }.padding(12)
                     Divider()
-                    if workspace.slicePreviewIsStale && preview.sourceURL == workspace.lastExportURL {
-                        Label("Plate changed since export. Export again to preview the updated plate.", systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.orange).padding(10)
-                    }
                     PrintPreviewView(preview: preview)
                 } else {
                 toolStrip
@@ -132,8 +128,12 @@ struct WorkspaceView: View {
                 Text("Q W E R tools   ·   Shift-click multi-select   ·   Shift snaps   ·   MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
         }
-        .onChange(of: workspace.exportRevision) { _, _ in
-            if let url = workspace.lastExportURL { preview.open(url) }
+        .task(id: workspace.tab == .preview ? workspace.plateRevision.uuidString : "") {
+            if workspace.tab == .preview && !workspace.showExternalPrint {
+                preview.slicePlate(objects: workspace.objects, material: workspace.material,
+                                   settings: workspace.generateSupports ? workspace.supportSettings : nil,
+                                   revision: workspace.plateRevision)
+            }
         }
         .background(Color(red: 0.075, green: 0.085, blue: 0.10))
         .sheet(isPresented: Binding(get: { workspace.pendingImport != nil }, set: { if !$0 { workspace.pendingImport = nil } })) {
@@ -504,6 +504,7 @@ struct SupportSettingsView: View {
                 Spacer()
                 Toggle("Show", isOn: $workspace.showSupports).toggleStyle(.switch).controlSize(.small)
             }
+            Toggle("Generate supports", isOn: $workspace.generateSupports).toggleStyle(.checkbox)
             Picker("Preset", selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
                                                 set: { name in if let p = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: p) } })) {
                 ForEach(SLASupports.Settings.Preset.allCases) { Text($0.rawValue).tag($0.rawValue) }

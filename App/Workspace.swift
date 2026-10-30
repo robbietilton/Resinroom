@@ -22,7 +22,13 @@ final class Workspace: ObservableObject {
     @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
-    @Published var tab: WorkspaceTab = .prepare
+    @Published var tab: WorkspaceTab = .prepare {
+        didSet { if tab == .prepare { showExternalPrint = false } }
+    }
+    @Published var showExternalPrint = false
+    @Published var generateSupports = UserDefaults.standard.object(forKey: "exportWithSupports") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(generateSupports, forKey: "exportWithSupports"); plateRevision = UUID() }
+    }
     @Published private(set) var lastExportURL: URL?
     @Published private(set) var exportRevision = UUID()
     @Published private(set) var plateRevision = UUID()
@@ -255,7 +261,7 @@ final class Workspace: ObservableObject {
 
     func exportPrint() {
         guard busyMessage == nil, !objects.isEmpty else { return }
-        var withSupports = UserDefaults.standard.object(forKey: "exportWithSupports") as? Bool ?? true
+        var withSupports = generateSupports
         var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
         if template == nil { template = chooseTemplate() }
         guard var template else { return }
@@ -285,7 +291,7 @@ final class Workspace: ObservableObject {
             alert.accessoryView = toggle
             alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Change Template…")
             let answer = alert.runModal()
-            withSupports = toggle.state == .on; UserDefaults.standard.set(withSupports, forKey: "exportWithSupports")
+            withSupports = toggle.state == .on; generateSupports = withSupports
             if answer == .alertThirdButtonReturn { if let next = chooseTemplate() { template = next }; continue }
             guard answer == .alertFirstButtonReturn else { return }
             break

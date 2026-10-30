@@ -56,6 +56,6 @@ Build output, credentials, personal models, and generated print jobs are exclude
 
 ## Workspace tabs
 
-Prepare contains importing, model placement, arrangement, support settings/editing, printer/resin properties, and the 3D support preview. Preview contains Slice plate, saved layer viewing, automatic mesh results, and layer warnings. Slicing or opening a `.pp1` routes directly to Preview. A changed plate marks its previous exported preview stale.
+Prepare contains importing, model placement, arrangement, support settings/editing, printer/resin properties, and the 3D support preview. Preview automatically slices the current plate and lets you scrub its layers with previous/next, a slider, or exact layer entry. It uses the selected material layer height and Generate supports setting; layers are rendered on demand at display resolution. No file/template/import/save step is needed. Full-resolution PP1 export remains a separate action. Existing print files can still be inspected through File → Open Print File. Model checks and current-layer warnings are shown alongside the preview.
 
 Current slice checks detect empty layers, screen-edge exposure, and decode failures; island and cavity checks remain to implement. Device currently contains printer management and read-only live status. Pause/stop/resume and camera viewing belong in Device and remain to implement; no nonfunctional controls are presented as working.
