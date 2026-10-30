@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class Workspace: ObservableObject {
-    @Published var objects: [SceneObject] = [] { didSet { scheduleSupportPlan() } }
+    @Published var objects: [SceneObject] = [] { didSet { plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections() } }
     @Published var selection: Set<UUID> = []
     @Published var pendingImport: URL?
     @Published var errorMessage: String?
@@ -19,15 +19,28 @@ final class Workspace: ObservableObject {
     @Published var isLoadingMaterials = false
     @Published var materialLibraryError: String?
     private var attemptedMaterialLoad = false
-    @Published var material: MaterialProfile? { didSet { scheduleSupportPlan() } }
+    @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
     @Published var inspections: [UUID: MeshInspection] = [:]
+    @Published private(set) var inspectionMessages: [UUID: String] = [:]
+    @Published var tab: WorkspaceTab = .prepare {
+        didSet { if tab == .supports { showSupports = true } }
+    }
+    @Published var showSlicePreview = false
+    @Published private(set) var lastExportURL: URL?
+    @Published private(set) var exportRevision = UUID()
+    @Published private(set) var plateRevision = UUID()
+    private var exportedPlateRevision: UUID?
+    var slicePreviewIsStale: Bool { exportedPlateRevision != nil && exportedPlateRevision != plateRevision }
+    private var inspectionTask: Task<Void, Never>?
+    private var inspectedIDs: Set<UUID> = []
+
     @Published var tool: TransformTool = .move
     // Supports preview: settings are saved; the plan follows the plate a moment after each change.
     @Published var supportSettings: SLASupports.Settings = {
         guard let data = UserDefaults.standard.data(forKey: "supportSettings"),
               let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
         return saved
-    }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
+    }() { didSet { plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
     @Published var showSupports = UserDefaults.standard.bool(forKey: "showSupports") {
         didSet { UserDefaults.standard.set(showSupports, forKey: "showSupports"); scheduleSupportPlan() }
     }
@@ -105,14 +118,29 @@ final class Workspace: ObservableObject {
             } catch { materialLibraryError = "Could not read material profiles: " + error.localizedDescription }
         }
     }
-    func inspectSelected() {
-        guard busyMessage == nil, let object = selected else { return }
-        busyMessage = "Checking mesh edges…"
-        job = Task {
-            do {
-                let report = try await Task.detached(priority: .userInitiated) { try MeshInspection.inspect(object.mesh) }.value
-                inspections[object.mesh.id] = report; busyMessage = nil
-            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+    private func scheduleInspections() {
+        let ids = Set(objects.map { $0.mesh.id })
+        guard ids != inspectedIDs else { return }
+        inspectedIDs = ids; inspectionTask?.cancel()
+        inspections = inspections.filter { ids.contains($0.key) }
+        inspectionMessages = inspectionMessages.filter { ids.contains($0.key) }
+        var unique: [UUID: Mesh] = [:]
+        for object in objects where inspections[object.mesh.id] == nil { unique[object.mesh.id] = object.mesh }
+        let meshes = Array(unique.values)
+        for mesh in meshes { inspectionMessages[mesh.id] = "Checking mesh…" }
+        inspectionTask = Task {
+            for mesh in meshes {
+                guard !Task.isCancelled else { return }
+                let worker = Task.detached(priority: .utility) { try MeshInspection.inspect(mesh) }
+                do {
+                    let report = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    guard !Task.isCancelled, inspectedIDs.contains(mesh.id) else { return }
+                    inspections[mesh.id] = report; inspectionMessages[mesh.id] = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    inspectionMessages[mesh.id] = error.localizedDescription
+                }
+            }
         }
     }
     func sample() {
@@ -269,7 +297,7 @@ final class Workspace: ObservableObject {
         panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         let snapshot = objects, cancel = CancelFlag(), revision = UUID(), file = template
-        let supported = withSupports, supportSettingsSnapshot = supportSettings
+        let supported = withSupports, supportSettingsSnapshot = supportSettings, slicedRevision = plateRevision
         guard !supported || supportSettings.isValid else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
         job = Task {
@@ -290,9 +318,7 @@ final class Workspace: ObservableObject {
                 }.value
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
-                let done = NSAlert(); done.messageText = "Print file exported"
-                done.informativeText = "\(destination.lastPathComponent) was written and re-read; every layer decodes. Open it with File → Open Print File… to inspect the layers before printing."
-                done.runModal()
+                lastExportURL = destination; exportedPlateRevision = slicedRevision; exportRevision = UUID(); tab = .prepare; showSlicePreview = true
             } catch {
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
@@ -438,7 +464,7 @@ final class Workspace: ObservableObject {
                     guard size <= 512*1024*1024 else { throw ModelError.invalid("This prototype opens projects up to 512 MB.") }
                     return try Project.read(Data(contentsOf: url))
                 }.value
-                objects = project.objects; material = project.material; inspections.removeAll()
+                objects = project.objects; material = project.material
                 selection = objects.first.map { [$0.id] } ?? []; projectURL = url; isDirty = false
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil
                 cameraCommand = .init(action: .home)
@@ -465,4 +491,10 @@ struct CameraCommand {
     enum Action { case home, frame(Bounds), front, right, top, toggleProjection }
     var id = UUID()
     var action: Action
+}
+
+
+enum WorkspaceTab: String, CaseIterable, Identifiable {
+    case prepare = "Prepare", supports = "Supports", device = "Device"
+    var id: String { rawValue }
 }

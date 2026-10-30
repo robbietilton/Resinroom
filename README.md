@@ -52,3 +52,10 @@ Signed and notarized builds will be distributed through GitHub Releases, with Sp
 The intended direction is open source. The plan recommends AGPL-compatible licensing to support the proposed engine dependencies; the exact license and dependency notices will be established when those dependencies are integrated. The GitHub repository remains private unless explicitly changed by its owner.
 
 Build output, credentials, personal models, and generated print jobs are excluded from Git. Use `LocalModels/` and `PrintJobs/` for local assets; reviewed, redistributable test fixtures can be tracked separately.
+
+
+## Workspace tabs
+
+Prepare contains model placement, automatic mesh checks, material selection, and a Model / Slice preview switch. Slice plate exports through the existing PP1 pipeline and opens the saved layers here. Opening a `.pp1` also scans for empty layers, exposure at the screen edge, and decode failures; click a warning to jump to its layer. These basic checks do not detect islands or trapped cavities. A changed plate marks its previous exported preview stale.
+
+Supports contains support generation settings and the existing 3D support preview. Device contains printer management and live status. Object/mesh checks run without a Check button as parts enter the plate.

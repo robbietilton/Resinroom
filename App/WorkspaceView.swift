@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct WorkspaceView: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject var printers: PrinterStore
+    @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
 
@@ -16,28 +17,57 @@ struct WorkspaceView: View {
                 Divider().frame(height: 22)
                 Text(workspace.title).foregroundStyle(.secondary)
                 Spacer()
-                Label("Offline workspace", systemImage: "wifi.slash").font(.callout).foregroundStyle(.secondary)
+                Picker("Workspace", selection: $workspace.tab) {
+                    ForEach(WorkspaceTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
+                }.pickerStyle(.segmented).frame(width: 310)
+                if workspace.tab != .device {
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
-                Button(action: workspace.exportPrint) { Label("Export .pp1", systemImage: "square.and.arrow.up") }
+                Button(action: workspace.exportPrint) { Label("Slice plate", systemImage: "square.and.arrow.up") }
                     .help("Slice the plate into a Photon P1 print file, with or without supports.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
                     .disabled(workspace.busyMessage != nil)
+                }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
+            if workspace.tab == .device {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        Text("Device").font(.largeTitle.bold())
+                        PrinterStatusView(store: printers, printer: printers.link, accent: accent)
+                    }.padding(32).frame(maxWidth: 600, alignment: .leading)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
             HStack(spacing: 0) {
                 inspector.frame(width: 280)
                 Divider()
                 VStack(spacing: 0) {
+                if workspace.tab == .prepare {
+                    HStack {
+                        Picker("View", selection: $workspace.showSlicePreview) {
+                            Text("Model").tag(false); Text("Slice preview").tag(true)
+                        }.pickerStyle(.segmented).frame(width: 220)
+                        Spacer()
+                        Button("Open .pp1…") { if preview.choose() { workspace.showSlicePreview = true } }
+                    }.padding(10)
+                    Divider()
+                }
+                if workspace.tab == .prepare && workspace.showSlicePreview {
+                    if workspace.slicePreviewIsStale && preview.sourceURL == workspace.lastExportURL {
+                        Label("Plate changed since export. Export again to preview the updated plate.", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange).padding(10)
+                    }
+                    PrintPreviewView(preview: preview)
+                } else {
                 toolStrip
                 Divider()
                 ZStack(alignment: .topLeading) {
                     MetalViewport(workspace: workspace)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("PREPARE").font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(2).foregroundStyle(accent)
+                        Text(workspace.tab.rawValue.uppercased()).font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(2).foregroundStyle(accent)
                         Text("Photon P1 · Single vat").font(.headline)
                         Text("223 × 126 × 230 mm · nominal volume").font(.caption).foregroundStyle(.secondary)
                     }.padding(20).allowsHitTesting(false)
@@ -86,8 +116,10 @@ struct WorkspaceView: View {
                     return true
                 }
                 }
+                }
                 Divider()
-                sidebar.frame(width: 220)
+                if !(workspace.tab == .prepare && workspace.showSlicePreview) { sidebar.frame(width: 220) }
+            }
             }
             Divider()
             HStack {
@@ -96,6 +128,9 @@ struct WorkspaceView: View {
                 Spacer()
                 Text("Q W E R tools   ·   Shift-click multi-select   ·   Shift snaps   ·   MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
+        }
+        .onChange(of: workspace.exportRevision) { _, _ in
+            if let url = workspace.lastExportURL { preview.open(url) }
         }
         .background(Color(red: 0.075, green: 0.085, blue: 0.10))
         .sheet(isPresented: Binding(get: { workspace.pendingImport != nil }, set: { if !$0 { workspace.pendingImport = nil } })) {
@@ -176,7 +211,7 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                PrinterStatusView(store: printers, printer: printers.link, accent: accent)
+                Label(printers.selected?.name ?? "Photon P1", systemImage: "printer").font(.headline)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Material").font(.headline)
@@ -206,8 +241,28 @@ struct WorkspaceView: View {
                     }
                 }.font(.caption)
                 Divider()
-                SupportSettingsView(workspace: workspace)
+                if workspace.tab == .supports { SupportSettingsView(workspace: workspace) }
                 Divider()
+                if workspace.tab == .prepare {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Plate checks").font(.headline)
+                        ForEach(workspace.objects) { object in
+                            Button { workspace.select(object.id); workspace.showSlicePreview = false } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(object.name).font(.caption.bold())
+                                    if !BuildPlate.contains(object.worldBounds) {
+                                        Text("Outside build volume").foregroundStyle(.orange)
+                                    }
+                                    if let report = workspace.inspections[object.mesh.id] {
+                                        Text(report.hasEdgeIssues ? "\(report.boundaryEdges) open · \(report.nonManifoldEdges) non-manifold · \(report.inconsistentEdges) winding" : "No edge issues found")
+                                            .foregroundStyle(report.hasEdgeIssues ? Color.orange : Color.secondary)
+                                    } else { Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary) }
+                                }.font(.caption)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    Divider()
+                }
                 if workspace.selection.count > 1, let bounds = workspace.selectionBounds {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(workspace.selection.count) parts selected").font(.title3.bold())
@@ -230,7 +285,7 @@ struct WorkspaceView: View {
                         HStack {
                             Text("Mesh checks").font(.headline)
                             Spacer()
-                            Button("Check", action: workspace.inspectSelected)
+
                         }
                         if let report = workspace.inspections[object.mesh.id] {
                             Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
@@ -240,7 +295,7 @@ struct WorkspaceView: View {
                             LabeledContent("Non-manifold edges", value: report.nonManifoldEdges.formatted())
                             LabeledContent("Winding conflicts", value: report.inconsistentEdges.formatted())
                             LabeledContent("Connected shells", value: report.shells.formatted())
-                        } else { Text("Not checked yet").foregroundStyle(.secondary) }
+                        } else { Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary) }
                         Text("Checks exact-coordinate edge connectivity. Self-intersections, resin traps, and support needs are not checked yet.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.font(.caption)

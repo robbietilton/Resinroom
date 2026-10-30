@@ -116,6 +116,15 @@ public struct LayerRaster: Sendable {
     public let width: Int
     public let height: Int
     public let pixels: [UInt8] // Row-major, `width` pixels per row.
+    /// Basic raster checks only; connectivity/island analysis is a separate operation.
+    public var basicIssues: [String] {
+        guard pixels.contains(where: { $0 > 0 }) else { return ["Empty layer"] }
+        guard width > 0, height > 0 else { return [] }
+        let top = pixels.prefix(width).contains { $0 > 0 }
+        let bottom = pixels.suffix(width).contains { $0 > 0 }
+        let side = (0..<height).contains { pixels[$0*width] > 0 || pixels[$0*width+width-1] > 0 }
+        return top || bottom || side ? ["Exposure touches the screen edge"] : []
+    }
     public var litPixels: Int { pixels.withUnsafeBufferPointer { p in var n = 0; for v in p where v > 0 { n += 1 }; return n } }
     /// Exposure-weighted pixel count: antialiased edge pixels count by their grey level.
     public var coveredPixels: Double { pixels.withUnsafeBufferPointer { p in var n = 0; for v in p { n += Int(v) }; return Double(n) / 255 } }

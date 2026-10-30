@@ -9,6 +9,7 @@ import ResinroomCore
 final class PrintPreview: ObservableObject {
     @Published private(set) var file: PP1File?
     @Published private(set) var name = ""
+    @Published private(set) var sourceURL: URL?
     @Published private(set) var thumbnail: NSImage?
     @Published var layerIndex = 0 { didSet { if layerIndex != oldValue { requestRender() } } }
     @Published private(set) var image: CGImage?
@@ -16,6 +17,16 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var litPixels: Int?
     @Published private(set) var isOpening = false
     @Published var errorMessage: String?
+    struct Issue: Identifiable, Sendable {
+        let layer: Int
+        let message: String
+        var id: String { "\(layer):\(message)" }
+    }
+    @Published private(set) var issues: [Issue] = []
+    @Published private(set) var issueCount = 0
+    @Published private(set) var checkedLayers = 0
+    @Published private(set) var isChecking = false
+    private var checkTask: Task<Void, Never>?
     private var rendering = false
     private var generation = UUID()
 
@@ -28,9 +39,10 @@ final class PrintPreview: ObservableObject {
     }
 
     func open(_ url: URL) {
+        checkTask?.cancel(); issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
         isOpening = true; file = nil; image = nil; renderedIndex = nil; litPixels = nil; thumbnail = nil
-        name = url.lastPathComponent
+        name = url.lastPathComponent; sourceURL = url
         Task {
             do {
                 let (file, preview) = try await Task.detached(priority: .userInitiated) { () -> (PP1File, Data?) in
@@ -41,6 +53,7 @@ final class PrintPreview: ObservableObject {
                 }.value
                 guard generation == revision else { return }
                 self.file = file; thumbnail = preview.flatMap(NSImage.init(data:)); isOpening = false
+                checkLayers(file, revision: revision)
                 if layerIndex == 0 { requestRender() } else { layerIndex = 0 }
             } catch {
                 guard generation == revision else { return }
@@ -52,6 +65,40 @@ final class PrintPreview: ObservableObject {
     func step(_ delta: Int) {
         guard let file else { return }
         layerIndex = min(max(layerIndex + delta, 0), file.layers.count - 1)
+    }
+
+    private func checkLayers(_ file: PP1File, revision: UUID) {
+        isChecking = true
+        checkTask = Task {
+            let worker = Task.detached(priority: .utility) { [weak self] () throws -> ([Issue], Int) in
+                var issues: [Issue] = []; var total = 0
+                for i in file.layers.indices {
+                    try Task.checkCancellation()
+                    let messages: [String]
+                    do { messages = try file.layer(i).basicIssues }
+                    catch { messages = ["Layer cannot be decoded: " + error.localizedDescription] }
+                    for message in messages {
+                        total += 1
+                        if issues.count < 200 { issues.append(Issue(layer: i, message: message)) }
+                    }
+                    if i % 32 == 0 || i == file.layers.count-1 {
+                        Task { @MainActor [weak self] in
+                            guard let self, self.generation == revision else { return }
+                            self.checkedLayers = i+1
+                        }
+                    }
+                }
+                return (issues, total)
+            }
+            do {
+                let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard generation == revision else { return }
+                issues = result.0; issueCount = result.1; checkedLayers = file.layers.count; isChecking = false
+            } catch {
+                guard generation == revision else { return }
+                isChecking = false
+            }
+        }
     }
 
     private func requestRender() {
@@ -66,7 +113,7 @@ final class PrintPreview: ObservableObject {
                 }
             }.value
             rendering = false
-            guard generation == revision else { return }
+            guard generation == revision else { requestRender(); return }
             switch result {
             case .success(let (image, lit)): self.image = image; litPixels = lit; renderedIndex = index
             case .failure(let error): errorMessage = error.localizedDescription
@@ -139,6 +186,21 @@ struct PrintPreviewView: View {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 if let file = preview.file {
+                    section("Slice checks") {
+                        if preview.isChecking {
+                            ProgressView(value: Double(preview.checkedLayers), total: Double(max(file.layers.count, 1)))
+                            Text("Checking \(preview.checkedLayers) / \(file.layers.count) layers…").font(.caption)
+                        } else {
+                            Text(preview.issueCount == 0 ? "No empty, edge-touching, or undecodable layers found." : "\(preview.issueCount) layer warnings")
+                                .font(.caption).foregroundStyle(preview.issueCount == 0 ? Color.secondary : .orange)
+                        }
+                        ForEach(preview.issues) { issue in
+                            Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }
+                                .font(.caption).buttonStyle(.link)
+                        }
+                        if preview.issueCount > preview.issues.count { Text("Showing the first 200 warnings.").font(.caption) }
+                        Text("Island, cavity, and mechanical support checks are not available yet.").font(.caption).foregroundStyle(.secondary)
+                    }
                     section("Job") {
                         if let resin = file.activeResin { row("Resin", resin.split(separator: "@").dropFirst().joined(separator: " · ")) }
                         row("Layers", file.layers.count.formatted())
@@ -183,11 +245,11 @@ struct PrintPreviewView: View {
 }
 
 struct PrintPreviewCommands: Commands {
-    @Environment(\.openWindow) private var openWindow
     let preview: PrintPreview
+    let workspace: Workspace
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Open Print File…") { if preview.choose() { openWindow(id: "print-preview") } }
+            Button("Open Print File…") { if preview.choose() { workspace.tab = .prepare; workspace.showSlicePreview = true } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
         }
     }

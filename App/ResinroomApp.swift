@@ -9,13 +9,13 @@ struct ResinroomApp: App {
     @StateObject private var preview = PrintPreview()
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
-            WorkspaceView(workspace: workspace, printers: printers)
+            WorkspaceView(workspace: workspace, printers: printers, preview: preview)
                 .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printers.resume(); workspace.offerRecovery() }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1400, height: 900)
-        .commands { PrintPreviewCommands(preview: preview) }
+        .commands { PrintPreviewCommands(preview: preview, workspace: workspace) }
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Import Model…", action: workspace.chooseImport).keyboardShortcut("i")
@@ -42,15 +42,6 @@ struct ResinroomApp: App {
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
             }
         }
-        previewWindow
-    }
-}
-
-extension ResinroomApp {
-    private var previewWindow: some Scene {
-        Window("Print Preview", id: "print-preview") {
-            PrintPreviewView(preview: preview).frame(minWidth: 900, minHeight: 520).preferredColorScheme(.dark)
-        }.defaultSize(width: 1300, height: 720)
     }
 }
 
