@@ -333,3 +333,11 @@ Validation: 59 tests (45° rods ending on pillars and within the shared section;
 - Mesh edge checks now run automatically in background on import/open/recovery, serially per unique immutable mesh ID. Caches survive transforms/duplicates; removed meshes cancel superseded work. Prepare lists all parts' status/bounds warnings; per-part details remain available. Failed/oversized checks report uninspected status; there is no manual Check button.
 - Opening a print file automatically scans all decoded layers for empty exposures, screen-edge contact and decoding failures while layer scrubbing remains available. Warnings jump to their layer. Scan keeps at most one full-resolution raster per worker, cancels on file changes, and caps displayed warnings at 200 (total count retained). Preview rendering has its own bounded raster. These are basic checks only: island/cavity/mechanical support checks remain unimplemented and are labeled accordingly.
 - Validation: 62 tests executed, 2 existing optional integrations skipped, 0 failures; added empty/interior/all-four-edge raster tests. Final Release app build and git diff --check passed. User visual testing is manual. No new printer control operations added.
+
+## Corrected tab responsibilities — 2026-10-30
+
+User corrected the tab names and responsibilities: Prepare / Preview / Device. Removed the Supports main tab and moved support settings back into Prepare beside model editing and printer/material properties. Preview now owns Slice plate, decoded PP1 layers and all model/slice check results. Successful exports and File → Open Print File route there; Prepare no longer contains a secondary Model / Slice preview switch. Mesh analysis continues in background as geometry arrives, but results are displayed in Preview.
+
+Device continues to show existing printer status/progress fields and printer management. Pause/stop/resume and camera are explicitly future work in Device. Island detection is also still future work in Preview; the existing empty/edge/decode checks are not island analysis. Do not invent control buttons or claim these features are working.
+
+Validation: Release build passed; no geometry/codec code changed. User visual testing remains manual. Relaunch requested after checkpoint.

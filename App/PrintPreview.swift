@@ -249,7 +249,7 @@ struct PrintPreviewCommands: Commands {
     let workspace: Workspace
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Open Print File…") { if preview.choose() { workspace.tab = .prepare; workspace.showSlicePreview = true } }
+            Button("Open Print File…") { if preview.choose() { workspace.tab = .preview } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
         }
     }

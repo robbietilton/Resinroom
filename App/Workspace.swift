@@ -22,10 +22,7 @@ final class Workspace: ObservableObject {
     @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
-    @Published var tab: WorkspaceTab = .prepare {
-        didSet { if tab == .supports { showSupports = true } }
-    }
-    @Published var showSlicePreview = false
+    @Published var tab: WorkspaceTab = .prepare
     @Published private(set) var lastExportURL: URL?
     @Published private(set) var exportRevision = UUID()
     @Published private(set) var plateRevision = UUID()
@@ -318,7 +315,7 @@ final class Workspace: ObservableObject {
                 }.value
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
-                lastExportURL = destination; exportedPlateRevision = slicedRevision; exportRevision = UUID(); tab = .prepare; showSlicePreview = true
+                lastExportURL = destination; exportedPlateRevision = slicedRevision; exportRevision = UUID(); tab = .preview
             } catch {
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
@@ -495,6 +492,6 @@ struct CameraCommand {
 
 
 enum WorkspaceTab: String, CaseIterable, Identifiable {
-    case prepare = "Prepare", supports = "Supports", device = "Device"
+    case prepare = "Prepare", preview = "Preview", device = "Device"
     var id: String { rawValue }
 }

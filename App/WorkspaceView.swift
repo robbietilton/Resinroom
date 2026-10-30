@@ -20,16 +20,18 @@ struct WorkspaceView: View {
                 Picker("Workspace", selection: $workspace.tab) {
                     ForEach(WorkspaceTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
                 }.pickerStyle(.segmented).frame(width: 310)
-                if workspace.tab != .device {
+                if workspace.tab == .prepare {
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
-                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
-                Button(action: workspace.exportPrint) { Label("Slice plate", systemImage: "square.and.arrow.up") }
-                    .help("Slice the plate into a Photon P1 print file, with or without supports.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
                     .disabled(workspace.busyMessage != nil)
+                }
+                if workspace.tab == .preview {
+                Button(action: workspace.exportPrint) { Label("Slice plate", systemImage: "square.and.arrow.up") }
+                    .help("Slice the plate into a Photon P1 print file, with or without supports.")
+                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 }
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
@@ -45,17 +47,18 @@ struct WorkspaceView: View {
                 inspector.frame(width: 280)
                 Divider()
                 VStack(spacing: 0) {
-                if workspace.tab == .prepare {
+                if workspace.tab == .preview {
                     HStack {
-                        Picker("View", selection: $workspace.showSlicePreview) {
-                            Text("Model").tag(false); Text("Slice preview").tag(true)
-                        }.pickerStyle(.segmented).frame(width: 220)
+                        Text("Sliced layers").font(.headline)
                         Spacer()
-                        Button("Open .pp1…") { if preview.choose() { workspace.showSlicePreview = true } }
-                    }.padding(10)
+                        if let message = workspace.busyMessage {
+                            ProgressView().controlSize(.small)
+                            Text(message).font(.caption)
+                            if message.hasPrefix("Slicing") { Button("Cancel", action: workspace.cancelJob) }
+                        }
+                        Button("Open .pp1…") { _ = preview.choose() }
+                    }.padding(12)
                     Divider()
-                }
-                if workspace.tab == .prepare && workspace.showSlicePreview {
                     if workspace.slicePreviewIsStale && preview.sourceURL == workspace.lastExportURL {
                         Label("Plate changed since export. Export again to preview the updated plate.", systemImage: "exclamationmark.triangle")
                             .font(.caption).foregroundStyle(.orange).padding(10)
@@ -118,7 +121,7 @@ struct WorkspaceView: View {
                 }
                 }
                 Divider()
-                if !(workspace.tab == .prepare && workspace.showSlicePreview) { sidebar.frame(width: 220) }
+                if workspace.tab == .prepare { sidebar.frame(width: 220) }
             }
             }
             Divider()
@@ -211,6 +214,7 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if workspace.tab == .prepare {
                 Label(printers.selected?.name ?? "Photon P1", systemImage: "printer").font(.headline)
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
@@ -241,13 +245,14 @@ struct WorkspaceView: View {
                     }
                 }.font(.caption)
                 Divider()
-                if workspace.tab == .supports { SupportSettingsView(workspace: workspace) }
+                SupportSettingsView(workspace: workspace)
+                }
                 Divider()
-                if workspace.tab == .prepare {
+                if workspace.tab == .preview {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Plate checks").font(.headline)
+                        Text("Model checks").font(.headline)
                         ForEach(workspace.objects) { object in
-                            Button { workspace.select(object.id); workspace.showSlicePreview = false } label: {
+                            Button { workspace.select(object.id) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(object.name).font(.caption.bold())
                                     if !BuildPlate.contains(object.worldBounds) {
@@ -280,6 +285,7 @@ struct WorkspaceView: View {
                             Label("Outside build volume", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                         }
                     }
+                    if workspace.tab == .preview {
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -299,6 +305,7 @@ struct WorkspaceView: View {
                         Text("Checks exact-coordinate edge connectivity. Self-intersections, resin traps, and support needs are not checked yet.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.font(.caption)
+                    }
                 }
 
             }.padding(20).disabled(workspace.busyMessage != nil)
