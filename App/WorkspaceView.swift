@@ -11,15 +11,9 @@ struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(systemName: "cube.transparent.fill").font(.title2).foregroundStyle(accent)
-                Text("Resinroom").font(.system(size: 18, weight: .semibold))
-                Divider().frame(height: 22)
-                Text(workspace.title).foregroundStyle(.secondary)
+            ZStack {
+                HStack(spacing: 14) {
                 Spacer()
-                Picker("Workspace", selection: $workspace.tab) {
-                    ForEach(WorkspaceTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
-                }.pickerStyle(.segmented).frame(width: 310)
                 if workspace.tab == .prepare {
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
@@ -33,6 +27,10 @@ struct WorkspaceView: View {
                     .help("Slice the plate into a Photon P1 print file, with or without supports.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 }
+                }
+                Picker("Workspace", selection: $workspace.tab) {
+                    ForEach(WorkspaceTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width: 310)
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
             if workspace.tab == .device {

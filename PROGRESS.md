@@ -350,3 +350,7 @@ Validation: Release build passed; no geometry/codec code changed. User visual te
 - Scrubber has previous/next, slider, exact layer entry, total layers and Z-height details. Current-layer empty/edge warnings are shown; island detection remains pending. Existing .pp1 inspection remains in the File menu as a secondary flow.
 - Revision cache avoids rebuilding an unchanged plate, cancels superseded preparation, and regenerates after settings changes. Export no longer dictates the primary preview state.
 - Added PlateSlice tests for template-free area/count, support lift, material layer height, out-of-bounds parts and invalid inputs. Final validation: 65 tests executed, 2 optional integration tests skipped, 0 failures; Release build and git diff --check pass.
+
+## Centered header tabs — 2026-10-30
+
+Prepare / Preview / Device are centered across the full app header independently of the right-side actions. Removed the brand and project text to the left of the tabs. Release build and git diff --check pass.
