@@ -423,3 +423,9 @@ Validation: 78 tests executed, 2 existing optional integrations skipped, zero fa
 Removed the separate native title strip using the hidden-title-bar window style and extended the workspace into the top safe area. The main header is 56 pt high, with space reserved for the real macOS traffic-light controls before the Resinroom logo. Tabs remain centered independently. Empty header areas support native window dragging through an AppKit background view.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: traffic lights and logo share the main header without overlap, tabs switch normally, and empty header space drags the window. Next: user visual confirmation, then continue full-resolution island validation and printer-transfer protocol investigation from the existing backlog.
+
+## Supports panel layout and single enable switch — 2026-10-31
+
+Supports now has an 18 pt semibold heading with one unlabeled switch. Removed the separate Show/Generate controls: the heading switch controls generation for both Prepare display and sliced/exported output, using the existing persisted exportWithSupports preference. Changing it schedules or clears the viewport plan and invalidates the slice revision. The previous independent showSupports preference is no longer used. Parameter rows use matching 78 pt numeric fields, trailing text alignment, fixed-width units, right-aligned controls, and subtle dividers; the preset and bracing controls follow the same row layout. Settings are disabled when supports are off.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: heading/field alignment and toggling supports off/on across Prepare and Preview. Shared backlog remains full-resolution island validation and printer-transfer protocol investigation.

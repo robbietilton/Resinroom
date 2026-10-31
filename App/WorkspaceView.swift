@@ -529,33 +529,48 @@ struct PrinterSheet: View {
     }
 }
 
-/// Support preview toggle, presets, and the values export uses. Diameters are shown; radii are stored.
+/// One support switch controls both the viewport and print output. Diameters are shown; radii are stored.
 struct SupportSettingsView: View {
     @ObservedObject var workspace: Workspace
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Supports").font(.headline)
+                Text("Supports").font(.system(size: 18, weight: .semibold))
                 Spacer()
-                Toggle("Show", isOn: $workspace.showSupports).toggleStyle(.switch).controlSize(.small)
-            }
-            Toggle("Generate supports", isOn: $workspace.generateSupports).toggleStyle(.checkbox)
-            Picker("Preset", selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
+                Toggle("Supports", isOn: $workspace.generateSupports)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .tint(Color(red: 0.47, green: 0.87, blue: 0.71))
+            }.padding(.bottom, 4)
+            VStack(spacing: 8) {
+            HStack {
+                Text("Preset")
+                Spacer(minLength: 12)
+                Picker("Preset", selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
                                                 set: { name in if let p = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: p) } })) {
                 ForEach(SLASupports.Settings.Preset.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 if workspace.supportSettings.preset == nil { Text("Custom").tag("Custom") }
+                }.labelsHidden().frame(width: 104)
             }
+            Divider()
             field("Spacing", \.spacing, unit: "mm")
+            Divider()
             field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+            Divider()
             field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
+            Divider()
             field("Lift above pad", \.elevation, unit: "mm")
+            Divider()
             field("Overhang angle", \.overhangAngle, unit: "°")
-            Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing).toggleStyle(.checkbox)
+            Divider()
+            HStack {
+                Text("Brace tall pillars")
+                Spacer()
+                Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+            }
+            }.disabled(!workspace.generateSupports)
             if let message = workspace.supportMessage {
                 Text(message).foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !workspace.showSupports {
-                Text("Turn on Show to preview supports. Export uses these values either way.").foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text("Resinroom’s own supports aren’t proven in a print yet. Start with Normal.")
@@ -563,12 +578,15 @@ struct SupportSettingsView: View {
         }.font(.caption)
     }
     private func field(_ label: String, _ path: WritableKeyPath<SLASupports.Settings, Double>, unit: String, scale: Double = 1) -> some View {
-        LabeledContent(label) {
+        HStack {
+            Text(label)
+            Spacer(minLength: 12)
             HStack(spacing: 4) {
                 TextField("", value: Binding(get: { workspace.supportSettings[keyPath: path] * scale },
                                              set: { workspace.supportSettings[keyPath: path] = $0 / scale }),
                           format: .number.precision(.fractionLength(0...2)))
-                    .textFieldStyle(.roundedBorder).frame(width: 58).multilineTextAlignment(.trailing)
+                    .textFieldStyle(.roundedBorder).frame(width: 78).multilineTextAlignment(.trailing)
+                    .accessibilityLabel(label)
                 Text(unit).foregroundStyle(.secondary).frame(width: 22, alignment: .leading)
             }
         }

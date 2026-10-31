@@ -29,7 +29,11 @@ final class Workspace: ObservableObject {
     }
     @Published var showExternalPrint = false
     @Published var generateSupports = UserDefaults.standard.object(forKey: "exportWithSupports") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(generateSupports, forKey: "exportWithSupports"); plateRevision = UUID() }
+        didSet {
+            UserDefaults.standard.set(generateSupports, forKey: "exportWithSupports")
+            plateRevision = UUID()
+            scheduleSupportPlan()
+        }
     }
     @Published private(set) var lastExportURL: URL?
     @Published private(set) var exportRevision = UUID()
@@ -46,9 +50,7 @@ final class Workspace: ObservableObject {
               let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
         return saved
     }() { didSet { plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
-    @Published var showSupports = UserDefaults.standard.bool(forKey: "showSupports") {
-        didSet { UserDefaults.standard.set(showSupports, forKey: "showSupports"); scheduleSupportPlan() }
-    }
+    var showSupports: Bool { generateSupports }
     @Published private(set) var supportPlan: SLASupports.Plan?
     @Published private(set) var supportMesh: Mesh?
     @Published private(set) var supportMessage: String?
