@@ -541,3 +541,7 @@ Validation: `bash Scripts/test.sh` executed 84 tests, 2 optional skips, zero fai
 Added App/Assets.xcassets with AppIcon.appiconset using the user's supplied cyan/purple/pink resin-printer artwork. Preserved the original 1024 px PNG exactly and generated the required macOS 16–1024 px variants with sips (all 10 1x/2x slots). Added the asset catalog to Xcode resources and configured AppIcon for Debug and Release. No artwork regeneration or redesign.
 
 Validation: `bash Scripts/build.sh` Release build, `plutil -lint Resinroom.xcodeproj/project.pbxproj`, and `git diff --check` passed. Verified the built bundle contains AppIcon.icns, Assets.car, and CFBundleIconFile metadata; all icon slots reference existing files, and the 1024 px source matches the supplied image's SHA-256. No UI automation. Existing slicing/transfer backlog unchanged.
+
+## Explicit Dock icon at launch — 2026-10-31
+
+User still saw a generic Dock icon after reopening and targeted Launch Services re-registration. Confirmed the running app path is the new Release build, both CFBundleIconFile/CFBundleIconName are AppIcon, and NSImage decodes the bundled .icns successfully with four representations. Added explicit NSApp.applicationIconImage assignment from that resource in applicationDidFinishLaunching, avoiding reliance on development-bundle icon cache refresh. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. No global Dock/cache reset or UI automation. User visual confirmation pending; existing slicing/transfer backlog unchanged.

@@ -73,6 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var discarding = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Apply the bundled artwork directly; development builds can retain a stale Dock icon.
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+        }
         DistributedNotificationCenter.default().addObserver(forName: Self.discardAndQuit, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 self.discarding = true
