@@ -563,3 +563,7 @@ Replaced the icon source with the user's red/orange glass-chamber artwork and re
 ## Frosted amber app icon — 2026-10-31
 
 Replaced the icon source with the user's frosted amber rounded-square artwork and regenerated all macOS icon sizes with existing transparent padding/mask. Icon generation, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Selected amber icon revision — 2026-10-31
+
+Updated the icon source to the user's latest amber image (attachment 66ac9a7b), preserving its transparency and using the existing icon generator/padding. Icon generation, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
