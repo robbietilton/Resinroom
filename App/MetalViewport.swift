@@ -1,5 +1,6 @@
 import SwiftUI
 import MetalKit
+import CoreText
 import simd
 import ResinroomCore
 
@@ -338,11 +339,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var lastCommand: UUID?
     private let plate: MTLBuffer
     private let axis: MTLBuffer
+    private let plateLabel: MTLTexture
     private weak var view: ViewportView?
 
     init(view: ViewportView) throws {
         guard let device = view.device, let queue = device.makeCommandQueue() else { throw ModelError.invalid("Metal is unavailable on this Mac.") }
         self.device = device; self.queue = queue; self.view = view
+        plateLabel = try Self.makePlateLabel(device: device, queue: queue)
         let emptyDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,width: 1,height: 1,mipmapped: false)
         guard let empty = device.makeTexture(descriptor: emptyDescriptor) else { throw ModelError.invalid("Could not allocate preview texture.") }
         let zero: [UInt8] = [0,0,0,0]
@@ -371,6 +374,33 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let saved = view.workspace?.cameraState {
             lastCommand = view.workspace?.cameraStateCommand; camera = saved
         }
+    }
+    /// Rasterize once; the plate shader places this text on the surface without coplanar geometry.
+    private static func makePlateLabel(device: MTLDevice, queue: MTLCommandQueue) throws -> MTLTexture {
+        let width = 512, height = 128
+        var pixels = [UInt8](repeating: 0, count: width*height*4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width*4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            let text = NSAttributedString(string: "FRONT", attributes: [
+                .font: NSFont.systemFont(ofSize: 90, weight: .semibold), .kern: 8, .foregroundColor: NSColor.white
+            ])
+            let line = CTLineCreateWithAttributedString(text)
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            let textWidth = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            context.textPosition = CGPoint(x: (CGFloat(width)-textWidth)/2, y: (CGFloat(height)-ascent-descent)/2+descent)
+            CTLineDraw(line, context)
+            return true
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: true)
+        guard drawn, let texture = device.makeTexture(descriptor: descriptor),
+              let command = queue.makeCommandBuffer(), let blit = command.makeBlitCommandEncoder() else {
+            throw ModelError.invalid("Could not create the build plate label.")
+        }
+        pixels.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0,0,width,height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: width*4) }
+        blit.generateMipmaps(for: texture); blit.endEncoding(); command.commit()
+        return texture
     }
     /// Support preview geometry (plate space) and how far the plate is drawn below the parts while it shows.
     private var supports: Mesh?
@@ -418,6 +448,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
+        encoder.setFragmentTexture(plateLabel,index: 1)
         let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0) {
@@ -563,7 +594,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         o.normal = normalize((u.model * float4(v[id].normal,0)).xyz);
         o.plateXY = v[id].position.xy; o.worldZ = (u.model * float4(v[id].position,1)).z; return o;
     }
-    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]]) {
+    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]], texture2d<float> plateLabel [[texture(1)]]) {
         if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z) discard_fragment();
         if (u.options.x > 2.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
@@ -583,7 +614,13 @@ final class Renderer: NSObject, MTKViewDelegate {
             float2 edgePixels = (float2(111.5,63.0)-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
             float edge = 1.0 - smoothstep(0.5,1.5,min(edgePixels.x,edgePixels.y));
             float3 color = mix(u.color.rgb,float3(0.19,0.24,0.29),grid);
-            return float4(mix(color,float3(0.30,0.38,0.43),edge),1);
+            color = mix(color,float3(0.30,0.38,0.43),edge);
+            // Front is -Y, consistent with the camera cube's Front view.
+            constexpr sampler labelSampler(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
+            float label = plateLabel.sample(labelSampler,(in.plateXY-float2(-16,-61))/float2(32,8)).a;
+            float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
+                (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
+            return float4(mix(color,float3(0.47,0.87,0.71),max(label,frontEdge)),1);
         }
         if (u.options.x > 0.5) return u.color;
         float3 normal = normalize(in.normal) * (front ? 1.0 : -1.0);
