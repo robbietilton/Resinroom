@@ -489,3 +489,9 @@ Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.s
 ## Gizmo rear-axis occlusion — 2026-10-31
 
 Corrected axis-marker draw order: rear-facing markers render before the cube faces, so overlapping portions are occluded. Front-facing markers render after the faces. Rear markers outside the silhouette remain visible, allowing all three labels when their positions permit. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual check: orbit through the reported view and confirm Y no longer floats over a nearer face. Existing slicing/transfer backlog unchanged.
+
+## Upright external FRONT label — 2026-10-31
+
+Corrected the label texture's vertical UV direction after user visual feedback. Moved FRONT to a separate transparent quad at Y -75…-67 mm, leaving a 4 mm gap beyond the plate's -63 mm front edge. The label shares plate lowering/orientation but has no overlapping plate surface. Enabled standard alpha blending for smooth text edges and discarded transparent texels. The blue front-edge marker remains on the actual plate; grid/print dimensions are unchanged.
+
+Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift`, and `git diff --check` passed. User visual check: FRONT is upright from the front-facing view and sits outside the grid. Existing slicing/transfer backlog unchanged.

@@ -360,6 +360,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         descriptor.vertexFunction = library.makeFunction(name: "vertexMain")
         descriptor.fragmentFunction = library.makeFunction(name: "fragmentMain")
         descriptor.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        descriptor.colorAttachments[0].isBlendingEnabled = true
+        descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        descriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
+        descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .lessEqual; d.isDepthWriteEnabled = true
@@ -367,7 +372,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         let o = MTLDepthStencilDescriptor(); o.depthCompareFunction = .always; o.isDepthWriteEnabled = false
         guard let overlayState = device.makeDepthStencilState(descriptor: o) else { throw ModelError.invalid("Could not create overlay state.") }; overlay = overlayState
         func vertex(_ x: Float, _ y: Float, _ z: Float) -> Vertex { Vertex(position: SIMD3(x,y,z), normal: SIMD3(0,0,1)) }
-        let p = [vertex(-111.5,-63,-0.05),vertex(111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,63,-0.05)]
+        let p = [vertex(-111.5,-63,-0.05),vertex(111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,63,-0.05),
+                 vertex(-16,-75,-0.05),vertex(16,-75,-0.05),vertex(16,-67,-0.05),vertex(-16,-75,-0.05),vertex(16,-67,-0.05),vertex(-16,-67,-0.05)]
         guard let plateBuffer = device.makeBuffer(bytes: p, length: p.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate plate.") }; plate = plateBuffer
         let axes = [vertex(0,0,0.1),vertex(35,0,0.1),vertex(0,0,0.1),vertex(0,35,0.1),vertex(0,0,0.1),vertex(0,0,35)]
         guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
@@ -376,7 +382,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             lastCommand = view.workspace?.cameraStateCommand; camera = saved
         }
     }
-    /// Rasterize once; the plate shader places this text on the surface without coplanar geometry.
+    /// Rasterize once for the separate label outside the front edge of the plate.
     private static func makePlateLabel(device: MTLDevice, queue: MTLCommandQueue) throws -> MTLTexture {
         let width = 512, height = 128
         var pixels = [UInt8](repeating: 0, count: width*height*4)
@@ -461,6 +467,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
         uniforms(lowered,SIMD4(0.085,0.11,0.135,1),mode: 2)
         encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+        uniforms(lowered,AppTheme.accentRGBA,mode: 4)
+        encoder.drawPrimitives(type: .triangle,vertexStart: 6,vertexCount: 6)
         for i in 0..<3 {
             uniforms(lowered,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
             encoder.setVertexBuffer(axis,offset: 0,index: 0); encoder.drawPrimitives(type: .line,vertexStart: i*2,vertexCount: 2)
@@ -597,6 +605,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]], texture2d<float> plateLabel [[texture(1)]]) {
         if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z) discard_fragment();
+        if (u.options.x > 3.5) {
+            constexpr sampler s(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
+            float2 uv = (in.plateXY-float2(-16,-75))/float2(32,8);
+            // Bitmap rows run opposite the plate's +Y direction.
+            float alpha = plateLabel.sample(s,float2(uv.x,1.0-uv.y)).a;
+            if (alpha < 0.01) discard_fragment();
+            return float4(u.accent.rgb,alpha);
+        }
         if (u.options.x > 2.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
             float4 pixel = section.sample(s,in.plateXY/float2(223,126)+0.5);
@@ -617,11 +633,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             float3 color = mix(u.color.rgb,float3(0.19,0.24,0.29),grid);
             color = mix(color,float3(0.30,0.38,0.43),edge);
             // Front is -Y, consistent with the camera cube's Front view.
-            constexpr sampler labelSampler(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
-            float label = plateLabel.sample(labelSampler,(in.plateXY-float2(-16,-61))/float2(32,8)).a;
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
                 (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
-            return float4(mix(color,u.accent.rgb,max(label,frontEdge)),1);
+            return float4(mix(color,u.accent.rgb,frontEdge),1);
         }
         if (u.options.x > 0.5) return u.color;
         float3 normal = normalize(in.normal) * (front ? 1.0 : -1.0);
