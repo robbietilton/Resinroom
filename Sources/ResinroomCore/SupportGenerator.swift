@@ -3,7 +3,7 @@ import Foundation
 import simd
 
 /// Resinroom's own SLA supports: straight pillars with cone tips on a pad. Contacts come from the mesh itself
-/// (downward faces flatter than the overhang angle, sampled at the support spacing, plus downward-pointing
+/// (downward faces sampled densely below the overhang angle and more sparsely above it, plus downward-pointing
 /// vertices); each pillar drops straight down to the pad or the first part surface below. Pillars, tips and
 /// pad are drawn into the print layers as discs. No external engine. Not yet validated in prints.
 public enum SLASupports {
@@ -15,7 +15,7 @@ public enum SLASupports {
         public var tipRadius = 0.2      // mm where a tip touches the part
         public var tipLength = 1.2      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
-        public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces support themselves
+        public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
         public var braceRadius = 0.35   // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
@@ -186,7 +186,7 @@ public enum SLASupports {
         let world = SupportGeometry(objects)
         guard !world.triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
         let lift = settings.padThickness + settings.elevation, cover = settings.spacing * 0.75
-        let threshold = -cos(settings.overhangAngle * .pi / 180) // Normal z below this: too flat to self-support.
+        let denseNormal = cos(settings.overhangAngle * .pi / 180)
         var points = PointGrid(cell: cover)
 
         // 1. Lowest points and edges (no lower neighbour) need tips even when their faces are steep enough to
@@ -199,18 +199,25 @@ public enum SLASupports {
             for i in 0...steps { points.insert(a + (b - a) * (Double(i) / Double(steps)), minimumDistance: cover) }
         }
 
-        // 2. Overhang faces: sample each downward face at half the spacing, keeping points at least `cover` apart.
+        // 2. All downward faces need distributed attachment, even when individually steep enough to grow
+        //    between layers. A hard angle cutoff leaves a corner-balanced solid on one tip. Increase spacing
+        //    continuously beyond the dense-support angle instead; exactly vertical/upward faces are excluded.
         for (index, t) in world.triangles.enumerated() {
             if index.isMultiple(of: 4096), isCancelled() { throw CancellationError() }
             let n = simd_cross(t.1 - t.0, t.2 - t.0), length = simd_length(n)
-            guard length > 1e-12, n.z / length < threshold else { continue }
+            guard length > 1e-12 else { continue }
+            let downward = -n.z / length
+            guard downward > 1e-4 else { continue }
+            let spacingScale = 1 + 3 * max(0, 1 - downward / denseNormal)
+            let faceCover = cover * spacingScale
             let longest = max(simd_distance(t.0, t.1), simd_distance(t.1, t.2), simd_distance(t.2, t.0))
-            let steps = max(Int((longest / (settings.spacing / 2)).rounded(.up)), 1)
+            let steps = max(Int((longest / (settings.spacing * spacingScale / 2)).rounded(.up)), 1)
             // Centroid first so small faces still get a candidate.
-            points.insert((t.0 + t.1 + t.2) / 3, minimumDistance: cover)
+            points.insert((t.0 + t.1 + t.2) / 3, minimumDistance: faceCover)
             for i in 0...steps { for j in 0...(steps - i) {
+                if j == 0, i.isMultiple(of: 64), isCancelled() { throw CancellationError() }
                 let u = Double(i) / Double(steps), v = Double(j) / Double(steps)
-                points.insert(t.0 + (t.1 - t.0) * u + (t.2 - t.0) * v, minimumDistance: cover)
+                points.insert(t.0 + (t.1 - t.0) * u + (t.2 - t.0) * v, minimumDistance: faceCover)
             } }
         }
         // 3. Drop each contact straight down to the first part surface, or to the pad.

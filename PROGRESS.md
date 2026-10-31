@@ -521,3 +521,11 @@ Set shared Printer/Material/Supports headings to 14 pt semibold per user request
 ## Compact transform toolbar alignment — 2026-10-31
 
 Removed the transform picker's oversized fixed-width wrapper so it uses its natural width at the toolbar's 12 pt left inset. Removed “Select a part to transform it” and its empty-state divider. Selected-object numeric controls and far-right Arrange remain. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Missing supports on compound rotations — 2026-10-31
+
+Reproduced the user's single-tip failure with four corner-balanced calibration-box rotations: the strict 45° face-normal cutoff rejected every downward face, leaving only the lowest vertex. Added the regression before the fix and confirmed failure. Replaced the hard cutoff with continuous density reduction: downward faces at/below Overhang angle retain full density; steeper faces retain more widely spaced contacts, up to roughly four times the base spacing near vertical. Upward/truly vertical faces remain excluded. Lowest-point/edge priority, downward landing checks, on-part contacts and braces remain. Added cancellation checks within large face-sampling loops and a tooltip explaining the angle setting's density role. The same planner serves Prepare, Preview and supported print export.
+
+Validation: `bash Scripts/test.sh` executed 81 tests, 2 existing optional integrations skipped, zero failures (79 passed); installed library validation checked 42 P1 presets. Regressions cover four compound rotations retaining distributed contacts, no density collapse at 44.9/45/45.1°, and angle-dependent density without losing steep-face attachment. Existing overlap/clearance, export readback, determinism and bracing tests pass. `bash Scripts/build.sh` Release build and `git diff --check` passed.
+
+Manual check: rotate the calibration block through the previously failing orientations and compare underside coverage. Supports remain unvalidated in physical prints; this fixes geometric contact omission, not a mechanical/peel-strength guarantee. Next: full-resolution island validation and physical support calibration, plus the existing printer-transfer investigation.

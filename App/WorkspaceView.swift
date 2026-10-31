@@ -579,6 +579,7 @@ struct SupportSettingsView: View {
             field("Lift above pad", \.elevation, unit: "mm")
             Divider()
             field("Overhang angle", \.overhangAngle, unit: "°")
+                .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
             Divider()
             HStack {
                 Text("Brace tall pillars")

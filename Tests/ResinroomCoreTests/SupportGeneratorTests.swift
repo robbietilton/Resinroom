@@ -9,6 +9,45 @@ final class SupportGeneratorTests: XCTestCase {
     }
     private let s = SLASupports.Settings()
 
+    func testCompoundRotationsRetainDistributedSupportContacts() throws {
+        // None of the downward faces of a corner-balanced box need be flatter than 45°.
+        // It still needs a distributed attachment to the plate, not one tip at its lowest corner.
+        for rotation: SIMD3<Float> in [[45, 35.26439, 0], [45, 35.26439, 70], [135, 35.26439, 25], [45, -35.26439, 110]] {
+            var object = try box([30, 20, 40])
+            object.transform.rotation = rotation
+            object.dropToPlate()
+            let plan = try SLASupports.plan([object], settings: s, thickness: 0.05)
+            XCTAssertGreaterThan(plan.pillars.count, 15, "Too few contacts at \(rotation)")
+            let x = plan.pillars.map(\.x), y = plan.pillars.map(\.y)
+            XCTAssertGreaterThan((x.max() ?? 0)-(x.min() ?? 0), 10, "Contact footprint collapsed in X at \(rotation)")
+            XCTAssertGreaterThan((y.max() ?? 0)-(y.min() ?? 0), 10, "Contact footprint collapsed in Y at \(rotation)")
+            XCTAssertTrue(plan.pillars.contains { $0.top > plan.lift+5 }, "No contacts above the lowest corner at \(rotation)")
+        }
+    }
+
+    func testSupportCoverageDoesNotCollapseAcrossAngleThreshold() throws {
+        var counts: [Int] = []
+        for angle: Float in [44.9, 45, 45.1] {
+            var object = try box([30, 20, 4])
+            object.transform.rotation.x = angle
+            object.dropToPlate()
+            counts.append(try SLASupports.plan([object], settings: s, thickness: 0.05).pillars.count)
+        }
+        XCTAssertGreaterThan(Double(counts.min() ?? 0), Double(counts.max() ?? 0)*0.7, "Coverage jumps at 45°: \(counts)")
+    }
+
+    func testDenseSupportAngleChangesDensityWithoutRemovingSteepFaceContacts() throws {
+        var object = try box([30, 20, 40])
+        object.transform.rotation = [45, 35.26439, 0]
+        object.dropToPlate()
+        var lowAngle = s; lowAngle.overhangAngle = 20
+        var highAngle = s; highAngle.overhangAngle = 80
+        let sparse = try SLASupports.plan([object], settings: lowAngle, thickness: 0.05)
+        let dense = try SLASupports.plan([object], settings: highAngle, thickness: 0.05)
+        XCTAssertGreaterThan(sparse.pillars.count, 15)
+        XCTAssertGreaterThan(dense.pillars.count, sparse.pillars.count)
+    }
+
     func testFlatBottomIsCoveredByPillarsToThePad() throws {
         let plan = try SLASupports.plan([try box([30, 20, 4])], settings: s, thickness: 0.05)
         XCTAssertEqual(plan.lift, 6) // 1 mm pad + 5 mm elevation.
@@ -64,12 +103,13 @@ final class SupportGeneratorTests: XCTestCase {
         var shallow = try box([30, 20, 4]); shallow.transform.rotation.x = 20; shallow.dropToPlate()
         let a = try SLASupports.plan([shallow], settings: s, thickness: 0.05)
         XCTAssertGreaterThan(a.pillars.count, 40)
-        // Tilted 60°: the bottom face holds itself, but its lowest edge still gets a row of tips along X.
+        // Tilted 60°: the bottom gets sparser attachment while its lowest edge retains a row of tips along X.
         var steep = try box([30, 20, 4]); steep.transform.rotation.x = 60; steep.dropToPlate()
         let b = try SLASupports.plan([steep], settings: s, thickness: 0.05)
         let low = b.pillars.filter { $0.top < b.lift + 0.1 }
         XCTAssertGreaterThanOrEqual(low.count, 10)
-        XCTAssertLessThan(b.pillars.count, a.pillars.count / 2)
+        XCTAssertLessThan(b.pillars.count, a.pillars.count)
+        XCTAssertTrue(b.pillars.contains { $0.top > b.lift+5 }, "Steep undersides still need distributed attachment")
         XCTAssertEqual((low.map(\.x).max() ?? 0) - (low.map(\.x).min() ?? 0), 30, accuracy: 0.5) // Spans the whole edge.
     }
 }
