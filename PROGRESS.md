@@ -435,3 +435,9 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 Removed selected-object names, dimensions, and selection summaries (including the calibration-block geometry summary) from Prepare's left panel. It now contains only printer, material, and support settings. Geometry summaries and mesh diagnostics remain available in Preview. Removed the trailing divider below Prepare settings.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. Manual check: select the calibration block or multiple parts and confirm the left panel stays focused on print settings. Next backlog remains full-resolution island validation and printer-transfer investigation.
+
+## Preview viewport space and diagnostics — 2026-10-31
+
+Removed Preview's Sliced layers header and entire left sidebar. Model/mesh diagnostics now share the existing right-hand scroll panel with estimates and layer checks; model selection buttons still reveal detailed mesh results. Removed the Preview mode bar. Split (default), Slice, and 3D Slice are now compact icon-only overlay buttons at the viewport's top-left, with green selection, tooltips, and accessibility labels. Kept the shared bottom layer scrubber; workspace operation progress/cancellation appears as a floating bottom overlay rather than a header.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: switch all three icons, scrub layers, select a model in right-side checks, and confirm Prepare's layout is unchanged. Next backlog remains full-resolution island validation and printer-transfer investigation.

@@ -220,7 +220,16 @@ final class PrintPreview: ObservableObject {
 struct PrintPreviewView: View {
     @ObservedObject var preview: PrintPreview
     @ObservedObject var workspace: Workspace
-    enum Mode: String, CaseIterable { case split = "Split", slice = "Slice", model = "3D Slice" }
+    enum Mode: String, CaseIterable {
+        case split = "Split", slice = "Slice", model = "3D Slice"
+        var icon: String {
+            switch self {
+            case .split: "rectangle.split.2x1"
+            case .slice: "square.stack"
+            case .model: "cube"
+            }
+        }
+    }
     @State private var mode: Mode = .split
     @AppStorage("resinPricePerLitre") private var pricePerLitre: Double = 0
     private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
@@ -228,17 +237,22 @@ struct PrintPreviewView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                HStack {
-                    Picker("Preview mode",selection: $mode) {
-                        ForEach(Mode.allCases,id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented).frame(width: 280)
-                    Spacer()
-                }.padding(10)
-                Divider()
+                Group {
                 if mode == .split && preview.plate != nil {
                     HSplitView { modelView; sliceView }
                 } else if mode == .model && preview.plate != nil { modelView }
                 else { sliceView }
+                }
+                .overlay(alignment: .topLeading) { viewModes.padding(12) }
+                .overlay(alignment: .bottom) {
+                    if let message = workspace.busyMessage {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(message).font(.caption)
+                            if message.hasPrefix("Slicing") { Button("Cancel", action: workspace.cancelJob) }
+                        }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).padding(12)
+                    }
+                }
                 Divider()
                 scrubber.padding(.horizontal,16).padding(.vertical,10)
             }
@@ -249,6 +263,22 @@ struct PrintPreviewView: View {
         .alert("Print preview", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") { preview.errorMessage = nil }
         } message: { Text(preview.errorMessage ?? "") }
+    }
+
+    private var viewModes: some View {
+        HStack(spacing: 4) {
+            ForEach(Mode.allCases, id: \.self) { option in
+                Button { mode = option } label: {
+                    Image(systemName: option.icon).font(.system(size: 14, weight: .medium))
+                        .frame(width: 32, height: 30)
+                        .foregroundStyle(mode == option ? Color.black : Color.primary)
+                        .background(mode == option ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                }.buttonStyle(.plain).help(option.rawValue)
+                    .accessibilityLabel(option.rawValue)
+                    .accessibilityAddTraits(mode == option ? .isSelected : [])
+            }
+        }.padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var modelView: some View {
@@ -302,6 +332,9 @@ struct PrintPreviewView: View {
                         row("Material cost",cost.formatted(.currency(code: "USD")))
                     } else { row("Material cost","Enter resin price") }
                     Text("Approximate: display-resolution volume, preset motion timing, excludes warmup and handling. Price is USD/litre.").font(.caption).foregroundStyle(.secondary)
+                }
+                if !workspace.objects.isEmpty {
+                    PreviewModelChecks(workspace: workspace)
                 }
                 if let plate = preview.plate {
                     section("Layers") {

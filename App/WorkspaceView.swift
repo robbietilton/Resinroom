@@ -55,21 +55,12 @@ struct WorkspaceView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
             HStack(spacing: 0) {
-                inspector.frame(width: 280)
-                Divider()
+                if workspace.tab == .prepare {
+                    inspector.frame(width: 280)
+                    Divider()
+                }
                 VStack(spacing: 0) {
                 if workspace.tab == .preview {
-                    HStack {
-                        Text("Sliced layers").font(.headline)
-                        Spacer()
-                        if let message = workspace.busyMessage {
-                            ProgressView().controlSize(.small)
-                            Text(message).font(.caption)
-                            if message.hasPrefix("Slicing") { Button("Cancel", action: workspace.cancelJob) }
-                        }
-
-                    }.padding(12)
-                    Divider()
                     PrintPreviewView(preview: preview, workspace: workspace)
                 } else {
                 toolStrip
@@ -125,8 +116,10 @@ struct WorkspaceView: View {
                 }
                 }
                 }
-                Divider()
-                if workspace.tab == .prepare { sidebar.frame(width: 220) }
+                if workspace.tab == .prepare {
+                    Divider()
+                    sidebar.frame(width: 220)
+                }
             }
             }
 
@@ -282,6 +275,20 @@ struct WorkspaceView: View {
                 Divider()
                 SupportSettingsView(workspace: workspace)
                 }
+
+
+            }.padding(20).disabled(workspace.busyMessage != nil)
+        }
+    }
+}
+
+/// Geometry diagnostics share Preview’s right-hand details panel.
+struct PreviewModelChecks: View {
+    @ObservedObject var workspace: Workspace
+    private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
                 if workspace.tab == .preview {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
@@ -342,8 +349,6 @@ struct WorkspaceView: View {
                     }.font(.caption)
                     }
                 }
-
-            }.padding(20).disabled(workspace.busyMessage != nil)
         }
     }
 }
