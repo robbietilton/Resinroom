@@ -475,3 +475,7 @@ Printer and Material headings now match Supports at 18 pt semibold. Printer, Mat
 Added a mint FRONT label and a short accent along the plate's -Y edge, matching the orientation cube's Front convention. Text is rasterized once with CoreText into a mipmapped texture and composited in the existing plate shader, so it follows the plate through orbit/zoom and introduces no coplanar text geometry or z fighting. Shared by Prepare and 3D Preview; print geometry/raster output is unchanged. This identifies the app's logical front; physical printer orientation still needs hardware validation.
 
 Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift` (Metal shader/pipeline compilation), and `git diff --check` passed. No UI automation. Manual check: FRONT is legible along the grid edge when orbiting/zooming and agrees with the cube's Front view. Existing slicing/transfer backlog unchanged.
+
+## Printer card hierarchy — 2026-10-31
+
+Added a Printer headline matching Material/Supports, with the selected printer name (Photon P1 fallback) in smaller text and its existing live status pill on the row below. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.

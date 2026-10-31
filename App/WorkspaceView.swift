@@ -226,11 +226,13 @@ struct WorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if workspace.tab == .prepare {
-                HStack(spacing: 8) {
-                    Label(printers.selected?.name ?? "Photon P1", systemImage: "printer")
-                        .font(.system(size: 18, weight: .semibold))
-                    Spacer(minLength: 4)
-                    PrinterStatusBadge(printer: printers.link)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Printer").font(.system(size: 18, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Text(printers.selected?.name ?? "Photon P1").font(.subheadline)
+                        Spacer(minLength: 4)
+                        PrinterStatusBadge(printer: printers.link)
+                    }
                 }.modifier(PrintSettingsCard())
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Material").font(.system(size: 18, weight: .semibold))
