@@ -63,11 +63,6 @@ struct WorkspaceView: View {
                 Divider()
                 ZStack(alignment: .topLeading) {
                     MetalViewport(workspace: workspace)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(workspace.tab.rawValue.uppercased()).font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(2).foregroundStyle(accent)
-                        Text("Photon P1 · Single vat").font(.headline)
-                        Text("223 × 126 × 230 mm · nominal volume").font(.caption).foregroundStyle(.secondary)
-                    }.padding(20).allowsHitTesting(false)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
                             Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
@@ -229,10 +224,14 @@ struct WorkspaceView: View {
                 PrintSettingsCard {
                     Text("Printer")
                 } content: {
+                    VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Text(printers.selected?.name ?? "Photon P1").font(.subheadline)
                         Spacer(minLength: 4)
                         PrinterStatusBadge(printer: printers.link)
+                    }
+                    Text("Single vat").font(.caption).foregroundStyle(.secondary)
+                    Text("223 × 126 × 230 mm").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 PrintSettingsCard {

@@ -501,3 +501,7 @@ Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.s
 Refactored PrintSettingsCard into a shared header/content container. Printer, Material, and Supports now have full-width lighter header bands, 18 pt semibold headings, separate body padding, and one rounded outer clip. Supports' enable switch sits in the header band. This matches the user's supplied example without adding inter-section dividers.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. User visual check: header/body contrast and rounded top corners across all three cards. Existing slicing/transfer backlog unchanged.
+
+## Printer metadata moved out of viewport — 2026-10-31
+
+Moved Single vat and the nominal 223 × 126 × 230 mm build dimensions beneath Photon P1 in Prepare's Printer card. Removed the top-left Prepare/printer/dimensions text overlay from the viewport. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
