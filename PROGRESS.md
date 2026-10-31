@@ -485,3 +485,7 @@ Added a Printer headline matching Material/Supports, with the selected printer n
 Added AppTheme in ResinroomApp.swift with one shared blue RGBA value for SwiftUI and Metal. Replaced green accents in tabs, view-mode buttons, headings, support switch, online/idle status, model selection, slice sections, and the FRONT plate marker. Applied the shared tint to the window's SwiftUI hierarchy and changed selected-button text to white. Metal receives the same accent through a matching added uniform on Swift/Metal sides, avoiding a separate shader color constant. Axis colors and semantic warning/error colors remain distinct.
 
 Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift` (Metal shader/pipeline compilation), old-green-accent search, and `git diff --check` passed. No UI automation. Manual check: consistent blue throughout Prepare/Preview/Device and correct plate/selection rendering. Existing slicing/transfer backlog unchanged.
+
+## Gizmo rear-axis occlusion — 2026-10-31
+
+Corrected axis-marker draw order: rear-facing markers render before the cube faces, so overlapping portions are occluded. Front-facing markers render after the faces. Rear markers outside the silhouette remain visible, allowing all three labels when their positions permit. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual check: orbit through the reported view and confirm Y no longer floats over a nearer face. Existing slicing/transfer backlog unchanged.

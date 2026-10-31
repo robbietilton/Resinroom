@@ -701,6 +701,17 @@ final class OrientationCubeView: NSView {
             color.withAlphaComponent(0.85).setStroke(); line.lineWidth = 1.5; line.stroke()
             return (label, end, color, simd_dot(axis,back))
         }.sorted { $0.3 < $1.3 }
+        func drawMarker(_ marker: (String, NSPoint, NSColor, Float)) {
+            let (text, position, color, _) = marker
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: position.x-7, y: position.y-7, width: 14, height: 14)).fill()
+            let label = text as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.black]
+            let size = label.size(withAttributes: attributes)
+            label.draw(at: NSPoint(x: position.x-size.width/2, y: position.y-size.height/2), withAttributes: attributes)
+        }
+        // Rear markers can extend beyond the silhouette, but the cube covers their overlap.
+        for marker in markers where marker.3 < 0 { drawMarker(marker) }
         for projection in ViewCube.project(yaw: yaw,pitch: pitch) {
             let path = NSBezierPath()
             path.move(to: point(projection.points[0]))
@@ -725,14 +736,7 @@ final class OrientationCubeView: NSView {
                 NSColor(calibratedWhite: 0.65, alpha: 1).setFill(); inset.fill()
             }
         }
-        for (text, position, color, _) in markers {
-            color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: position.x-7, y: position.y-7, width: 14, height: 14)).fill()
-            let label = text as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.black]
-            let size = label.size(withAttributes: attributes)
-            label.draw(at: NSPoint(x: position.x-size.width/2, y: position.y-size.height/2), withAttributes: attributes)
-        }
+        for marker in markers where marker.3 >= 0 { drawMarker(marker) }
     }
     override func mouseMoved(with event: NSEvent) {
         hovered = face(at: convert(event.locationInWindow,from: nil)); needsDisplay = true
