@@ -551,3 +551,7 @@ User still saw a generic Dock icon after reopening and targeted Launch Services 
 User confirmed the Dock icon works and supplied replacement orange/red R artwork. Preserved it in Artwork/AppIcon-source.png. Added Scripts/generate-app-icon.swift to deterministically regenerate all seven PNG sizes for the existing ten macOS icon slots. Artwork sits inside an inset rounded rectangle with transparent outer margins (64 pt inset, 200 pt corner radius on a 1024 pt canvas), fixing the previously square silhouette. Existing explicit Dock-icon loading remains.
 
 Validation: `swift Scripts/generate-app-icon.swift`, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. AppKit bitmap checks verified all sizes, zero alpha at canvas and rounded corners, and opaque artwork inside the mask. No UI automation or artwork regeneration. Existing slicing/transfer backlog unchanged.
+
+## Updated R icon artwork — 2026-10-31
+
+Replaced Artwork/AppIcon-source.png with the user's latest, tighter-framed R artwork and regenerated all icon sizes with the same approved rounded mask and transparent padding. `swift Scripts/generate-app-icon.swift`, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
