@@ -601,3 +601,7 @@ Validation: Release build (`bash Scripts/build.sh`) and `git diff --check` passe
 Updated shared settings cards to #232323 headers and #151515 bodies. Material/preset dropdowns and support numeric fields use #262626 backgrounds with white text; fields use a plain inner editor so a native bezel no longer competes with the requested fill. Shared regular buttons also use this control background. Support property separators extend to the card edges and use #303030, darker than the reference's lines. Main black UI and orange active-state accents remain.
 
 Validation: sampled only the user-supplied image file (no UI capture); Release build (`bash Scripts/build.sh`) and `git diff --check` passed. User visual check: card contrast, neutral controls and darker property separators. Existing slicing/transfer backlog unchanged.
+
+## Exact header and separator shades — 2026-10-31
+
+Set shared panel headers to #1D1D1D and support property separators to #242424 per user request. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
