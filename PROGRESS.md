@@ -567,3 +567,9 @@ Replaced the icon source with the user's frosted amber rounded-square artwork an
 ## Selected amber icon revision — 2026-10-31
 
 Updated the icon source to the user's latest amber image (attachment 66ac9a7b), preserving its transparency and using the existing icon generator/padding. Icon generation, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Reddish-orange accent and darker viewport — 2026-10-31
+
+Changed AppTheme's shared accent from blue to reddish orange (0.96, 0.24, 0.075), affecting workflow/mode selection, section accents, toggles, selected geometry, layer sections and FRONT marker. Applied both tint and accentColor to the SwiftUI window hierarchy. Darkened the Metal viewport background and plate fill, with dimmer grid/border colors to keep the plate readable without the previous bright slate appearance. Axis and warning/error colors retain their semantic meanings.
+
+Validation: Release build (`bash Scripts/build.sh`), Metal shader/pipeline check (`swift Scripts/check-shader.swift`), and `git diff --check` passed. User visual check: orange accents and darker Prepare/3D Preview surroundings. Existing slicing/transfer backlog unchanged.

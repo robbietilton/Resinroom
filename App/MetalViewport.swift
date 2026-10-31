@@ -353,7 +353,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         zero.withUnsafeBytes { empty.replace(region: MTLRegionMake2D(0,0,1,1),mipmapLevel: 0,withBytes: $0.baseAddress!,bytesPerRow: 4) }
         emptySlice = empty
         view.colorPixelFormat = .bgra8Unorm_srgb; view.depthStencilPixelFormat = .depth32Float
-        view.clearColor = MTLClearColor(red: 0.045,green: 0.055,blue: 0.072,alpha: 1)
+        view.clearColor = MTLClearColor(red: 0.012,green: 0.014,blue: 0.018,alpha: 1)
         view.isPaused = true; view.enableSetNeedsDisplay = true
         let library = try device.makeLibrary(source: Self.shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -465,7 +465,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         // With supports shown, the plate is drawn lower so the parts sit on their pillars as they will print.
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
-        uniforms(lowered,SIMD4(0.085,0.11,0.135,1),mode: 2)
+        uniforms(lowered,SIMD4(0.028,0.034,0.04,1),mode: 2)
         encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
         uniforms(lowered,AppTheme.accentRGBA,mode: 4)
         encoder.drawPrimitives(type: .triangle,vertexStart: 6,vertexCount: 6)
@@ -630,8 +630,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             float grid = max(coverage.x,coverage.y);
             float2 edgePixels = (float2(111.5,63.0)-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
             float edge = 1.0 - smoothstep(0.5,1.5,min(edgePixels.x,edgePixels.y));
-            float3 color = mix(u.color.rgb,float3(0.19,0.24,0.29),grid);
-            color = mix(color,float3(0.30,0.38,0.43),edge);
+            float3 color = mix(u.color.rgb,float3(0.07,0.085,0.10),grid);
+            color = mix(color,float3(0.16,0.18,0.20),edge);
             // Front is -Y, consistent with the camera cube's Front view.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
                 (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
