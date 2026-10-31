@@ -461,3 +461,7 @@ Changed the four 32 pt viewport camera buttons to circular backgrounds (16 pt ra
 Restyled the 72 pt orientation widget with solid grey side faces, a warm tan top, and colored X/Y/Z axis lines and circular labels following the actual camera basis. Removed the circular backdrop and tiny face-name text. The hovered face now shows a lighter inset quadrilateral and a pointing-hand cursor to indicate face snapping. Reduced the cube drawing scale to leave room for the axis markers without increasing the widget footprint. Face hit testing uses the matching scale; face snapping, right-click six-view menu and drag orbit remain unchanged. Axis markers are orientation labels, not new snap targets.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: orbit, hover each visible face for the inset, and click to snap in Prepare/3D Preview. Existing slicing/transfer backlog unchanged.
+
+## Remove header branding — 2026-10-31
+
+Removed Resinroom's logo/text and their leading spacer from the main header, retaining native traffic lights, centered workflow tabs, and right-side action buttons. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.

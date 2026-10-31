@@ -13,11 +13,6 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             ZStack {
                 HStack(spacing: 14) {
-                HStack(spacing: 10) {
-                    Image(systemName: "cube.transparent.fill").font(.title2).foregroundStyle(accent)
-                    Text("Resinroom").font(.system(size: 18, weight: .semibold))
-                }
-                .padding(.leading, 78) // Leave room for the native window controls.
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
