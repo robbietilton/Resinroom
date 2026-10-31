@@ -282,8 +282,8 @@ struct WorkspaceView: View {
                 Divider()
                 SupportSettingsView(workspace: workspace)
                 }
-                Divider()
                 if workspace.tab == .preview {
+                    Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Model checks").font(.headline)
                         ForEach(workspace.objects) { object in
@@ -303,7 +303,7 @@ struct WorkspaceView: View {
                     }
                     Divider()
                 }
-                if workspace.selection.count > 1, let bounds = workspace.selectionBounds {
+                if workspace.tab == .preview, workspace.selection.count > 1, let bounds = workspace.selectionBounds {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(workspace.selection.count) parts selected").font(.title3.bold())
                         Text("\(bounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(bounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(bounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm overall")
@@ -311,7 +311,7 @@ struct WorkspaceView: View {
                         Text("Select a single part to edit exact values or check its mesh.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if let object = workspace.selected {
+                if workspace.tab == .preview, let object = workspace.selected {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(object.name).font(.title3.bold())
                         Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")

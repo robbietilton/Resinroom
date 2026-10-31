@@ -429,3 +429,9 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 Supports now has an 18 pt semibold heading with one unlabeled switch. Removed the separate Show/Generate controls: the heading switch controls generation for both Prepare display and sliced/exported output, using the existing persisted exportWithSupports preference. Changing it schedules or clears the viewport plan and invalidates the slice revision. The previous independent showSupports preference is no longer used. Parameter rows use matching 78 pt numeric fields, trailing text alignment, fixed-width units, right-aligned controls, and subtle dividers; the preset and bracing controls follow the same row layout. Settings are disabled when supports are off.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: heading/field alignment and toggling supports off/on across Prepare and Preview. Shared backlog remains full-resolution island validation and printer-transfer protocol investigation.
+
+## Prepare panel limited to print settings — 2026-10-31
+
+Removed selected-object names, dimensions, and selection summaries (including the calibration-block geometry summary) from Prepare's left panel. It now contains only printer, material, and support settings. Geometry summaries and mesh diagnostics remain available in Preview. Removed the trailing divider below Prepare settings.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. Manual check: select the calibration block or multiple parts and confirm the left panel stays focused on print settings. Next backlog remains full-resolution island validation and printer-transfer investigation.
