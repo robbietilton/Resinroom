@@ -25,6 +25,7 @@ struct MetalViewport: NSViewRepresentable {
         view.renderer?.update(objects: workspace.objects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? previewSupports : (workspace.showSupports ? workspace.supportMesh : nil),
                               plateDrop: clipHeight != nil ? previewLift : (workspace.showSupports && workspace.supportMesh != nil ? Float(workspace.supportPlan?.lift ?? 0) : 0))
+        view.updateCameraControls()
         view.needsDisplay = true
     }
 }
@@ -34,6 +35,7 @@ final class ViewportView: MTKView {
     var renderer: Renderer?
     var isSlicePreview = false
     let orientationCube = OrientationCubeView(frame: .zero)
+    private var navigationButtons: [CameraNavigationButton] = []
     func installOrientationCube() {
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
@@ -41,10 +43,21 @@ final class ViewportView: MTKView {
         orientationCube.setAccessibilityRole(.group)
         orientationCube.setAccessibilityLabel("Camera orientation cube")
         addSubview(orientationCube)
+        for action in CameraNavigationButton.Action.allCases {
+            let button = CameraNavigationButton(action: action, viewport: self)
+            navigationButtons.append(button)
+            addSubview(button)
+        }
     }
     override func layout() {
         super.layout()
         orientationCube.frame = NSRect(x: max(0,bounds.width-90), y: max(0,bounds.height-88), width: 72, height: 72)
+        for (index, button) in navigationButtons.enumerated() {
+            button.frame = NSRect(x: max(0, bounds.width-70), y: bounds.height-126-CGFloat(index)*38, width: 32, height: 32)
+        }
+    }
+    func updateCameraControls() {
+        navigationButtons.last?.updateProjection(orthographic: renderer?.camera.orthographic ?? false)
     }
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
@@ -171,6 +184,86 @@ final class ViewportView: MTKView {
     }
 }
 
+/// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
+@MainActor
+private final class CameraNavigationButton: NSButton {
+    enum Action: CaseIterable { case zoom, pan, focus, projection }
+    private let navigationAction: Action
+    private weak var viewport: ViewportView?
+    private var didDrag = false
+
+    init(action: Action, viewport: ViewportView) {
+        navigationAction = action
+        self.viewport = viewport
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        imagePosition = .imageOnly
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        contentTintColor = .labelColor
+        let symbol: String
+        let label: String
+        switch action {
+        case .zoom: symbol = "plus.magnifyingglass"; label = "Zoom — drag up or down; click to zoom in"
+        case .pan: symbol = "hand.draw"; label = "Pan — drag to move the camera"
+        case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
+        case .projection: symbol = "cube"; label = "Switch to orthographic view"
+        }
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+        toolTip = label
+        setAccessibilityLabel(label)
+        target = self
+        self.action = #selector(activate)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func updateProjection(orthographic: Bool) {
+        guard navigationAction == .projection else { return }
+        let label = orthographic ? "Switch to perspective view" : "Switch to orthographic view"
+        guard toolTip != label else { return }
+        image = NSImage(systemSymbolName: orthographic ? "square.grid.3x3" : "cube", accessibilityDescription: label)
+        toolTip = label
+        setAccessibilityLabel(label)
+    }
+    @objc private func activate() {
+        guard let viewport, let workspace = viewport.workspace else { return }
+        viewport.window?.makeFirstResponder(viewport)
+        switch navigationAction {
+        case .zoom: viewport.renderer?.camera.zoom(-0.15)
+        case .pan: break // Pan is a continuous drag interaction.
+        case .focus:
+            let bounds = workspace.selectionBounds ?? (workspace.objects.isEmpty ? nil : Bounds(points: workspace.objects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] }))
+            if let bounds { workspace.cameraCommand = .init(action: .frame(bounds)) }
+        case .projection: viewport.renderer?.camera.orthographic.toggle()
+        }
+        viewport.needsDisplay = true
+    }
+    override func mouseDown(with event: NSEvent) {
+        guard navigationAction == .zoom || navigationAction == .pan else { super.mouseDown(with: event); return }
+        viewport?.window?.makeFirstResponder(viewport)
+        didDrag = false
+        highlight(true)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let viewport, let renderer = viewport.renderer else { return }
+        switch navigationAction {
+        case .zoom: renderer.camera.zoom(Float(event.deltaY)*0.015)
+        case .pan: renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(viewport.bounds.height))
+        default: return
+        }
+        didDrag = true
+        viewport.needsDisplay = true
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard navigationAction == .zoom || navigationAction == .pan else { super.mouseUp(with: event); return }
+        highlight(false)
+        if !didDrag, navigationAction == .zoom { activate() }
+    }
+}
+
 private struct GizmoDrag {
     let tool: TransformTool
     let axis: Int
@@ -227,6 +320,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     var camera = Camera() {
         didSet {
             view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
+            view?.updateCameraControls()
             view?.workspace?.cameraState = camera; view?.workspace?.cameraStateCommand = lastCommand
         }
     }

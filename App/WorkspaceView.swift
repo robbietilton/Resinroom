@@ -73,15 +73,6 @@ struct WorkspaceView: View {
                         Text("Photon P1 · Single vat").font(.headline)
                         Text("223 × 126 × 230 mm · nominal volume").font(.caption).foregroundStyle(.secondary)
                     }.padding(20).allowsHitTesting(false)
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Button { workspace.cameraCommand = .init(action: .home) } label: { Image(systemName: "house") }.help("Frame build plate")
-                            Button(action: workspace.frameSelection) { Image(systemName: "viewfinder") }.help("Frame selected (.)")
-                            Button { workspace.cameraCommand = .init(action: .toggleProjection) } label: { Image(systemName: "cube") }.help("Perspective / orthographic")
-                        }.buttonStyle(.bordered).frame(height: 72, alignment: .top).padding(.top, 16).padding(.trailing, 102).padding(.leading, 18)
-                        Spacer()
-                    }
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
                             Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
