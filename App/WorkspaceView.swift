@@ -117,13 +117,7 @@ struct WorkspaceView: View {
                 if workspace.tab == .prepare { sidebar.frame(width: 220) }
             }
             }
-            Divider()
-            HStack {
-                Circle().fill(accent).frame(width: 6, height: 6)
-                Text("\(workspace.objects.count) parts · \(workspace.objects.reduce(0) { $0 + $1.mesh.triangleCount }.formatted()) triangles")
-                Spacer()
-                Text("Q W E R tools   ·   Shift-click multi-select   ·   Shift snaps   ·   MMB orbit   ·   Shift MMB pan   ·   Scroll zoom   ·   . frame")
-            }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.vertical, 10)
+
         }
         .task(id: workspace.tab == .preview ? workspace.plateRevision.uuidString : "") {
             if workspace.tab == .preview && !workspace.showExternalPrint {
@@ -172,7 +166,6 @@ struct WorkspaceView: View {
         }
         .padding(6)
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
         .animation(.easeInOut(duration: 0.15), value: workspace.tab)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace")

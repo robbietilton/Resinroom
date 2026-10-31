@@ -374,3 +374,7 @@ Replaced the native segmented picker with custom centered tabs: larger horizonta
 ## Compact tab bar — 2026-10-31
 
 Reduced tab vertical padding from 12 to 7 pt and header vertical padding from 16 to 8 pt for a shorter top bar. Horizontal spacing, green selection, and rounded corners remain. Release build passed.
+
+## Remove tab border and footer — 2026-10-31
+
+Removed the outer stroke around the main tab group and the entire bottom parts/triangles/keyboard-shortcuts status bar, including its divider. Release build passed.
