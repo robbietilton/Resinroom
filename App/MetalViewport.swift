@@ -627,7 +627,7 @@ final class OrientationCubeView: NSView {
     private var hovered: ViewCube.Face?
     private var start = NSPoint.zero, previous = NSPoint.zero
     private var dragging = false
-    private let scale: Float = 18
+    private let scale: Float = 14
     func setAngles(yaw: Float, pitch: Float) {
         guard self.yaw != yaw || self.pitch != pitch else { return }
         self.yaw = yaw; self.pitch = pitch; needsDisplay = true
@@ -645,28 +645,62 @@ final class OrientationCubeView: NSView {
         return ViewCube.project(yaw: yaw,pitch: pitch).reversed().first { $0.contains(p) }?.face
     }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.12).setFill()
-        NSBezierPath(ovalIn: bounds.insetBy(dx: 3,dy: 3)).fill()
+        // Use the same camera basis as the face projection so the axis markers follow orbiting.
+        let back = SIMD3(sin(yaw)*cos(pitch), -cos(yaw)*cos(pitch), sin(pitch))
+        let right = SIMD3(cos(yaw), sin(yaw), 0)
+        let up = simd_cross(back, right)
+        let axes: [(String, SIMD3<Float>, NSColor)] = [
+            ("X", SIMD3(1,0,0), NSColor(calibratedRed: 0.96, green: 0.29, blue: 0.30, alpha: 1)),
+            ("Y", SIMD3(0,1,0), NSColor(calibratedRed: 0.40, green: 0.76, blue: 0.35, alpha: 1)),
+            ("Z", SIMD3(0,0,1), NSColor(calibratedRed: 0.29, green: 0.58, blue: 0.92, alpha: 1))
+        ]
+        let markers = axes.compactMap { label, axis, color -> (String, NSPoint, NSColor, Float)? in
+            let projected = SIMD2(simd_dot(axis,right), simd_dot(axis,up))
+            guard simd_length(projected) > 0.35 else { return nil }
+            let end = point(projected*2.05)
+            let line = NSBezierPath()
+            line.move(to: point(.zero)); line.line(to: end)
+            color.withAlphaComponent(0.85).setStroke(); line.lineWidth = 1.5; line.stroke()
+            return (label, end, color, simd_dot(axis,back))
+        }.sorted { $0.3 < $1.3 }
         for projection in ViewCube.project(yaw: yaw,pitch: pitch) {
             let path = NSBezierPath()
             path.move(to: point(projection.points[0]))
             for p in projection.points.dropFirst() { path.line(to: point(p)) }; path.close()
-            let color = projection.face == hovered ? NSColor(calibratedRed: 0.47,green: 0.87,blue: 0.71,alpha: 1)
-                : NSColor(calibratedWhite: CGFloat(0.23+projection.depth*0.09),alpha: 1)
+            let color: NSColor
+            switch projection.face {
+            case .top: color = NSColor(calibratedRed: 0.67, green: 0.57, blue: 0.46, alpha: 1)
+            case .bottom: color = NSColor(calibratedRed: 0.36, green: 0.32, blue: 0.28, alpha: 1)
+            case .front: color = NSColor(calibratedWhite: 0.34, alpha: 1)
+            case .back: color = NSColor(calibratedWhite: 0.27, alpha: 1)
+            case .left: color = NSColor(calibratedWhite: 0.40, alpha: 1)
+            case .right: color = NSColor(calibratedWhite: 0.22, alpha: 1)
+            }
             color.setFill(); path.fill()
-            NSColor.black.withAlphaComponent(0.45).setStroke(); path.lineWidth = 1; path.stroke()
             let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
-            let label = projection.face.rawValue.uppercased() as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5,weight: .semibold),
-                .foregroundColor: projection.face == hovered ? NSColor.black : NSColor.white]
-            let size = label.size(withAttributes: attributes), position = point(center)
-            label.draw(at: NSPoint(x: position.x-size.width/2,y: position.y-size.height/2),withAttributes: attributes)
+            if projection.face == hovered {
+                let inset = NSBezierPath()
+                let corners = projection.points.map { point(center+($0-center)*0.64) }
+                inset.move(to: corners[0])
+                for corner in corners.dropFirst() { inset.line(to: corner) }
+                inset.close()
+                NSColor(calibratedWhite: 0.65, alpha: 1).setFill(); inset.fill()
+            }
+        }
+        for (text, position, color, _) in markers {
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: position.x-7, y: position.y-7, width: 14, height: 14)).fill()
+            let label = text as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: NSColor.black]
+            let size = label.size(withAttributes: attributes)
+            label.draw(at: NSPoint(x: position.x-size.width/2, y: position.y-size.height/2), withAttributes: attributes)
         }
     }
     override func mouseMoved(with event: NSEvent) {
         hovered = face(at: convert(event.locationInWindow,from: nil)); needsDisplay = true
+        if hovered != nil { NSCursor.pointingHand.set() } else { NSCursor.openHand.set() }
     }
-    override func mouseExited(with event: NSEvent) { hovered = nil; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = nil; needsDisplay = true; NSCursor.arrow.set() }
     override func mouseDown(with event: NSEvent) {
         start = convert(event.locationInWindow,from: nil); previous = start; dragging = false
     }
