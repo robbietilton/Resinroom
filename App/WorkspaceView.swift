@@ -162,10 +162,6 @@ struct WorkspaceView: View {
                 }
             }.pickerStyle(.segmented).labelsHidden().frame(width: 150)
             Divider().frame(height: 20)
-                Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-                    .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
-                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
-            Divider().frame(height: 20)
             if !workspace.selection.isEmpty {
                 if let object = workspace.selected {
                     TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
@@ -180,6 +176,9 @@ struct WorkspaceView: View {
                 Text("Select a part to transform it").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+                Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
+                    .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
+                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
         }
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, 12).frame(height: 40)

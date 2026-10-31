@@ -362,3 +362,7 @@ Restored the original cube mark and Resinroom wordmark at the far left. Main tab
 ## Arrange tool placement — 2026-10-31
 
 Moved Arrange (automatic plate layout) from the app header to the move/rotate/scale tool row, directly beside the tool picker. Its spacing/margin behavior and disabled states are unchanged. Release build passed.
+
+## Arrange alignment — 2026-10-31
+
+Moved Arrange after the flexible spacer at the far right of the transform toolbar. Release build passed.
