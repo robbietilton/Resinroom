@@ -30,7 +30,7 @@ struct WorkspaceView: View {
                 }
                 }
                 workspaceTabs
-            }.padding(.horizontal, 22).padding(.vertical, 16)
+            }.padding(.horizontal, 22).padding(.vertical, 8)
             Divider()
             if workspace.tab == .device {
                 ScrollView {
@@ -160,7 +160,7 @@ struct WorkspaceView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 72)
                         .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 7)
                         .foregroundStyle(workspace.tab == tab ? Color.black : Color.secondary)
                         .background(workspace.tab == tab ? accent : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
