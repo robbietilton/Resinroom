@@ -7,6 +7,14 @@ enum AppTheme {
     static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
     static let accentLinearRGBA = SIMD4<Float>(Float(linearChannel(Double(accentRGBA.x))), Float(linearChannel(Double(accentRGBA.y))), Float(linearChannel(Double(accentRGBA.z))), 1)
     static let background = Color.black // #000000
+    static let panelHeader = gray(35) // #232323
+    static let panelBackground = gray(21) // #151515
+    static let controlBackground = gray(38) // #262626
+    static let controlPressed = gray(51)
+    static let propertySeparator = gray(48) // #303030; darker than the reference separators
+    private static func gray(_ byte: Double) -> Color {
+        Color(red: byte/255, green: byte/255, blue: byte/255)
+    }
     // Metal's sRGB render target encodes linear shader/clear values back to display RGB.
     static let viewportBackgroundLinear = linearChannel(15.0/255) // #0F0F0F
     static let plateBackgroundLinear = Float(linearChannel(29.0/255)) // #1D1D1D
@@ -21,7 +29,7 @@ struct NeutralButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Color.white.opacity(configuration.isPressed ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 7))
+            .background(configuration.isPressed ? AppTheme.controlPressed : AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
             .opacity(isEnabled ? 1 : 0.4)
     }
 }
@@ -29,6 +37,9 @@ struct NeutralButtonStyle: ButtonStyle {
 struct NeutralDropdown: ViewModifier {
     func body(content: Content) -> some View {
         content.tint(.gray).accentColor(.white).foregroundStyle(.white)
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
     }
 }
 

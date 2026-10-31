@@ -283,12 +283,12 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
                 .font(.system(size: 14, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(Color.white.opacity(0.05))
+                .background(AppTheme.panelHeader)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
         }
-        .background(Color.white.opacity(0.045))
+        .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
@@ -569,18 +569,18 @@ struct SupportSettingsView: View {
                 if workspace.supportSettings.preset == nil { Text("Custom").tag("Custom") }
                 }.labelsHidden().modifier(NeutralDropdown()).frame(width: 104)
             }
-            Divider()
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Spacing", \.spacing, unit: "mm")
-            Divider()
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
-            Divider()
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-            Divider()
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Lift above pad", \.elevation, unit: "mm")
-            Divider()
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Overhang angle", \.overhangAngle, unit: "°")
                 .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
-            Divider()
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             HStack {
                 Text("Brace tall pillars")
                 Spacer()
@@ -605,7 +605,10 @@ struct SupportSettingsView: View {
                 TextField("", value: Binding(get: { workspace.supportSettings[keyPath: path] * scale },
                                              set: { workspace.supportSettings[keyPath: path] = $0 / scale }),
                           format: .number.precision(.fractionLength(0...2)))
-                    .textFieldStyle(.roundedBorder).frame(width: 78).multilineTextAlignment(.trailing)
+                    .textFieldStyle(.plain).multilineTextAlignment(.trailing)
+                    .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
+                    .frame(width: 78)
                     .accessibilityLabel(label)
                 Text(unit).foregroundStyle(.secondary).frame(width: 22, alignment: .leading)
             }
