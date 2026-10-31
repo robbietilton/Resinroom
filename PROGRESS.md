@@ -545,3 +545,9 @@ Validation: `bash Scripts/build.sh` Release build, `plutil -lint Resinroom.xcode
 ## Explicit Dock icon at launch — 2026-10-31
 
 User still saw a generic Dock icon after reopening and targeted Launch Services re-registration. Confirmed the running app path is the new Release build, both CFBundleIconFile/CFBundleIconName are AppIcon, and NSImage decodes the bundled .icns successfully with four representations. Added explicit NSApp.applicationIconImage assignment from that resource in applicationDidFinishLaunching, avoiding reliance on development-bundle icon cache refresh. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. No global Dock/cache reset or UI automation. User visual confirmation pending; existing slicing/transfer backlog unchanged.
+
+## Replacement rounded app icon — 2026-10-31
+
+User confirmed the Dock icon works and supplied replacement orange/red R artwork. Preserved it in Artwork/AppIcon-source.png. Added Scripts/generate-app-icon.swift to deterministically regenerate all seven PNG sizes for the existing ten macOS icon slots. Artwork sits inside an inset rounded rectangle with transparent outer margins (64 pt inset, 200 pt corner radius on a 1024 pt canvas), fixing the previously square silhouette. Existing explicit Dock-icon loading remains.
+
+Validation: `swift Scripts/generate-app-icon.swift`, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. AppKit bitmap checks verified all sizes, zero alpha at canvas and rounded corners, and opaque artwork inside the mask. No UI automation or artwork regeneration. Existing slicing/transfer backlog unchanged.
