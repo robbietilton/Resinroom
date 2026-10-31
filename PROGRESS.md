@@ -451,3 +451,7 @@ Matched Send to printer to Import model: 16 pt horizontal / 10 pt vertical paddi
 Moved camera controls into MetalViewport so Prepare and 3D Preview share a vertical stack beneath the orientation cube: zoom, pan, focus, projection. Zoom supports vertical dragging (up zooms in) and click-to-zoom-in; pan supports dragging in both axes, using the existing camera navigation math. Focus frames selected parts, or all parts when none are selected. Projection toggles perspective/orthographic and reflects the current/restored camera state in its icon and tooltip. Removed the viewport Home/reset button. Native buttons include tooltips/accessibility labels and do not edit model transforms.
 
 Validation: final `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: drag zoom/pan beneath the cube, focus a selection, and toggle projection in Prepare and 3D Preview. Existing slicing/transfer backlog unchanged.
+
+## Circular camera buttons — 2026-10-31
+
+Changed the four 32 pt viewport camera buttons to circular backgrounds (16 pt radius), shared by Prepare and 3D Preview. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual visual check remains with the user; existing slicing/transfer backlog unchanged.

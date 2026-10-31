@@ -200,7 +200,7 @@ private final class CameraNavigationButton: NSButton {
         isBordered = false
         imagePosition = .imageOnly
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 16
         layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
         contentTintColor = .labelColor
         let symbol: String
