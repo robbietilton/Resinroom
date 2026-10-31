@@ -37,7 +37,7 @@ final class ViewportView: MTKView {
     }
     override func layout() {
         super.layout()
-        orientationCube.frame = NSRect(x: max(0,bounds.width-130), y: max(0,bounds.height-128), width: 112, height: 112)
+        orientationCube.frame = NSRect(x: max(0,bounds.width-98), y: max(0,bounds.height-96), width: 80, height: 80)
     }
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
@@ -485,7 +485,7 @@ final class OrientationCubeView: NSView {
     private var hovered: ViewCube.Face?
     private var start = NSPoint.zero, previous = NSPoint.zero
     private var dragging = false
-    private let scale: Float = 28
+    private let scale: Float = 20
     func setAngles(yaw: Float, pitch: Float) {
         guard self.yaw != yaw || self.pitch != pitch else { return }
         self.yaw = yaw; self.pitch = pitch; needsDisplay = true
@@ -515,7 +515,7 @@ final class OrientationCubeView: NSView {
             NSColor.black.withAlphaComponent(0.45).setStroke(); path.lineWidth = 1; path.stroke()
             let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
             let label = projection.face.rawValue.uppercased() as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8,weight: .semibold),
+            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5,weight: .semibold),
                 .foregroundColor: projection.face == hovered ? NSColor.black : NSColor.white]
             let size = label.size(withAttributes: attributes), position = point(center)
             label.draw(at: NSPoint(x: position.x-size.width/2,y: position.y-size.height/2),withAttributes: attributes)

@@ -81,7 +81,7 @@ struct WorkspaceView: View {
                             Button { workspace.cameraCommand = .init(action: .home) } label: { Image(systemName: "house") }.help("Frame build plate")
                             Button(action: workspace.frameSelection) { Image(systemName: "viewfinder") }.help("Frame selected (.)")
                             Button { workspace.cameraCommand = .init(action: .toggleProjection) } label: { Image(systemName: "cube") }.help("Perspective / orthographic")
-                        }.buttonStyle(.bordered).padding(18).padding(.top, 112)
+                        }.buttonStyle(.bordered).frame(height: 80).padding(.top, 16).padding(.trailing, 110).padding(.leading, 18)
                         Spacer()
                     }
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {

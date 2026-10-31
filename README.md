@@ -60,4 +60,4 @@ Prepare contains importing, model placement, arrangement, support settings/editi
 
 Current slice checks detect empty layers, screen-edge exposure, and decode failures; island and cavity checks remain to implement. Device currently contains printer management and read-only live status. Pause/stop/resume and camera viewing belong in Device and remain to implement; no nonfunctional controls are presented as working.
 
-The viewport camera cube in the top-right follows your orientation: drag to orbit, click a face for an orthographic view, or right-click for all six directions. It preserves the camera target and zoom. Home, frame-selected, and perspective/orthographic controls are below it.
+The viewport camera cube in the top-right follows your orientation: drag to orbit, click a face for an orthographic view, or right-click for all six directions. It preserves the camera target and zoom. Home, frame-selected, and perspective/orthographic controls are to its left.

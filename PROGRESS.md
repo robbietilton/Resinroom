@@ -390,3 +390,7 @@ Added a native orientation cube overlay in the viewport top-right, synchronized 
 Projection, visible-face culling and convex face picking are in ResinroomCore/ViewCube.swift with tests covering six snaps, oblique face centers, a full azimuth sweep and near-pole views. The overlay renders locally with AppKit, without scene reloads or broad SwiftUI observation for every mouse movement. Camera-only actions do not modify project geometry or dirty state.
 
 Validation: Release build passed; 68 tests executed, 2 existing optional integrations skipped, zero failures. No computer-use testing; user visual validation remains manual.
+
+## Compact camera controls — 2026-10-31
+
+Reduced the orientation cube from 112 to 80 pt with proportional drawing scale, and moved home/frame/projection buttons to its left, vertically aligned with the cube. Release build passed.
