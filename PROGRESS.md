@@ -513,3 +513,7 @@ Reduced shared Printer/Material/Supports headings from 18 to 16 pt semibold. Rel
 ## Inline vat designation — 2026-10-31
 
 Printer row now reads “Photon P1 • Single Vat” (using the selected printer's name), with the live status pill alongside and dimensions beneath. Removed the separate vat line. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## 14 pt section headlines — 2026-10-31
+
+Set shared Printer/Material/Supports headings to 14 pt semibold per user request. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
