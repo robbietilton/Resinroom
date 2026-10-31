@@ -226,11 +226,10 @@ struct WorkspaceView: View {
                 } content: {
                     VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Text(printers.selected?.name ?? "Photon P1").font(.subheadline)
+                        Text("\(printers.selected?.name ?? "Photon P1") • Single Vat").font(.subheadline)
                         Spacer(minLength: 4)
                         PrinterStatusBadge(printer: printers.link)
                     }
-                    Text("Single vat").font(.caption).foregroundStyle(.secondary)
                     Text("223 × 126 × 230 mm").font(.caption).foregroundStyle(.secondary)
                     }
                 }

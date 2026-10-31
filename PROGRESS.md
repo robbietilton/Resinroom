@@ -509,3 +509,7 @@ Moved Single vat and the nominal 223 × 126 × 230 mm build dimensions beneath P
 ## Smaller settings headlines — 2026-10-31
 
 Reduced shared Printer/Material/Supports headings from 18 to 16 pt semibold. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Inline vat designation — 2026-10-31
+
+Printer row now reads “Photon P1 • Single Vat” (using the selected printer's name), with the live status pill alongside and dimensions beneath. Removed the separate vat line. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
