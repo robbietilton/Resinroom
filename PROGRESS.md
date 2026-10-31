@@ -366,3 +366,7 @@ Moved Arrange (automatic plate layout) from the app header to the move/rotate/sc
 ## Arrange alignment — 2026-10-31
 
 Moved Arrange after the flexible spacer at the far right of the transform toolbar. Release build passed.
+
+## Main tab styling — 2026-10-31
+
+Replaced the native segmented picker with custom centered tabs: larger horizontal/vertical padding, 14 pt selected-tab corners, 20 pt outer corners, and the existing green accent with dark text for selection. Preserves keyboard-focusable buttons and selected accessibility traits. Release build passed.

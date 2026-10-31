@@ -29,9 +29,7 @@ struct WorkspaceView: View {
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 }
                 }
-                Picker("Workspace", selection: $workspace.tab) {
-                    ForEach(WorkspaceTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 310)
+                workspaceTabs
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
             if workspace.tab == .device {
@@ -152,6 +150,32 @@ struct WorkspaceView: View {
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
+    }
+
+    private var workspaceTabs: some View {
+        HStack(spacing: 4) {
+            ForEach(WorkspaceTab.allCases) { tab in
+                Button { workspace.tab = tab } label: {
+                    Text(tab.rawValue)
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 72)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(workspace.tab == tab ? Color.black : Color.secondary)
+                        .background(workspace.tab == tab ? accent : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+        .animation(.easeInOut(duration: 0.15), value: workspace.tab)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Workspace")
     }
 
     private var toolStrip: some View {
