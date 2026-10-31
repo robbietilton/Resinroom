@@ -559,3 +559,7 @@ Replaced Artwork/AppIcon-source.png with the user's latest, tighter-framed R art
 ## Glass chamber icon variant — 2026-10-31
 
 Replaced the icon source with the user's red/orange glass-chamber artwork and regenerated all sizes using the approved rounded mask/padding. `swift Scripts/generate-app-icon.swift`, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Frosted amber app icon — 2026-10-31
+
+Replaced the icon source with the user's frosted amber rounded-square artwork and regenerated all macOS icon sizes with existing transparent padding/mask. Icon generation, Release build (`bash Scripts/build.sh`), and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
