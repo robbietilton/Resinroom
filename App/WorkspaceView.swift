@@ -19,9 +19,6 @@ struct WorkspaceView: View {
                 }
                 Spacer()
                 if workspace.tab == .prepare {
-                Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-                    .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
-                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
                     .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
                     .disabled(workspace.busyMessage != nil)
@@ -164,6 +161,10 @@ struct WorkspaceView: View {
                     Image(systemName: tool.symbol).help("\(tool.rawValue) (\(tool.key))").tag(tool)
                 }
             }.pickerStyle(.segmented).labelsHidden().frame(width: 150)
+            Divider().frame(height: 20)
+                Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
+                    .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
+                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
             Divider().frame(height: 20)
             if !workspace.selection.isEmpty {
                 if let object = workspace.selected {

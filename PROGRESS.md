@@ -358,3 +358,7 @@ Prepare / Preview / Device are centered across the full app header independently
 ## Header logo restored — 2026-10-31
 
 Restored the original cube mark and Resinroom wordmark at the far left. Main tabs remain centered independently of the logo and right-side actions; project-title text remains removed. Release build passed.
+
+## Arrange tool placement — 2026-10-31
+
+Moved Arrange (automatic plate layout) from the app header to the move/rotate/scale tool row, directly beside the tool picker. Its spacing/margin behavior and disabled states are unchanged. Release build passed.
