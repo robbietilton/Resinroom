@@ -573,3 +573,9 @@ Updated the icon source to the user's latest amber image (attachment 66ac9a7b), 
 Changed AppTheme's shared accent from blue to reddish orange (0.96, 0.24, 0.075), affecting workflow/mode selection, section accents, toggles, selected geometry, layer sections and FRONT marker. Applied both tint and accentColor to the SwiftUI window hierarchy. Darkened the Metal viewport background and plate fill, with dimmer grid/border colors to keep the plate readable without the previous bright slate appearance. Axis and warning/error colors retain their semantic meanings.
 
 Validation: Release build (`bash Scripts/build.sh`), Metal shader/pipeline check (`swift Scripts/check-shader.swift`), and `git diff --check` passed. User visual check: orange accents and darker Prepare/3D Preview surroundings. Existing slicing/transfer backlog unchanged.
+
+## Continuous app-icon crop — 2026-10-31
+
+Updated icon packaging to clip the artwork to SwiftUI's continuous rounded rectangle instead of ordinary circular corners. Uses an 824 pt footprint with 100 pt margins and a 185 pt continuous corner radius on the 1024 pt canvas. Added 5% artwork bleed within that clip so the image's existing rounded edges do not define a competing outer silhouette. Source artwork remains unchanged; regenerated all sizes.
+
+Validation: icon generation, Release build (`bash Scripts/build.sh`), `git diff --check`, and AppKit bitmap checks for every size/transparency passed. Inspected only the generated asset file (no live UI capture/automation). User Dock visual confirmation pending. Existing slicing/transfer backlog unchanged.

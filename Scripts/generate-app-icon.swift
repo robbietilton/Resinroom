@@ -1,6 +1,7 @@
 // Deterministic macOS icon packaging: preserve the artwork, add rounded corners and transparent margins.
 // Run from the repository root: swift Scripts/generate-app-icon.swift
 import AppKit
+import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -15,11 +16,13 @@ for size in [16, 32, 64, 128, 256, 512, 1024] {
                                   bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { fatalError("Cannot create icon context") }
     context.scaleBy(x: CGFloat(size)/1024, y: CGFloat(size)/1024)
-    let rect = CGRect(x: 64, y: 64, width: 896, height: 896)
-    context.addPath(CGPath(roundedRect: rect, cornerWidth: 200, cornerHeight: 200, transform: nil))
+    // Use a continuous macOS-style outline with normal optical margins, rather than circular corners
+    // over an already rounded source. Slight bleed keeps the source's own edges inside the clip.
+    let rect = CGRect(x: 100, y: 100, width: 824, height: 824)
+    context.addPath(RoundedRectangle(cornerRadius: 185, style: .continuous).path(in: rect).cgPath)
     context.clip()
     context.interpolationQuality = .high
-    context.draw(image, in: rect)
+    context.draw(image, in: rect.insetBy(dx: -rect.width*0.025, dy: -rect.height*0.025))
     guard let result = context.makeImage(),
           let destination = CGImageDestinationCreateWithURL(output.appendingPathComponent("icon_\(size).png") as CFURL,
                                                             UTType.png.identifier as CFString, 1, nil) else { fatalError("Cannot write icon") }
