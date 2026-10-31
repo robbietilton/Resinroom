@@ -579,3 +579,9 @@ Validation: Release build (`bash Scripts/build.sh`), Metal shader/pipeline check
 Updated icon packaging to clip the artwork to SwiftUI's continuous rounded rectangle instead of ordinary circular corners. Uses an 824 pt footprint with 100 pt margins and a 185 pt continuous corner radius on the 1024 pt canvas. Added 5% artwork bleed within that clip so the image's existing rounded edges do not define a competing outer silhouette. Source artwork remains unchanged; regenerated all sizes.
 
 Validation: icon generation, Release build (`bash Scripts/build.sh`), `git diff --check`, and AppKit bitmap checks for every size/transparency passed. Inspected only the generated asset file (no live UI capture/automation). User Dock visual confirmation pending. Existing slicing/transfer backlog unchanged.
+
+## Darker UI and neutral controls — 2026-10-31
+
+Added a shared darker AppTheme.background for Workspace/Preview. Default SwiftUI buttons now use a shared neutral dark-grey style with white labels, pressed feedback and disabled opacity (including Add sample block). Empty-state file/sample actions use this style too. Material and support-preset dropdowns override orange tint with grey/white styling. Explicit custom workflow/mode buttons, primary styled actions, and orange switches retain their existing selection semantics.
+
+Validation: Release build (`bash Scripts/build.sh`) and `git diff --check` passed. No UI automation. User visual check: darker chrome, neutral material/preset dropdowns and sample buttons. Existing slicing/transfer backlog unchanged.

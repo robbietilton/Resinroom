@@ -259,7 +259,7 @@ struct PrintPreviewView: View {
             Divider()
             details.frame(width: 270)
         }
-        .background(Color(red: 0.075, green: 0.085, blue: 0.10))
+        .background(AppTheme.background)
         .alert("Print preview", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") { preview.errorMessage = nil }
         } message: { Text(preview.errorMessage ?? "") }

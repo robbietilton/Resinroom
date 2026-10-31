@@ -5,6 +5,24 @@ import AppKit
 enum AppTheme {
     static let accentRGBA = SIMD4<Float>(0.96, 0.24, 0.075, 1)
     static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
+    static let background = Color(red: 0.045, green: 0.05, blue: 0.06)
+}
+
+struct NeutralButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.white.opacity(configuration.isPressed ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 7))
+            .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+struct NeutralDropdown: ViewModifier {
+    func body(content: Content) -> some View {
+        content.tint(.gray).accentColor(.white).foregroundStyle(.white)
+    }
 }
 
 @main
@@ -22,6 +40,7 @@ struct ResinroomApp: App {
                 .preferredColorScheme(.dark)
                 .tint(AppTheme.accent)
                 .accentColor(AppTheme.accent)
+                .buttonStyle(NeutralButtonStyle())
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 900)

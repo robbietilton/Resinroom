@@ -69,8 +69,8 @@ struct WorkspaceView: View {
                             Text("Start with a model").font(.system(size: 25, weight: .medium))
                             Text("Drop an STL or OBJ onto the plate").foregroundStyle(.secondary)
                             HStack {
-                                Button("Choose file…", action: workspace.chooseImport).buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.white)
-                                Button("Try a sample", action: workspace.sample).buttonStyle(.bordered)
+                                Button("Choose file…", action: workspace.chooseImport)
+                                Button("Try a sample", action: workspace.sample)
                             }
                         }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,7 +113,7 @@ struct WorkspaceView: View {
                                    revision: workspace.plateRevision)
             }
         }
-        .background(Color(red: 0.075, green: 0.085, blue: 0.10))
+        .background(AppTheme.background)
         .sheet(isPresented: Binding(get: { workspace.pendingImport != nil }, set: { if !$0 { workspace.pendingImport = nil } })) {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Choose model units").font(.title2.bold())
@@ -242,7 +242,7 @@ struct WorkspaceView: View {
                                 Text(saved.label + " (saved)").tag(saved.id)
                             }
                             ForEach(workspace.materials) { profile in Text(profile.label).tag(profile.id) }
-                        }.labelsHidden().disabled(workspace.isLoadingMaterials)
+                        }.labelsHidden().modifier(NeutralDropdown()).disabled(workspace.isLoadingMaterials)
                     }
                     if let profile = workspace.material {
                         Text(profile.resin).font(.subheadline.bold())
@@ -567,7 +567,7 @@ struct SupportSettingsView: View {
                                                 set: { name in if let p = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: p) } })) {
                 ForEach(SLASupports.Settings.Preset.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 if workspace.supportSettings.preset == nil { Text("Custom").tag("Custom") }
-                }.labelsHidden().frame(width: 104)
+                }.labelsHidden().modifier(NeutralDropdown()).frame(width: 104)
             }
             Divider()
             field("Spacing", \.spacing, unit: "mm")
