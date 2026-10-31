@@ -313,7 +313,7 @@ private struct Uniforms {
     var model: simd_float4x4
     var color: SIMD4<Float>
     var options: SIMD4<Float> // x: 0 = lit mesh, 1 = unlit, 2 = analytic plate grid
-    var accent: SIMD4<Float> = AppTheme.accentRGBA
+    var accent: SIMD4<Float> = AppTheme.accentLinearRGBA
 }
 private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
 
@@ -329,6 +329,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let selectionPipeline: MTLRenderPipelineState
+    private let outlinePipeline: MTLRenderPipelineState
+    private let selectionDepth: MTLDepthStencilState
+    private var selectionTexture: MTLTexture?
     private let depth: MTLDepthStencilState
     private var cache: [UUID: GPUMesh] = [:]
     private var objects: [SceneObject] = []
@@ -368,6 +372,22 @@ final class Renderer: NSObject, MTKViewDelegate {
         descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        let mask = MTLRenderPipelineDescriptor()
+        mask.vertexFunction = library.makeFunction(name: "vertexMain")
+        mask.fragmentFunction = library.makeFunction(name: "selectionFragment")
+        mask.colorAttachments[0].pixelFormat = .r8Unorm
+        mask.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+        selectionPipeline = try device.makeRenderPipelineState(descriptor: mask)
+        let outline = MTLRenderPipelineDescriptor()
+        outline.vertexFunction = library.makeFunction(name: "outlineVertex")
+        outline.fragmentFunction = library.makeFunction(name: "outlineFragment")
+        outline.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        outline.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+        outlinePipeline = try device.makeRenderPipelineState(descriptor: outline)
+        let readDepth = MTLDepthStencilDescriptor()
+        readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
+        guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
+        self.selectionDepth = selectionDepth
         let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .lessEqual; d.isDepthWriteEnabled = true
         guard let state = device.makeDepthStencilState(descriptor: d) else { throw ModelError.invalid("Could not create depth state.") }; depth = state
         let o = MTLDepthStencilDescriptor(); o.depthCompareFunction = .always; o.isDepthWriteEnabled = false
@@ -454,7 +474,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let command = queue.makeCommandBuffer() else { return }
+        let showOutline = !selection.isEmpty && clipHeight == nil
+        if showOutline { pass.depthAttachment.storeAction = .store }
+        guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var encoder = firstEncoder
         encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
         encoder.setFragmentTexture(plateLabel,index: 1)
         let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
@@ -477,7 +501,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
-            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : selection.contains(object.id) ? AppTheme.accentRGBA : SIMD4(0.52,0.62,0.74,1)
+            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : SIMD4(0.52,0.62,0.74,1)
             uniforms(object.transform.matrix,color)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
@@ -497,6 +521,16 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
             }
         }
+        if showOutline {
+            encoder.endEncoding()
+            guard let resumed = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) else {
+                command.present(drawable); command.commit(); return
+            }
+            encoder = resumed
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
+            encoder.setFragmentTexture(plateLabel,index: 1)
+        }
         if let handles = gizmoGeometry(size: view.bounds.size) {
             encoder.setDepthStencilState(overlay)
             for (axis, vertices) in handles.enumerated() where !vertices.isEmpty {
@@ -508,6 +542,51 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         encoder.endEncoding()
         command.present(drawable); command.commit()
+    }
+
+    /// Outline only the visible selection silhouette, at constant screen width. Reuse one R8 mask;
+    /// scene depth prevents outlining hidden parts or drawing triangulation edges across the model.
+    private func encodeSelectionOutline(command: MTLCommandBuffer, pass: MTLRenderPassDescriptor,
+                                        vp: simd_float4x4, view: MTKView) -> MTLRenderCommandEncoder? {
+        let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
+        if selectionTexture?.width != width || selectionTexture?.height != height {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: max(1,width), height: max(1,height), mipmapped: false)
+            descriptor.usage = [.renderTarget,.shaderRead]; descriptor.storageMode = .private
+            selectionTexture = device.makeTexture(descriptor: descriptor)
+        }
+        var maskReady = false
+        if let texture = selectionTexture, let sceneDepth = pass.depthAttachment.texture {
+            let mask = MTLRenderPassDescriptor()
+            mask.colorAttachments[0].texture = texture
+            mask.colorAttachments[0].loadAction = .clear; mask.colorAttachments[0].storeAction = .store
+            mask.depthAttachment.texture = sceneDepth
+            mask.depthAttachment.loadAction = .load; mask.depthAttachment.storeAction = .store
+            if let encoder = command.makeRenderCommandEncoder(descriptor: mask) {
+                encoder.setRenderPipelineState(selectionPipeline); encoder.setDepthStencilState(selectionDepth)
+                encoder.setCullMode(.none)
+                for object in objects where selection.contains(object.id) {
+                    guard let mesh = cache[object.mesh.id] else { continue }
+                    var u = Uniforms(viewProjection: vp, model: object.transform.matrix, color: AppTheme.accentRGBA, options: .zero)
+                    encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                    encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+                    encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+                }
+                encoder.endEncoding(); maskReady = true
+            }
+        }
+        pass.colorAttachments[0].loadAction = .load
+        pass.depthAttachment.loadAction = .load
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        if maskReady, let texture = selectionTexture {
+            encoder.setRenderPipelineState(outlinePipeline); encoder.setDepthStencilState(overlay)
+            encoder.setCullMode(.none)
+            let radius = Float(1.5*view.drawableSize.width/max(view.bounds.width,1))
+            var u = Uniforms(viewProjection: vp, model: matrix_identity_float4x4, color: AppTheme.accentRGBA, options: SIMD4(0,0,0,radius))
+            encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+            encoder.setFragmentTexture(texture,index: 0)
+            encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)
+        }
+        return encoder
     }
 
     func ray(point: NSPoint, size: CGSize) -> (SIMD3<Float>, SIMD3<Float>) {
@@ -600,6 +679,26 @@ final class Renderer: NSObject, MTKViewDelegate {
     struct Vertex { float3 position; float3 normal; };
     struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; };
     struct Out { float4 position [[position]]; float3 normal; float2 plateXY; float worldZ; };
+    struct OutlineOut { float4 position [[position]]; };
+    vertex OutlineOut outlineVertex(uint id [[vertex_id]]) {
+        float2 p = float2((id << 1) & 2, id & 2);
+        return { float4(p*2.0-1.0,0,1) };
+    }
+    fragment float selectionFragment() { return 1.0; }
+    fragment float4 outlineFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], texture2d<float> mask [[texture(0)]]) {
+        constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::nearest);
+        float2 p = in.position.xy;
+        if (mask.sample(s,p).r > 0.5) discard_fragment();
+        const float2 directions[] = {float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),
+            float2(0.7071,0.7071),float2(-0.7071,0.7071),float2(0.7071,-0.7071),float2(-0.7071,-0.7071)};
+        for (int r=1; r<=int(ceil(u.options.w)); ++r) {
+            for (int i=0; i<8; ++i) {
+                if (mask.sample(s,p+directions[i]*min(float(r),u.options.w)).r > 0.5) return float4(u.accent.rgb,1);
+            }
+        }
+        discard_fragment();
+        return float4(0);
+    }
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
         Out o; o.position = u.vp * u.model * float4(v[id].position,1);
         o.normal = normalize((u.model * float4(v[id].normal,0)).xyz);

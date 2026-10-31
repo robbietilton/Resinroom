@@ -589,3 +589,9 @@ Validation: Release build (`bash Scripts/build.sh`) and `git diff --check` passe
 ## Exact background colors — 2026-10-31
 
 Set main UI background to #000000, Metal viewport background to #0F0F0F, and plate fill to #151515. Converted the requested sRGB grey values to linear values for Metal's bgra8Unorm_srgb target so they encode to the requested display colors. Grid/border and existing card/control styling remain separate from these base fills. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Selection silhouette outlines and lighter plate — 2026-10-31
+
+Replaced selected-model fill tint with an external reddish-orange silhouette outline; normal model shading remains (existing out-of-volume warning fill still applies independently). A reusable per-drawable-size R8 mask renders selected objects against the completed scene depth, then a screen-space pass expands only the visible silhouette by 1.5 logical points. Hidden objects are not outlined through occluders; multiple selections share the mask. Transform gizmos render afterward. Mask allocation is reused, and extra passes run only with a selection in Prepare. Added sRGB-to-linear accent conversion for the shader accent so the outline/FRONT marker match the UI's orange. Plate fill changed to requested #1D1D1D with correct linear conversion.
+
+Validation: Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Expanded `swift Scripts/check-shader.swift` to compile base/mask/outline pipelines and perform small offscreen GPU renders verifying depth rejection of hidden selection, exterior outline pixels, unchanged interiors and requested outline thickness. All checks passed; no UI automation/capture. Manual check: single/multiple selection, overlapping models, orbit/zoom, and transform handles. Existing slicing/transfer backlog unchanged.
