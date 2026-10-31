@@ -17,6 +17,7 @@ struct WorkspaceView: View {
                     Image(systemName: "cube.transparent.fill").font(.title2).foregroundStyle(accent)
                     Text("Resinroom").font(.system(size: 18, weight: .semibold))
                 }
+                .padding(.leading, 78) // Leave room for the native window controls.
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
@@ -42,7 +43,8 @@ struct WorkspaceView: View {
                 }
                 }
                 workspaceTabs
-            }.padding(.horizontal, 22).padding(.vertical, 8)
+            }.padding(.horizontal, 22).frame(height: 56)
+                .background(WindowDragArea())
             Divider()
             if workspace.tab == .device {
                 ScrollView {

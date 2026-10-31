@@ -10,10 +10,12 @@ struct ResinroomApp: App {
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
             WorkspaceView(workspace: workspace, printers: printers, preview: preview)
+                .ignoresSafeArea(.container, edges: .top)
                 .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printers.resume(); workspace.offerRecovery() }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 900)
         .commands { PrintPreviewCommands(preview: preview, workspace: workspace) }
         .commands {
@@ -42,6 +44,17 @@ struct ResinroomApp: App {
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
             }
         }
+    }
+}
+
+/// Keep the empty areas of the custom header draggable with native window behavior.
+struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
     }
 }
 

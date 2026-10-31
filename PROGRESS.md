@@ -1,6 +1,6 @@
 # Resinroom progress and handoff
 
-Updated: 2026-10-28 (America/Los_Angeles).
+Updated: 2026-10-31 (America/Los_Angeles).
 
 ## Current ownership
 
@@ -417,3 +417,9 @@ Replaced those pads with one unioned 2D polygon footprint (CoreGraphics nonzero-
 Added PrinterStatusBadge beside the selected printer name in Prepare: Offline / Connecting / Online / reported Idle or active state, with a colored dot and detailed status tooltip. It observes PrinterLink directly so updates are live, and adds no new network/control operations.
 
 Validation: 78 tests executed, 2 existing optional integrations skipped, zero failures. New tests cover duplicate/overlapping cap coverage, disconnected pads, ring holes, and equality of duplicate-disc print raster exposure. Release build and git diff --check passed. User visual test: rotate over overlapping bases, then observe the status badge beside Photon P1.
+
+## Integrated window header — 2026-10-31
+
+Removed the separate native title strip using the hidden-title-bar window style and extended the workspace into the top safe area. The main header is 56 pt high, with space reserved for the real macOS traffic-light controls before the Resinroom logo. Tabs remain centered independently. Empty header areas support native window dragging through an AppKit background view.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: traffic lights and logo share the main header without overlap, tabs switch normally, and empty header space drags the window. Next: user visual confirmation, then continue full-resolution island validation and printer-transfer protocol investigation from the existing backlog.
