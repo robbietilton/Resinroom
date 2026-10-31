@@ -283,7 +283,7 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(Color.white.opacity(0.05))
