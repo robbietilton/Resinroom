@@ -77,6 +77,7 @@ public enum SLASupports {
         /// Pillars, tips and pad as a triangle mesh for previews, in plate space (print z minus `lift`).
         public func mesh(sides: Int = 10) throws -> Mesh? {
             guard !pillars.isEmpty else { return nil }
+            guard (3...128).contains(sides) else { throw ModelError.invalid("Support preview resolution must be 3–128 sides.") }
             let s = settings
             var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
             func ring(_ x: Double, _ y: Double, _ z: Double, _ r: Double) -> UInt32 {
@@ -103,7 +104,7 @@ public enum SLASupports {
             for p in pillars {
                 // Bottom (pad top or a tip on the part), shaft, top tip.
                 let base = p.onPart ? ring(p.x, p.y, p.bottom, s.tipRadius) : ring(p.x, p.y, p.bottom, s.pillarRadius)
-                cap(base, p.x, p.y, p.bottom, up: false)
+                if p.onPart { cap(base, p.x, p.y, p.bottom, up: false) }
                 var low = base
                 if p.onPart, p.top - p.bottom > 2 * s.tipLength {
                     let shaftStart = ring(p.x, p.y, p.bottom + s.tipLength, s.pillarRadius); band(low, shaftStart); low = shaftStart
@@ -112,11 +113,12 @@ public enum SLASupports {
                 let shaftTop = p.top - s.tipLength, lowZ = Double(positions[Int(low)].z) + lift
                 if shaftTop > lowZ + 1e-3 { let shaftEnd = ring(p.x, p.y, shaftTop, s.pillarRadius); band(low, shaftEnd); low = shaftEnd }
                 let tip = ring(p.x, p.y, p.top, s.tipRadius); band(low, tip); cap(tip, p.x, p.y, p.top, up: true)
-                if !p.onPart {
-                    let r = max(s.pillarRadius + s.padMargin, s.spacing * 0.75)
-                    let padLow = ring(p.x, p.y, 0, r), padHigh = ring(p.x, p.y, s.padThickness, r)
-                    band(padLow, padHigh); cap(padLow, p.x, p.y, 0, up: false); cap(padHigh, p.x, p.y, s.padThickness, up: true)
-                }
+            }
+            let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
+            if let raft = try SupportRaft.mesh(centers: centers, radius: max(s.pillarRadius+s.padMargin,s.spacing*0.75),
+                                               bottom: -lift, top: s.padThickness-lift, sides: sides) {
+                let offset = UInt32(positions.count)
+                positions += raft.positions; indices += raft.indices.map { $0+offset }
             }
             for b in braces {
                 let axis = simd_normalize(b.high - b.low)

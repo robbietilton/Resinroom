@@ -244,7 +244,11 @@ struct WorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 if workspace.tab == .prepare {
-                Label(printers.selected?.name ?? "Photon P1", systemImage: "printer").font(.headline)
+                HStack(spacing: 8) {
+                    Label(printers.selected?.name ?? "Photon P1", systemImage: "printer").font(.headline)
+                    Spacer(minLength: 4)
+                    PrinterStatusBadge(printer: printers.link)
+                }
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Material").font(.headline)
@@ -566,5 +570,35 @@ struct SupportSettingsView: View {
                 Text(unit).foregroundStyle(.secondary).frame(width: 22, alignment: .leading)
             }
         }
+    }
+}
+
+
+struct PrinterStatusBadge: View {
+    @ObservedObject var printer: PrinterLink
+    private var color: Color {
+        switch printer.phase {
+        case .off: .secondary
+        case .connecting: .yellow
+        case .failed: .orange
+        case .online: printer.workState == nil || ["free","idle"].contains(printer.workState ?? "") ? Color(red: 0.47,green: 0.87,blue: 0.71) : .yellow
+        }
+    }
+    private var title: String {
+        switch printer.phase {
+        case .off, .failed: "Offline"
+        case .connecting: "Connecting"
+        case .online: printer.workState == nil ? "Online" : printer.statusText
+        }
+    }
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6,height: 6)
+            Text(title).lineLimit(1)
+        }.font(.system(size: 10,weight: .medium))
+            .foregroundStyle(color).padding(.horizontal,7).padding(.vertical,4)
+            .background(color.opacity(0.1),in: Capsule())
+            .help(printer.statusText)
+            .accessibilityLabel("Printer status: \(title)")
     }
 }
