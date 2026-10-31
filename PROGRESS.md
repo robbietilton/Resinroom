@@ -517,3 +517,7 @@ Printer row now reads “Photon P1 • Single Vat” (using the selected printer
 ## 14 pt section headlines — 2026-10-31
 
 Set shared Printer/Material/Supports headings to 14 pt semibold per user request. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Compact transform toolbar alignment — 2026-10-31
+
+Removed the transform picker's oversized fixed-width wrapper so it uses its natural width at the toolbar's 12 pt left inset. Removed “Select a part to transform it” and its empty-state divider. Selected-object numeric controls and far-right Arrange remain. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.

@@ -164,9 +164,9 @@ struct WorkspaceView: View {
                 ForEach(TransformTool.allCases) { tool in
                     Image(systemName: tool.symbol).help("\(tool.rawValue) (\(tool.key))").tag(tool)
                 }
-            }.pickerStyle(.segmented).labelsHidden().frame(width: 150)
-            Divider().frame(height: 20)
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
             if !workspace.selection.isEmpty {
+                Divider().frame(height: 20)
                 if let object = workspace.selected {
                     TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
                 } else {
@@ -176,8 +176,6 @@ struct WorkspaceView: View {
                 Divider().frame(height: 20)
                 Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
                 Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
-            } else {
-                Text("Select a part to transform it").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
