@@ -132,4 +132,51 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(simd_distance(object.worldBounds.center,before.center),0,accuracy: 0.001)
         XCTAssertEqual(object.worldBounds.size.x,before.size.x*2,accuracy: 0.001)
     }
+
+    func testRaiseToPlateCorrectsRotatedScaledModelWithoutChangingOrientationOrXY() {
+        var object = SceneObject(name: "Block", mesh: .calibrationBlock())
+        object.transform.rotation = [35, 48, 12]
+        object.transform.scale = 1.8
+        object.transform.position = [11, -8, -3]
+        let original = object.transform
+        var objects = [object]
+        XCTAssertGreaterThan(BuildPlate.raiseToPlate(&objects, ids: [object.id]), 0)
+        XCTAssertEqual(objects[0].worldBounds.minimum.z, 0, accuracy: 0.0001)
+        XCTAssertEqual(objects[0].transform.rotation, original.rotation)
+        XCTAssertEqual(objects[0].transform.scale, original.scale)
+        XCTAssertEqual(objects[0].transform.position.x, original.position.x)
+        XCTAssertEqual(objects[0].transform.position.y, original.position.y)
+    }
+
+    func testRaiseToPlatePreservesGroupOffsetsAndUnselectedModels() {
+        var a = SceneObject(name: "A", mesh: .calibrationBlock())
+        a.transform.position = [-20, 0, -7]
+        var b = SceneObject(name: "B", mesh: .calibrationBlock())
+        b.transform.position = [20, 0, 4]
+        var untouched = SceneObject(name: "Other", mesh: .calibrationBlock())
+        untouched.transform.position.z = -20
+        var objects = [a, b, untouched]
+        XCTAssertEqual(BuildPlate.raiseToPlate(&objects, ids: [a.id, b.id]), 7)
+        XCTAssertEqual(objects[0].worldBounds.minimum.z, 0)
+        XCTAssertEqual(objects[1].transform.position-objects[0].transform.position, b.transform.position-a.transform.position)
+        XCTAssertEqual(objects[2].transform, untouched.transform)
+        let after = objects.map(\.transform)
+        XCTAssertEqual(BuildPlate.raiseToPlate(&objects, ids: [a.id, b.id]), 0)
+        XCTAssertEqual(objects.map(\.transform), after)
+        XCTAssertEqual(BuildPlate.raiseToPlate(&objects, ids: [b.id]), 0) // Intentionally elevated model.
+        XCTAssertEqual(objects.map(\.transform), after)
+    }
+
+    func testRaiseToPlateUsesActualLowestVertexRatherThanEmptyBoundingBoxCorner() throws {
+        let mesh = try Mesh(positions: [[1,1,0], [0,0,1], [0,1,1]], indices: [0,1,2])
+        var object = SceneObject(name: "Triangle", mesh: mesh)
+        object.transform.rotation = [45, 45, 0]
+        object.transform.position.z = -0.5
+        var objects = [object]
+        BuildPlate.raiseToPlate(&objects, ids: [object.id])
+        let matrix = objects[0].transform.matrix
+        let lowest = mesh.positions.map { (matrix * SIMD4($0, 1)).z }.min()!
+        XCTAssertEqual(lowest, 0, accuracy: 0.0001)
+        XCTAssertLessThan(objects[0].worldBounds.minimum.z, -0.4, "The empty bounding-box corner must not make the real mesh float")
+    }
 }

@@ -158,7 +158,11 @@ final class Workspace: ObservableObject {
     func apply(_ transform: Transform) {
         guard transform.isValid else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
         guard let id = selected?.id, let i = objects.firstIndex(where: { $0.id == id }), objects[i].transform != transform else { return }
-        change { $0[i].transform = transform }
+        var next = objects
+        next[i].transform = transform
+        BuildPlate.raiseToPlate(&next, ids: [id])
+        guard next[i].transform != objects[i].transform else { return }
+        change { $0 = next }
     }
     /// Live gizmo drags update the scene directly and record a single undo step when they end.
     func beginInteraction() { interactionStart = Project(objects: objects, material: material) }
@@ -169,6 +173,9 @@ final class Workspace: ObservableObject {
     }
     func endInteraction() {
         guard let start = interactionStart else { return }; interactionStart = nil
+        let changedIDs = Set(zip(start.objects, objects).filter { $0.transform != $1.transform }.map { $1.id })
+        guard !changedIDs.isEmpty else { return }
+        BuildPlate.raiseToPlate(&objects, ids: selection.union(changedIDs))
         guard zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) else { return }
         undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); isDirty = true; refreshUndo()

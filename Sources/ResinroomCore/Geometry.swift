@@ -158,6 +158,19 @@ public struct SceneObject: Codable, Sendable, Identifiable {
 public enum BuildPlate {
     // Nominal viewport size only. Export coordinates are not calibrated yet.
     public static let size = SIMD3<Float>(223,126,230)
+    /// Raise an edited group only when it penetrates the plate. Use real mesh vertices rather than
+    /// rotated bounding-box corners, and preserve relative positions and intentional positive height.
+    @discardableResult
+    public static func raiseToPlate(_ objects: inout [SceneObject], ids: Set<UUID>) -> Float {
+        var lowest: Float = 0
+        for object in objects where ids.contains(object.id) {
+            let matrix = object.transform.matrix
+            for point in object.mesh.positions { lowest = min(lowest, (matrix * SIMD4(point, 1)).z) }
+        }
+        guard lowest < 0 else { return 0 }
+        for i in objects.indices where ids.contains(objects[i].id) { objects[i].transform.position.z -= lowest }
+        return -lowest
+    }
     public static func contains(_ b: Bounds) -> Bool {
         let e: Float = 0.001
         return b.minimum.x >= -size.x/2-e && b.maximum.x <= size.x/2+e
