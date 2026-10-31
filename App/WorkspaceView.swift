@@ -226,16 +226,19 @@ struct WorkspaceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if workspace.tab == .prepare {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Printer").font(.system(size: 18, weight: .semibold))
+                PrintSettingsCard {
+                    Text("Printer")
+                } content: {
                     HStack(spacing: 8) {
                         Text(printers.selected?.name ?? "Photon P1").font(.subheadline)
                         Spacer(minLength: 4)
                         PrinterStatusBadge(printer: printers.link)
                     }
-                }.modifier(PrintSettingsCard())
+                }
+                PrintSettingsCard {
+                    Text("Material")
+                } content: {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Material").font(.system(size: 18, weight: .semibold))
                     Group {
                         Picker("Preset", selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial)) {
                             Text(workspace.isLoadingMaterials ? "Loading materials…" : "Select material").tag("")
@@ -260,8 +263,9 @@ struct WorkspaceView: View {
                     if let message = workspace.materialLibraryError {
                         Text(message).foregroundStyle(.secondary)
                     }
-                }.font(.caption).modifier(PrintSettingsCard())
-                SupportSettingsView(workspace: workspace).modifier(PrintSettingsCard())
+                }.font(.caption)
+                }
+                SupportSettingsView(workspace: workspace)
                 }
 
 
@@ -270,12 +274,26 @@ struct WorkspaceView: View {
     }
 }
 
-private struct PrintSettingsCard: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+private struct PrintSettingsCard<Header: View, Content: View>: View {
+    let header: Header
+    let content: Content
+    init(@ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
+        self.header = header()
+        self.content = content()
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+                .font(.system(size: 18, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(Color.white.opacity(0.05))
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+        }
+        .background(Color.white.opacity(0.045))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -535,14 +553,16 @@ struct PrinterSheet: View {
 struct SupportSettingsView: View {
     @ObservedObject var workspace: Workspace
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        PrintSettingsCard {
             HStack {
-                Text("Supports").font(.system(size: 18, weight: .semibold))
+                Text("Supports")
                 Spacer()
                 Toggle("Supports", isOn: $workspace.generateSupports)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .tint(AppTheme.accent)
-            }.padding(.bottom, 4)
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 8) {
             HStack {
                 Text("Preset")
@@ -577,7 +597,8 @@ struct SupportSettingsView: View {
             }
             Text("Resinroom’s own supports aren’t proven in a print yet. Start with Normal.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.font(.caption)
+            }.font(.caption)
+        }
     }
     private func field(_ label: String, _ path: WritableKeyPath<SLASupports.Settings, Double>, unit: String, scale: Double = 1) -> some View {
         HStack {

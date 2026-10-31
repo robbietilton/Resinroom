@@ -495,3 +495,9 @@ Corrected axis-marker draw order: rear-facing markers render before the cube fac
 Corrected the label texture's vertical UV direction after user visual feedback. Moved FRONT to a separate transparent quad at Y -75…-67 mm, leaving a 4 mm gap beyond the plate's -63 mm front edge. The label shares plate lowering/orientation but has no overlapping plate surface. Enabled standard alpha blending for smooth text edges and discarded transparent texels. The blue front-edge marker remains on the actual plate; grid/print dimensions are unchanged.
 
 Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift`, and `git diff --check` passed. User visual check: FRONT is upright from the front-facing view and sits outside the grid. Existing slicing/transfer backlog unchanged.
+
+## Distinct card header bands — 2026-10-31
+
+Refactored PrintSettingsCard into a shared header/content container. Printer, Material, and Supports now have full-width lighter header bands, 18 pt semibold headings, separate body padding, and one rounded outer clip. Supports' enable switch sits in the header band. This matches the user's supplied example without adding inter-section dividers.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. User visual check: header/body contrast and rounded top corners across all three cards. Existing slicing/transfer backlog unchanged.
