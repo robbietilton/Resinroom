@@ -224,16 +224,16 @@ struct WorkspaceView: View {
 
     private var inspector: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 12) {
                 if workspace.tab == .prepare {
                 HStack(spacing: 8) {
-                    Label(printers.selected?.name ?? "Photon P1", systemImage: "printer").font(.headline)
+                    Label(printers.selected?.name ?? "Photon P1", systemImage: "printer")
+                        .font(.system(size: 18, weight: .semibold))
                     Spacer(minLength: 4)
                     PrinterStatusBadge(printer: printers.link)
-                }
-                Divider()
+                }.modifier(PrintSettingsCard())
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Material").font(.headline)
+                    Text("Material").font(.system(size: 18, weight: .semibold))
                     Group {
                         Picker("Preset", selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial)) {
                             Text(workspace.isLoadingMaterials ? "Loading materials…" : "Select material").tag("")
@@ -258,14 +258,22 @@ struct WorkspaceView: View {
                     if let message = workspace.materialLibraryError {
                         Text(message).foregroundStyle(.secondary)
                     }
-                }.font(.caption)
-                Divider()
-                SupportSettingsView(workspace: workspace)
+                }.font(.caption).modifier(PrintSettingsCard())
+                SupportSettingsView(workspace: workspace).modifier(PrintSettingsCard())
                 }
 
 
-            }.padding(20).disabled(workspace.busyMessage != nil)
+            }.padding(12).disabled(workspace.busyMessage != nil)
         }
+    }
+}
+
+private struct PrintSettingsCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 

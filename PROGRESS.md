@@ -465,3 +465,7 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 ## Remove header branding — 2026-10-31
 
 Removed Resinroom's logo/text and their leading spacer from the main header, retaining native traffic lights, centered workflow tabs, and right-side action buttons. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Prepare settings cards and matching headlines — 2026-10-31
+
+Printer and Material headings now match Supports at 18 pt semibold. Printer, Material, and Supports each use a shared rounded-card style (14 pt continuous corners, subtle grey fill, 12 pt internal padding). Replaced inter-section dividers with 12 pt gaps; parameter dividers inside Supports remain. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual visual check remains with the user; existing slicing/transfer backlog unchanged.
