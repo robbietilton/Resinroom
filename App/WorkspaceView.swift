@@ -19,8 +19,16 @@ struct WorkspaceView: View {
                 }
                 Spacer()
                 if workspace.tab == .prepare {
-                Button(action: workspace.chooseImport) { Label("Import model", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
+                Button(action: workspace.chooseImport) {
+                    Label("Import model", systemImage: "plus")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .foregroundStyle(.primary)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                    .buttonStyle(.plain)
+                    .opacity(workspace.busyMessage == nil ? 1 : 0.5)
                     .disabled(workspace.busyMessage != nil)
                 }
                 if workspace.tab == .preview {

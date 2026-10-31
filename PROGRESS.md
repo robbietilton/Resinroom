@@ -378,3 +378,7 @@ Reduced tab vertical padding from 12 to 7 pt and header vertical padding from 16
 ## Remove tab border and footer — 2026-10-31
 
 Removed the outer stroke around the main tab group and the entire bottom parts/triangles/keyboard-shortcuts status bar, including its divider. Release build passed.
+
+## Import button styling — 2026-10-31
+
+Restyled the header Import model button in dark grey with primary text, 10 pt vertical padding, and 12 pt continuous corners. Removed green fill. Release build passed.
