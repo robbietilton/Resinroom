@@ -354,3 +354,7 @@ Validation: Release build passed; no geometry/codec code changed. User visual te
 ## Centered header tabs — 2026-10-30
 
 Prepare / Preview / Device are centered across the full app header independently of the right-side actions. Removed the brand and project text to the left of the tabs. Release build and git diff --check pass.
+
+## Header logo restored — 2026-10-31
+
+Restored the original cube mark and Resinroom wordmark at the far left. Main tabs remain centered independently of the logo and right-side actions; project-title text remains removed. Release build passed.

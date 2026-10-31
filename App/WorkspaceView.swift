@@ -13,6 +13,10 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             ZStack {
                 HStack(spacing: 14) {
+                HStack(spacing: 10) {
+                    Image(systemName: "cube.transparent.fill").font(.title2).foregroundStyle(accent)
+                    Text("Resinroom").font(.system(size: 18, weight: .semibold))
+                }
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
