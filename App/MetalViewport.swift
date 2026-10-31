@@ -8,6 +8,7 @@ struct MetalViewport: NSViewRepresentable {
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
+        view.installOrientationCube()
         do { view.renderer = try Renderer(view: view); view.delegate = view.renderer }
         catch {
             DispatchQueue.main.async { workspace.errorMessage = error.localizedDescription }
@@ -25,6 +26,19 @@ struct MetalViewport: NSViewRepresentable {
 @MainActor
 final class ViewportView: MTKView {
     var renderer: Renderer?
+    let orientationCube = OrientationCubeView(frame: .zero)
+    func installOrientationCube() {
+        orientationCube.viewport = self
+        orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
+        orientationCube.setAccessibilityElement(true)
+        orientationCube.setAccessibilityRole(.group)
+        orientationCube.setAccessibilityLabel("Camera orientation cube")
+        addSubview(orientationCube)
+    }
+    override func layout() {
+        super.layout()
+        orientationCube.frame = NSRect(x: max(0,bounds.width-130), y: max(0,bounds.height-128), width: 112, height: 112)
+    }
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
     private var drag: GizmoDrag?
@@ -202,7 +216,9 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    var camera = Camera()
+    var camera = Camera() {
+        didSet { view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch) }
+    }
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
@@ -268,10 +284,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         case .right: camera.yaw = .pi/2; camera.pitch = 0
         case .top: camera.pitch = .pi/2-0.001
         case .toggleProjection: camera.orthographic.toggle()
+        case .face(let face):
+            camera.yaw = face.angles.x; camera.pitch = face.angles.y; camera.orthographic = true
         }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
+        (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
@@ -455,4 +474,84 @@ private func pick(objects: [SceneObject], origin: SIMD3<Float>, direction: SIMD3
         }
     }
     return selected
+}
+
+
+/// Small native overlay: all interaction is local to the camera, never a model transform.
+@MainActor
+final class OrientationCubeView: NSView {
+    weak var viewport: ViewportView?
+    private var yaw: Float = 0.65, pitch: Float = 0.65
+    private var hovered: ViewCube.Face?
+    private var start = NSPoint.zero, previous = NSPoint.zero
+    private var dragging = false
+    private let scale: Float = 28
+    func setAngles(yaw: Float, pitch: Float) {
+        guard self.yaw != yaw || self.pitch != pitch else { return }
+        self.yaw = yaw; self.pitch = pitch; needsDisplay = true
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved,.mouseEnteredAndExited,.activeInKeyWindow,.inVisibleRect], owner: self))
+    }
+    private func point(_ p: SIMD2<Float>) -> NSPoint {
+        NSPoint(x: bounds.midX+CGFloat(p.x*scale), y: bounds.midY+CGFloat(p.y*scale))
+    }
+    private func face(at point: NSPoint) -> ViewCube.Face? {
+        let p = SIMD2(Float(point.x-bounds.midX)/scale, Float(point.y-bounds.midY)/scale)
+        return ViewCube.project(yaw: yaw,pitch: pitch).reversed().first { $0.contains(p) }?.face
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.12).setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 3,dy: 3)).fill()
+        for projection in ViewCube.project(yaw: yaw,pitch: pitch) {
+            let path = NSBezierPath()
+            path.move(to: point(projection.points[0]))
+            for p in projection.points.dropFirst() { path.line(to: point(p)) }; path.close()
+            let color = projection.face == hovered ? NSColor(calibratedRed: 0.47,green: 0.87,blue: 0.71,alpha: 1)
+                : NSColor(calibratedWhite: CGFloat(0.23+projection.depth*0.09),alpha: 1)
+            color.setFill(); path.fill()
+            NSColor.black.withAlphaComponent(0.45).setStroke(); path.lineWidth = 1; path.stroke()
+            let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
+            let label = projection.face.rawValue.uppercased() as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8,weight: .semibold),
+                .foregroundColor: projection.face == hovered ? NSColor.black : NSColor.white]
+            let size = label.size(withAttributes: attributes), position = point(center)
+            label.draw(at: NSPoint(x: position.x-size.width/2,y: position.y-size.height/2),withAttributes: attributes)
+        }
+    }
+    override func mouseMoved(with event: NSEvent) {
+        hovered = face(at: convert(event.locationInWindow,from: nil)); needsDisplay = true
+    }
+    override func mouseExited(with event: NSEvent) { hovered = nil; needsDisplay = true }
+    override func mouseDown(with event: NSEvent) {
+        start = convert(event.locationInWindow,from: nil); previous = start; dragging = false
+    }
+    override func mouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow,from: nil)
+        if hypot(p.x-start.x,p.y-start.y) > 3 { dragging = true }
+        guard dragging else { return }
+        viewport?.renderer?.camera.orbit(dx: Float(p.x-previous.x),dy: Float(previous.y-p.y))
+        previous = p; hovered = nil; viewport?.needsDisplay = true
+    }
+    override func mouseUp(with event: NSEvent) {
+        if !dragging, let face = face(at: convert(event.locationInWindow,from: nil)) { snap(face) }
+        dragging = false
+    }
+    private func snap(_ face: ViewCube.Face) {
+        viewport?.workspace?.cameraCommand = .init(action: .face(face))
+        viewport?.window?.makeFirstResponder(viewport)
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        for face in ViewCube.Face.allCases {
+            let item = NSMenuItem(title: face.rawValue.capitalized,action: #selector(selectFace(_:)),keyEquivalent: "")
+            item.target = self; item.representedObject = face.rawValue; menu.addItem(item)
+        }
+        return menu
+    }
+    @objc private func selectFace(_ sender: NSMenuItem) {
+        if let name = sender.representedObject as? String, let face = ViewCube.Face(rawValue: name) { snap(face) }
+    }
 }

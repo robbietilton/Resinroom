@@ -491,7 +491,7 @@ final class CancelFlag: @unchecked Sendable {
 }
 
 struct CameraCommand {
-    enum Action { case home, frame(Bounds), front, right, top, toggleProjection }
+    enum Action { case home, frame(Bounds), front, right, top, toggleProjection, face(ViewCube.Face) }
     var id = UUID()
     var action: Action
 }

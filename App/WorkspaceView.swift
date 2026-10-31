@@ -80,10 +80,8 @@ struct WorkspaceView: View {
                             Spacer()
                             Button { workspace.cameraCommand = .init(action: .home) } label: { Image(systemName: "house") }.help("Frame build plate")
                             Button(action: workspace.frameSelection) { Image(systemName: "viewfinder") }.help("Frame selected (.)")
-                            Button { workspace.cameraCommand = .init(action: .top) } label: { Text("Top") }
-                            Button { workspace.cameraCommand = .init(action: .front) } label: { Text("Front") }
                             Button { workspace.cameraCommand = .init(action: .toggleProjection) } label: { Image(systemName: "cube") }.help("Perspective / orthographic")
-                        }.buttonStyle(.bordered).padding(18)
+                        }.buttonStyle(.bordered).padding(18).padding(.top, 112)
                         Spacer()
                     }
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {

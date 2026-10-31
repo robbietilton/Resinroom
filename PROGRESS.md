@@ -382,3 +382,11 @@ Removed the outer stroke around the main tab group and the entire bottom parts/t
 ## Import button styling — 2026-10-31
 
 Restyled the header Import model button in dark grey with primary text, 10 pt vertical padding, and 12 pt continuous corners. Removed green fill. Release build passed.
+
+## Camera orientation cube — 2026-10-31
+
+Added a native orientation cube overlay in the viewport top-right, synchronized directly with the actual camera during normal orbit, keyboard views, and view commands. Dragging the cube orbits without transforming geometry. Clicking a visible face snaps to front/back/left/right/top/bottom in orthographic mode, preserving the orbit target and distance. A right-click menu exposes all six directions. Home, frame-selected, and projection controls sit below the cube; the old flat Top/Front buttons were removed.
+
+Projection, visible-face culling and convex face picking are in ResinroomCore/ViewCube.swift with tests covering six snaps, oblique face centers, a full azimuth sweep and near-pole views. The overlay renders locally with AppKit, without scene reloads or broad SwiftUI observation for every mouse movement. Camera-only actions do not modify project geometry or dirty state.
+
+Validation: Release build passed; 68 tests executed, 2 existing optional integrations skipped, zero failures. No computer-use testing; user visual validation remains manual.
