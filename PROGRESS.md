@@ -585,3 +585,7 @@ Validation: icon generation, Release build (`bash Scripts/build.sh`), `git diff 
 Added a shared darker AppTheme.background for Workspace/Preview. Default SwiftUI buttons now use a shared neutral dark-grey style with white labels, pressed feedback and disabled opacity (including Add sample block). Empty-state file/sample actions use this style too. Material and support-preset dropdowns override orange tint with grey/white styling. Explicit custom workflow/mode buttons, primary styled actions, and orange switches retain their existing selection semantics.
 
 Validation: Release build (`bash Scripts/build.sh`) and `git diff --check` passed. No UI automation. User visual check: darker chrome, neutral material/preset dropdowns and sample buttons. Existing slicing/transfer backlog unchanged.
+
+## Exact background colors — 2026-10-31
+
+Set main UI background to #000000, Metal viewport background to #0F0F0F, and plate fill to #151515. Converted the requested sRGB grey values to linear values for Metal's bgra8Unorm_srgb target so they encode to the requested display colors. Grid/border and existing card/control styling remain separate from these base fills. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.

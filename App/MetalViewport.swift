@@ -353,7 +353,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         zero.withUnsafeBytes { empty.replace(region: MTLRegionMake2D(0,0,1,1),mipmapLevel: 0,withBytes: $0.baseAddress!,bytesPerRow: 4) }
         emptySlice = empty
         view.colorPixelFormat = .bgra8Unorm_srgb; view.depthStencilPixelFormat = .depth32Float
-        view.clearColor = MTLClearColor(red: 0.012,green: 0.014,blue: 0.018,alpha: 1)
+        let background = AppTheme.viewportBackgroundLinear
+        view.clearColor = MTLClearColor(red: background,green: background,blue: background,alpha: 1)
         view.isPaused = true; view.enableSetNeedsDisplay = true
         let library = try device.makeLibrary(source: Self.shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -465,7 +466,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         // With supports shown, the plate is drawn lower so the parts sit on their pillars as they will print.
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
-        uniforms(lowered,SIMD4(0.028,0.034,0.04,1),mode: 2)
+        let plateGray = AppTheme.plateBackgroundLinear
+        uniforms(lowered,SIMD4(plateGray,plateGray,plateGray,1),mode: 2)
         encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
         uniforms(lowered,AppTheme.accentRGBA,mode: 4)
         encoder.drawPrimitives(type: .triangle,vertexStart: 6,vertexCount: 6)

@@ -5,7 +5,13 @@ import AppKit
 enum AppTheme {
     static let accentRGBA = SIMD4<Float>(0.96, 0.24, 0.075, 1)
     static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
-    static let background = Color(red: 0.045, green: 0.05, blue: 0.06)
+    static let background = Color.black // #000000
+    // Metal's sRGB render target encodes linear shader/clear values back to display RGB.
+    static let viewportBackgroundLinear = linearChannel(15.0/255) // #0F0F0F
+    static let plateBackgroundLinear = Float(linearChannel(21.0/255)) // #151515
+    private static func linearChannel(_ value: Double) -> Double {
+        value <= 0.04045 ? value/12.92 : pow((value+0.055)/1.055, 2.4)
+    }
 }
 
 struct NeutralButtonStyle: ButtonStyle {
