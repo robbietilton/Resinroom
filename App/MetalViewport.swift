@@ -313,6 +313,7 @@ private struct Uniforms {
     var model: simd_float4x4
     var color: SIMD4<Float>
     var options: SIMD4<Float> // x: 0 = lit mesh, 1 = unlit, 2 = analytic plate grid
+    var accent: SIMD4<Float> = AppTheme.accentRGBA
 }
 private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
 
@@ -466,7 +467,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
-            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : selection.contains(object.id) ? SIMD4(0.42,0.83,0.68,1) : SIMD4(0.52,0.62,0.74,1)
+            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : selection.contains(object.id) ? AppTheme.accentRGBA : SIMD4(0.52,0.62,0.74,1)
             uniforms(object.transform.matrix,color)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
@@ -481,7 +482,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let points: [SIMD3<Float>] = [SIMD3(-x,-y,z),SIMD3(x,-y,z),SIMD3(x,y,z),SIMD3(-x,-y,z),SIMD3(x,y,z),SIMD3(-x,y,z)]
             let vertices = points.map { Vertex(position: $0,normal: SIMD3(0,0,1)) }
             if let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride) {
-                uniforms(matrix_identity_float4x4,SIMD4(0.47,0.87,0.71,1),mode: 3)
+                uniforms(matrix_identity_float4x4,AppTheme.accentRGBA,mode: 3)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
             }
@@ -587,7 +588,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     #include <metal_stdlib>
     using namespace metal;
     struct Vertex { float3 position; float3 normal; };
-    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; };
+    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; };
     struct Out { float4 position [[position]]; float3 normal; float2 plateXY; float worldZ; };
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
         Out o; o.position = u.vp * u.model * float4(v[id].position,1);
@@ -620,7 +621,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             float label = plateLabel.sample(labelSampler,(in.plateXY-float2(-16,-61))/float2(32,8)).a;
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
                 (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
-            return float4(mix(color,float3(0.47,0.87,0.71),max(label,frontEdge)),1);
+            return float4(mix(color,u.accent.rgb,max(label,frontEdge)),1);
         }
         if (u.options.x > 0.5) return u.color;
         float3 normal = normalize(in.normal) * (front ? 1.0 : -1.0);

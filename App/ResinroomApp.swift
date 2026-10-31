@@ -1,6 +1,12 @@
 import SwiftUI
 import AppKit
 
+/// Shared accent for SwiftUI controls and Metal viewport highlights.
+enum AppTheme {
+    static let accentRGBA = SIMD4<Float>(0, 0.478, 1, 1)
+    static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
+}
+
 @main
 struct ResinroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -14,6 +20,7 @@ struct ResinroomApp: App {
                 .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printers.resume(); workspace.offerRecovery() }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
+                .tint(AppTheme.accent)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1400, height: 900)

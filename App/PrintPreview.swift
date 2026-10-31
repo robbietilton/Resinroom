@@ -232,7 +232,7 @@ struct PrintPreviewView: View {
     }
     @State private var mode: Mode = .split
     @AppStorage("resinPricePerLitre") private var pricePerLitre: Double = 0
-    private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
+    private let accent = AppTheme.accent
 
     var body: some View {
         HStack(spacing: 0) {
@@ -271,7 +271,7 @@ struct PrintPreviewView: View {
                 Button { mode = option } label: {
                     Image(systemName: option.icon).font(.system(size: 14, weight: .medium))
                         .frame(width: 32, height: 30)
-                        .foregroundStyle(mode == option ? Color.black : Color.primary)
+                        .foregroundStyle(mode == option ? Color.white : Color.primary)
                         .background(mode == option ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                         .contentShape(RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(.plain).help(option.rawValue)

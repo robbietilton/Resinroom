@@ -479,3 +479,9 @@ Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.s
 ## Printer card hierarchy — 2026-10-31
 
 Added a Printer headline matching Material/Supports, with the selected printer name (Photon P1 fallback) in smaller text and its existing live status pill on the row below. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Unified blue accent — 2026-10-31
+
+Added AppTheme in ResinroomApp.swift with one shared blue RGBA value for SwiftUI and Metal. Replaced green accents in tabs, view-mode buttons, headings, support switch, online/idle status, model selection, slice sections, and the FRONT plate marker. Applied the shared tint to the window's SwiftUI hierarchy and changed selected-button text to white. Metal receives the same accent through a matching added uniform on Swift/Metal sides, avoiding a separate shader color constant. Axis colors and semantic warning/error colors remain distinct.
+
+Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift` (Metal shader/pipeline compilation), old-green-accent search, and `git diff --check` passed. No UI automation. Manual check: consistent blue throughout Prepare/Preview/Device and correct plate/selection rendering. Existing slicing/transfer backlog unchanged.

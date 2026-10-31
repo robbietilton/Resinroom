@@ -7,7 +7,7 @@ struct WorkspaceView: View {
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
-    private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
+    private let accent = AppTheme.accent
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,7 +74,7 @@ struct WorkspaceView: View {
                             Text("Start with a model").font(.system(size: 25, weight: .medium))
                             Text("Drop an STL or OBJ onto the plate").foregroundStyle(.secondary)
                             HStack {
-                                Button("Choose file…", action: workspace.chooseImport).buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
+                                Button("Choose file…", action: workspace.chooseImport).buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.white)
                                 Button("Try a sample", action: workspace.sample).buttonStyle(.bordered)
                             }
                         }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -147,7 +147,7 @@ struct WorkspaceView: View {
                         .frame(width: 72)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab ? Color.black : Color.secondary)
+                        .foregroundStyle(workspace.tab == tab ? Color.white : Color.secondary)
                         .background(workspace.tab == tab ? accent : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -282,7 +282,7 @@ private struct PrintSettingsCard: ViewModifier {
 /// Geometry diagnostics share Preview’s right-hand details panel.
 struct PreviewModelChecks: View {
     @ObservedObject var workspace: Workspace
-    private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
+    private let accent = AppTheme.accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -437,7 +437,7 @@ struct PrinterStatusView: View {
                 Label("No printer", systemImage: "printer").font(.headline).foregroundStyle(.secondary)
                 Text("Add your printer to see its live status here.").font(.caption).foregroundStyle(.secondary)
                 Button { sheet = .add } label: { Label("Add Printer…", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.black)
+                    .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.white)
             }
         }
         .sheet(item: $sheet) { mode in PrinterSheet(store: store, mode: mode, accent: accent) }
@@ -541,7 +541,7 @@ struct SupportSettingsView: View {
                 Spacer()
                 Toggle("Supports", isOn: $workspace.generateSupports)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    .tint(Color(red: 0.47, green: 0.87, blue: 0.71))
+                    .tint(AppTheme.accent)
             }.padding(.bottom, 4)
             VStack(spacing: 8) {
             HStack {
@@ -603,7 +603,7 @@ struct PrinterStatusBadge: View {
         case .off: .secondary
         case .connecting: .yellow
         case .failed: .orange
-        case .online: printer.workState == nil || ["free","idle"].contains(printer.workState ?? "") ? Color(red: 0.47,green: 0.87,blue: 0.71) : .yellow
+        case .online: printer.workState == nil || ["free","idle"].contains(printer.workState ?? "") ? AppTheme.accent : .yellow
         }
     }
     private var title: String {
