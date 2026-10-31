@@ -441,3 +441,7 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 Removed Preview's Sliced layers header and entire left sidebar. Model/mesh diagnostics now share the existing right-hand scroll panel with estimates and layer checks; model selection buttons still reveal detailed mesh results. Removed the Preview mode bar. Split (default), Slice, and 3D Slice are now compact icon-only overlay buttons at the viewport's top-left, with green selection, tooltips, and accessibility labels. Kept the shared bottom layer scrubber; workspace operation progress/cancellation appears as a floating bottom overlay rather than a header.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation. Manual check: switch all three icons, scrub layers, select a model in right-side checks, and confirm Prepare's layout is unchanged. Next backlog remains full-resolution island validation and printer-transfer investigation.
+
+## Matching header action buttons — 2026-10-31
+
+Matched Send to printer to Import model: 16 pt horizontal / 10 pt vertical padding, 12 pt continuous corners, dark-grey fill, and matching hit shape. Send remains disabled until wireless transfer is implemented. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Next: manual visual confirmation; existing slicing/transfer backlog unchanged.

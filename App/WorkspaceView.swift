@@ -35,9 +35,10 @@ struct WorkspaceView: View {
                 if workspace.tab == .preview {
                 Button {} label: {
                     Label("Send to printer",systemImage: "paperplane")
-                        .padding(.horizontal,16).padding(.vertical,7)
+                        .padding(.horizontal,16).padding(.vertical,10)
                         .foregroundStyle(.primary)
-                        .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: 14,style: .continuous))
+                        .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: 12,style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }.buttonStyle(.plain).disabled(true).opacity(0.5)
                     .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
                 }
