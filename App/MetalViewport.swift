@@ -5,6 +5,10 @@ import ResinroomCore
 
 struct MetalViewport: NSViewRepresentable {
     @ObservedObject var workspace: Workspace
+    var clipHeight: Float? = nil
+    var sectionImage: CGImage? = nil
+    var previewSupports: Mesh? = nil
+    var previewLift: Float = 0
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
@@ -16,9 +20,11 @@ struct MetalViewport: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: ViewportView, context: Context) {
-        view.renderer?.update(objects: workspace.objects, selection: workspace.selection, tool: workspace.tool, command: workspace.cameraCommand,
-                              supports: workspace.showSupports ? workspace.supportMesh : nil,
-                              plateDrop: workspace.showSupports && workspace.supportMesh != nil ? Float(workspace.supportPlan?.lift ?? 0) : 0)
+        view.isSlicePreview = clipHeight != nil
+        view.renderer?.setSlice(height: clipHeight,image: sectionImage)
+        view.renderer?.update(objects: workspace.objects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
+                              supports: clipHeight != nil ? previewSupports : (workspace.showSupports ? workspace.supportMesh : nil),
+                              plateDrop: clipHeight != nil ? previewLift : (workspace.showSupports && workspace.supportMesh != nil ? Float(workspace.supportPlan?.lift ?? 0) : 0))
         view.needsDisplay = true
     }
 }
@@ -26,6 +32,7 @@ struct MetalViewport: NSViewRepresentable {
 @MainActor
 final class ViewportView: MTKView {
     var renderer: Renderer?
+    var isSlicePreview = false
     let orientationCube = OrientationCubeView(frame: .zero)
     func installOrientationCube() {
         orientationCube.viewport = self
@@ -60,6 +67,7 @@ final class ViewportView: MTKView {
     }
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        guard !isSlicePreview else { return }
         guard !event.modifierFlags.contains(.option), let renderer, let workspace else { return }
         let point = convert(event.locationInWindow, from: nil)
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
@@ -217,7 +225,10 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
     var camera = Camera() {
-        didSet { view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch) }
+        didSet {
+            view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
+            view?.workspace?.cameraState = camera; view?.workspace?.cameraStateCommand = lastCommand
+        }
     }
     private let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -238,6 +249,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     init(view: ViewportView) throws {
         guard let device = view.device, let queue = device.makeCommandQueue() else { throw ModelError.invalid("Metal is unavailable on this Mac.") }
         self.device = device; self.queue = queue; self.view = view
+        let emptyDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,width: 1,height: 1,mipmapped: false)
+        guard let empty = device.makeTexture(descriptor: emptyDescriptor) else { throw ModelError.invalid("Could not allocate preview texture.") }
+        let zero: [UInt8] = [0,0,0,0]
+        zero.withUnsafeBytes { empty.replace(region: MTLRegionMake2D(0,0,1,1),mipmapLevel: 0,withBytes: $0.baseAddress!,bytesPerRow: 4) }
+        emptySlice = empty
         view.colorPixelFormat = .bgra8Unorm_srgb; view.depthStencilPixelFormat = .depth32Float
         view.clearColor = MTLClearColor(red: 0.045,green: 0.055,blue: 0.072,alpha: 1)
         view.isPaused = true; view.enableSetNeedsDisplay = true
@@ -258,10 +274,24 @@ final class Renderer: NSObject, MTKViewDelegate {
         let axes = [vertex(0,0,0.1),vertex(35,0,0.1),vertex(0,0,0.1),vertex(0,35,0.1),vertex(0,0,0.1),vertex(0,0,35)]
         guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
         super.init()
+        if let saved = view.workspace?.cameraState {
+            lastCommand = view.workspace?.cameraStateCommand; camera = saved
+        }
     }
     /// Support preview geometry (plate space) and how far the plate is drawn below the parts while it shows.
     private var supports: Mesh?
     private var plateDrop: Float = 0
+    private var clipHeight: Float?
+    private var sectionImage: CGImage?
+    private var sectionTexture: MTLTexture?
+    private let emptySlice: MTLTexture
+    func setSlice(height: Float?, image: CGImage?) {
+        clipHeight = height
+        if sectionImage !== image {
+            sectionImage = image
+            sectionTexture = image.flatMap { try? MTKTextureLoader(device: device).newTexture(cgImage: $0,options: [.SRGB:false]) }
+        }
+    }
 
     func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand,
                 supports: Mesh? = nil, plateDrop: Float = 0) {
@@ -293,10 +323,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
         let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0) {
-            var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,0,0,0))
+            var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,0))
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
         }
@@ -319,6 +350,16 @@ final class Renderer: NSObject, MTKViewDelegate {
             uniforms(matrix_identity_float4x4,SIMD4(0.80,0.78,0.70,1))
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+        }
+        if let height = clipHeight, sectionTexture != nil {
+            let x: Float = BuildPlate.size.x/2, y: Float = BuildPlate.size.y/2, z = height+0.002
+            let points: [SIMD3<Float>] = [SIMD3(-x,-y,z),SIMD3(x,-y,z),SIMD3(x,y,z),SIMD3(-x,-y,z),SIMD3(x,y,z),SIMD3(-x,y,z)]
+            let vertices = points.map { Vertex(position: $0,normal: SIMD3(0,0,1)) }
+            if let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride) {
+                uniforms(matrix_identity_float4x4,SIMD4(0.47,0.87,0.71,1),mode: 3)
+                encoder.setVertexBuffer(buffer,offset: 0,index: 0)
+                encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+            }
         }
         if let handles = gizmoGeometry(size: view.bounds.size) {
             encoder.setDepthStencilState(overlay)
@@ -422,13 +463,20 @@ final class Renderer: NSObject, MTKViewDelegate {
     using namespace metal;
     struct Vertex { float3 position; float3 normal; };
     struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; };
-    struct Out { float4 position [[position]]; float3 normal; float2 plateXY; };
+    struct Out { float4 position [[position]]; float3 normal; float2 plateXY; float worldZ; };
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
         Out o; o.position = u.vp * u.model * float4(v[id].position,1);
         o.normal = normalize((u.model * float4(v[id].normal,0)).xyz);
-        o.plateXY = v[id].position.xy; return o;
+        o.plateXY = v[id].position.xy; o.worldZ = (u.model * float4(v[id].position,1)).z; return o;
     }
-    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]]) {
+    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]]) {
+        if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z) discard_fragment();
+        if (u.options.x > 2.5) {
+            constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
+            float4 pixel = section.sample(s,in.plateXY/float2(223,126)+0.5);
+            if (pixel.a < 0.01) discard_fragment();
+            return pixel.r > pixel.g*1.5 ? float4(1,0.12,0.18,1) : float4(u.color.rgb,1);
+        }
         if (u.options.x > 1.5) {
             // Grid and plate share one fragment/depth value: no competing line primitives.
             float2 cell = in.plateXY / 10.0;

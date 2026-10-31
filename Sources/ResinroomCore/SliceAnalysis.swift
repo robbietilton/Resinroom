@@ -1,0 +1,63 @@
+import Foundation
+
+public struct IslandAnalysis: Sendable {
+    public let count: Int
+    public let mask: [UInt8]
+    /// An island is an 8-connected exposed region with no overlap on the preceding layer.
+    /// This is a raster connectivity check, not a mechanical strength test.
+    public static func inspect(_ layer: LayerRaster, previous: LayerRaster?) throws -> IslandAnalysis {
+        let w = layer.width, h = layer.height
+        guard w > 0, h > 0, w <= 16384, h <= 16384, layer.pixels.count == w*h,
+              previous == nil || (previous!.width == w && previous!.height == h && previous!.pixels.count == w*h) else {
+            throw ModelError.invalid("Island analysis requires matching valid layer dimensions.")
+        }
+        var visited = [UInt8](repeating: 0,count: w*h), mask = visited
+        guard let previous else { return IslandAnalysis(count: 0,mask: mask) } // First exposure attaches to the plate.
+        var islands = 0
+        for seed in layer.pixels.indices where layer.pixels[seed] > 0 && visited[seed] == 0 {
+            try Task.checkCancellation()
+            var queue = [seed], head = 0, attached = false
+            visited[seed] = 1
+            while head < queue.count {
+                if head.isMultiple(of: 4096) { try Task.checkCancellation() }
+                let i = queue[head]; head += 1
+                if previous.pixels[i] > 0 { attached = true }
+                let x = i%w, y = i/w
+                for yy in max(0,y-1)...min(h-1,y+1) {
+                    for xx in max(0,x-1)...min(w-1,x+1) {
+                        let n = yy*w+xx
+                        if layer.pixels[n] > 0 && visited[n] == 0 { visited[n] = 1; queue.append(n) }
+                    }
+                }
+            }
+            if !attached { islands += 1; for i in queue { mask[i] = 255 } }
+        }
+        return IslandAnalysis(count: islands,mask: mask)
+    }
+}
+
+public enum PrintEstimate {
+    /// Same motion fields as the current exporter; firmware-controlled release/heating may differ.
+    public static func seconds(layers: Int, material: MaterialProfile?) -> Double {
+        guard layers > 0 else { return 0 }
+        let root = material.flatMap { try? JSONSerialization.jsonObject(with: $0.originalPreset) as? [String: Any] }
+        let s = root?["slicepara"] as? [String: Any] ?? [:]
+        func value(_ key: String, _ fallback: Double) -> Double {
+            let v = s[key] as? Double ?? fallback
+            return v.isFinite && v >= 0 ? v : fallback
+        }
+        let bottomCount = min(layers, material?.bottomLayers ?? 1)
+        let lift = value("zup_height", 5)
+        let motion = lift/max(value("zup_speed",3),0.1) + lift/max(value("zdown_speed",3),0.1)
+        let normal = (material?.exposure ?? 2) + value("off_time",2) + motion
+        let bottom = (material?.bottomExposure ?? 25) + value("bott_off_time",2) + motion
+        return Double(bottomCount)*bottom + Double(layers-bottomCount)*normal
+    }
+    public static func millilitres(_ raster: LayerRaster, pitchX: Double, pitchY: Double, thickness: Double) -> Double {
+        raster.coveredPixels*pitchX*pitchY*thickness/1000
+    }
+    public static func cost(millilitres: Double, pricePerLitre: Double) -> Double? {
+        guard millilitres.isFinite, millilitres >= 0, pricePerLitre.isFinite, pricePerLitre > 0 else { return nil }
+        return millilitres*pricePerLitre/1000
+    }
+}

@@ -61,3 +61,8 @@ Prepare contains importing, model placement, arrangement, support settings/editi
 Current slice checks detect empty layers, screen-edge exposure, and decode failures; island and cavity checks remain to implement. Device currently contains printer management and read-only live status. Pause/stop/resume and camera viewing belong in Device and remain to implement; no nonfunctional controls are presented as working.
 
 The viewport camera cube in the top-right follows your orientation: drag to orbit, click a face for an orthographic view, or right-click for all six directions. It preserves the camera target and zoom. Home, frame-selected, and perspective/orthographic controls are to its left.
+
+
+Preview now offers Split (default), Slice, and 3D Slice, all driven by the same layer scrubber. The 3D viewport cuts through the model at the selected layer and shows the current cross-section; detected islands are red. Whole-stack checks and volume estimation run in the background with bounded layer memory. Estimated time is based on material exposure/motion settings; enter USD per litre for material cost. Estimates exclude warmup/handling.
+
+Island analysis currently runs at display resolution. It detects disconnected exposure regions between adjacent layers but cannot certify a successful print or resolve every thin contact. Full-resolution validation and cavity/strength checks are future work. Send to printer is styled in the header but disabled until wireless transfer is implemented; use File → Export Print File for full-resolution output.

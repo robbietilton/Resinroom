@@ -12,6 +12,8 @@ final class Workspace: ObservableObject {
     @Published var busyMessage: String?
     @Published var isDirty = false { didSet { scheduleRecovery() } }
     @Published var projectURL: URL?
+    var cameraState: Camera?
+    var cameraStateCommand: UUID?
     @Published var cameraCommand: CameraCommand = .init(action: .home)
     @Published var canUndo = false
     @Published var canRedo = false

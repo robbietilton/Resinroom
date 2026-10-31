@@ -32,9 +32,13 @@ struct WorkspaceView: View {
                     .disabled(workspace.busyMessage != nil)
                 }
                 if workspace.tab == .preview {
-                Button(action: workspace.exportPrint) { Label("Export .pp1", systemImage: "square.and.arrow.up") }
-                    .help("Slice the plate into a Photon P1 print file, with or without supports.")
-                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
+                Button {} label: {
+                    Label("Send to printer",systemImage: "paperplane")
+                        .padding(.horizontal,16).padding(.vertical,7)
+                        .foregroundStyle(.primary)
+                        .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: 14,style: .continuous))
+                }.buttonStyle(.plain).disabled(true).opacity(0.5)
+                    .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
                 }
                 }
                 workspaceTabs
@@ -64,7 +68,7 @@ struct WorkspaceView: View {
 
                     }.padding(12)
                     Divider()
-                    PrintPreviewView(preview: preview)
+                    PrintPreviewView(preview: preview, workspace: workspace)
                 } else {
                 toolStrip
                 Divider()

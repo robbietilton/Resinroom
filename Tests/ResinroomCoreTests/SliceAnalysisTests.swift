@@ -1,0 +1,43 @@
+import XCTest
+@testable import ResinroomCore
+
+final class SliceAnalysisTests: XCTestCase {
+    private func raster(_ indices: [Int]) -> LayerRaster {
+        var pixels = [UInt8](repeating: 0,count: 25)
+        for i in indices { pixels[i] = 255 }
+        return LayerRaster(width: 5,height: 5,pixels: pixels)
+    }
+    func testDetachedRegionIsHighlightedButAttachedGrowthIsNot() throws {
+        let previous = raster([6])
+        let current = raster([6,7,8,23,24])
+        let analysis = try IslandAnalysis.inspect(current,previous: previous)
+        XCTAssertEqual(analysis.count,1)
+        XCTAssertEqual(analysis.mask[23],255)
+        XCTAssertEqual(analysis.mask[24],255)
+        XCTAssertEqual(analysis.mask[8],0)
+    }
+    func testPlateAnchorsFirstLayerAndEmptyGapCreatesAnIsland() throws {
+        XCTAssertEqual(try IslandAnalysis.inspect(raster([6,7]),previous: nil).count,0)
+        XCTAssertEqual(try IslandAnalysis.inspect(raster([6,7]),previous: raster([])).count,1)
+    }
+    func testDiagonalConnectivityAndSeparateRegions() throws {
+        let attached = try IslandAnalysis.inspect(raster([0,6,12]),previous: raster([0]))
+        XCTAssertEqual(attached.count,0)
+        let islands = try IslandAnalysis.inspect(raster([0,24]),previous: raster([]))
+        XCTAssertEqual(islands.count,2)
+    }
+    func testDimensionsMustMatch() {
+        XCTAssertThrowsError(try IslandAnalysis.inspect(raster([0]),previous: LayerRaster(width: 1,height: 1,pixels: [0])))
+    }
+    func testVolumeAndUserPriceUnits() {
+        XCTAssertEqual(PrintEstimate.millilitres(raster([6,7]),pitchX: 2,pitchY: 3,thickness: 0.5),0.006,accuracy: 0.000001)
+        XCTAssertEqual(PrintEstimate.cost(millilitres: 50,pricePerLitre: 40),2)
+        XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerLitre: 0))
+        XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerLitre: -.infinity))
+    }
+    func testTimingHasBottomExposureAndScalesWithLayers() {
+        XCTAssertEqual(PrintEstimate.seconds(layers: 0,material: nil),0)
+        XCTAssertGreaterThan(PrintEstimate.seconds(layers: 1,material: nil),25)
+        XCTAssertGreaterThan(PrintEstimate.seconds(layers: 100,material: nil),PrintEstimate.seconds(layers: 10,material: nil))
+    }
+}

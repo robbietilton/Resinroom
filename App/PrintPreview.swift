@@ -11,6 +11,14 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var file: PP1File?
     @Published private(set) var plateError: String?
     @Published private(set) var currentIssues: [String] = []
+    @Published private(set) var estimatedVolume: Double?
+    @Published private(set) var estimatedSeconds: Double?
+    @Published private(set) var sliceSupportMesh: Mesh?
+    var cutHeight: Float? {
+        guard let plate else { return nil }
+        return Float(Double((renderedIndex ?? layerIndex)+1)*plate.thickness - plate.lift)
+    }
+
     private var plateRevision: UUID?
     private var plateTask: Task<Void, Never>?
     var layerCount: Int { plate?.count ?? file?.layers.count ?? 0 }
@@ -43,6 +51,7 @@ final class PrintPreview: ObservableObject {
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
         plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil
+        estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
         renderedIndex = nil; currentIssues = []; issues = []; issueCount = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
         guard !objects.isEmpty else { plateError = "Add models in Prepare to preview their layers."; return }
@@ -56,6 +65,12 @@ final class PrintPreview: ObservableObject {
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard generation == token, !Task.isCancelled else { return }
                 plate = result; isOpening = false
+                estimatedSeconds = PrintEstimate.seconds(layers: result.count, material: material)
+                if let plan = result.supports {
+                    sliceSupportMesh = try await Task.detached(priority: .utility) { try plan.mesh() }.value
+                    guard generation == token else { return }
+                }
+                checkLayers(plate: result, revision: token)
                 layerIndex = min(max(layerIndex, 0), result.count-1); requestRender()
             } catch {
                 guard generation == token else { return }
@@ -74,6 +89,7 @@ final class PrintPreview: ObservableObject {
 
     func open(_ url: URL) {
         plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil
+        sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
         isOpening = true; file = nil; image = nil; renderedIndex = nil; litPixels = nil; thumbnail = nil
@@ -87,8 +103,9 @@ final class PrintPreview: ObservableObject {
                     return (file, file.previewNames.last.flatMap { try? file.preview($0) })
                 }.value
                 guard generation == revision else { return }
+                estimatedVolume = file.summary?.volume; estimatedSeconds = file.summary?.printTime
                 self.file = file; thumbnail = preview.flatMap(NSImage.init(data:)); isOpening = false
-                checkLayers(file, revision: revision)
+                checkLayers(file: file, revision: revision)
                 if layerIndex == 0 { requestRender() } else { layerIndex = 0 }
             } catch {
                 guard generation == revision else { return }
@@ -102,33 +119,49 @@ final class PrintPreview: ObservableObject {
         layerIndex = min(max(layerIndex + delta, 0), layerCount - 1)
     }
 
-    private func checkLayers(_ file: PP1File, revision: UUID) {
+    private func checkLayers(file: PP1File? = nil, plate: PlateSlice? = nil, revision: UUID) {
         isChecking = true
         checkTask = Task {
-            let worker = Task.detached(priority: .utility) { [weak self] () throws -> ([Issue], Int) in
-                var issues: [Issue] = []; var total = 0
-                for i in file.layers.indices {
+            let worker = Task.detached(priority: .utility) { [weak self] () throws -> ([Issue], Int, Double) in
+                let count = plate?.count ?? file?.layers.count ?? 0
+                var issues: [Issue] = [], total = 0, volume = 0.0
+                var previous: LayerRaster?
+                for i in 0..<count {
                     try Task.checkCancellation()
-                    let messages: [String]
-                    do { messages = try file.layer(i).basicIssues }
-                    catch { messages = ["Layer cannot be decoded: " + error.localizedDescription] }
+                    var messages: [String] = []
+                    do {
+                        let raster: LayerRaster
+                        if let plate { raster = try plate.layer(i) }
+                        else if let file { raster = try file.layer(i).downsampled(factor: 8) }
+                        else { throw CancellationError() }
+                        messages = raster.basicIssues
+                        let islands = try IslandAnalysis.inspect(raster, previous: previous)
+                        if islands.count > 0 { messages.append("\(islands.count) unsupported island region(s)") }
+                        previous = raster
+                        if let plate {
+                            volume += PrintEstimate.millilitres(raster,pitchX: plate.raster.pitchX,pitchY: plate.raster.pitchY,thickness: plate.thickness)
+                        }
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { previous = nil; messages = ["Layer cannot be analyzed: " + error.localizedDescription] }
                     for message in messages {
                         total += 1
                         if issues.count < 200 { issues.append(Issue(layer: i, message: message)) }
                     }
-                    if i % 32 == 0 || i == file.layers.count-1 {
+                    if i % 8 == 0 || i == count-1 {
                         Task { @MainActor [weak self] in
                             guard let self, self.generation == revision else { return }
                             self.checkedLayers = i+1
                         }
                     }
                 }
-                return (issues, total)
+                return (issues, total, volume)
             }
             do {
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard generation == revision else { return }
-                issues = result.0; issueCount = result.1; checkedLayers = file.layers.count; isChecking = false
+                issues = result.0; issueCount = result.1
+                if plate != nil { estimatedVolume = result.2 }
+                checkedLayers = plate?.count ?? file?.layers.count ?? 0; isChecking = false
             } catch {
                 guard generation == revision else { return }
                 isChecking = false
@@ -148,7 +181,14 @@ final class PrintPreview: ObservableObject {
                     if let plate { raster = try plate.layer(index) }
                     else if let file { raster = try file.layer(index).downsampled(factor: 8) }
                     else { throw CancellationError() }
-                    return (Self.image(raster), raster.litPixels, raster.basicIssues)
+                    let previous: LayerRaster?
+                    if index == 0 { previous = nil }
+                    else if let plate { previous = try plate.layer(index-1) }
+                    else if let file { previous = try file.layer(index-1).downsampled(factor: 8) }
+                    else { previous = nil }
+                    let islands = try IslandAnalysis.inspect(raster, previous: previous)
+                    let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
+                    return (Self.image(raster, islands: islands.mask), raster.litPixels, warnings)
                 }
             }.value
             rendering = false
@@ -161,39 +201,46 @@ final class PrintPreview: ObservableObject {
         }
     }
 
-    nonisolated private static func image(_ raster: LayerRaster) -> CGImage? {
-        guard let provider = CGDataProvider(data: Data(raster.pixels) as CFData) else { return nil }
-        return CGImage(width: raster.width, height: raster.height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: raster.width,
-                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
-                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    nonisolated private static func image(_ raster: LayerRaster, islands: [UInt8]) -> CGImage? {
+        var pixels = [UInt8](repeating: 0,count: raster.pixels.count*4)
+        for i in raster.pixels.indices {
+            let value = raster.pixels[i]
+            let red = islands[i] > 0 && value > 0
+            pixels[i*4] = red ? 255 : value; pixels[i*4+1] = red ? 45 : value
+            pixels[i*4+2] = red ? 55 : value; pixels[i*4+3] = value > 0 ? 255 : 0
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: raster.width,height: raster.height,bitsPerComponent: 8,bitsPerPixel: 32,bytesPerRow: raster.width*4,
+                       space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),provider: provider,
+                       decode: nil,shouldInterpolate: false,intent: .defaultIntent)
     }
+
 }
 
 struct PrintPreviewView: View {
     @ObservedObject var preview: PrintPreview
+    @ObservedObject var workspace: Workspace
+    enum Mode: String, CaseIterable { case split = "Split", slice = "Slice", model = "3D Slice" }
+    @State private var mode: Mode = .split
+    @AppStorage("resinPricePerLitre") private var pricePerLitre: Double = 0
     private let accent = Color(red: 0.47, green: 0.87, blue: 0.71)
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                ZStack {
-                    Color.black
-                    if let image = preview.image {
-                        // Physical aspect from the declared print area; the P1's LCD pixels are not square.
-                        Image(decorative: image, scale: 1).resizable().interpolation(.none)
-                            .aspectRatio(preview.aspect, contentMode: .fit)
-                            .border(Color.white.opacity(0.15)).padding(16)
-                    } else if preview.isOpening || preview.file != nil || preview.plate != nil {
-                        ProgressView(preview.isOpening ? "Slicing plate…" : "Rendering layer…")
-                    } else {
-                        VStack(spacing: 12) {
-                            Image(systemName: "square.3.layers.3d").font(.system(size: 34, weight: .light)).foregroundStyle(accent)
-                            Text(preview.plateError ?? "Preparing layer preview…").font(.title3).multilineTextAlignment(.center)
-                        }
-                    }
-                }
+                HStack {
+                    Picker("Preview mode",selection: $mode) {
+                        ForEach(Mode.allCases,id: \.self) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented).frame(width: 280)
+                    Spacer()
+                }.padding(10)
                 Divider()
-                scrubber.padding(.horizontal, 16).padding(.vertical, 10)
+                if mode == .split && preview.plate != nil {
+                    HSplitView { modelView; sliceView }
+                } else if mode == .model && preview.plate != nil { modelView }
+                else { sliceView }
+                Divider()
+                scrubber.padding(.horizontal,16).padding(.vertical,10)
             }
             Divider()
             details.frame(width: 270)
@@ -202,6 +249,23 @@ struct PrintPreviewView: View {
         .alert("Print preview", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") { preview.errorMessage = nil }
         } message: { Text(preview.errorMessage ?? "") }
+    }
+
+    private var modelView: some View {
+        MetalViewport(workspace: workspace, clipHeight: preview.cutHeight,
+                      sectionImage: preview.image, previewSupports: preview.sliceSupportMesh,
+                      previewLift: Float(preview.plate?.lift ?? 0))
+            .frame(minWidth: 180,minHeight: 200)
+    }
+    private var sliceView: some View {
+        ZStack {
+            Color.black
+            if let image = preview.image {
+                Image(decorative: image,scale: 1).resizable().interpolation(.none)
+                    .aspectRatio(preview.aspect,contentMode: .fit).padding(12)
+            } else if preview.isOpening || preview.layerCount > 0 { ProgressView("Slicing plate…") }
+            else { Text(preview.plateError ?? "Add models in Prepare to preview layers.").foregroundStyle(.secondary).padding() }
+        }.frame(minWidth: 180,minHeight: 200)
     }
 
     private var scrubber: some View {
@@ -226,6 +290,19 @@ struct PrintPreviewView: View {
                 if let thumbnail = preview.thumbnail {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
                 }
+                section("Print estimate") {
+                    if let seconds = preview.estimatedSeconds { row("Time",Duration.seconds(seconds).formatted(.units(allowed: [.hours,.minutes],width: .abbreviated))) }
+                    if let volume = preview.estimatedVolume { row("Resin", "\(volume.formatted(.number.precision(.fractionLength(2)))) ml") }
+                    else { row("Resin",preview.isChecking ? "Calculating…" : "Unavailable") }
+                    HStack {
+                        Text("Price / litre")
+                        TextField("Price",value: $pricePerLitre,format: .number).textFieldStyle(.roundedBorder).frame(width: 72)
+                    }.font(.caption)
+                    if let volume = preview.estimatedVolume, let cost = PrintEstimate.cost(millilitres: volume,pricePerLitre: pricePerLitre) {
+                        row("Material cost",cost.formatted(.currency(code: "USD")))
+                    } else { row("Material cost","Enter resin price") }
+                    Text("Approximate: display-resolution volume, preset motion timing, excludes warmup and handling. Price is USD/litre.").font(.caption).foregroundStyle(.secondary)
+                }
                 if let plate = preview.plate {
                     section("Layers") {
                         row("Total", plate.count.formatted())
@@ -239,7 +316,17 @@ struct PrintPreviewView: View {
                             if preview.currentIssues.isEmpty { Text("No empty-layer or edge warnings.").font(.caption).foregroundStyle(.secondary) }
                             ForEach(preview.currentIssues, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
                         } else { Text("Rendering layer…").font(.caption) }
-                        Text("Island and cavity checks are pending.").font(.caption).foregroundStyle(.secondary)
+                        Text("Islands highlighted red using adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if preview.plate != nil {
+                    section("Whole plate checks") {
+                        if preview.isChecking { ProgressView(value: Double(preview.checkedLayers),total: Double(max(preview.layerCount,1))); Text("\(preview.checkedLayers) / \(preview.layerCount) layers checked").font(.caption) }
+                        else { Text("\(preview.issueCount) layer warnings").font(.caption) }
+                        ForEach(preview.issues) { issue in
+                            Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }.buttonStyle(.link).font(.caption)
+                        }
+                        Text("No detected islands is not a guarantee of print success; thin features and contacts need full-resolution validation.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if let file = preview.file {
@@ -256,7 +343,7 @@ struct PrintPreviewView: View {
                                 .font(.caption).buttonStyle(.link)
                         }
                         if preview.issueCount > preview.issues.count { Text("Showing the first 200 warnings.").font(.caption) }
-                        Text("Island, cavity, and mechanical support checks are not available yet.").font(.caption).foregroundStyle(.secondary)
+                        Text("Islands are checked at display resolution. Cavity and mechanical strength checks are not included.").font(.caption).foregroundStyle(.secondary)
                     }
                     section("Job") {
                         if let resin = file.activeResin { row("Resin", resin.split(separator: "@").dropFirst().joined(separator: " · ")) }
