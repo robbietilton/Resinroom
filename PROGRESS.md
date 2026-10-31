@@ -394,3 +394,7 @@ Validation: Release build passed; 68 tests executed, 2 existing optional integra
 ## Compact camera controls — 2026-10-31
 
 Reduced the orientation cube from 112 to 80 pt with proportional drawing scale, and moved home/frame/projection buttons to its left, vertically aligned with the cube. Release build passed.
+
+## Camera controls top alignment — 2026-10-31
+
+Top-aligned the camera buttons with the gizmo and reduced its size by another 10% (80→72 pt; draw scale 20→18), keeping right/top margins. Release build passed.

@@ -37,7 +37,7 @@ final class ViewportView: MTKView {
     }
     override func layout() {
         super.layout()
-        orientationCube.frame = NSRect(x: max(0,bounds.width-98), y: max(0,bounds.height-96), width: 80, height: 80)
+        orientationCube.frame = NSRect(x: max(0,bounds.width-90), y: max(0,bounds.height-88), width: 72, height: 72)
     }
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
@@ -485,7 +485,7 @@ final class OrientationCubeView: NSView {
     private var hovered: ViewCube.Face?
     private var start = NSPoint.zero, previous = NSPoint.zero
     private var dragging = false
-    private let scale: Float = 20
+    private let scale: Float = 18
     func setAngles(yaw: Float, pitch: Float) {
         guard self.yaw != yaw || self.pitch != pitch else { return }
         self.yaw = yaw; self.pitch = pitch; needsDisplay = true
