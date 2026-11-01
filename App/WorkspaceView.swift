@@ -133,10 +133,16 @@ struct WorkspaceView: View {
                 Text("Choose model units").font(.title2.bold())
                 Text(workspace.pendingImport?.lastPathComponent ?? "").foregroundStyle(.secondary)
                 Text("STL and OBJ don’t reliably specify units. Choose the units used when this file was exported.").fixedSize(horizontal: false, vertical: true)
-                Picker("Source units", selection: $importUnit) { ForEach(ImportUnit.allCases) { Text($0.rawValue).tag($0) } }
+                HStack(spacing: 12) {
+                    Text("Source units")
+                    NeutralDropdown(selection: Binding(get: { importUnit.rawValue },
+                                                       set: { if let unit = ImportUnit(rawValue: $0) { importUnit = unit } }),
+                                    options: ImportUnit.allCases.map { DropdownOption($0.rawValue) },label: "Source units")
+                }
                 HStack {
                     Spacer()
                     Button("Cancel", action: workspace.skipPendingImport).keyboardShortcut(.cancelAction)
+                        .buttonStyle(NeutralButtonStyle())
                     Button("Import") { if let url = workspace.pendingImport { workspace.importModel(url: url, unit: importUnit) } }
                         .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
                 }
