@@ -33,23 +33,37 @@ private final class ShortcutRecorder: ObservableObject {
         action = nil; error = nil
     }
 }
+/// Shared flat settings cards match the Printers tab.
+private struct SettingsSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(title).font(.system(size:13,weight:.semibold))
+            content
+        }.frame(maxWidth:.infinity,alignment:.leading)
+            .padding(16).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+    }
+}
 struct KeyboardSettingsView: View {
     @ObservedObject private var settings = ShortcutSettings.shared
     @StateObject private var recorder = ShortcutRecorder()
     var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Text("Keyboard Shortcuts").font(.title2.weight(.semibold))
-                Spacer()
-                Button("Restore Defaults") { recorder.stop(); recorder.error = nil; settings.reset() }
-            }
-            Text("Click a shortcut, then press a key combination. Escape cancels recording. Changes save automatically.")
-                .foregroundStyle(.secondary)
-            if let error = recorder.error { Text(error).foregroundStyle(.red).font(.callout) }
+        VStack(alignment:.leading,spacing:16) {
+            VStack(alignment:.leading,spacing:12) {
+                HStack {
+                    Text("Keyboard Shortcuts").font(.system(size:20,weight:.semibold))
+                    Spacer()
+                    Button("Restore Defaults") { recorder.stop(); recorder.error = nil; settings.reset() }
+                }
+                Text("Click a shortcut, then press a key combination. Escape cancels recording. Changes save automatically.")
+                    .foregroundStyle(.secondary)
+                if let error = recorder.error { Text(error).foregroundStyle(.red) }
+            }.padding(.horizontal,24).padding(.top,24)
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
                     ForEach(["Viewport","Editing","Preview","Files"],id:\.self) { group in
-                        GroupBox {
+                        SettingsSection(title:group) {
                             VStack(spacing:0) {
                                 ForEach(ShortcutAction.allCases.filter { $0.group == group }) { action in
                                     HStack {
@@ -61,14 +75,15 @@ struct KeyboardSettingsView: View {
                                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear shortcut")
                                     }.padding(.vertical,7)
                                 }
-                            }.padding(4)
-                        } label: { Text(group).font(.headline) }
+                            }
+                        }
                     }
                     Text("Move, Rotate and Scale: press once to open the tool, again for instant movement. Shift plus the cycle shortcut cycles backward. X/Y/Z constraints, Shift planes, Enter/Escape, numeric entry and mouse controls stay fixed. Selection works in every tool.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-        }.padding(24).onDisappear { recorder.stop() }
+                        .font(.system(size:11)).foregroundStyle(.secondary)
+                }.padding(.horizontal,24).padding(.bottom,24)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.font(.system(size:12)).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            .background(AppTheme.background).onDisappear { recorder.stop() }
     }
 }
 struct UpdatesSettingsView: View {
@@ -76,31 +91,32 @@ struct UpdatesSettingsView: View {
     private var build: String { Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—" }
     var body: some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:20) {
-                Text("Updates").font(.title2.weight(.semibold))
-                GroupBox {
+            VStack(alignment:.leading,spacing:16) {
+                Text("Updates").font(.system(size:20,weight:.semibold))
+                SettingsSection(title:"Software Update") {
                     VStack(alignment:.leading,spacing:14) {
                         LabeledContent("Installed version",value:"\(version) (\(build))")
                         LabeledContent("Release channel",value:"Development")
-                        Divider()
-                        Text("Automatic updates aren’t connected yet.").font(.headline)
+                        Divider().overlay(AppTheme.propertySeparator)
+                        Text("Automatic updates aren’t connected yet.").font(.system(size:13,weight:.semibold))
                         Text("Sparkle will handle update checks and installation when public releases begin. This build has no update feed configured.").foregroundStyle(.secondary)
                         Toggle("Check for updates automatically",isOn:.constant(false)).disabled(true)
                         Button("Check for Updates…") {}.disabled(true)
-                    }.padding(8)
-                } label: { Text("Software Update").font(.headline) }
-                GroupBox {
+                    }
+                }
+                SettingsSection(title:"Release Notes") {
                     VStack(alignment:.leading,spacing:12) {
-                        Text("Latest public release notes").font(.headline)
+                        Text("Latest public release notes").font(.system(size:13,weight:.semibold))
                         Text("Release notes will appear here once a public release feed is connected.").foregroundStyle(.secondary)
                         Link("View GitHub Releases",destination:URL(string:"https://github.com/robbietilton/Resinroom/releases")!)
-                        Divider()
-                        Text("Current development changes").font(.headline)
+                        Divider().overlay(AppTheme.propertySeparator)
+                        Text("Current development changes").font(.system(size:13,weight:.semibold))
                         Text("• Streamlined Move, Rotate and Scale toolbar\n• Editable keyboard shortcuts\n• Printer management, camera and print progress\n• Automatic slice preview and island visualization")
-                        Text("Development notes describe this build’s features; they are not published release notes.").font(.callout).foregroundStyle(.secondary)
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(8)
-                } label: { Text("Release Notes").font(.headline) }
+                        Text("Development notes describe this build’s features; they are not published release notes.").font(.system(size:11)).foregroundStyle(.secondary)
+                    }
+                }
             }.padding(24)
-        }
+        }.font(.system(size:12)).frame(maxWidth:.infinity,maxHeight:.infinity)
+            .background(AppTheme.background)
     }
 }

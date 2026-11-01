@@ -1116,3 +1116,9 @@ Validation: Release build; `bash Scripts/test.sh` (150 tests, 2 optional skips, 
 Next manual check: Save a plate as .resin, modify it, reopen by Finder double-click and Dock/window drop, confirm discard/cancel behavior and support/material restoration; try a preexisting .resinroom file. No user-supplied saved file was inspected. Prior live-P1/physical support validation remains pending.
 
 Post-install registration check (read-only UniformTypeIdentifiers/CoreServices, no UI): `.resin` resolves to `com.robbietilton.resinroom.project`, preferred extension is `resin`, and default Editor is `com.robbietilton.Resinroom`. Updated build was installed and relaunched successfully.
+
+## Settings visual consistency and bottom-edge scrolling — 2026-11-01
+
+Keyboard Shortcuts now keeps header padding separate from the ScrollView: the scrolling viewport reaches the window bottom, while content padding scrolls inside it instead of creating a fixed blank bottom strip. Explicit fill frames keep the tab body full size. Keyboard Shortcuts and Updates use AppTheme's black background and flat #151515 rounded cards matching Printers, replacing default system-grey GroupBoxes. Matched title (20 pt), body (12 pt), secondary note (11 pt), section heading (13 pt semibold), card inset/corners (16/12 pt) and separators. Shortcut recording/actions and update placeholder behavior unchanged. Corrected Printers' tab-reference note to Monitor.
+
+Validation: Release build and `git diff --check` passed. No tests added for styling/layout-only changes, no UI automation or printer actions. Next manual check: Settings tabs share black background/card hierarchy; Keyboard Shortcuts content scrolls through the window bottom without a fixed padded strip. Prior validation backlog unchanged.

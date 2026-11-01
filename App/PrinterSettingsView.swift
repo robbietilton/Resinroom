@@ -31,7 +31,7 @@ struct PrinterSettingsView: View {
                     ForEach(store.printers) { config in printerRow(config) }
                 }
             }
-            Text("The selected printer is shared across Prepare, Preview and Device.")
+            Text("The selected printer is shared across Prepare, Preview and Monitor.")
                 .font(.system(size:11)).foregroundStyle(.secondary)
         }.padding(24).background(AppTheme.background)
             .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode,accent:AppTheme.accent) }
