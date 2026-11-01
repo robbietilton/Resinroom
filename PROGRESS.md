@@ -4,7 +4,8 @@ Updated: 2026-10-31 (America/Los_Angeles).
 
 ## Current ownership
 
-The first offline workspace checkpoint is ready for user testing. No background agent task is running. The user uses Claude Desktop and wants these shared handoff files; no separate Claude process is required. Check Git status before resuming, and do not overwrite another contributor's uncommitted work.
+
+**Paused at the user's request, 2026-10-31 evening. Resume only when the user returns.** No background agent or ongoing build remains. The latest G/R/S modal-transform implementation is checkpointed in Git and builds, but has not been relaunched or manually exercised. Next session should read the final checkpoint below, review the modal interaction/lifecycle code, then relaunch the latest build and let the user test. Do not assume the running app contains these shortcuts. The user uses Claude Desktop; PROGRESS.md/PLAN.md/CLAUDE.md are the shared handoff.
 
 ## Constraints
 
@@ -740,3 +741,16 @@ Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-relative
 User clarified that the print-inspection viewport should always be flat shaded, ignoring authored/smoothed normals across all import formats. The renderer now interpolates world-space positions and derives a camera-facing geometric triangle normal using fragment derivatives, evaluated before discard/divergent branches. Lighting is uniform across planar triangles and changes at real mesh edges; works with existing projects, transforms/nonuniform deformation, supports and Prepare/3D Preview without reimporting. Keeps two-sided lighting and avoids duplicating triangle vertices or increasing mesh-buffer memory. Import/geometry/project data and the slicing pipeline are unchanged. Smooth normals affect lighting only, not print geometry; no claim is made that flat shading simulates resin cure or pixel effects.
 
 Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift`, and `git diff --check` passed. Extended offscreen GPU checks verify constant planar-face lighting despite deliberately varying source normals, source-normal/winding independence for two-sided lighting, and distinct but individually uniform lighting across an angled hard edge. Existing selection/gradient checks also pass. No live UI capture/automation. Next: user checks the Blender cube or existing saved project in the new build; prior shortcut/capture/physical-print manual checks remain outstanding.
+
+
+## Paused checkpoint: Blender-style G/R/S modal transforms — 2026-10-31
+
+User asked to pause for sleep before final delivery of this task. Work is saved as a checkpoint; no further work should run until they resume. The previously running Resinroom was left alone, without discarding/relaunching it.
+
+Implemented but awaiting final review/manual test: G/R/S start modal Move/Rotate/Scale from non-text Prepare focus (including Objects list); mouse movement previews without holding a button. X/Y/Z are world-axis locks; Shift+axis excludes an axis for move/scale; repeating the same lock clears it. Numeric entry, negative move/rotation, decimal/comma input, Backspace, Ctrl snapping and incremental Shift precision are supported. Enter/left click confirms; Escape/right click/focus loss/window detachment restores starts. Positive scale only. Each interaction uses existing begin/preview/end history for a single undo step and final raise-to-plate. It temporarily shows the matching gizmo and a transient native hint, then restores the previous toolbar tool. Q/W/E remain; R is now modal Rotate, S modal Scale (toolbar help updated). Local-axis double presses, trackball rotation and numeric expressions are not implemented.
+
+Core math: Sources/ResinroomCore/KeyboardTransform.swift. Native routing/session/hint/cleanup: App/MetalViewport.swift. A scoped initial key monitor skips NSTextView editors, command/control/option-modified keys, Preview/Device, busy work, active mouse/gizmo/camera drags and key repeats. Active modal monitor consumes pointer/key input, holds the camera reference fixed, restores the window's prior acceptsMouseMovedEvents value, and cleans up on cancellation. Cmd shortcuts cancel modal before continuing normal dispatch. Native toolbar controls remain available after modal completion.
+
+Validation already done: latest `bash Scripts/build.sh` Release build passed; `bash Scripts/test.sh` executed 124 tests, 2 optional skipped, zero failures; validated 42 installed P1 material presets. Seven new KeyboardTransformTests cover free/group movement, world-axis/plane constraints in tilted views, precision without jumps, snapping, numeric/invalid values, pivot rotation/angle wrap, uniform/axis/plane scale and end-on/centered cases. `git diff --check` passed. No live UI automation/capture or printer actions.
+
+Next on resume: review modal native event routing and confirmation/cancellation/undo lifecycle (not manually exercised); relaunch with `bash Scripts/relaunch.sh` when ready and ask the user to try G/mouse/click, R/Z/90/Enter, S/1.5/Enter, G/X/10/Enter, Esc/right click/Undo, text-field typing, and focus-loss cancellation. Ensure the latest build is launched before claiming the shortcuts are delivered. Existing capture/physical-print manual validation remains outstanding. No timed reminder or automatic continuation was scheduled.

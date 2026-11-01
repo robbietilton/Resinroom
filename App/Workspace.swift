@@ -600,7 +600,7 @@ enum TransformTool: String, CaseIterable, Identifiable {
     case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
     var id: String { rawValue }
     var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
-    var key: String { switch self { case .select: "Q"; case .move: "W"; case .rotate: "E"; case .scale: "R" } }
+    var key: String { switch self { case .select: "Q"; case .move: "W / G"; case .rotate: "E / R"; case .scale: "S" } }
 }
 
 final class CancelFlag: @unchecked Sendable {

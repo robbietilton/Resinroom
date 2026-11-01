@@ -43,6 +43,13 @@ final class ViewportView: MTKView {
     func installOrientationCube() {
         addSubview(transformOverlay)
         addSubview(selectionMarquee)
+        modalHint.isHidden = true
+        modalHint.font = .monospacedSystemFont(ofSize: 12,weight: .medium)
+        modalHint.textColor = .white; modalHint.drawsBackground = true
+        modalHint.backgroundColor = .black.withAlphaComponent(0.8)
+        modalHint.wantsLayer = true; modalHint.layer?.cornerRadius = 7
+        modalHint.toolTip = "X/Y/Z: world axis · Shift+axis: move/scale plane · Ctrl: snap · Shift: precision · Enter/click: confirm · Esc/right-click: cancel"
+        addSubview(modalHint)
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
         orientationCube.setAccessibilityElement(true)
@@ -59,6 +66,7 @@ final class ViewportView: MTKView {
         super.layout()
         transformOverlay.frame = bounds
         selectionMarquee.frame = bounds
+        modalHint.frame = NSRect(x: 16,y: max(0,bounds.height-42),width: min(420,max(0,bounds.width-130)),height: 26)
         orientationCube.frame = NSRect(x: max(0,bounds.width-90), y: max(0,bounds.height-88), width: 72, height: 72)
         for (index, button) in navigationButtons.enumerated() {
             button.frame = NSRect(x: max(0, bounds.width-70), y: bounds.height-126-CGFloat(index)*38, width: 32, height: 32)
@@ -71,10 +79,34 @@ final class ViewportView: MTKView {
     private var picking: Task<Void, Never>?
     private var drag: GizmoDrag?
     private var boxDrag: BoxDrag?
+    private struct ModalSession {
+        var input: KeyboardTransform
+        let starts: [UUID: Transform]
+        let previousTool: TransformTool
+        let previousMouseMoved: Bool
+    }
+    private var modal: ModalSession?
+    private weak var modalWindow: NSWindow?
+    private var shortcutMonitor: Any?, modalMonitor: Any?
+    private var modalObservers: [NSObjectProtocol] = []
+    private let modalHint = NSTextField(labelWithString: "")
     override var acceptsFirstResponder: Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        finishModal(confirm: false)
+        if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor); self.shortcutMonitor = nil }
         guard let window else { cameraDrag.finish(cancelled: true); return }
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let handled = MainActor.assumeIsolated {
+                guard let self, self.modal == nil, event.window === self.window,
+                      !(self.window?.firstResponder is NSTextView),
+                      event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
+                      let operation = self.modalOperation(event.charactersIgnoringModifiers?.lowercased()),
+                      !event.isARepeat else { return false }
+                return self.beginModal(operation)
+            }
+            return handled ? nil : event
+        }
         // AppKit otherwise selects the first editable sidebar field (Support Spacing).
         // Establish focus once on viewport attachment, not during subsequent scene updates.
         window.initialFirstResponder = self
@@ -221,6 +253,97 @@ final class ViewportView: MTKView {
         }
         workspace.preview(drag.starts.mapValues(update))
     }
+    private func modalOperation(_ key: String?) -> KeyboardTransform.Operation? {
+        switch key { case "g": .move; case "r": .rotate; case "s": .scale; default: nil }
+    }
+    @discardableResult
+    private func beginModal(_ operation: KeyboardTransform.Operation) -> Bool {
+        guard modal == nil, drag == nil, boxDrag == nil, !cameraDrag.isActive, !isSlicePreview,
+              NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
+              workspace.busyMessage == nil, !workspace.selection.isEmpty, let renderer, let window else { return false }
+        picking?.cancel()
+        let boxes = workspace.selectedObjects.map(\.worldBounds)
+        let pivot = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] }).center
+        guard let center = renderer.screen(pivot,size: bounds.size) else { return false }
+        let point = convert(window.mouseLocationOutsideOfEventStream,from: nil)
+        let input = KeyboardTransform(operation: operation,pivot: pivot,right: renderer.camera.right,up: renderer.camera.up,
+                                      worldPerPoint: renderer.worldPerPoint(at: pivot,height: bounds.height),
+                                      start: SIMD2(Float(point.x),Float(point.y)),center: center)
+        modal = ModalSession(input: input,starts: Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id,$0.transform) }),previousTool: workspace.tool,previousMouseMoved: window.acceptsMouseMovedEvents)
+        modalWindow = window; window.acceptsMouseMovedEvents = true
+        workspace.beginInteraction()
+        workspace.tool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
+        renderer.dragPivot = operation == .move ? nil : pivot
+        renderer.highlightedAxis = 6
+        window.makeFirstResponder(self)
+        modalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved,.leftMouseDown,.leftMouseDragged,.rightMouseDown,.keyDown,.flagsChanged,.scrollWheel,.otherMouseDown,.otherMouseDragged,.otherMouseUp,.magnify]) { [weak self] event in
+            let handled = MainActor.assumeIsolated { self?.handleModal(event) ?? false }
+            return handled ? nil : event
+        }
+        for (name,object) in [(NSApplication.willResignActiveNotification,nil as AnyObject?),
+                              (NSWindow.didResignKeyNotification,window), (NSWindow.willCloseNotification,window)] {
+            modalObservers.append(NotificationCenter.default.addObserver(forName: name,object: object,queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finishModal(confirm: false) }
+            })
+        }
+        updateModal(modifiers: []); return true
+    }
+    private func handleModal(_ event: NSEvent) -> Bool {
+        guard modal != nil else { return false }
+        switch event.type {
+        case .mouseMoved, .leftMouseDragged:
+            let point = convert(event.locationInWindow,from: nil)
+            modal?.input.movePointer(to: SIMD2(Float(point.x),Float(point.y)),precision: event.modifierFlags.contains(.shift))
+        case .leftMouseDown: finishModal(confirm: true); return true
+        case .rightMouseDown: finishModal(confirm: false); return true
+        case .keyDown:
+            if event.modifierFlags.contains(.command) { finishModal(confirm: false); return false }
+            if event.keyCode == 53 { finishModal(confirm: false); return true }
+            if event.keyCode == 36 || event.keyCode == 76 { finishModal(confirm: true); return true }
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if let axis = ["x","y","z"].firstIndex(of: key) { modal?.input.lock(axis: axis,excluding: event.modifierFlags.contains(.shift)) }
+            else if event.keyCode == 51 || event.keyCode == 117 {
+                if modal?.input.numericText.isEmpty == false { modal?.input.numericText.removeLast() }
+            } else if key.count == 1, let char = key.first, "0123456789.,-+".contains(char), let text = modal?.input.numericText, text.count < 32 {
+                if char == "-" || char == "+" {
+                    modal?.input.numericText = char == "-" ? (text.hasPrefix("-") ? String(text.dropFirst()) : "-"+text) : text.replacingOccurrences(of: "-",with: "")
+                } else if char == "." || char == "," {
+                    if !text.contains(".") { modal?.input.numericText += "." }
+                } else { modal?.input.numericText.append(char) }
+            }
+        case .flagsChanged: break
+        default: return true // Keep camera reference fixed while transforming.
+        }
+        updateModal(modifiers: event.modifierFlags); return true
+    }
+    private func updateModal(modifiers: NSEvent.ModifierFlags) {
+        guard let modal, let workspace else { return }
+        let valid = modal.input.applying(to: modal.starts,snapping: modifiers.contains(.control))
+        if let valid { workspace.preview(valid) }
+        let names = ["X","Y","Z","YZ","XZ","XY","View"]
+        let typed = modal.input.numericText
+        let unit = modal.input.operation == .move ? " mm" : (modal.input.operation == .rotate ? "°" : "×")
+        modalHint.stringValue = "  \(modal.input.operation.rawValue) · \(names[modal.input.constraint.rawValue])" + (typed.isEmpty ? " · Enter confirm / Esc cancel" : " · \(typed)\(unit)") + (valid == nil ? " · Invalid value" : "")
+        modalHint.isHidden = false
+        renderer?.highlightedAxis = modal.input.constraint.rawValue
+        needsDisplay = true
+    }
+    private func finishModal(confirm: Bool) {
+        guard let modal else { return }
+        if confirm {
+            guard let transforms = modal.input.applying(to: modal.starts,snapping: NSEvent.modifierFlags.contains(.control)) else { NSSound.beep(); return }
+            workspace?.preview(transforms)
+        }
+        self.modal = nil
+        modalWindow?.acceptsMouseMovedEvents = modal.previousMouseMoved; modalWindow = nil
+        if let modalMonitor { NSEvent.removeMonitor(modalMonitor); self.modalMonitor = nil }
+        for observer in modalObservers { NotificationCenter.default.removeObserver(observer) }; modalObservers.removeAll()
+        if !confirm { workspace?.preview(modal.starts) }
+        workspace?.endInteraction()
+        workspace?.tool = modal.previousTool
+        renderer?.dragPivot = nil; renderer?.highlightedAxis = nil
+        modalHint.isHidden = true; needsDisplay = true
+    }
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(bounds.height)) }
@@ -234,6 +357,9 @@ final class ViewportView: MTKView {
     }
     override func magnify(with event: NSEvent) { renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true }
     override func keyDown(with event: NSEvent) {
+        if modal != nil { _ = handleModal(event); return }
+        if let operation = modalOperation(event.charactersIgnoringModifiers?.lowercased()),
+           event.modifierFlags.intersection([.command,.control,.option]).isEmpty, beginModal(operation) { return }
         if cameraDrag.isActive, event.keyCode == 53 { cameraDrag.finish(cancelled: true); return }
         if !isSlicePreview, drag == nil, boxDrag == nil {
             if [51,117].contains(event.keyCode), event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
@@ -252,7 +378,6 @@ final class ViewportView: MTKView {
         case "q": workspace?.tool = .select
         case "w": workspace?.tool = .move
         case "e": workspace?.tool = .rotate
-        case "r": workspace?.tool = .scale
         case "\u{1b}":
             if boxDrag != nil { boxDrag = nil; selectionMarquee.rectangle = nil; picking?.cancel() }
             else if let drag { workspace?.preview(drag.starts); finishDrag() } else { picking?.cancel(); super.keyDown(with: event) }
@@ -915,7 +1040,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         return SIMD2((c.x/c.w+1)*0.5*Float(size.width), (c.y/c.w+1)*0.5*Float(size.height))
     }
     /// World-space length of one view point at the pivot, so handles keep a constant screen size.
-    private func worldPerPoint(at point: SIMD3<Float>, height: CGFloat) -> Float {
+    func worldPerPoint(at point: SIMD3<Float>, height: CGFloat) -> Float {
         let h = Float(max(height,1))
         if camera.orthographic { return 2*camera.distance*0.45/h }
         return 2*max(simd_dot(point-camera.eye, -camera.back),0.01)*tan(45 * .pi/360)/h
