@@ -107,4 +107,12 @@ backgroundEncoder.endEncoding(); finish(backgroundCommand)
 let backdrop = read(output,bytesPerPixel: 4)
 let top = backdrop[8*4+2], bottom = backdrop[(15*16+8)*4+2]
 precondition(top < 10 && bottom >= 27 && bottom <= 29 && top < bottom, "Viewport gradient is reversed or has incorrect brightness")
+let row = (0..<16).map { Int(backdrop[(8*16+$0)*4+2]) }
+precondition(Set(row).count > 1 && row.max()!-row.min()! <= 1, "Gradient dithering must break quantized bands with at most one display level of variation")
+let linearGrey = Double(grey)*8.5/16
+let expectedGrey = (linearGrey <= 0.0031308 ? linearGrey*12.92 : 1.055*pow(linearGrey,1/2.4)-0.055)*255
+precondition(abs(Double(row.reduce(0,+))/16-expectedGrey) < 0.5, "Dithering changed the gradient's average brightness")
+for i in 0..<(16*16) {
+    precondition(backdrop[i*4] == backdrop[i*4+1] && backdrop[i*4+1] == backdrop[i*4+2], "Background dither introduced colored speckles")
+}
 print("PASS: base/mask/outline/background pipelines and offscreen selection/gradient checks (no UI automation).")

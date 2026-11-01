@@ -672,3 +672,9 @@ Corrected the outline hand transformation to horizontal mirroring instead of ver
 ## Restore native dropdown styling with trailing arrows — 2026-10-31
 
 User rejected the custom Menu redesign. Restored Source units and Device printer selectors to their pre-redesign controls. Material/Support preset now use native borderless NSPopUpButton controls inside the previous #262626 rounded background with 8 pt horizontal / 4 pt vertical padding. A popup-cell subclass reserves title space and draws the up/down arrow at the actual trailing edge instead of next to the text; the native menu/keyboard selection behavior is retained. Material stays full width and Preset stays aligned to 78 pt numeric inputs. Values remain keyed by IDs, including distinct menu options with duplicate displayed titles and saved material profiles. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual appearance/menu interaction confirmation remains with the user; existing backlog unchanged.
+
+## Dithered viewport gradient — 2026-10-31
+
+Added pixel-locked monochrome dithering in display space before decoding to the sRGB render target. Variation is limited to one 8-bit display level to break up dark gradient bands while preserving the existing black-to-#1D1D1D colors, without animated noise or colored speckles. Extended offscreen GPU checks to verify adjacent shades, neutral RGB, and average brightness.
+
+Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-shader.swift`, and `git diff --check` passed. No live UI capture/automation; user should inspect the gradient on their display. Existing backlog unchanged; next step is manual visual confirmation.

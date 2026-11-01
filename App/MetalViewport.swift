@@ -801,7 +801,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
         float t = clamp(in.position.y/max(u.options.w,1.0),0.0,1.0);
-        return float4(u.color.rgb*t,1);
+        float grey = u.color.r*t;
+        // Dither in display space at one 8-bit level, then decode for the sRGB render target.
+        // Pixel-locked interleaved noise breaks up bands without animation or colored speckles.
+        float encoded = grey <= 0.0031308 ? grey*12.92 : 1.055*pow(grey,1.0/2.4)-0.055;
+        float noise = fract(52.9829189*fract(dot(floor(in.position.xy),float2(0.06711056,0.00583715))))-0.5;
+        encoded = clamp(encoded+noise/255.0,0.0,1.0);
+        grey = encoded <= 0.04045 ? encoded/12.92 : pow((encoded+0.055)/1.055,2.4);
+        return float4(grey,grey,grey,1);
     }
     fragment float4 outlineFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], texture2d<float> mask [[texture(0)]]) {
         constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::nearest);
