@@ -812,3 +812,9 @@ Added ViewportProjection.extending to remap the original central viewport's proj
 Validation: `bash Scripts/build.sh` Release build passed after final input-scoping changes. `bash Scripts/test.sh` executed 135 tests, 2 optional skipped, zero failures; validated 42 installed P1 material presets. Five new projection tests cover orthographic/perspective framing, off-viewport geometry and inverse picking, Retina invariance, zero-inset behavior and marquee selection. `swift Scripts/check-gizmo.swift` (1×/2×), `swift Scripts/check-shader.swift`, and `git diff --check` passed. No live UI inspection, screenshots or printer operations. Automated tests validate projection geometry, not the appearance of macOS backdrop compositing.
 
 Next manual check: zoom the plate/model past the exposed viewport edge and compare Glass Panels on/off; confirm the scene blurs behind the docked sidebar without spacing changes. Expand Objects, pan/orbit/zoom, and verify picking/marquee/gizmos remain aligned. Physical support/pad validation and other prior manual checks remain outstanding.
+
+## Select aliases and non-modal Move shortcut — 2026-11-01
+
+A and W now select the Select tool; V switches to Move without starting a modal operation. G still starts immediate modal Move, with R/S unchanged. Tab cycling remains. Shared shortcut routing preserves text editing/modifier guards, consumes repeats and cancels unfinished modal changes before switching tools. Updated tooltips and README.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. Source review confirms the same handler is used for viewport focus, Prepare shortcut routing and active modal sessions. No UI automation or additional geometry tests for this key-mapping change. Next manual check: A/W select, V shows Move gizmo without moving the object as the cursor moves, G starts moving; Escape cancels and typing in fields remains normal.

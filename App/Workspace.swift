@@ -600,7 +600,7 @@ enum TransformTool: String, CaseIterable, Identifiable {
     case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
     var id: String { rawValue }
     var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
-    var key: String { switch self { case .select: "A"; case .move: "G"; case .rotate: "R"; case .scale: "S" } }
+    var key: String { switch self { case .select: "A / W"; case .move: "V; G starts moving"; case .rotate: "R"; case .scale: "S" } }
     func cycled(backward: Bool = false) -> TransformTool {
         let tools = Self.allCases, index = tools.firstIndex(of: self)!
         return tools[(index+(backward ? tools.count-1 : 1)) % tools.count]
