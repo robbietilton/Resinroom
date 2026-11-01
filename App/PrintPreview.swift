@@ -71,7 +71,7 @@ final class PrintPreview: ObservableObject {
                     guard generation == token else { return }
                 }
                 checkLayers(plate: result, revision: token)
-                layerIndex = min(max(layerIndex, 0), result.count-1); requestRender()
+                layerIndex = max(result.count-1,0); requestRender()
             } catch {
                 guard generation == token else { return }
                 isOpening = false; plateError = error.localizedDescription
@@ -106,7 +106,7 @@ final class PrintPreview: ObservableObject {
                 estimatedVolume = file.summary?.volume; estimatedSeconds = file.summary?.printTime
                 self.file = file; thumbnail = preview.flatMap(NSImage.init(data:)); isOpening = false
                 checkLayers(file: file, revision: revision)
-                if layerIndex == 0 { requestRender() } else { layerIndex = 0 }
+                layerIndex = max(file.layers.count-1,0); requestRender()
             } catch {
                 guard generation == revision else { return }
                 isOpening = false; errorMessage = error.localizedDescription
@@ -236,6 +236,8 @@ struct PrintPreviewView: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            details.frame(width: 280)
+            Divider().frame(width: 1)
             VStack(spacing: 0) {
                 Group {
                 if mode == .split && preview.plate != nil {
@@ -256,8 +258,6 @@ struct PrintPreviewView: View {
                 Divider()
                 scrubber.padding(.horizontal,16).padding(.vertical,10)
             }
-            Divider()
-            details.frame(width: 270)
         }
         .background(AppTheme.background)
         .alert("Print preview", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
@@ -331,19 +331,18 @@ struct PrintPreviewView: View {
                     if let volume = preview.estimatedVolume, let cost = PrintEstimate.cost(millilitres: volume,pricePerLitre: pricePerLitre) {
                         row("Material cost",cost.formatted(.currency(code: "USD")))
                     } else { row("Material cost","Enter resin price") }
+                    if let plate = preview.plate {
+                        Divider().overlay(AppTheme.propertySeparator)
+                        row("Total layers",plate.count.formatted())
+                        row("Layer height","\(plate.thickness.formatted()) mm")
+                        row("Current Z","\((Double(preview.layerIndex+1)*plate.thickness).formatted()) mm")
+                    }
                     Text("Approximate: display-resolution volume, preset motion timing, excludes warmup and handling. Price is USD/litre.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 if !workspace.objects.isEmpty {
                     PreviewModelChecks(workspace: workspace)
                 }
-                if let plate = preview.plate {
-                    section("Layers") {
-                        row("Total", plate.count.formatted())
-                        row("Layer height", "\(plate.thickness.formatted()) mm")
-                        row("Current Z", "\((Double(preview.layerIndex+1)*plate.thickness).formatted()) mm")
-                        row("Supports", plate.supports == nil ? "Off" : "Included")
-                        Text("Display resolution: \(plate.raster.width) × \(plate.raster.height)").font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
+                if preview.plate != nil {
                     section("Current layer checks") {
                         if preview.renderedIndex == preview.layerIndex {
                             if preview.currentIssues.isEmpty { Label("No layer warnings",systemImage: "checkmark.circle").foregroundStyle(.green) }
