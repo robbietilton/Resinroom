@@ -656,3 +656,7 @@ Changed pan to the unfilled hand.raised symbol and vertically mirrored its templ
 ## Dropdown arrows pinned to trailing edge — 2026-10-31
 
 Replaced the borderless-picker styling modifier with a shared NeutralDropdown menu component: selected text, flexible spacer, and a fixed trailing up/down chevron inside the existing grey rounded background. Material remains full width; Preset keeps the numeric-field width and unit-column offset. Source-units and Device printer selectors use the same component. Embedded inline pickers preserve native selection/checkmarks and existing bindings; the segmented transform tool control is unchanged. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual visual/menu interaction confirmation remains with the user; existing backlog unchanged.
+
+## Default orthographic viewport — 2026-10-31
+
+Camera now starts in orthographic projection, including Home resets. Projection toggling and sharing the user's current camera between Prepare/3D Preview remain. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing backlog unchanged.

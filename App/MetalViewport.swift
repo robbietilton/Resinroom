@@ -383,7 +383,7 @@ struct Camera {
     var distance: Float = 330
     var yaw: Float = 0.65
     var pitch: Float = 0.65
-    var orthographic = false
+    var orthographic = true
     var eye: SIMD3<Float> { target+distance*SIMD3(sin(yaw)*cos(pitch),-cos(yaw)*cos(pitch),sin(pitch)) }
     var back: SIMD3<Float> { simd_normalize(eye-target) }
     var right: SIMD3<Float> { simd_normalize(simd_cross(SIMD3(0,0,1),back)) }
