@@ -9,6 +9,23 @@ final class KeyboardTransformTests: XCTestCase {
     private func apply(_ input: KeyboardTransform,to transform: Transform = Transform(),snap: Bool = false) -> Transform? {
         let id = UUID(); return input.applying(to: [id:transform],snapping: snap)?[id]
     }
+    func testReadoutMatchesSnappedGeometryAndPreservesFullTurns() throws {
+        var move = input(.move,start:.zero)
+        move.movePointer(to:[12.4,-3.8],precision:false)
+        guard case .move(let delta) = move.value(snapping:true) else { return XCTFail("Missing move readout") }
+        XCTAssertEqual(delta,[12,-4,0])
+        XCTAssertEqual(try XCTUnwrap(apply(move,snap:true)).position,delta)
+        var rotate = input(.rotate)
+        rotate.lock(axis:2,excluding:false); rotate.numericText = "450"
+        guard case .rotate(let radians) = rotate.value(snapping:false) else { return XCTFail("Missing angle readout") }
+        XCTAssertEqual(radians*180 / .pi,450,accuracy:0.001)
+        var scale = input(.scale); scale.numericText = "1.234"
+        guard case .scale(let factor) = scale.value(snapping:true) else { return XCTFail("Missing scale readout") }
+        XCTAssertEqual(factor,1.25,accuracy:0.0001)
+        XCTAssertEqual(try XCTUnwrap(apply(scale,snap:true)).scale,factor,accuracy:0.0001)
+        scale.numericText = "-"
+        XCTAssertNil(scale.value(snapping:false))
+    }
     func testFreeMoveAndGroupOffsets() throws {
         var input = input(.move,start: .zero)
         input.movePointer(to: [10,5],precision: false)

@@ -4,6 +4,7 @@ import simd
 /// Blender-style modal transform math, independent of AppKit event routing.
 public struct KeyboardTransform: Sendable {
     public enum Operation: String, Sendable { case move = "Move", rotate = "Rotate", scale = "Scale" }
+    public enum Value: Sendable { case move(SIMD3<Float>), rotate(Float), scale(Float) }
     public let operation: Operation
     public let pivot: SIMD3<Float>
     public private(set) var constraint: GizmoConstraint = .view
@@ -39,14 +40,14 @@ public struct KeyboardTransform: Sendable {
             angle += step; lastAngle = next
         }
     }
-    public func applying(to starts: [UUID: Transform],snapping: Bool) -> [UUID: Transform]? {
+    /// Exact operation delta used for both the live readout and geometry (radians for rotation).
+    public func value(snapping: Bool) -> Value? {
         let numeric: Float?
         if numericText.isEmpty { numeric = nil }
         else {
             guard let value = Float(numericText), value.isFinite else { return nil }
             numeric = value
         }
-        let update: (Transform) -> Transform
         switch operation {
         case .move:
             var movement = constrainedMove()
@@ -59,25 +60,38 @@ public struct KeyboardTransform: Sendable {
                 }
             }
             if snapping { movement = movement.rounded(.toNearestOrAwayFromZero) }
-            update = { var t = $0; t.position += movement; return t }
+            return .move(movement)
         case .rotate:
             let normal = constraint.axisIndex.map(GizmoConstraint.axis) ?? simd_normalize(simd_cross(right,up))
             let viewNormal = simd_normalize(simd_cross(right,up))
             let facing: Float = simd_dot(normal,viewNormal) >= 0 ? 1 : -1
             var radians = numeric.map { $0 * .pi/180 } ?? angle*facing
             if snapping { let step: Float = .pi/12; radians = (radians/step).rounded()*step }
-            let rotation = simd_quatf(angle: radians,axis: normal)
-            update = { $0.rotated(by: rotation,about: pivot) }
+            return .rotate(radians)
         case .scale:
             let radius = simd_length(start-center)
             var factor = numeric ?? (radius >= 10 ? simd_length(effective-center)/radius : exp((effective.x-start.x+effective.y-start.y)*0.01))
             if numeric == nil { factor = max(factor,0.01) }
             guard factor.isFinite, factor > 0 else { return nil }
             if snapping { factor = max((factor*20).rounded()/20,0.05) }
-            if constraint == .view { update = { $0.scaled(by: factor,about: pivot) } }
+            return .scale(factor)
+        }
+    }
+    public func applying(to starts: [UUID: Transform],snapping: Bool) -> [UUID: Transform]? {
+        guard let value = value(snapping:snapping) else { return nil }
+        let update: (Transform) -> Transform
+        switch value {
+        case .move(let movement):
+            update = { var t = $0; t.position += movement; return t }
+        case .rotate(let radians):
+            let normal = constraint.axisIndex.map(GizmoConstraint.axis) ?? simd_normalize(simd_cross(right,up))
+            let rotation = simd_quatf(angle:radians,axis:normal)
+            update = { $0.rotated(by:rotation,about:pivot) }
+        case .scale(let factor):
+            if constraint == .view { update = { $0.scaled(by:factor,about:pivot) } }
             else {
-                let factors = SIMD3<Float>(repeating: 1)+constraint.mask*(factor-1)
-                update = { $0.scaled(by: factors,about: pivot) }
+                let factors = SIMD3<Float>(repeating:1)+constraint.mask*(factor-1)
+                update = { $0.scaled(by:factors,about:pivot) }
             }
         }
         let result = starts.mapValues(update)

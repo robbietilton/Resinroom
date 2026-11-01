@@ -82,7 +82,7 @@ struct WorkspaceView: View {
                                     }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                                if let tool = workspace.transformPanel, !workspace.instantTransformActive,
+                                if let tool = workspace.transformPanel,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     QuickTransformPanel(workspace:workspace,tool:tool)
                                         .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
@@ -421,8 +421,27 @@ private struct QuickTransformPanel: View {
                     workspace.transformPanel = nil
                 } label: { Image(systemName:"xmark").font(.system(size:10,weight:.semibold)) }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Close transform panel (Esc)")
+                    .opacity(workspace.instantTransformActive ? 0 : 1).disabled(workspace.instantTransformActive)
             }
-            if let object = workspace.selected {
+            if workspace.instantTransformActive {
+                Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
+                    .font(.system(size:11)).foregroundStyle(.secondary)
+                if let value = workspace.transformReadout {
+                    switch value {
+                    case .move(let delta):
+                        HStack(spacing:8) {
+                            ForEach(0..<3) { axis in
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(["X","Y","Z"][axis]).font(.system(size:10)).foregroundStyle(.secondary)
+                                    readout(delta[axis],unit:"mm")
+                                }
+                            }
+                        }
+                    case .rotate(let radians): readout(radians*180 / .pi,unit:"°")
+                    case .scale(let factor): readout(factor,unit:"×")
+                    }
+                } else { Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary) }
+            } else if let object = workspace.selected {
                 Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
                     .font(.system(size:11)).foregroundStyle(.secondary)
                 TransformBar(object:object,tool:tool,apply:workspace.apply).id(object.id)
@@ -432,12 +451,19 @@ private struct QuickTransformPanel: View {
                     .font(.system(size:11)).foregroundStyle(.secondary)
             }
             Divider().overlay(AppTheme.propertySeparator)
-            Text("Press X / Y / Z for an axis, or \(key) for free \(tool.rawValue.lowercased())")
+            Text(workspace.instantTransformActive ? "Type a value · Enter to confirm · Esc to cancel" : "Press X / Y / Z for an axis, or \(key) for free \(tool.rawValue.lowercased())")
                 .font(.system(size:11)).foregroundStyle(.secondary)
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
+    private func readout(_ number: Float,unit: String) -> some View {
+        Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
+            .font(.system(size:12,weight:.medium,design:.monospaced)).monospacedDigit()
+            .frame(maxWidth:.infinity,alignment:.trailing).padding(.horizontal,8).padding(.vertical,7)
+            .background(AppTheme.panelInputBackground,in:RoundedRectangle(cornerRadius:7))
+    }
+
 }
 
 struct TransformBar: View {

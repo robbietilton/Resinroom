@@ -55,6 +55,8 @@ final class Workspace: ObservableObject {
 
     @Published var transformPanel: TransformTool?
     @Published var instantTransformActive = false
+    @Published var transformReadout: KeyboardTransform.Value?
+    @Published var transformConstraint = "View"
     @Published var tool: TransformTool = .move {
         didSet { if transformPanel != tool { transformPanel = nil } }
     }

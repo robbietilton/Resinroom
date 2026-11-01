@@ -58,13 +58,6 @@ final class ViewportView: MTKView {
         transformOverlay.wantsLayer = true
         addSubview(transformOverlay)
         addSubview(selectionMarquee)
-        modalHint.isHidden = true
-        modalHint.font = .monospacedSystemFont(ofSize: 12,weight: .medium)
-        modalHint.textColor = .white; modalHint.drawsBackground = true
-        modalHint.backgroundColor = .black.withAlphaComponent(0.8)
-        modalHint.wantsLayer = true; modalHint.layer?.cornerRadius = 7
-        modalHint.toolTip = "X/Y/Z: world axis · Shift+axis: move/scale plane · Ctrl: snap · Shift: precision · Enter/click: confirm · Esc/right-click: cancel"
-        addSubview(modalHint)
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
         orientationCube.setAccessibilityElement(true)
@@ -82,7 +75,6 @@ final class ViewportView: MTKView {
         transformOverlay.frame = bounds
         selectionMarquee.frame = bounds
         let content = interactionRect
-        modalHint.frame = NSRect(x: content.minX+16,y: max(content.minY,content.maxY-42),width: min(420,max(0,content.width-130)),height: 26)
         orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
         for (index, button) in navigationButtons.enumerated() {
             button.frame = NSRect(x: max(content.minX,content.maxX-70),y: content.maxY-126-CGFloat(index)*38,width: 32,height: 32)
@@ -107,7 +99,6 @@ final class ViewportView: MTKView {
     private weak var modalWindow: NSWindow?
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
-    private let modalHint = NSTextField(labelWithString: "")
     override var acceptsFirstResponder: Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -357,6 +348,7 @@ final class ViewportView: MTKView {
         workspace.beginInteraction()
         workspace.instantTransformActive = true
         workspace.tool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
+        workspace.transformPanel = workspace.tool
         renderer.dragPivot = operation == .move ? nil : pivot
         renderer.highlightedAxis = 6
         window.makeFirstResponder(self)
@@ -417,10 +409,8 @@ final class ViewportView: MTKView {
         let valid = modal.input.applying(to: modal.starts,snapping: modifiers.contains(.control))
         if let valid { workspace.preview(valid) }
         let names = ["X","Y","Z","YZ","XZ","XY","View"]
-        let typed = modal.input.numericText
-        let unit = modal.input.operation == .move ? " mm" : (modal.input.operation == .rotate ? "°" : "×")
-        modalHint.stringValue = "  \(modal.input.operation.rawValue) · \(names[modal.input.constraint.rawValue])" + (typed.isEmpty ? " · Enter confirm / Esc cancel" : " · \(typed)\(unit)") + (valid == nil ? " · Invalid value" : "")
-        modalHint.isHidden = false
+        workspace.transformReadout = valid == nil ? nil : modal.input.value(snapping:modifiers.contains(.control))
+        workspace.transformConstraint = names[modal.input.constraint.rawValue]
         renderer?.highlightedAxis = modal.input.constraint.rawValue
         renderer?.activeConstraint = modal.input.constraint.rawValue
         needsDisplay = true
@@ -433,6 +423,7 @@ final class ViewportView: MTKView {
         }
         self.modal = nil
         workspace?.instantTransformActive = false
+        workspace?.transformReadout = nil
         modalWindow?.acceptsMouseMovedEvents = modal.previousMouseMoved; modalWindow = nil
         if let modalMonitor { NSEvent.removeMonitor(modalMonitor); self.modalMonitor = nil }
         for observer in modalObservers { NotificationCenter.default.removeObserver(observer) }; modalObservers.removeAll()
@@ -440,7 +431,7 @@ final class ViewportView: MTKView {
         workspace?.endInteraction()
         workspace?.tool = modal.previousTool
         renderer?.dragPivot = nil; renderer?.highlightedAxis = nil; renderer?.activeConstraint = nil
-        modalHint.isHidden = true; needsDisplay = true
+        needsDisplay = true
     }
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
