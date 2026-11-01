@@ -818,3 +818,9 @@ Next manual check: zoom the plate/model past the exposed viewport edge and compa
 A and W now select the Select tool; V switches to Move without starting a modal operation. G still starts immediate modal Move, with R/S unchanged. Tab cycling remains. Shared shortcut routing preserves text editing/modifier guards, consumes repeats and cancels unfinished modal changes before switching tools. Updated tooltips and README.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. Source review confirms the same handler is used for viewport focus, Prepare shortcut routing and active modal sessions. No UI automation or additional geometry tests for this key-mapping change. Next manual check: A/W select, V shows Move gizmo without moving the object as the cursor moves, G starts moving; Escape cancels and typing in fields remains normal.
+
+## Green successful mesh check; island checker clarification — 2026-11-01
+
+Changed Preview's No edge issues found label/icon from the orange app accent to semantic green; edge warnings remain orange. Confirmed existing island checks run automatically over the sliced plate and on the displayed layer. IslandAnalysis uses 8-connected lit regions with no overlap on the preceding layer; first exposure is treated as attached to the plate. Red island masks appear in the raster slice view and affected layers are listed as clickable warnings. This is preview-resolution detection, not full-resolution print certification, cavity analysis or mechanical strength validation. Mesh edge checks are separate.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. Inspected existing SliceAnalysisTests coverage; algorithm unchanged, no new tests for this semantic color change. No UI automation/capture. Next: user verifies green mesh-success status and checks red slice highlights/clickable layer warnings on an island-containing model; prior validation backlog remains.

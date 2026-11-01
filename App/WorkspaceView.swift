@@ -384,7 +384,7 @@ struct PreviewModelChecks: View {
                         if let report = workspace.inspections[object.mesh.id] {
                             Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
                                   systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
-                                .foregroundStyle(report.hasEdgeIssues ? Color.orange : accent).font(.caption)
+                                .foregroundStyle(report.hasEdgeIssues ? Color.orange : Color.green).font(.caption)
                             LabeledContent("Open edges", value: report.boundaryEdges.formatted())
                             LabeledContent("Non-manifold edges", value: report.nonManifoldEdges.formatted())
                             LabeledContent("Winding conflicts", value: report.inconsistentEdges.formatted())
