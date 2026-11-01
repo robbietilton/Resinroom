@@ -11,6 +11,7 @@ struct MetalViewport: NSViewRepresentable {
     var sectionImage: CGImage? = nil
     var previewSupports: Mesh? = nil
     var previewLift: Float = 0
+    var contentInsets = NSEdgeInsets()
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
@@ -23,6 +24,7 @@ struct MetalViewport: NSViewRepresentable {
     }
     func updateNSView(_ view: ViewportView, context: Context) {
         view.isSlicePreview = clipHeight != nil
+        view.contentInsets = contentInsets
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
         view.renderer?.update(objects: workspace.objects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? previewSupports : (workspace.showSupports ? workspace.supportMesh : nil),
@@ -36,6 +38,17 @@ struct MetalViewport: NSViewRepresentable {
 final class ViewportView: MTKView {
     var renderer: Renderer?
     var isSlicePreview = false
+    var contentInsets = NSEdgeInsets() {
+        didSet {
+            if oldValue.top != contentInsets.top || oldValue.left != contentInsets.left ||
+               oldValue.bottom != contentInsets.bottom || oldValue.right != contentInsets.right { needsLayout = true }
+        }
+    }
+    var interactionRect: NSRect {
+        NSRect(x: contentInsets.left,y: contentInsets.bottom,
+               width: max(1,bounds.width-contentInsets.left-contentInsets.right),
+               height: max(1,bounds.height-contentInsets.top-contentInsets.bottom))
+    }
     fileprivate let cameraDrag = RelativeMouseDrag()
     let orientationCube = OrientationCubeView(frame: .zero)
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
@@ -68,10 +81,11 @@ final class ViewportView: MTKView {
         super.layout()
         transformOverlay.frame = bounds
         selectionMarquee.frame = bounds
-        modalHint.frame = NSRect(x: 16,y: max(0,bounds.height-42),width: min(420,max(0,bounds.width-130)),height: 26)
-        orientationCube.frame = NSRect(x: max(0,bounds.width-90), y: max(0,bounds.height-88), width: 72, height: 72)
+        let content = interactionRect
+        modalHint.frame = NSRect(x: content.minX+16,y: max(content.minY,content.maxY-42),width: min(420,max(0,content.width-130)),height: 26)
+        orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
         for (index, button) in navigationButtons.enumerated() {
-            button.frame = NSRect(x: max(0, bounds.width-70), y: bounds.height-126-CGFloat(index)*38, width: 32, height: 32)
+            button.frame = NSRect(x: max(content.minX,content.maxX-70),y: content.maxY-126-CGFloat(index)*38,width: 32,height: 32)
         }
     }
     func updateCameraControls() {
@@ -81,6 +95,8 @@ final class ViewportView: MTKView {
     private var picking: Task<Void, Never>?
     private var drag: GizmoDrag?
     private var boxDrag: BoxDrag?
+    private var backgroundNavigationActive = false
+    private var middleNavigationActive = false
     private struct ModalSession {
         var input: KeyboardTransform
         let starts: [UUID: Transform]
@@ -124,21 +140,31 @@ final class ViewportView: MTKView {
     }
     override func mouseMoved(with event: NSEvent) {
         guard drag == nil, boxDrag?.active != true, let renderer else { return }
-        let hovered = renderer.hitGizmo(point: convert(event.locationInWindow, from: nil), size: bounds.size)
+        let point = convert(event.locationInWindow,from: nil)
+        let hovered = interactionRect.contains(point) ? renderer.hitGizmo(point: point,size: bounds.size) : nil
         if hovered != renderer.highlightedAxis { renderer.highlightedAxis = hovered; needsDisplay = true }
     }
-    override func otherMouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, interactionRect.contains(convert(event.locationInWindow,from: nil)) else { super.otherMouseDown(with: event); return }
+        middleNavigationActive = true; window?.makeFirstResponder(self)
+    }
     override func otherMouseDragged(with event: NSEvent) {
-        guard event.buttonNumber == 2 else { return }
+        guard event.buttonNumber == 2, middleNavigationActive else { return }
         navigate(event)
     }
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { middleNavigationActive = false }
+        else { super.otherMouseUp(with: event) }
+    }
     override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow,from: nil)
+        guard interactionRect.contains(point) else { return }
         window?.makeFirstResponder(self)
         picking?.cancel()
         boxDrag = nil; selectionMarquee.rectangle = nil
-        guard !isSlicePreview else { return }
-        guard !event.modifierFlags.contains(.option), let renderer, let workspace else { return }
-        let point = convert(event.locationInWindow, from: nil)
+        backgroundNavigationActive = event.modifierFlags.contains(.option)
+        if backgroundNavigationActive { return }
+        guard !isSlicePreview, let renderer, let workspace else { return }
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
            !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
             picking?.cancel()
@@ -167,16 +193,18 @@ final class ViewportView: MTKView {
     }
     override func mouseDragged(with event: NSEvent) {
         if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.shift)) }
-        else if event.modifierFlags.contains(.option) {
+        else if event.modifierFlags.contains(.option), backgroundNavigationActive || boxDrag != nil {
+            backgroundNavigationActive = true
             boxDrag = nil; selectionMarquee.rectangle = nil; navigate(event)
         } else if var box = boxDrag {
             box.end = convert(event.locationInWindow, from: nil)
             box.active = box.active || hypot(box.end.x-box.start.x,box.end.y-box.start.y) >= 4
             boxDrag = box
-            if box.active { selectionMarquee.rectangle = box.rectangle.intersection(bounds) }
+            if box.active { selectionMarquee.rectangle = box.rectangle.intersection(interactionRect) }
         }
     }
     override func mouseUp(with event: NSEvent) {
+        backgroundNavigationActive = false
         if drag != nil { finishDrag(); return }
         guard var box = boxDrag else { return }
         box.end = convert(event.locationInWindow, from: nil)
@@ -184,15 +212,17 @@ final class ViewportView: MTKView {
         boxDrag = nil; selectionMarquee.rectangle = nil
         guard box.active else { pickClick(at: box.start,extend: box.extend); return }
         guard let renderer, let workspace else { return }
+        let rectangle = box.rectangle.intersection(interactionRect)
+        guard !rectangle.isNull, !rectangle.isEmpty else { return }
         let objects = workspace.objects, revision = workspace.plateRevision
-        let matrix = renderer.camera.matrix(aspect: Float(bounds.width/max(bounds.height,1)))
+        let matrix = renderer.viewProjection(size: bounds.size)
         let size = SIMD2(Float(bounds.width),Float(bounds.height))
         picking?.cancel()
         picking = Task {
             let worker = Task.detached(priority: .userInitiated) {
                 try BoxSelection.select(objects: objects,viewProjection: matrix,viewport: size,
-                                        from: SIMD2(Float(box.start.x),Float(box.start.y)),
-                                        to: SIMD2(Float(box.end.x),Float(box.end.y)),
+                                        from: SIMD2(Float(rectangle.minX),Float(rectangle.minY)),
+                                        to: SIMD2(Float(rectangle.maxX),Float(rectangle.maxY)),
                                         isCancelled: { Task.isCancelled })
             }
             do {
@@ -368,16 +398,20 @@ final class ViewportView: MTKView {
     }
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
-        if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(bounds.height)) }
+        if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(interactionRect.height)) }
         else if event.modifierFlags.contains(.control) { renderer.camera.zoom(Float(event.deltaY)*0.025) }
         else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
         needsDisplay = true
     }
     override func selectAll(_ sender: Any?) { workspace?.selectAll() } // ⌘A while the viewport has focus.
     override func scrollWheel(with event: NSEvent) {
+        guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
         renderer?.camera.zoom(-Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08)); needsDisplay = true
     }
-    override func magnify(with event: NSEvent) { renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true }
+    override func magnify(with event: NSEvent) {
+        guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
+        renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true
+    }
     override func keyDown(with event: NSEvent) {
         if modal != nil { _ = handleModal(event); return }
         if handleToolShortcut(event) { return }
@@ -607,7 +641,7 @@ private final class CameraNavigationButton: NSButton {
               let delta = viewport.cameraDrag.delta(dx: Float(event.deltaX),dy: Float(event.deltaY)) else { return }
         switch navigationAction {
         case .zoom: renderer.camera.zoom(delta.y*0.015)
-        case .pan: renderer.camera.pan(dx: delta.x,dy: delta.y,height: Float(viewport.bounds.height))
+        case .pan: renderer.camera.pan(dx: delta.x,dy: delta.y,height: Float(viewport.interactionRect.height))
         default: return
         }
         viewport.needsDisplay = true
@@ -939,7 +973,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         var encoder = firstEncoder
         encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
         encoder.setFragmentTexture(plateLabel,index: 1)
-        let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
+        let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
@@ -1057,8 +1091,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         return encoder
     }
 
+    func viewProjection(size: CGSize) -> simd_float4x4 {
+        let region = view?.interactionRect ?? NSRect(origin: .zero,size: size)
+        let projection = camera.matrix(aspect: Float(region.width/max(region.height,1)))
+        return ViewportProjection.extending(projection,canvas: SIMD2(Float(size.width),Float(size.height)),
+                                            contentOrigin: SIMD2(Float(region.minX),Float(region.minY)),
+                                            contentSize: SIMD2(Float(region.width),Float(region.height)))
+    }
     func ray(point: NSPoint, size: CGSize) -> (SIMD3<Float>, SIMD3<Float>) {
-        let inverse = camera.matrix(aspect: Float(size.width/max(size.height,1))).inverse
+        let inverse = viewProjection(size: size).inverse
         let x = Float(point.x/max(size.width,1))*2-1, y = Float(point.y/max(size.height,1))*2-1
         let a = inverse*SIMD4(x,y,0,1), b = inverse*SIMD4(x,y,1,1)
         let p = SIMD3(a.x,a.y,a.z)/a.w, q = SIMD3(b.x,b.y,b.z)/b.w
@@ -1073,13 +1114,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     func toCamera(from point: SIMD3<Float>) -> SIMD3<Float> { camera.orthographic ? camera.back : simd_normalize(camera.eye - point) }
     func screen(_ point: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
-        let c = camera.matrix(aspect: Float(size.width/max(size.height,1)))*SIMD4(point,1)
+        let c = viewProjection(size: size)*SIMD4(point,1)
         guard c.w > 1e-5 else { return nil }
         return SIMD2((c.x/c.w+1)*0.5*Float(size.width), (c.y/c.w+1)*0.5*Float(size.height))
     }
     /// World-space length of one view point at the pivot, so handles keep a constant screen size.
     func worldPerPoint(at point: SIMD3<Float>, height: CGFloat) -> Float {
-        let h = Float(max(height,1))
+        let h = Float(max(view?.interactionRect.height ?? height,1))
         if camera.orthographic { return 2*camera.distance*0.45/h }
         return 2*max(simd_dot(point-camera.eye, -camera.back),0.01)*tan(45 * .pi/360)/h
     }

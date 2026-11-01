@@ -49,7 +49,7 @@ Each connected pad tapers around its own center. The edge is a bounded component
 
 ## Appearance preview
 
-**Viewport → Glass Panels (Preview)** compares dark translucent Prepare panels with the original solid layout. Enabled initially for evaluation; your choice persists. On macOS 26+, the settings sidebar, transform bar and expanded Objects panel use neutral dark Liquid Glass over a native behind-window material. The header and viewport keep their colors, and the scene/camera layout is preserved. Earlier macOS versions use native frosted material; Reduce Transparency uses opaque surfaces. This is an optional visual experiment.
+**Viewport → Glass Panels (Preview)** compares dark translucent Prepare containers with solid black containers. Enabled initially for evaluation; your choice persists. The settings sidebar, transform bar and expanded Objects panel stay docked with identical spacing in both modes. A single Metal scene extends beneath these containers, with camera framing and interaction coordinates preserved in the central viewport. On macOS 26+, native dark Liquid Glass blurs the scene within the window; earlier macOS versions use native in-window frosted material. Inner settings cards retain subtle neutral fills rather than separate glass surfaces. Reduce Transparency uses opaque containers. This is an optional visual experiment; visual blur still needs manual review.
 
 ## Controls and manual verification
 

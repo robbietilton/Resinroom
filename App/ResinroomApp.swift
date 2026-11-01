@@ -27,19 +27,17 @@ enum AppTheme {
 struct WorkspacePanelSurface: View {
     @AppStorage("glassPanelsPreview") private var enabled = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    var cornerRadius: CGFloat = 16
+    var cornerRadius: CGFloat = 0
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius,style: .continuous)
         Group {
             if enabled && !reduceTransparency {
-                ZStack {
-                    // These panels sit beside the viewport; sample behind the window so the
-                    // material has a real translucent backdrop without changing camera layout.
-                    WorkspacePanelBackdrop()
-                    if #available(macOS 26.0, *) {
-                        Color.clear.glassEffect(.regular.tint(.black.opacity(0.38)),in: shape)
-                    } else { Color.black.opacity(0.24) }
-                }.clipShape(shape)
+                if #available(macOS 26.0, *) {
+                    // One glass surface over the scene: no second blur layer or floating card.
+                    Color.clear.glassEffect(.regular.tint(.black.opacity(0.25)),in: shape)
+                } else {
+                    ZStack { WorkspacePanelBackdrop(); Color.black.opacity(0.18) }.clipShape(shape)
+                }
             } else { AppTheme.background }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -47,7 +45,7 @@ struct WorkspacePanelSurface: View {
 private struct WorkspacePanelBackdrop: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .sidebar; view.blendingMode = .behindWindow; view.state = .active
+        view.material = .sidebar; view.blendingMode = .withinWindow; view.state = .active
         view.appearance = NSAppearance(named: .vibrantDark)
         return view
     }

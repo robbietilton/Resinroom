@@ -51,60 +51,53 @@ struct WorkspaceView: View {
                         PrinterStatusView(store: printers, printer: printers.link, accent: accent)
                     }.padding(32).frame(maxWidth: 600, alignment: .leading)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if workspace.tab == .preview {
+                PrintPreviewView(preview: preview,workspace: workspace)
             } else {
-            HStack(spacing: 0) {
-                if workspace.tab == .prepare {
-                    inspector
-                        .background(WorkspacePanelSurface())
-                        .padding(glassPanelsPreview ? 6 : 0)
-                        .frame(width: 280)
-                    Divider()
-                }
-                VStack(spacing: 0) {
-                if workspace.tab == .preview {
-                    PrintPreviewView(preview: preview, workspace: workspace)
-                } else {
-                toolStrip
-                    .background(WorkspacePanelSurface(cornerRadius: 12))
-                    .padding(.horizontal,glassPanelsPreview ? 6 : 0)
-                    .padding(.vertical,glassPanelsPreview ? 4 : 0)
-                Divider()
-                ZStack(alignment: .topLeading) {
-                    MetalViewport(workspace: workspace)
-                    if workspace.objects.isEmpty && workspace.busyMessage == nil {
-                        VStack(spacing: 14) {
-                            Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
-                            Text("Start with a model").font(.system(size: 25, weight: .medium))
-                            Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
-                            HStack {
-                                Button("Choose file…", action: workspace.chooseImport)
-                                Button("Try a sample", action: workspace.sample)
-                            }
-                        }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZStack {
+                    // A single scene extends behind the actual docked containers in both modes.
+                    // The inset content projection preserves camera framing and control positions.
+                    MetalViewport(workspace: workspace,
+                                  contentInsets: NSEdgeInsets(top: 41,left: 281,bottom: 0,right: objectsPanelExpanded ? 221 : 0))
+                    HStack(spacing: 0) {
+                        inspector.frame(width: 280).background(WorkspacePanelSurface())
+                        Divider().frame(width: 1)
+                        VStack(spacing: 0) {
+                            toolStrip.background(WorkspacePanelSurface())
+                            Divider().frame(height: 1)
+                            ZStack {
+                                Color.clear.allowsHitTesting(false)
+                                if workspace.objects.isEmpty && workspace.busyMessage == nil {
+                                    VStack(spacing: 14) {
+                                        Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
+                                        Text("Start with a model").font(.system(size: 25, weight: .medium))
+                                        Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
+                                        HStack {
+                                            Button("Choose file…", action: workspace.chooseImport)
+                                            Button("Try a sample", action: workspace.sample)
+                                        }
+                                    }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                                if let message = workspace.busyMessage {
+                                    HStack(spacing: 12) {
+                                        ProgressView().controlSize(.small)
+                                        Text(message)
+                                        if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
+                                    }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
+                                }
+                            }.frame(maxWidth: .infinity,maxHeight: .infinity)
+                        }
+                        if objectsPanelExpanded {
+                            Divider().frame(width: 1)
+                            sidebar.frame(width: 220).background(WorkspacePanelSurface())
+                        }
                     }
-                    if let message = workspace.busyMessage {
-                        HStack(spacing: 12) {
-                            ProgressView().controlSize(.small)
-                            Text(message)
-                            if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
-                        }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
-                    }
-                }
-                }
-                }
-                if workspace.tab == .prepare && objectsPanelExpanded {
-                    Divider()
-                    sidebar
-                        .background(WorkspacePanelSurface())
-                        .padding(glassPanelsPreview ? 6 : 0)
-                        .frame(width: 220)
                 }
             }
-            }
-
         }
+
         .task(id: workspace.tab == .preview ? workspace.plateRevision.uuidString : "") {
             if workspace.tab == .preview && !workspace.showExternalPrint {
                 preview.slicePlate(objects: workspace.objects, material: workspace.material,
