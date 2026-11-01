@@ -4636,3 +4636,6 @@ AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
 ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----------------------------------------
+
+Device protocol research: https://github.com/modrzew/hass-anycubic-photon-p1/blob/main/docs/protocol.md (MIT-licensed project). Resinroom implements its own native protocol/video code.
+Photon P1 product photograph: © Anycubic, https://store.anycubic.com/products/photon-p1-resin-3d-printer. Product imagery is separate from Resinroom’s source-code license.

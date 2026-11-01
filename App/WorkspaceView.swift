@@ -48,12 +48,7 @@ struct WorkspaceView: View {
                 .background(WindowDragArea())
             Divider()
             if workspace.tab == .device {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        Text("Device").font(.largeTitle.bold())
-                        PrinterStatusView(store: printers, printer: printers.link, accent: accent)
-                    }.padding(32).frame(maxWidth: 600, alignment: .leading)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                DeviceView(store:printers,printer:printers.link)
             } else if workspace.tab == .preview {
                 PrintPreviewView(preview: preview,workspace: workspace)
             } else {
@@ -662,7 +657,7 @@ struct PrinterStatusView: View {
                         }
                     }.font(.caption)
                 }
-                Text("Live status is read-only. Resinroom doesn’t send jobs or control the printer yet.")
+                Text("Camera viewing and print controls are available in Device. Sending new print jobs is not implemented.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Label("No printer", systemImage: "printer").font(.headline).foregroundStyle(.secondary)

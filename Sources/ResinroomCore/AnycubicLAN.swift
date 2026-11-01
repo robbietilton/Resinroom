@@ -89,7 +89,7 @@ public enum AnycubicLAN {
     static let topicBase = "anycubic/anycubicCloud/v1"
     /// The P1 broker rejects wildcard filters; only these exact report topics are granted.
     public static func reportTopics(_ c: Credentials) -> [String] {
-        ["status", "print", "properties", "info"].map { "\(topicBase)/printer/public/\(c.modeId)/\(c.deviceId)/\($0)/report" }
+        ["status", "print", "properties", "info", "video"].map { "\(topicBase)/printer/public/\(c.modeId)/\(c.deviceId)/\($0)/report" }
     }
     /// A read-only query; never use this for commands that change printer state.
     public static func statusQuery(_ c: Credentials, timestamp: Int, msgid: String) -> (topic: String, payload: Data) {
@@ -104,6 +104,9 @@ public struct PrinterReport: Sendable, Equatable {
     public let action: String
     public let state: String?
     public let fields: [String: String]
+    public let code: Int?
+    public let message: String?
+    public let msgid: String?
     public static func decode(_ data: Data) -> PrinterReport? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = object["type"] as? String, let action = object["action"] as? String else { return nil }
@@ -115,7 +118,14 @@ public struct PrinterReport: Sendable, Equatable {
             default: continue
             }
         }
-        return PrinterReport(type: type, action: action, state: object["state"] as? String, fields: fields)
+        if let checks = (object["data"] as? [String:Any])?["checkStatus"] as? [[String:Any]] {
+            for check in checks {
+                if let name = check["name"] as? String,let status = check["status"] as? NSNumber {
+                    fields["check."+name] = status.stringValue
+                }
+            }
+        }
+        return PrinterReport(type: type, action: action, state: object["state"] as? String, fields: fields,code:object["code"] as? Int,message:(object["msg"] as? String) ?? (object["message"] as? String),msgid:object["msgid"] as? String)
     }
 }
 

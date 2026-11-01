@@ -4,7 +4,7 @@ A native Apple-silicon macOS resin slicer being developed for the Anycubic Photo
 
 Prepare supports STL/OBJ/FBX/STEP import, orbit/pan/zoom, single and drag-box selection, group transforms, arrangement, generated supports, and project save/open with undo/redo and recovery. Preview automatically slices the plate with split, 2D and clipped 3D modes, layer scrubbing, island overlays, and approximate time/resin/cost estimates. Device currently reads LAN printer status. Full-resolution PP1 export uses an existing Workshop file as its printer/settings template.
 
-Support painting, wireless job upload/control, and camera viewing are not implemented. Generated supports have not been validated in physical prints. Current interactive island analysis uses display-resolution rasters and is not a print-success guarantee. Imported Workshop resin profiles are uncalibrated baselines.
+Support painting and wireless job upload are not implemented. Device includes LAN print telemetry, explicitly requested pause/resume/stop, and opt-in native camera viewing; these new control/camera paths are implemented and offline-tested, with live P1 validation pending. Generated supports have not been validated in physical prints. Current interactive island analysis uses display-resolution rasters and is not a print-success guarantee. Imported Workshop resin profiles are uncalibrated baselines.
 
 ## Import models
 
@@ -64,3 +64,11 @@ Move and Scale provide single-axis handles and colored plane rectangles (red = Y
 For gizmo verification, test each rectangle and axis on a rotated part, then a multi-part selection; check the excluded axes remain fixed, use Shift/Escape/Undo, save/reopen, and check Preview reflects the changed geometry. Below-plate edits still lift onto the plate when released.
 
 After a build, manually test window and Dock drops (including a cold launch), a mixed-file batch, cancelling/skipping unit prompts, FBX scale/axes, and a representative STEP part/assembly. No computer-use automation or screen capture is part of this workflow.
+
+## Device monitoring
+
+Device shows the P1 camera (off initially), print progress, percentage, elapsed/remaining/total estimated time, printer status/temperature, and recent notifications. Missing telemetry stays unknown. Times use the printer’s reported minutes; total estimate is elapsed plus remaining. Pause/resume/stop refresh the current job and check its state/name before sending; controls wait for reported confirmation and never retry automatically. Stop asks for confirmation. The app never starts a print from Device.
+
+Camera viewing sends the documented LAN start/stop-capture commands and decodes HTTP-FLV/H.264 using native AVFoundation/CoreMedia. It stops when you leave Device, switch printers, disconnect, or turn the toggle off. No FFmpeg dependency or recordings are used in the app. Camera/control compatibility still requires testing on the printer’s firmware. Protocol reference: [P1 LAN research](https://github.com/modrzew/hass-anycubic-photon-p1/blob/main/docs/protocol.md).
+
+Offline checks: `swift Scripts/check-printer-controls.swift` captures outgoing commands without opening a connection. `swift Scripts/check-printer-camera.swift /path/to/fixture.flv` consumes a baseline H.264 FLV fixture without network/window access. A local fixture can be generated with `ffmpeg -f lavfi -i color=c=red:s=64x48:r=10 -t 0.5 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -f flv /tmp/resinroom-camera-test.flv` (FFmpeg is a test-fixture tool only).
