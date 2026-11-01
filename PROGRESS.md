@@ -1042,3 +1042,7 @@ Next manual check: ⌘, → Keyboard Shortcuts; remap G to T, verify first/secon
 Increased the printer selector name's left inset from 10 to 20 pt to visually balance the trailing status-dot padding per the user's screenshot. Expanded measured control width by 10 pt; preserved trailing padding, 40 pt height and 12 pt continuous hover corners. Long names truncate with the revised available width.
 
 Validation: Release `bash Scripts/build.sh`, updated existing `swift Scripts/check-printer-selector.swift` (short/long names at 1×/2×) and `git diff --check` passed. No UI automation or printer activity. Next manual check: header hover padding balance. Other validation backlog remains unchanged.
+
+## Monitor tab label — 2026-11-01
+
+Renamed the visible Device tab to Monitor and updated the shared UI naming agreement. Internal routing remains unchanged. Validation: Release `bash Scripts/build.sh` and `git diff --check` passed. No tests added for the label-only change. Next manual check: top tab reads Monitor; prior validation backlog unchanged.

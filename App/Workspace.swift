@@ -637,6 +637,6 @@ struct CameraCommand {
 
 
 enum WorkspaceTab: String, CaseIterable, Identifiable {
-    case prepare = "Prepare", preview = "Preview", device = "Device"
+    case prepare = "Prepare", preview = "Preview", device = "Monitor"
     var id: String { rawValue }
 }
