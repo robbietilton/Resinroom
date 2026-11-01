@@ -1084,3 +1084,11 @@ Removed the per-printer status tooltip at user's request. While the selected pri
 ## Manage-only header printer menu — 2026-11-01
 
 Removed Add printer… from the header dropdown; Manage printers… remains and Settings retains its Add controls. Removed the now-unused header Add callback/sheet and its old help tooltip. Validation: Release build and `git diff --check` passed. No tests added for menu-entry removal; no UI automation/printer actions. Next manual check: header menu contains printer submenus and Manage, with Add available through Settings. Prior backlog unchanged.
+
+## Retry-aware printer connection actions and live menu status — 2026-11-01
+
+User correctly identified that a pending connection/retry must offer Disconnect, not Connect. PrinterLink now exposes menu status/action derived from both phase and wantsConnection: Connecting… during handshakes, Reconnecting… after a failed attempt with an outstanding retry, Offline only when not attempting, and actual work status online. Every printer submenu begins with a disabled grey status followed by actions. Inactive saved printers retain Not connected rather than invented reachability.
+
+Resolved a second source of stale status: entirely deferring menus while open froze labels/actions. PrinterSelectorButton now updates existing menu items in place when printer UUIDs and menu structure match (status text/checkmark/action tag/target), preserving item identity and the explicitly hidden title. Structural changes remain deferred until close/action dispatch. Thus an expanded Connect action can become Disconnect during connection/retry without replacing the tracked menu.
+
+Validation: Release build, `swift Scripts/check-printer-selector.swift`, `swift Scripts/check-printer-controls.swift` and `git diff --check` passed. Tests verify expanded menu updates through Offline → Connecting → Reconnecting → Idle with unchanged menu/action identity and correct Disconnect tag; actual PrinterLink retry/offline/connecting presentations are checked with inert state and captured sends. Existing deferred-structure, title hiding and 1×/2× drawing checks pass. No live printer operations/UI automation. Next manual check: expanded submenu tracks live state and Disconnect cancels retry; prior live-P1 backlog remains.

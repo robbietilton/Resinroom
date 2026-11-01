@@ -108,6 +108,16 @@ final class PrinterLink: ObservableObject {
         }
     }
 
+    var connectionMenuStatus: String {
+        switch phase {
+        case .off: "Offline"
+        case .connecting: "Connecting…"
+        case .failed: wantsConnection ? "Reconnecting…" : "Offline"
+        case .online: statusText
+        }
+    }
+    var connectionMenuCanDisconnect: Bool { wantsConnection || phase == .connecting || phase == .online }
+
     func connect() {
         let host = host.trimmingCharacters(in: .whitespaces)
         guard let address = IPv4Address(host) else { phase = .failed("Enter the printer’s IPv4 address."); return }

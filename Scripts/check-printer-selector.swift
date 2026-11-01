@@ -11,13 +11,31 @@ for (selected,disconnect) in [(true,false),(true,true),(false,false)] {
     let command = row.submenu!.items.last!
     precondition(command.title == (disconnect ? "Disconnect" : "Connect") && command.tag == (disconnect ? -2 : -1))
     precondition(command.representedObject as? String == id.uuidString && command.target === target)
-    precondition(row.submenu!.items.count == (selected ? 1 : 3))
+    precondition(row.submenu!.items.count == (selected ? 3 : 5))
 }
 let connectingRow = PrinterSelectorButton.printerItem(name:"Photon P1",status:"Connecting…",id:id,selected:true,
-    disconnect:true,connecting:true,target:target,action:#selector(NSObject.description))
+    disconnect:true,target:target,action:#selector(NSObject.description))
 precondition(connectingRow.toolTip == nil)
 precondition(connectingRow.submenu!.items[0].title == "Connecting…" && !connectingRow.submenu!.items[0].isEnabled)
 precondition(connectingRow.submenu!.items.last!.title == "Disconnect")
+let liveButton = PrinterSelectorButton(frame:.zero,pullsDown:true)
+func liveMenu(_ status:String,_ disconnect:Bool) -> NSMenu {
+    let menu = PrinterSelectorButton.makeMenu(title:"Photon P1")
+    menu.addItem(PrinterSelectorButton.printerItem(name:"Photon P1",status:status,id:id,selected:true,
+        disconnect:disconnect,target:target,action:#selector(NSObject.description)))
+    return menu
+}
+let offline = liveMenu("Offline",false)
+liveButton.installMenu(offline); liveButton.menuWillOpen(offline)
+let liveAction = offline.items[1].submenu!.items.last!
+for status in ["Connecting…","Reconnecting…","Idle"] {
+    liveButton.installMenu(liveMenu(status,true))
+    precondition(liveButton.menu === offline && offline.items[1].submenu!.items.last === liveAction)
+    precondition(offline.items[1].submenu!.items[0].title == status)
+    precondition(liveAction.title == "Disconnect" && liveAction.tag == -2)
+}
+liveButton.menuDidClose(offline)
+RunLoop.main.run(until:Date(timeIntervalSinceNow:0.05))
 let button = PrinterSelectorButton(frame:.zero,pullsDown:true)
 let initial = PrinterSelectorButton.makeMenu(title:"Photon P1")
 let printer = NSMenuItem(title:"Photon P1",action:nil,keyEquivalent:""); printer.tag = 1; printer.state = .on

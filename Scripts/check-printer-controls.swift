@@ -8,6 +8,14 @@ link = link.replacingOccurrences(of:"import ResinroomCore",with:"import Combine"
 link = link.replacingOccurrences(of:"func send(_ data: Data) { connection?.send(content: data, completion: .idempotent) }",with:"var sent: [Data] = []\n    func send(_ data: Data) { sent.append(data) }")
 let checks = #"""
 MainActor.assumeIsolated {
+    let retrying = PrinterLink()
+    retrying.wantsConnection = true; retrying.phase = .failed("Unreachable")
+    precondition(retrying.connectionMenuStatus == "Reconnecting…" && retrying.connectionMenuCanDisconnect)
+    retrying.phase = .connecting
+    precondition(retrying.connectionMenuStatus == "Connecting…" && retrying.connectionMenuCanDisconnect)
+    retrying.disconnect()
+    precondition(retrying.connectionMenuStatus == "Offline" && !retrying.connectionMenuCanDisconnect)
+
     do {
         let c = try JSONDecoder().decode(AnycubicLAN.Credentials.self,from:Data(#"{"broker":"127.0.0.1:8883","clientId":"c","deviceId":"d","username":"u","password":"p","cacrt":"","modeId":"131"}"#.utf8))
         @MainActor func ready() -> PrinterLink {

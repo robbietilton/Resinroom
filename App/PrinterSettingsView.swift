@@ -109,21 +109,16 @@ struct NativePrinterSelector: NSViewRepresentable {
         }
         button.setAccessibilityLabel("\(cell.printerName), \(printer.statusText). Printer selector")
         button.needsDisplay = true
-        let signature = store.printers.map { $0.id.uuidString+":"+$0.name } + [store.selectedID?.uuidString ?? "",printer.statusText]
+        let signature = store.printers.map { $0.id.uuidString+":"+$0.name } + [store.selectedID?.uuidString ?? "",printer.statusText,printer.connectionMenuStatus,String(printer.connectionMenuCanDisconnect)]
         guard context.coordinator.signature != signature else { return }
         context.coordinator.signature = signature
         let menu = PrinterSelectorButton.makeMenu(title:cell.printerName)
         for config in store.printers {
             let selected = config.id == store.selectedID
-            let status: String
-            let disconnect: Bool
-            switch printer.phase {
-            case .off,.failed: status = selected ? "Offline" : "Not connected"; disconnect = false
-            case .connecting: status = selected ? "Connecting…" : "Not connected"; disconnect = selected
-            case .online: status = selected ? printer.statusText : "Not connected"; disconnect = selected
-            }
+            let status = selected ? printer.connectionMenuStatus : "Not connected"
             let item = PrinterSelectorButton.printerItem(name:config.name,status:status,id:config.id,
-                selected:selected,disconnect:disconnect,connecting:selected && printer.phase == .connecting,target:context.coordinator,action:#selector(Coordinator.printerCommand(_:)))
+                selected:selected,disconnect:selected && printer.connectionMenuCanDisconnect,
+                target:context.coordinator,action:#selector(Coordinator.printerCommand(_:)))
             menu.addItem(item)
         }
         menu.addItem(.separator())
@@ -206,20 +201,18 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
 final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
     private var trackingMenu: NSMenu?
     private var pendingMenu: NSMenu?
-    static func printerItem(name: String,status: String,id: UUID,selected: Bool,disconnect: Bool,connecting: Bool = false,
+    static func printerItem(name: String,status: String,id: UUID,selected: Bool,disconnect: Bool,
                             target: AnyObject,action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title:"\(name) • \(status)",action:nil,keyEquivalent:"")
-        item.state = selected ? .on : .off
+        item.state = selected ? .on : .off; item.representedObject = id.uuidString
         let submenu = NSMenu(); submenu.autoenablesItems = false
         func command(_ title: String,_ tag: Int) -> NSMenuItem {
             let command = NSMenuItem(title:title,action:action,keyEquivalent:"")
             command.target = target; command.tag = tag; command.representedObject = id.uuidString
             return command
         }
-        if connecting {
-            let status = NSMenuItem(title:"Connecting…",action:nil,keyEquivalent:"")
-            status.isEnabled = false; submenu.addItem(status); submenu.addItem(.separator())
-        }
+        let statusItem = NSMenuItem(title:status,action:nil,keyEquivalent:"")
+        statusItem.isEnabled = false; submenu.addItem(statusItem); submenu.addItem(.separator())
         if !selected { submenu.addItem(command("Use printer",0)); submenu.addItem(.separator()) }
         submenu.addItem(command(disconnect ? "Disconnect" : "Connect",disconnect ? -2 : -1))
         item.submenu = submenu
@@ -234,9 +227,33 @@ final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
         return menu
     }
     func installMenu(_ replacement: NSMenu) {
-        guard trackingMenu == nil else { pendingMenu = replacement; return }
+        if let trackingMenu {
+            if Self.matchesStructure(trackingMenu,replacement) {
+                Self.updateItems(trackingMenu,from:replacement); pendingMenu = nil
+            } else { pendingMenu = replacement }
+            return
+        }
         replacement.delegate = self
         menu = replacement; selectItem(at:0)
+    }
+    private static func matchesStructure(_ current: NSMenu,_ replacement: NSMenu) -> Bool {
+        guard current.items.count == replacement.items.count else { return false }
+        return zip(current.items,replacement.items).allSatisfy { old,new in
+            guard old.isSeparatorItem == new.isSeparatorItem,
+                  old.representedObject as? String == new.representedObject as? String else { return false }
+            switch (old.submenu,new.submenu) {
+            case (nil,nil): return true
+            case let (old?,new?): return matchesStructure(old,new)
+            default: return false
+            }
+        }
+    }
+    private static func updateItems(_ current: NSMenu,from replacement: NSMenu) {
+        for (old,new) in zip(current.items,replacement.items) {
+            old.title = new.title; old.state = new.state; old.isEnabled = new.isEnabled; old.isHidden = new.isHidden
+            old.tag = new.tag; old.target = new.target; old.action = new.action
+            if let oldMenu = old.submenu,let newMenu = new.submenu { updateItems(oldMenu,from:newMenu) }
+        }
     }
     func menuWillOpen(_ menu: NSMenu) { trackingMenu = menu }
     func menuDidClose(_ menu: NSMenu) {
