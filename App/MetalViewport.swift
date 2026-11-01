@@ -36,8 +36,10 @@ final class ViewportView: MTKView {
     var renderer: Renderer?
     var isSlicePreview = false
     let orientationCube = OrientationCubeView(frame: .zero)
+    private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
     func installOrientationCube() {
+        addSubview(selectionMarquee)
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
         orientationCube.setAccessibilityElement(true)
@@ -52,6 +54,7 @@ final class ViewportView: MTKView {
     }
     override func layout() {
         super.layout()
+        selectionMarquee.frame = bounds
         orientationCube.frame = NSRect(x: max(0,bounds.width-90), y: max(0,bounds.height-88), width: 72, height: 72)
         for (index, button) in navigationButtons.enumerated() {
             button.frame = NSRect(x: max(0, bounds.width-70), y: bounds.height-126-CGFloat(index)*38, width: 32, height: 32)
@@ -63,6 +66,7 @@ final class ViewportView: MTKView {
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
     private var drag: GizmoDrag?
+    private var boxDrag: BoxDrag?
     override var acceptsFirstResponder: Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -70,7 +74,7 @@ final class ViewportView: MTKView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     override func mouseMoved(with event: NSEvent) {
-        guard drag == nil, let renderer else { return }
+        guard drag == nil, boxDrag?.active != true, let renderer else { return }
         let hovered = renderer.hitGizmo(point: convert(event.locationInWindow, from: nil), size: bounds.size)
         if hovered != renderer.highlightedAxis { renderer.highlightedAxis = hovered; needsDisplay = true }
     }
@@ -81,6 +85,8 @@ final class ViewportView: MTKView {
     }
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        picking?.cancel()
+        boxDrag = nil; selectionMarquee.rectangle = nil
         guard !isSlicePreview else { return }
         guard !event.modifierFlags.contains(.option), let renderer, let workspace else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -96,8 +102,11 @@ final class ViewportView: MTKView {
             renderer.dragPivot = workspace.tool == .rotate ? pivot : nil; renderer.highlightedAxis = axis
             workspace.beginInteraction(); return
         }
-        let ray = renderer.ray(point: point, size: bounds.size)
-        let objects = workspace.objects, extend = event.modifierFlags.contains(.shift)
+        boxDrag = BoxDrag(start: point, end: point, extend: event.modifierFlags.contains(.shift), original: workspace.selection)
+    }
+    private func pickClick(at point: NSPoint, extend: Bool) {
+        guard let renderer, let workspace else { return }
+        let ray = renderer.ray(point: point, size: bounds.size), objects = workspace.objects
         picking?.cancel()
         picking = Task {
             let worker = Task.detached(priority: .userInitiated) { try pick(objects: objects, origin: ray.0, direction: ray.1) }
@@ -109,9 +118,41 @@ final class ViewportView: MTKView {
     }
     override func mouseDragged(with event: NSEvent) {
         if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.shift)) }
-        else if event.modifierFlags.contains(.option) { navigate(event) }
+        else if event.modifierFlags.contains(.option) {
+            boxDrag = nil; selectionMarquee.rectangle = nil; navigate(event)
+        } else if var box = boxDrag {
+            box.end = convert(event.locationInWindow, from: nil)
+            box.active = box.active || hypot(box.end.x-box.start.x,box.end.y-box.start.y) >= 4
+            boxDrag = box
+            if box.active { selectionMarquee.rectangle = box.rectangle.intersection(bounds) }
+        }
     }
-    override func mouseUp(with event: NSEvent) { finishDrag() }
+    override func mouseUp(with event: NSEvent) {
+        if drag != nil { finishDrag(); return }
+        guard var box = boxDrag else { return }
+        box.end = convert(event.locationInWindow, from: nil)
+        box.active = box.active || hypot(box.end.x-box.start.x,box.end.y-box.start.y) >= 4
+        boxDrag = nil; selectionMarquee.rectangle = nil
+        guard box.active else { pickClick(at: box.start,extend: box.extend); return }
+        guard let renderer, let workspace else { return }
+        let objects = workspace.objects, revision = workspace.plateRevision
+        let matrix = renderer.camera.matrix(aspect: Float(bounds.width/max(bounds.height,1)))
+        let size = SIMD2(Float(bounds.width),Float(bounds.height))
+        picking?.cancel()
+        picking = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                try BoxSelection.select(objects: objects,viewProjection: matrix,viewport: size,
+                                        from: SIMD2(Float(box.start.x),Float(box.start.y)),
+                                        to: SIMD2(Float(box.end.x),Float(box.end.y)),
+                                        isCancelled: { Task.isCancelled })
+            }
+            do {
+                let ids = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, workspace.plateRevision == revision else { return }
+                workspace.selection = box.extend ? box.original.union(ids) : ids
+            } catch { /* A newer click, cancelled box, or geometry edit superseded this selection. */ }
+        }
+    }
     private func finishDrag() {
         guard drag != nil else { return }
         drag = nil; renderer?.dragPivot = nil; workspace?.endInteraction(); needsDisplay = true
@@ -179,7 +220,8 @@ final class ViewportView: MTKView {
         case "e": workspace?.tool = .rotate
         case "r": workspace?.tool = .scale
         case "\u{1b}":
-            if let drag { workspace?.preview(drag.starts); finishDrag() } else { super.keyDown(with: event) }
+            if boxDrag != nil { boxDrag = nil; selectionMarquee.rectangle = nil; picking?.cancel() }
+            else if let drag { workspace?.preview(drag.starts); finishDrag() } else { picking?.cancel(); super.keyDown(with: event) }
         default: super.keyDown(with: event)
         }
     }
@@ -262,6 +304,31 @@ private final class CameraNavigationButton: NSButton {
         guard navigationAction == .zoom || navigationAction == .pan else { super.mouseUp(with: event); return }
         highlight(false)
         if !didDrag, navigationAction == .zoom { activate() }
+    }
+}
+
+private struct BoxDrag: Sendable {
+    let start: NSPoint
+    var end: NSPoint
+    let extend: Bool
+    let original: Set<UUID>
+    var active = false
+    var rectangle: NSRect {
+        NSRect(x: min(start.x,end.x),y: min(start.y,end.y),width: abs(end.x-start.x),height: abs(end.y-start.y))
+    }
+}
+
+@MainActor
+private final class SelectionMarqueeView: NSView {
+    var rectangle: NSRect? { didSet { needsDisplay = true } }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let rectangle, !rectangle.isEmpty else { return }
+        let accent = NSColor(AppTheme.accent)
+        accent.withAlphaComponent(0.12).setFill(); NSBezierPath(rect: rectangle).fill()
+        accent.setStroke()
+        let border = NSBezierPath(rect: rectangle.insetBy(dx: 0.5,dy: 0.5))
+        border.lineWidth = 1; border.stroke()
     }
 }
 
