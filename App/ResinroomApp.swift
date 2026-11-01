@@ -10,6 +10,8 @@ enum AppTheme {
     static let panelHeader = gray(26) // #1A1A1A
     static let panelBackground = gray(21) // #151515
     static let controlBackground = gray(38) // #262626
+    static let panelInputBackground = gray(32) // Subtle resting input surface.
+    static let panelInputHover = gray(42)
     static let controlPressed = gray(51)
     static let propertySeparator = gray(36) // #242424
     private static func gray(_ byte: Double) -> Color {
@@ -49,7 +51,25 @@ struct NeutralDropdown: View {
         NativeDropdown(selection: $selection, options: options, label: label)
             .frame(height: 18).frame(maxWidth: .infinity)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
+            .modifier(PanelInputSurface())
+    }
+}
+
+/// Quiet input fill with restrained pointer and keyboard-focus feedback.
+struct PanelInputSurface: ViewModifier {
+    var focused = false
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+    func body(content: Content) -> some View {
+        content
+            .background(enabled && hovered ? AppTheme.panelInputHover : AppTheme.panelInputBackground,
+                        in: RoundedRectangle(cornerRadius:7,style:.continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius:7,style:.continuous)
+                    .strokeBorder(enabled && focused ? AppTheme.accent : Color.clear,lineWidth:1)
+                    .allowsHitTesting(false)
+            }
+            .onHover { hovered = $0 }
     }
 }
 

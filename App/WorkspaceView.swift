@@ -305,10 +305,9 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(AppTheme.panelHeader)
+                .padding(.horizontal,12).padding(.top,14).padding(.bottom,6)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
@@ -715,18 +714,28 @@ struct SupportSettingsView: View {
         HStack {
             Text(label)
             Spacer(minLength: 12)
-            HStack(spacing: 4) {
-                TextField("", value: Binding(get: { workspace.supportSettings[keyPath: path] * scale },
-                                             set: { workspace.supportSettings[keyPath: path] = $0 / scale }),
-                          format: .number.precision(.fractionLength(0...2)))
-                    .textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                    .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
-                    .frame(width: 78)
-                    .accessibilityLabel(label)
-                Text(unit).foregroundStyle(.secondary).frame(width: 22, alignment: .leading)
-            }
+            SupportNumberInput(value: Binding(get: { workspace.supportSettings[keyPath: path] * scale },
+                                               set: { workspace.supportSettings[keyPath: path] = $0 / scale }),
+                               label: label,unit:unit)
         }
+    }
+}
+
+
+private struct SupportNumberInput: View {
+    @Binding var value: Double
+    let label: String
+    let unit: String
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack(spacing:4) {
+            TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
+                .textFieldStyle(.plain).multilineTextAlignment(.trailing)
+                .foregroundStyle(.white).focused($focused).accessibilityLabel(label)
+            Text(unit).font(.system(size:10)).foregroundStyle(.secondary)
+                .frame(width:20,alignment:.trailing).allowsHitTesting(false)
+        }.padding(.horizontal,8).frame(width:104,height:26)
+            .modifier(PanelInputSurface(focused:focused))
     }
 }
 

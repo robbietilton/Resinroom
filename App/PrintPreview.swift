@@ -432,9 +432,9 @@ struct PreviewDetailsSection<Content: View>: View {
     }
     var body: some View {
         VStack(alignment: .leading,spacing: 0) {
-            Text(title).font(.system(size: 14,weight: .semibold))
-                .frame(maxWidth: .infinity,alignment: .leading).padding(12)
-                .background(AppTheme.panelHeader)
+            Text(title).font(.system(size: 13,weight: .semibold))
+                .frame(maxWidth: .infinity,alignment: .leading)
+                .padding(.horizontal,12).padding(.top,14).padding(.bottom,6)
             VStack(alignment: .leading,spacing: 9) { content }
                 .font(.system(size: 12)).frame(maxWidth: .infinity,alignment: .leading)
                 .padding(12)
