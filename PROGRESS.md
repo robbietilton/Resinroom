@@ -660,3 +660,7 @@ Replaced the borderless-picker styling modifier with a shared NeutralDropdown me
 ## Default orthographic viewport — 2026-10-31
 
 Camera now starts in orthographic projection, including Home resets. Projection toggling and sharing the user's current camera between Prepare/3D Preview remain. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing backlog unchanged.
+
+## Subtle viewport background gradient — 2026-10-31
+
+Added a screen-space Metal background pass fading from black at the top to #1D1D1D charcoal at the bottom in Prepare/3D Preview. It stays fixed while orbiting and renders before geometry with depth writes disabled. Build-plate fill remains #1D1D1D. Extended offscreen shader checks to verify gradient direction and brightness alongside selection-mask/outline behavior. Release build (`bash Scripts/build.sh`), `swift Scripts/check-shader.swift`, and `git diff --check` passed. Existing backlog unchanged.

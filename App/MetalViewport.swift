@@ -432,6 +432,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let pipeline: MTLRenderPipelineState
     private let selectionPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
+    private let backgroundPipeline: MTLRenderPipelineState
     private let selectionDepth: MTLDepthStencilState
     private var selectionTexture: MTLTexture?
     private let depth: MTLDepthStencilState
@@ -458,8 +459,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         zero.withUnsafeBytes { empty.replace(region: MTLRegionMake2D(0,0,1,1),mipmapLevel: 0,withBytes: $0.baseAddress!,bytesPerRow: 4) }
         emptySlice = empty
         view.colorPixelFormat = .bgra8Unorm_srgb; view.depthStencilPixelFormat = .depth32Float
-        let background = AppTheme.viewportBackgroundLinear
-        view.clearColor = MTLClearColor(red: background,green: background,blue: background,alpha: 1)
+        view.clearColor = MTLClearColor(red: 0,green: 0,blue: 0,alpha: 1)
         view.isPaused = true; view.enableSetNeedsDisplay = true
         let library = try device.makeLibrary(source: Self.shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -485,6 +485,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         outline.colorAttachments[0].pixelFormat = view.colorPixelFormat
         outline.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         outlinePipeline = try device.makeRenderPipelineState(descriptor: outline)
+        let background = MTLRenderPipelineDescriptor()
+        background.vertexFunction = library.makeFunction(name: "outlineVertex")
+        background.fragmentFunction = library.makeFunction(name: "backgroundFragment")
+        background.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        background.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+        backgroundPipeline = try device.makeRenderPipelineState(descriptor: background)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -585,10 +591,16 @@ final class Renderer: NSObject, MTKViewDelegate {
         let vp = camera.matrix(aspect: Float(view.drawableSize.width/max(view.drawableSize.height,1)))
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0) {
-            var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,0))
+            var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
         }
+        // Screen-space background stays fixed while orbiting and never writes scene depth.
+        encoder.setRenderPipelineState(backgroundPipeline); encoder.setDepthStencilState(overlay)
+        let background = Float(AppTheme.viewportBackgroundLinear)
+        uniforms(matrix_identity_float4x4,SIMD4(background,background,background,1),mode: -1)
+        encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)
+        encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth)
         // With supports shown, the plate is drawn lower so the parts sit on their pillars as they will print.
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
         let plateGray = AppTheme.plateBackgroundLinear
@@ -786,6 +798,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         return { float4(p*2.0-1.0,0,1) };
     }
     fragment float selectionFragment() { return 1.0; }
+    fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
+        // Metal pixel Y starts at the top of the drawable.
+        float t = clamp(in.position.y/max(u.options.w,1.0),0.0,1.0);
+        return float4(u.color.rgb*t,1);
+    }
     fragment float4 outlineFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], texture2d<float> mask [[texture(0)]]) {
         constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::nearest);
         float2 p = in.position.xy;

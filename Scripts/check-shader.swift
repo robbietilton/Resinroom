@@ -90,4 +90,21 @@ func pixel(_ x: Int, _ y: Int) -> [UInt8] { Array(result[((y*16+x)*4)..<((y*16+x
 precondition(pixel(7,7) == pixel(1,1), "Outline recolored the model interior")
 precondition(pixel(5,7)[2] > pixel(1,1)[2]+100, "Missing exterior selection outline")
 precondition(pixel(4,7) == pixel(1,1), "Outline exceeds requested screen width")
-print("PASS: base/mask/outline pipelines compile; offscreen GPU checks preserve interiors, outline silhouettes and reject occluded selection (no UI automation).")
+let backgroundDescriptor = MTLRenderPipelineDescriptor()
+backgroundDescriptor.vertexFunction = library.makeFunction(name: "outlineVertex")
+backgroundDescriptor.fragmentFunction = library.makeFunction(name: "backgroundFragment")
+backgroundDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+backgroundDescriptor.depthAttachmentPixelFormat = .depth32Float
+let backgroundPipeline = try device.makeRenderPipelineState(descriptor: backgroundDescriptor)
+let backgroundCommand = queue.makeCommandBuffer()!, backgroundEncoder = backgroundCommand.makeRenderCommandEncoder(descriptor: pass)!
+backgroundEncoder.setRenderPipelineState(backgroundPipeline); backgroundEncoder.setDepthStencilState(overlayDepth)
+var backgroundUniforms = CheckUniforms()
+let grey = Float(pow((29.0/255+0.055)/1.055,2.4))
+backgroundUniforms.color = SIMD4(grey,grey,grey,1); backgroundUniforms.options.w = 16
+backgroundEncoder.setFragmentBytes(&backgroundUniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
+backgroundEncoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)
+backgroundEncoder.endEncoding(); finish(backgroundCommand)
+let backdrop = read(output,bytesPerPixel: 4)
+let top = backdrop[8*4+2], bottom = backdrop[(15*16+8)*4+2]
+precondition(top < 10 && bottom >= 27 && bottom <= 29 && top < bottom, "Viewport gradient is reversed or has incorrect brightness")
+print("PASS: base/mask/outline/background pipelines and offscreen selection/gradient checks (no UI automation).")
