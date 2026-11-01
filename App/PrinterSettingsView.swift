@@ -124,8 +124,7 @@ struct NativePrinterSelector: NSViewRepresentable {
             case .online: status = selected ? printer.statusText : "Not connected"; disconnect = selected
             }
             let item = PrinterSelectorButton.printerItem(name:config.name,status:status,id:config.id,
-                selected:selected,disconnect:disconnect,target:context.coordinator,action:#selector(Coordinator.printerCommand(_:)))
-            item.toolTip = selected ? printer.statusText : "Not connected"
+                selected:selected,disconnect:disconnect,connecting:selected && printer.phase == .connecting,target:context.coordinator,action:#selector(Coordinator.printerCommand(_:)))
             menu.addItem(item)
         }
         menu.addItem(.separator())
@@ -209,7 +208,7 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
 final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
     private var trackingMenu: NSMenu?
     private var pendingMenu: NSMenu?
-    static func printerItem(name: String,status: String,id: UUID,selected: Bool,disconnect: Bool,
+    static func printerItem(name: String,status: String,id: UUID,selected: Bool,disconnect: Bool,connecting: Bool = false,
                             target: AnyObject,action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title:"\(name) • \(status)",action:nil,keyEquivalent:"")
         item.state = selected ? .on : .off
@@ -218,6 +217,10 @@ final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
             let command = NSMenuItem(title:title,action:action,keyEquivalent:"")
             command.target = target; command.tag = tag; command.representedObject = id.uuidString
             return command
+        }
+        if connecting {
+            let status = NSMenuItem(title:"Connecting…",action:nil,keyEquivalent:"")
+            status.isEnabled = false; submenu.addItem(status); submenu.addItem(.separator())
         }
         if !selected { submenu.addItem(command("Use printer",0)); submenu.addItem(.separator()) }
         submenu.addItem(command(disconnect ? "Disconnect" : "Connect",disconnect ? -2 : -1))

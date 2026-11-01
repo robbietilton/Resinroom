@@ -13,6 +13,11 @@ for (selected,disconnect) in [(true,false),(true,true),(false,false)] {
     precondition(command.representedObject as? String == id.uuidString && command.target === target)
     precondition(row.submenu!.items.count == (selected ? 1 : 3))
 }
+let connectingRow = PrinterSelectorButton.printerItem(name:"Photon P1",status:"Connecting…",id:id,selected:true,
+    disconnect:true,connecting:true,target:target,action:#selector(NSObject.description))
+precondition(connectingRow.toolTip == nil)
+precondition(connectingRow.submenu!.items[0].title == "Connecting…" && !connectingRow.submenu!.items[0].isEnabled)
+precondition(connectingRow.submenu!.items.last!.title == "Disconnect")
 let button = PrinterSelectorButton(frame:.zero,pullsDown:true)
 let initial = PrinterSelectorButton.makeMenu(title:"Photon P1")
 let printer = NSMenuItem(title:"Photon P1",action:nil,keyEquivalent:""); printer.tag = 1; printer.state = .on
