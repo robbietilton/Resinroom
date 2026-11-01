@@ -68,6 +68,17 @@ final class ViewportView: MTKView {
     private var drag: GizmoDrag?
     private var boxDrag: BoxDrag?
     override var acceptsFirstResponder: Bool { true }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        // AppKit otherwise selects the first editable sidebar field (Support Spacing).
+        // Establish focus once on viewport attachment, not during subsequent scene updates.
+        window.initialFirstResponder = self
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.window === window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
