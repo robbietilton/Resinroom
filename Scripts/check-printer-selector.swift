@@ -3,6 +3,16 @@ import Foundation
 let source = try String(contentsOfFile:"App/PrinterSettingsView.swift",encoding:.utf8)
 let cell = String(source[source.range(of:"enum HeaderControlMetrics")!.lowerBound...])
 let checks = #"""
+let target = NSObject(), id = UUID()
+for (selected,disconnect) in [(true,false),(true,true),(false,false)] {
+    let row = PrinterSelectorButton.printerItem(name:"Photon P1",status:"Offline",id:id,selected:selected,
+        disconnect:disconnect,target:target,action:#selector(NSObject.description))
+    precondition(row.title == "Photon P1 • Offline" && row.state == (selected ? .on : .off))
+    let command = row.submenu!.items.last!
+    precondition(command.title == (disconnect ? "Disconnect" : "Connect") && command.tag == (disconnect ? -2 : -1))
+    precondition(command.representedObject as? String == id.uuidString && command.target === target)
+    precondition(row.submenu!.items.count == (selected ? 1 : 3))
+}
 let button = PrinterSelectorButton(frame:.zero,pullsDown:true)
 let initial = PrinterSelectorButton.makeMenu(title:"Photon P1")
 let printer = NSMenuItem(title:"Photon P1",action:nil,keyEquivalent:""); printer.tag = 1; printer.state = .on

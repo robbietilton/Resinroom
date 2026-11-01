@@ -114,19 +114,19 @@ struct NativePrinterSelector: NSViewRepresentable {
         guard context.coordinator.signature != signature else { return }
         context.coordinator.signature = signature
         let menu = PrinterSelectorButton.makeMenu(title:cell.printerName)
-        for (index,config) in store.printers.enumerated() {
-            let item = NSMenuItem(title:config.name,action:nil,keyEquivalent:"")
-            item.tag = index+1; item.state = config.id == store.selectedID ? .on : .off
+        for config in store.printers {
+            let selected = config.id == store.selectedID
+            let status: String
+            let disconnect: Bool
+            switch printer.phase {
+            case .off,.failed: status = selected ? "Offline" : "Not connected"; disconnect = false
+            case .connecting: status = selected ? "Connecting…" : "Not connected"; disconnect = selected
+            case .online: status = selected ? printer.statusText : "Not connected"; disconnect = selected
+            }
+            let item = PrinterSelectorButton.printerItem(name:config.name,status:status,id:config.id,
+                selected:selected,disconnect:disconnect,target:context.coordinator,action:#selector(Coordinator.printerCommand(_:)))
+            item.toolTip = selected ? printer.statusText : "Not connected"
             menu.addItem(item)
-        }
-        if store.selected != nil {
-            menu.addItem(.separator())
-            let status = NSMenuItem(title:printer.statusText,action:nil,keyEquivalent:""); status.isEnabled = false
-            menu.addItem(status)
-            let connect: Bool
-            switch printer.phase { case .off,.failed: connect = true; default: connect = false }
-            let item = NSMenuItem(title:connect ? "Connect" : "Disconnect",action:nil,keyEquivalent:"")
-            item.tag = connect ? -1 : -2; menu.addItem(item)
         }
         menu.addItem(.separator())
         for (title,tag) in [("Add printer…",-3),("Manage printers…",-4)] {
@@ -140,20 +140,27 @@ struct NativePrinterSelector: NSViewRepresentable {
         var parent: NativePrinterSelector
         var signature: [String] = []
         init(_ parent: NativePrinterSelector) { self.parent = parent }
+        @objc func printerCommand(_ item: NSMenuItem) {
+            guard let value = item.representedObject as? String,let id = UUID(uuidString:value),
+                  let config = parent.store.printers.first(where:{ $0.id == id }) else { return }
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            switch item.tag {
+            case -1:
+                if parent.store.selectedID == id { parent.store.connect() }
+                else { parent.store.select(id,connect:true) }
+            case -2:
+                if parent.store.selectedID == id { parent.store.disconnect() }
+            default:
+                if parent.store.selectedID != id { parent.store.select(id,connect:config.autoConnect) }
+            }
+        }
         @objc func choose(_ sender: NSPopUpButton) {
             let tag = sender.selectedItem?.tag ?? 0
             NSApp.keyWindow?.makeFirstResponder(nil)
             switch tag {
-            case -1: parent.store.connect()
-            case -2: parent.store.disconnect()
             case -3: parent.add()
             case -4: parent.manage()
-            default:
-                let index = tag-1
-                if parent.store.printers.indices.contains(index) {
-                    let config = parent.store.printers[index]
-                    if parent.store.selectedID != config.id { parent.store.select(config.id,connect:config.autoConnect) }
-                }
+            default: break
             }
             sender.selectItem(at:0)
         }
@@ -202,6 +209,21 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
 final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
     private var trackingMenu: NSMenu?
     private var pendingMenu: NSMenu?
+    static func printerItem(name: String,status: String,id: UUID,selected: Bool,disconnect: Bool,
+                            target: AnyObject,action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title:"\(name) • \(status)",action:nil,keyEquivalent:"")
+        item.state = selected ? .on : .off
+        let submenu = NSMenu(); submenu.autoenablesItems = false
+        func command(_ title: String,_ tag: Int) -> NSMenuItem {
+            let command = NSMenuItem(title:title,action:action,keyEquivalent:"")
+            command.target = target; command.tag = tag; command.representedObject = id.uuidString
+            return command
+        }
+        if !selected { submenu.addItem(command("Use printer",0)); submenu.addItem(.separator()) }
+        submenu.addItem(command(disconnect ? "Disconnect" : "Connect",disconnect ? -2 : -1))
+        item.submenu = submenu
+        return item
+    }
     static func makeMenu(title: String) -> NSMenu {
         let menu = NSMenu(); menu.autoenablesItems = false
         // AppKit needs a title item for a pull-down, but it must never become a row.
