@@ -795,3 +795,9 @@ Next: user visually compares Scraper edge on/off, reviews the first pad layers, 
 ## Neutral import-units dropdown and Cancel button — 2026-11-01
 
 Replaced the import sheet's remaining native SwiftUI Picker with the shared NeutralDropdown (grey background, white title, trailing up/down arrows), keeping ImportUnit bindings and the visible Source units label. Cancel now explicitly uses NeutralButtonStyle for grey/white styling; Escape and the orange Import default action remain. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/screenshots. Existing manual/physical-print backlog unchanged.
+
+## Replace legacy tool keys with Tab/A — 2026-11-01
+
+Removed Q/W/E tool-selection handlers and their tooltip references; R remains modal Rotate, S modal Scale and G modal Move. Tab now cycles Select → Move → Rotate → Scale, Shift+Tab reverses, and A chooses Select. Shared Prepare shortcut routing covers viewport/Objects focus while skipping text editors, modifiers reserved for app commands, busy work and active pointer interactions. Tool switches cancel an unfinished keyboard transform before selecting the next tool. Key repeats are consumed without extra cycles/focus jumps. Text fields keep native Tab/typing behavior; Cmd-A still selects all. Toolbar tooltips and README reflect the new mapping.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed; source checks confirm no Q/W/E handlers remain. No UI automation/capture. Next: user tests Tab/A and G/R/S alongside normal text-field navigation; prior manual/physical-print backlog unchanged.

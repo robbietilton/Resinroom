@@ -183,7 +183,7 @@ struct WorkspaceView: View {
         HStack(spacing: 12) {
             Picker("Tool", selection: $workspace.tool) {
                 ForEach(TransformTool.allCases) { tool in
-                    Image(systemName: tool.symbol).help("\(tool.rawValue) (\(tool.key))").tag(tool)
+                    Image(systemName: tool.symbol).help("\(tool.rawValue) (\(tool.key)) · Tab cycles tools").tag(tool)
                 }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
             if !workspace.selection.isEmpty {
