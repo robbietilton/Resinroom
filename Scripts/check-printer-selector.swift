@@ -3,6 +3,24 @@ import Foundation
 let source = try String(contentsOfFile:"App/PrinterSettingsView.swift",encoding:.utf8)
 let cell = String(source[source.range(of:"enum HeaderControlMetrics")!.lowerBound...])
 let checks = #"""
+let button = PrinterSelectorButton(frame:.zero,pullsDown:true)
+let initial = PrinterSelectorButton.makeMenu(title:"Photon P1")
+let printer = NSMenuItem(title:"Photon P1",action:nil,keyEquivalent:""); printer.tag = 1; printer.state = .on
+initial.addItem(printer)
+button.installMenu(initial)
+precondition(initial.items.filter { !$0.isHidden }.count == 1,"Only the real printer row may appear")
+precondition(initial.items[0].isHidden && !initial.items[0].isEnabled,"Title placeholder must stay hidden")
+button.menuWillOpen(initial) // Exercise delegate lifecycle without opening any UI.
+let connecting = PrinterSelectorButton.makeMenu(title:"Connecting")
+let online = PrinterSelectorButton.makeMenu(title:"Online")
+button.installMenu(connecting); button.installMenu(online)
+precondition(button.menu === initial,"Status updates must not replace the menu while tracking")
+button.selectItem(at:1)
+button.menuDidClose(initial)
+precondition(button.selectedItem?.tag == 1,"Keep action identity until native dispatch")
+RunLoop.main.run(until:Date(timeIntervalSinceNow:0.05))
+precondition(button.menu === online,"Latest queued status must apply after close")
+precondition(button.selectedItem === online.items[0] && online.items[0].isHidden)
 for scale in [1,2] {
     for name in ["Photon P1",String(repeating:"Long printer name ",count:8)] {
     for hovered in [false,true] {
@@ -34,7 +52,7 @@ for scale in [1,2] {
     }
 }
 
-print("PASS: compact name → status without chevron, clear at rest and matching hover shape for short/long names at 1×/2× (offscreen).")
+print("PASS: hidden title, deferred menu updates/action identity; compact name → status without chevron, clear at rest and matching hover shape for short/long names at 1×/2× (offscreen).")
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-printer-selector-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }

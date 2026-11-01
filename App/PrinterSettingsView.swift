@@ -113,8 +113,7 @@ struct NativePrinterSelector: NSViewRepresentable {
         let signature = store.printers.map { $0.id.uuidString+":"+$0.name } + [store.selectedID?.uuidString ?? "",printer.statusText]
         guard context.coordinator.signature != signature else { return }
         context.coordinator.signature = signature
-        let menu = NSMenu(); menu.autoenablesItems = false
-        menu.addItem(withTitle:cell.printerName,action:nil,keyEquivalent:"") // Native pull-down title item.
+        let menu = PrinterSelectorButton.makeMenu(title:cell.printerName)
         for (index,config) in store.printers.enumerated() {
             let item = NSMenuItem(title:config.name,action:nil,keyEquivalent:"")
             item.tag = index+1; item.state = config.id == store.selectedID ? .on : .off
@@ -133,7 +132,7 @@ struct NativePrinterSelector: NSViewRepresentable {
         for (title,tag) in [("Add printer…",-3),("Manage printers…",-4)] {
             let item = NSMenuItem(title:title,action:nil,keyEquivalent:""); item.tag = tag; menu.addItem(item)
         }
-        button.menu = menu; button.selectItem(at:0)
+        (button as? PrinterSelectorButton)?.installMenu(menu)
         button.setAccessibilityLabel("\(cell.printerName), \(printer.statusText). Printer selector")
         button.needsDisplay = true
     }
@@ -200,7 +199,34 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
     }
 }
 
-final class PrinterSelectorButton: NSPopUpButton {
+final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
+    private var trackingMenu: NSMenu?
+    private var pendingMenu: NSMenu?
+    static func makeMenu(title: String) -> NSMenu {
+        let menu = NSMenu(); menu.autoenablesItems = false
+        // AppKit needs a title item for a pull-down, but it must never become a row.
+        let placeholder = NSMenuItem(title:title,action:nil,keyEquivalent:"")
+        placeholder.isHidden = true; placeholder.isEnabled = false
+        menu.addItem(placeholder)
+        return menu
+    }
+    func installMenu(_ replacement: NSMenu) {
+        guard trackingMenu == nil else { pendingMenu = replacement; return }
+        replacement.delegate = self
+        menu = replacement; selectItem(at:0)
+    }
+    func menuWillOpen(_ menu: NSMenu) { trackingMenu = menu }
+    func menuDidClose(_ menu: NSMenu) {
+        // Preserve the selected action until AppKit dispatches it after tracking ends.
+        DispatchQueue.main.async { [weak self,weak menu] in
+            guard let self,let menu,self.trackingMenu === menu else { return }
+            self.trackingMenu = nil
+            if let pending = self.pendingMenu {
+                self.pendingMenu = nil; self.installMenu(pending)
+            }
+        }
+    }
+
     private var hoverArea: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
