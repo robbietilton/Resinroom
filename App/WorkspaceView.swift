@@ -563,11 +563,14 @@ struct SupportSettingsView: View {
             HStack {
                 Text("Preset")
                 Spacer(minLength: 12)
+                HStack(spacing: 4) {
                 Picker("Preset", selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
                                                 set: { name in if let p = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: p) } })) {
                 ForEach(SLASupports.Settings.Preset.allCases) { Text($0.rawValue).tag($0.rawValue) }
                 if workspace.supportSettings.preset == nil { Text("Custom").tag("Custom") }
-                }.labelsHidden().modifier(NeutralDropdown()).frame(width: 104)
+                }.labelsHidden().modifier(NeutralDropdown()).frame(width: 78)
+                Color.clear.frame(width: 22, height: 1).accessibilityHidden(true) // Match the unit column below.
+                }
             }
             Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Spacing", \.spacing, unit: "mm")

@@ -605,3 +605,7 @@ Validation: sampled only the user-supplied image file (no UI capture); Release b
 ## Exact header and separator shades — 2026-10-31
 
 Set shared panel headers to #1D1D1D and support property separators to #242424 per user request. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing slicing/transfer backlog unchanged.
+
+## Dropdown widths and alignment — 2026-10-31
+
+NeutralDropdown now expands its content/background to the offered width, making the material selector fill the card's padded interior. Support preset uses the same 78 pt width as numeric inputs with a matching empty 22 pt unit column and 4 pt gap, aligning both dropdown edges with the input boxes below. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. User visual confirmation remains manual. Existing slicing/transfer backlog unchanged.

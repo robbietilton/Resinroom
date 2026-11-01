@@ -38,6 +38,7 @@ struct NeutralDropdown: ViewModifier {
     func body(content: Content) -> some View {
         content.tint(.gray).accentColor(.white).foregroundStyle(.white)
             .buttonStyle(.borderless)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
     }
