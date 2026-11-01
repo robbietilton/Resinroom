@@ -870,3 +870,9 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 ## Restore native traffic-light placement — 2026-11-01
 
 Removed WindowDragArea's viewDidMoveToWindow/layout overrides that vertically repositioned NSWindow buttons. macOS now owns their normal placement; printer selector/header spacing and native header dragging remain. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/screenshots or new tests for this native-placement restoration. Prior manual/physical-print backlog remains.
+
+## Try refined solid sidebar cards — 2026-11-01
+
+User approved trying the suggested refinements after confirming the prior UI was committed/pushed (45f5848). Settings cards now have 12 pt outer radii instead of 14. Shared header grey is #1A1A1A instead of #1D1D1D, reducing contrast against #151515 bodies; Preview cards inherit the same header tone. Support settings use inset separators aligned to content rather than full-bleed row lines, grouped as preset, tip/pillar diameters, placement (spacing/lift/overhang), and brace/scraper toggles. Groups have more breathing room and no separator between each individual setting. Status and the support qualification note sit in a separated 11 pt secondary footer. Field widths, preset geometry, accent and behavior remain unchanged.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/screenshots, no new tests for this styling trial. Next: user compares the quieter hierarchy and density to prior commit; all previous manual/physical-print checks remain outstanding.

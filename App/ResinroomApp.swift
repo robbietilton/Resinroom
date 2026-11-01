@@ -7,7 +7,7 @@ enum AppTheme {
     static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
     static let accentLinearRGBA = SIMD4<Float>(Float(linearChannel(Double(accentRGBA.x))), Float(linearChannel(Double(accentRGBA.y))), Float(linearChannel(Double(accentRGBA.z))), 1)
     static let background = Color.black // #000000
-    static let panelHeader = gray(29) // #1D1D1D
+    static let panelHeader = gray(26) // #1A1A1A
     static let panelBackground = gray(21) // #151515
     static let controlBackground = gray(38) // #262626
     static let controlPressed = gray(51)

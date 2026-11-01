@@ -314,7 +314,7 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
                 .padding(12)
         }
         .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -653,8 +653,8 @@ struct SupportSettingsView: View {
                     .tint(AppTheme.accent)
             }
         } content: {
-            VStack(alignment: .leading, spacing: 12) {
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 14) {
             HStack {
                 Text("Preset")
                 Spacer(minLength: 12)
@@ -668,40 +668,48 @@ struct SupportSettingsView: View {
                                     + (workspace.supportSettings.preset == nil ? [DropdownOption("Custom")] : []),
                                 label: "Support preset").frame(width: 104)
             }
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
-            field("Spacing", \.spacing, unit: "mm")
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
-            field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
-            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
-            field("Lift above pad", \.elevation, unit: "mm")
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
-            field("Overhang angle", \.overhangAngle, unit: "°")
-                .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
+            groupDivider
+            VStack(spacing: 8) {
+                field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+                field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
+            }
+            groupDivider
+            VStack(spacing: 8) {
+                field("Spacing", \.spacing, unit: "mm")
+                field("Lift above pad", \.elevation, unit: "mm")
+                field("Overhang angle", \.overhangAngle, unit: "°")
+                    .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
+            }
+            groupDivider
+            VStack(spacing: 12) {
             HStack {
                 Text("Brace tall pillars")
                 Spacer()
                 Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing)
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
-            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             HStack {
                 Text("Scraper edge")
                 Spacer()
                 Toggle("Scraper edge",isOn: $workspace.supportSettings.padBevel)
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
+            }
             }.disabled(!workspace.generateSupports)
+            groupDivider
+            VStack(alignment: .leading,spacing:8) {
             if let message = workspace.supportMessage {
                 Text(message).foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text("Resinroom’s own supports aren’t proven in a print yet. Start with Normal.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.font(.system(size: 11))
             }.font(.caption)
         }
+    }
+    private var groupDivider: some View {
+        Rectangle().fill(AppTheme.propertySeparator).frame(height:1)
     }
     private func field(_ label: String, _ path: WritableKeyPath<SLASupports.Settings, Double>, unit: String, scale: Double = 1) -> some View {
         HStack {
