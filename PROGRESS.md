@@ -668,3 +668,7 @@ Added a screen-space Metal background pass fading from black at the top to #1D1D
 ## Upright pan hand with left thumb — 2026-10-31
 
 Corrected the outline hand transformation to horizontal mirroring instead of vertical mirroring. Fingers now point up and the thumb is on the left. Verified the isolated generated symbol asset (no live UI capture), Release build (`bash Scripts/build.sh`), and `git diff --check`. Existing backlog unchanged.
+
+## Restore native dropdown styling with trailing arrows — 2026-10-31
+
+User rejected the custom Menu redesign. Restored Source units and Device printer selectors to their pre-redesign controls. Material/Support preset now use native borderless NSPopUpButton controls inside the previous #262626 rounded background with 8 pt horizontal / 4 pt vertical padding. A popup-cell subclass reserves title space and draws the up/down arrow at the actual trailing edge instead of next to the text; the native menu/keyboard selection behavior is retained. Material stays full width and Preset stays aligned to 78 pt numeric inputs. Values remain keyed by IDs, including distinct menu options with duplicate displayed titles and saved material profiles. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Manual appearance/menu interaction confirmation remains with the user; existing backlog unchanged.

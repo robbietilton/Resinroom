@@ -123,10 +123,7 @@ struct WorkspaceView: View {
                 Text("Choose model units").font(.title2.bold())
                 Text(workspace.pendingImport?.lastPathComponent ?? "").foregroundStyle(.secondary)
                 Text("STL and OBJ don’t reliably specify units. Choose the units used when this file was exported.").fixedSize(horizontal: false, vertical: true)
-                NeutralDropdown(importUnit.rawValue, label: "Source units") {
-                    Picker("Source units", selection: $importUnit) { ForEach(ImportUnit.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.inline).labelsHidden()
-                }
+                Picker("Source units", selection: $importUnit) { ForEach(ImportUnit.allCases) { Text($0.rawValue).tag($0) } }
                 HStack {
                     Spacer()
                     Button("Cancel", action: workspace.skipPendingImport).keyboardShortcut(.cancelAction)
@@ -233,6 +230,15 @@ struct WorkspaceView: View {
             .accessibilityValue(objectsPanelExpanded ? "Expanded" : "Collapsed")
     }
 
+    private var materialOptions: [DropdownOption] {
+        var options = [DropdownOption("", workspace.isLoadingMaterials ? "Loading materials…" : "Select material")]
+        if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
+            options.append(DropdownOption(saved.id, saved.label + " (saved)"))
+        }
+        options += workspace.materials.map { DropdownOption($0.id, $0.label) }
+        return options
+    }
+
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -253,15 +259,9 @@ struct WorkspaceView: View {
                     Text("Material")
                 } content: {
                 VStack(alignment: .leading, spacing: 10) {
-                    NeutralDropdown(workspace.isLoadingMaterials ? "Loading materials…" : (workspace.material?.label ?? "Select material"), label: "Material") {
-                        Picker("Preset", selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial)) {
-                            Text(workspace.isLoadingMaterials ? "Loading materials…" : "Select material").tag("")
-                            if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
-                                Text(saved.label + " (saved)").tag(saved.id)
-                            }
-                            ForEach(workspace.materials) { profile in Text(profile.label).tag(profile.id) }
-                        }.pickerStyle(.inline).labelsHidden()
-                    }.disabled(workspace.isLoadingMaterials)
+                    NeutralDropdown(selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial),
+                                    options: materialOptions, label: "Material")
+                        .disabled(workspace.isLoadingMaterials)
                     if let profile = workspace.material {
                         Text(profile.resin).font(.subheadline.bold())
                         LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
@@ -429,7 +429,7 @@ struct PrinterStatusView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let selected = store.selected {
                 HStack {
-                    NeutralDropdown(selected.name, label: "Printer") {
+                    Menu {
                         ForEach(store.printers) { p in
                             Button { store.select(p.id, connect: p.autoConnect) } label: {
                                 if p.id == selected.id { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
@@ -438,7 +438,9 @@ struct PrinterStatusView: View {
                         Divider()
                         Button("Add Printer…") { sheet = .add }
                         Button("Edit \(selected.name)…") { sheet = .edit(selected) }
-                    }
+                    } label: { Label(selected.name, systemImage: "printer").font(.headline) }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    Spacer()
                 }
                 Text("\(selected.model.details) · \(selected.host)").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 7) {
@@ -580,13 +582,11 @@ struct SupportSettingsView: View {
                 Text("Preset")
                 Spacer(minLength: 12)
                 HStack(spacing: 4) {
-                NeutralDropdown(workspace.supportSettings.preset?.rawValue ?? "Custom", label: "Support preset") {
-                Picker("Preset", selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
-                                                set: { name in if let p = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: p) } })) {
-                ForEach(SLASupports.Settings.Preset.allCases) { Text($0.rawValue).tag($0.rawValue) }
-                if workspace.supportSettings.preset == nil { Text("Custom").tag("Custom") }
-                }.pickerStyle(.inline).labelsHidden()
-                }.frame(width: 78)
+                NeutralDropdown(selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
+                                                   set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: preset) } }),
+                                options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
+                                    + (workspace.supportSettings.preset == nil ? [DropdownOption("Custom")] : []),
+                                label: "Support preset").frame(width: 78)
                 Color.clear.frame(width: 22, height: 1).accessibilityHidden(true) // Match the unit column below.
                 }
             }

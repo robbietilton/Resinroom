@@ -34,32 +34,94 @@ struct NeutralButtonStyle: ButtonStyle {
     }
 }
 
-struct NeutralDropdown<Content: View>: View {
+struct DropdownOption: Equatable {
+    let value: String
     let title: String
-    let accessibilityTitle: String
-    let content: Content
-    @Environment(\.isEnabled) private var isEnabled
-    init(_ title: String, label: String, @ViewBuilder content: () -> Content) {
-        self.title = title; accessibilityTitle = label; self.content = content()
-    }
+    init(_ value: String, _ title: String? = nil) { self.value = value; self.title = title ?? value }
+}
+
+/// Keep the previous native popup appearance/behavior; only draw its arrow at the trailing edge.
+struct NeutralDropdown: View {
+    @Binding var selection: String
+    let options: [DropdownOption]
+    let label: String
     var body: some View {
-        Menu { content } label: {
-            HStack(spacing: 6) {
-                Text(title).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold)).frame(width: 10)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8).padding(.vertical, 5)
+        NativeDropdown(selection: $selection, options: options, label: label)
+            .frame(height: 18).frame(maxWidth: .infinity)
+            .padding(.horizontal, 8).padding(.vertical, 4)
             .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+    }
+}
+
+private struct NativeDropdown: NSViewRepresentable {
+    @Binding var selection: String
+    let options: [DropdownOption]
+    let label: String
+    @Environment(\.isEnabled) private var isEnabled
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        let cell = TrailingArrowCell(textCell: "", pullsDown: false)
+        cell.arrowPosition = .noArrow
+        cell.alignment = .left
+        cell.lineBreakMode = .byTruncatingTail
+        cell.usesSingleLineMode = true
+        button.cell = cell
+        button.isBordered = false
+        button.font = .systemFont(ofSize: NSFont.systemFontSize)
+        button.contentTintColor = .white
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.target = context.coordinator; button.action = #selector(Coordinator.choose(_:))
+        return button
+    }
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.parent = self
+        if context.coordinator.lastOptions != options {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for (index, option) in options.enumerated() {
+                let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+                item.tag = index; menu.addItem(item)
+            }
+            button.menu = menu
+            context.coordinator.lastOptions = options
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
-        .opacity(isEnabled ? 1 : 0.45)
-        .accessibilityLabel(accessibilityTitle).accessibilityValue(title)
+        button.selectItem(at: options.firstIndex { $0.value == selection } ?? 0)
+        button.isEnabled = isEnabled
+        button.setAccessibilityLabel(label)
+        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            .foregroundColor: isEnabled ? NSColor.white : NSColor.disabledControlTextColor
+        ])
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.fittingSize.width, height: 18)
+    }
+    final class Coordinator: NSObject {
+        var parent: NativeDropdown
+        var lastOptions: [DropdownOption] = []
+        init(_ parent: NativeDropdown) { self.parent = parent }
+        @objc func choose(_ sender: NSPopUpButton) {
+            let index = sender.indexOfSelectedItem
+            guard parent.options.indices.contains(index) else { return }
+            parent.selection = parent.options[index].value
+        }
+    }
+    private final class TrailingArrowCell: NSPopUpButtonCell {
+        override func titleRect(forBounds rect: NSRect) -> NSRect {
+            var title = super.titleRect(forBounds: rect)
+            title.size.width = max(0, rect.maxX-14-title.minX)
+            return title
+        }
+        override func draw(withFrame rect: NSRect, in controlView: NSView) {
+            super.draw(withFrame: rect, in: controlView)
+            let color: NSColor = isEnabled ? .white : .disabledControlTextColor
+            let arrow = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))
+            arrow?.draw(in: NSRect(x: rect.maxX-10, y: rect.midY-6, width: 9, height: 12),
+                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
     }
 }
 
