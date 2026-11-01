@@ -30,6 +30,7 @@ Requires an Apple-silicon Mac, macOS 14+, Xcode with Swift 6 support, and a stab
 bash Scripts/test.sh
 bash Scripts/build.sh
 swift Scripts/check-shader.swift
+swift Scripts/check-gizmo.swift
 bash Scripts/relaunch.sh
 ```
 

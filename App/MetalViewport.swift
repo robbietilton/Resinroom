@@ -36,9 +36,11 @@ final class ViewportView: MTKView {
     var renderer: Renderer?
     var isSlicePreview = false
     let orientationCube = OrientationCubeView(frame: .zero)
+    fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
     func installOrientationCube() {
+        addSubview(transformOverlay)
         addSubview(selectionMarquee)
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
@@ -54,6 +56,7 @@ final class ViewportView: MTKView {
     }
     override func layout() {
         super.layout()
+        transformOverlay.frame = bounds
         selectionMarquee.frame = bounds
         orientationCube.frame = NSRect(x: max(0,bounds.width-90), y: max(0,bounds.height-88), width: 72, height: 72)
         for (index, button) in navigationButtons.enumerated() {
@@ -413,6 +416,72 @@ private struct GizmoDrag {
 
 private func axisVector(_ axis: Int) -> SIMD3<Float> { GizmoConstraint.axis(axis) }
 
+// MARK: Antialiased transform drawing
+private enum ViewportAxisPalette {
+    // The orientation cube and transform tools share these exact AppKit colors.
+    static let colors = [NSColor(calibratedRed: 0.96,green: 0.29,blue: 0.30,alpha: 1),
+                         NSColor(calibratedRed: 0.40,green: 0.76,blue: 0.35,alpha: 1),
+                         NSColor(calibratedRed: 0.29,green: 0.58,blue: 0.92,alpha: 1)]
+}
+fileprivate struct GizmoDrawing {
+    let points: [NSPoint]
+    let closed: Bool
+    let color: NSColor
+    let lineWidth: CGFloat
+    var fill: NSColor? = nil
+    var path: NSBezierPath {
+        let path = NSBezierPath()
+        if let first = points.first {
+            path.move(to: first)
+            for point in points.dropFirst() { path.line(to: point) }
+            if closed { path.close() }
+        }
+        path.lineWidth = lineWidth
+        path.lineJoinStyle = .miter
+        path.miterLimit = 8
+        path.lineCapStyle = .round
+        return path
+    }
+    func draw() {
+        let path = path
+        if let fill { fill.setFill(); path.fill() }
+        if lineWidth > 0 { color.setStroke(); path.stroke() }
+    }
+    static func convexHull(_ points: [NSPoint]) -> [NSPoint] {
+        let sorted = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        func cross(_ a: NSPoint,_ b: NSPoint,_ c: NSPoint) -> CGFloat {
+            (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+        }
+        func half(_ values: [NSPoint]) -> [NSPoint] {
+            var result: [NSPoint] = []
+            for p in values {
+                while result.count >= 2 && cross(result[result.count-2],result[result.count-1],p) <= 0 { result.removeLast() }
+                result.append(p)
+            }
+            return result
+        }
+        return Array(half(sorted).dropLast())+Array(half(Array(sorted.reversed())).dropLast())
+    }
+}
+@MainActor
+fileprivate final class TransformGizmoOverlay: NSView {
+    var drawings: [GizmoDrawing] = [] {
+        didSet {
+            // Only repaint the old/new handle area, rather than the entire Retina viewport.
+            let dirty = (oldValue+drawings).reduce(NSRect.null) {
+                $0.union($1.path.bounds.insetBy(dx: -$1.lineWidth-2,dy: -$1.lineWidth-2))
+            }
+            if !dirty.isNull { setNeedsDisplay(dirty.intersection(bounds)) }
+        }
+    }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.current?.shouldAntialias = true
+        for drawing in drawings { drawing.draw() }
+    }
+}
+// MARK: Camera
 struct Camera {
     var target = SIMD3<Float>(0,0,20)
     var distance: Float = 330
@@ -679,16 +748,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
             encoder.setFragmentTexture(plateLabel,index: 1)
         }
-        if let handles = gizmoGeometry(size: view.bounds.size) {
-            encoder.setDepthStencilState(overlay)
-            for (axis, vertices) in handles.enumerated() where !vertices.isEmpty {
-                guard let buffer = device.makeBuffer(bytes: vertices, length: vertices.count*MemoryLayout<Vertex>.stride) else { continue }
-                let colors = [SIMD4<Float>(0.93,0.32,0.36,1),SIMD4(0.40,0.85,0.50,1),SIMD4(0.38,0.58,1,1)]
-                let color = axis == highlightedAxis ? SIMD4<Float>(1,0.86,0.35,1) : (axis == 6 ? SIMD4<Float>(0.85,0.85,0.85,1) : colors[axis%3])
-                uniforms(matrix_identity_float4x4,color,mode: 1)
-                encoder.setVertexBuffer(buffer,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: vertices.count)
-            }
-        }
+        self.view?.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
         encoder.endEncoding()
         command.present(drawable); command.commit()
     }
@@ -850,42 +910,60 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         return best?.axis
     }
-    private func gizmoGeometry(size: CGSize) -> [[Vertex]]? {
-        guard let gizmo = gizmoShapes(size: size) else { return nil }
-        func vertex(_ p: SIMD3<Float>) -> Vertex { Vertex(position: p,normal: SIMD3(0,0,1)) }
-        return gizmo.shapes.enumerated().map { handle,shape in
-            let width = (handle == highlightedAxis ? 1.8 : 1.1)*gizmo.unit
-            var out: [Vertex] = []
-            for (a,b) in zip(shape.path,shape.path.dropFirst()) where visibleSegment(a,b,handle: handle,unit: gizmo.unit) {
-                let side = simd_cross(simd_normalize(b-a),toCamera(from: a))
-                guard simd_length_squared(side) > 1e-8 else { continue }
-                let s = simd_normalize(side)*width
-                out += [a-s,a+s,b+s,a-s,b+s,b-s].map(vertex)
+    /// Project the same world-space handle shapes used for picking into native vector paths.
+    /// AppKit supplies joined corners and coverage antialiasing at the window's backing scale.
+    private func gizmoDrawings(size: CGSize) -> [GizmoDrawing] {
+        guard let gizmo = gizmoShapes(size: size) else { return [] }
+        func project(_ points: [SIMD3<Float>]) -> [NSPoint]? {
+            let result = points.compactMap { screen($0,size: size) }.map { NSPoint(x: CGFloat($0.x),y: CGFloat($0.y)) }
+            return result.count == points.count ? result : nil
+        }
+        var drawings: [GizmoDrawing] = []
+        for (handle,shape) in gizmo.shapes.enumerated() {
+            let color = handle == highlightedAxis ? NSColor(srgbRed: 1,green: 0.86,blue: 0.35,alpha: 1) :
+                        (handle == 6 ? NSColor(calibratedWhite: 0.85,alpha: 1) : ViewportAxisPalette.colors[handle%3])
+            let width: CGFloat = handle == highlightedAxis ? 3.6 : 2.2
+            if shape.face.count == 4, let face = project(shape.face) {
+                drawings.append(GizmoDrawing(points: face,closed: true,color: color,lineWidth: width,
+                                             fill: handle == highlightedAxis ? color.withAlphaComponent(0.18) : nil))
+            } else {
+                var run: [SIMD3<Float>] = []
+                func appendRun() {
+                    guard run.count > 1, let points = project(run) else { run = []; return }
+                    let closed = run.first == run.last
+                    drawings.append(GizmoDrawing(points: closed ? Array(points.dropLast()) : points,
+                                                 closed: closed,color: color,lineWidth: width))
+                    run = []
+                }
+                for (a,b) in zip(shape.path,shape.path.dropFirst()) {
+                    if visibleSegment(a,b,handle: handle,unit: gizmo.unit) {
+                        if run.isEmpty { run.append(a) }; run.append(b)
+                    } else { appendRun() }
+                }
+                appendRun()
             }
-            if shape.face.count == 4, handle == highlightedAxis {
-                let f = shape.face
-                out += [f[0],f[1],f[2],f[0],f[2],f[3]].map(vertex)
-            }
-            guard tool != .rotate, handle < 3, let tip = shape.path.last else { return out }
+            guard tool != .rotate, handle < 3, let tip = shape.path.last else { continue }
             let direction = axisVector(handle)
             if tool == .scale {
-                // Actual 3D box tips rather than camera-facing squares.
                 let u = axisVector((handle+1)%3)*4*gizmo.unit, v = axisVector((handle+2)%3)*4*gizmo.unit
                 let w = direction*4*gizmo.unit
                 let corners = [tip-u-v-w,tip+u-v-w,tip+u+v-w,tip-u+v-w,
                                tip-u-v+w,tip+u-v+w,tip+u+v+w,tip-u+v+w]
-                for (a,b,c,d) in [(0,1,2,3),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)] {
-                    out += [corners[a],corners[b],corners[c],corners[a],corners[c],corners[d]].map(vertex)
+                if let points = project(corners) {
+                    // Fill the box silhouette once: no internal triangle edges or alpha seams.
+                    drawings.append(GizmoDrawing(points: GizmoDrawing.convexHull(points),closed: true,color: color,lineWidth: 0,fill: color))
                 }
             } else {
                 let side = simd_cross(direction,toCamera(from: tip))
                 if simd_length_squared(side) > 1e-8 {
-                    let s = simd_normalize(side)*5*gizmo.unit
-                    out += [tip-s,tip+s,tip+direction*14*gizmo.unit].map(vertex)
+                    let edge = simd_normalize(side)*5*gizmo.unit
+                    if let points = project([tip-edge,tip+edge,tip+direction*14*gizmo.unit]) {
+                        drawings.append(GizmoDrawing(points: points,closed: true,color: color,lineWidth: 0,fill: color))
+                    }
                 }
             }
-            return out
         }
+        return drawings
     }
 
     private static let shader = """
@@ -1032,9 +1110,9 @@ final class OrientationCubeView: NSView {
         let right = SIMD3(cos(yaw), sin(yaw), 0)
         let up = simd_cross(back, right)
         let axes: [(String, SIMD3<Float>, NSColor)] = [
-            ("X", SIMD3(1,0,0), NSColor(calibratedRed: 0.96, green: 0.29, blue: 0.30, alpha: 1)),
-            ("Y", SIMD3(0,1,0), NSColor(calibratedRed: 0.40, green: 0.76, blue: 0.35, alpha: 1)),
-            ("Z", SIMD3(0,0,1), NSColor(calibratedRed: 0.29, green: 0.58, blue: 0.92, alpha: 1))
+            ("X", SIMD3(1,0,0), ViewportAxisPalette.colors[0]),
+            ("Y", SIMD3(0,1,0), ViewportAxisPalette.colors[1]),
+            ("Z", SIMD3(0,0,1), ViewportAxisPalette.colors[2])
         ]
         let markers = axes.compactMap { label, axis, color -> (String, NSPoint, NSColor, Float)? in
             let projected = SIMD2(simd_dot(axis,right), simd_dot(axis,up))

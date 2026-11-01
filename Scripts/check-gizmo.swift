@@ -1,0 +1,45 @@
+// Render only the standalone gizmo drawing helper to an offscreen bitmap. No UI capture.
+import Foundation
+let source = try String(contentsOfFile: "App/MetalViewport.swift",encoding: .utf8)
+let start = source.range(of: "// MARK: Antialiased transform drawing")!.upperBound
+let end = source.range(of: "// MARK: Camera",range: start..<source.endIndex)!.lowerBound
+let helper = String(source[start..<end])
+let checks = #"""
+for scale in [1,2] {
+let size = 128*scale
+let context = CGContext(data: nil,width: size,height: size,bitsPerComponent: 8,bytesPerRow: size*4,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)!
+context.scaleBy(x: CGFloat(scale),y: CGFloat(scale))
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(cgContext: context,flipped: false)
+NSGraphicsContext.current?.shouldAntialias = true
+let corners = [NSPoint(x: 32.25,y: 64.5),NSPoint(x: 64.5,y: 96.75),NSPoint(x: 96.75,y: 64.5),NSPoint(x: 64.5,y: 32.25)]
+let square = GizmoDrawing(points: corners,closed: true,color: ViewportAxisPalette.colors[0],lineWidth: 2.2)
+let closes = (0..<square.path.elementCount).filter { square.path.element(at: $0) == .closePath }.count
+precondition(closes == 1,"Plane rectangle must be one closed path")
+square.draw()
+let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+func alpha(_ x: Int,_ y: Int) -> UInt8 { bytes[(y*size+x)*4+3] }
+for corner in corners {
+    let x = Int(corner.x*CGFloat(scale)), y = Int(corner.y*CGFloat(scale))
+    let values = (-1...1).flatMap { dy in (-1...1).map { dx in alpha(x+dx,y+dy) } }
+    precondition(values.max()! >= 250,"Gap at a plane-handle corner")
+}
+precondition(alpha(size/2,size/2) == 0,"Unhovered rectangle should remain hollow")
+let fractional = (0..<(size*size)).filter { bytes[$0*4+3] > 0 && bytes[$0*4+3] < 255 }.count
+precondition(fractional > 100,"Stroke must have coverage antialiasing")
+let hull = GizmoDrawing.convexHull(corners+[NSPoint(x: 64,y: 64),corners[0]])
+precondition(hull.count == 4,"Scale box silhouette must remove interior/duplicate projected points")
+NSGraphicsContext.restoreGraphicsState()
+}
+print("PASS: closed corner coverage, hollow center, antialiased edges and scale-tip silhouette at 1×/2× (offscreen only).")
+"""#
+let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-gizmo-check-\(UUID()).swift")
+defer { try? FileManager.default.removeItem(at: file) }
+try ("import AppKit\n"+helper+checks).write(to: file,atomically: true,encoding: .utf8)
+let process = Process()
+process.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+process.arguments = [file.path]
+try process.run(); process.waitUntilExit()
+exit(process.terminationStatus)
