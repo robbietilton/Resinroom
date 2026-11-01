@@ -692,15 +692,12 @@ struct SupportSettingsView: View {
             }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
             }
             }.disabled(!workspace.generateSupports)
-            groupDivider
-            VStack(alignment: .leading,spacing:8) {
             if let message = workspace.supportMessage {
-                Text(message).foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
+                groupDivider
+                Text(message).font(.system(size: 11))
+                    .foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Resinroom’s own supports aren’t proven in a print yet. Start with Normal.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.font(.system(size: 11))
             }.font(.caption)
         }
     }

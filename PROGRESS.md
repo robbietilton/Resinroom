@@ -888,3 +888,7 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 Material and Support preset dropdowns now explicitly use 11 pt text instead of the larger native system default. Shared dropdown accepts a fontSize and applies it to both native button and attributed selected title; import-unit sheet retains its prior default size. Removed the divider/group gap between Pillar diameter and Spacing: tip/pillar dimensions, spacing, lift and overhang now form a single numeric group with consistent 8 pt spacing. Remaining group dividers and control geometry are unchanged.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No live UI automation/capture or new tests for font/group layout changes. Next manual check: compare panel dropdown text with nearby values and inspect the merged numeric group. Prior manual/physical-print backlog remains.
+
+## Remove support qualification footer from UI — 2026-11-01
+
+Removed the requested “Resinroom’s own supports aren’t proven…” note from Supports. Support counts/status still display when available; footer divider now appears only when a status message exists, avoiding an empty footer. This UI text removal does not change the documented physical validation status. Validation: final `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation or new tests for text removal. Prior manual/physical-print backlog remains.
