@@ -319,8 +319,14 @@ final class ViewportView: MTKView {
             if !event.isARepeat { workspace.transformPanel = nil }
             return true
         }
-        guard let operation = modalOperation(event.charactersIgnoringModifiers?.lowercased()),
-              !workspace.selection.isEmpty else { return false }
+        guard !workspace.selection.isEmpty else { return false }
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if let axis = ["x","y","z"].firstIndex(of:key), let panel = workspace.transformPanel, panel != .select {
+            if event.isARepeat { return true }
+            let operation: KeyboardTransform.Operation = panel == .move ? .move : (panel == .rotate ? .rotate : .scale)
+            return beginModal(operation,axis:axis,excluding:event.modifierFlags.contains(.shift))
+        }
+        guard let operation = modalOperation(key) else { return false }
         if event.isARepeat { return true }
         let tool: TransformTool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
         if workspace.transformPanel == tool { return beginModal(operation) }
@@ -333,7 +339,7 @@ final class ViewportView: MTKView {
         return true
     }
     @discardableResult
-    private func beginModal(_ operation: KeyboardTransform.Operation) -> Bool {
+    private func beginModal(_ operation: KeyboardTransform.Operation,axis: Int? = nil,excluding: Bool = false) -> Bool {
         guard modal == nil, drag == nil, boxDrag == nil, !cameraDrag.isActive, !isSlicePreview,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil, !workspace.selection.isEmpty, let renderer, let window else { return false }
@@ -342,9 +348,10 @@ final class ViewportView: MTKView {
         let pivot = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] }).center
         guard let center = renderer.screen(pivot,size: bounds.size) else { return false }
         let point = convert(window.mouseLocationOutsideOfEventStream,from: nil)
-        let input = KeyboardTransform(operation: operation,pivot: pivot,right: renderer.camera.right,up: renderer.camera.up,
+        var input = KeyboardTransform(operation: operation,pivot: pivot,right: renderer.camera.right,up: renderer.camera.up,
                                       worldPerPoint: renderer.worldPerPoint(at: pivot,height: bounds.height),
                                       start: SIMD2(Float(point.x),Float(point.y)),center: center)
+        if let axis { input.lock(axis:axis,excluding:excluding) }
         modal = ModalSession(input: input,starts: Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id,$0.transform) }),previousTool: workspace.tool,previousMouseMoved: window.acceptsMouseMovedEvents)
         modalWindow = window; window.acceptsMouseMovedEvents = true
         workspace.beginInteraction()
@@ -383,7 +390,14 @@ final class ViewportView: MTKView {
             if event.keyCode == 36 || event.keyCode == 76 { finishModal(confirm: true); return true }
             if handleToolShortcut(event) { return true }
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if event.isARepeat, ["x","y","z","g","r","s"].contains(key) { return true }
             if let axis = ["x","y","z"].firstIndex(of: key) { modal?.input.lock(axis: axis,excluding: event.modifierFlags.contains(.shift)) }
+            else if modalOperation(key) == modal?.input.operation {
+                // The tool key returns an axis/plane-constrained transform to screen space/uniform.
+                if let constraint = modal?.input.constraint, constraint != .view {
+                    modal?.input.lock(axis:constraint.rawValue%3,excluding:constraint.rawValue >= 3)
+                }
+            }
             else if event.keyCode == 51 || event.keyCode == 117 {
                 if modal?.input.numericText.isEmpty == false { modal?.input.numericText.removeLast() }
             } else if key.count == 1, let char = key.first, "0123456789.,-+".contains(char), let text = modal?.input.numericText, text.count < 32 {

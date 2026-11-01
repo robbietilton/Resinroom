@@ -35,7 +35,10 @@ final class Harness {
     var cameraDrag = (isActive:false, unused:0)
     var window: FakeWindow? = FakeWindow(), renderer: FakeRenderer? = FakeRenderer(), picking: FakePicking?
     var starts: [KeyboardTransform.Operation] = []
-    func beginModal(_ operation: KeyboardTransform.Operation) -> Bool { starts.append(operation); return true }
+    var constraints: [(Int?,Bool)] = []
+    func beginModal(_ operation: KeyboardTransform.Operation,axis: Int? = nil,excluding: Bool = false) -> Bool {
+        starts.append(operation); constraints.append((axis,excluding)); return true
+    }
     func finishModal(confirm: Bool) {}
     func key(_ text: String,repeatKey: Bool = false,mods: NSEvent.ModifierFlags = []) -> Bool {
         let event = NSEvent(keyCode:text == "escape" ? 53 : (text == "tab" ? 48 : 0),charactersIgnoringModifiers:text,modifierFlags:mods,isARepeat:repeatKey)
@@ -53,6 +56,19 @@ for (key,tool,operation) in [("g",TransformTool.move,KeyboardTransform.Operation
     h.starts = []
     precondition(h.key(key) && h.starts.isEmpty,"After close, first press must open only")
 }
+for key in ["g","r","s"] {
+    for (axisKey,axis) in [("x",0),("y",1),("z",2)] {
+        let h = Harness()
+        precondition(h.key(key) && h.starts.isEmpty)
+        precondition(h.key(axisKey) && h.starts.count == 1 && h.constraints.last!.0 == axis)
+        let shifted = Harness()
+        precondition(shifted.key(key) && shifted.key(axisKey,mods:.shift) && shifted.constraints.last!.1)
+        let repeated = Harness()
+        precondition(repeated.key(key) && repeated.key(axisKey,repeatKey:true) && repeated.starts.isEmpty)
+    }
+}
+let idle = Harness()
+precondition(!idle.key("x") && idle.starts.isEmpty,"Axis key must need an open tool")
 let h = Harness()
 precondition(h.key("g") && h.key("r") && h.starts.isEmpty && h.workspace!.transformPanel == .rotate)
 for key in ["a","w","v","tab"] {
@@ -71,7 +87,7 @@ h.isSlicePreview = false; h.drag = 1
 precondition(!h.key("g"))
 h.drag = nil; h.workspace!.tab = .preview
 precondition(!h.key("g"))
-print("PASS: two-stage G/R/S, repeat suppression, reopening, tool switches, Escape and routing guards (inert adapters).")
+print("PASS: two-stage G/R/S, direct axis/plane entry, repeat suppression, reopening, tool switches, Escape and routing guards (inert adapters).")
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-shortcut-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }

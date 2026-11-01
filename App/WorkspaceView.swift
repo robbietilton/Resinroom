@@ -87,6 +87,11 @@ struct WorkspaceView: View {
                                     QuickTransformPanel(workspace:workspace,tool:tool)
                                         .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
+                                if let tool = workspace.transformPanel, !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                                    TransformKeyGuide(tool:tool,instant:workspace.instantTransformActive)
+                                        .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+                                        .allowsHitTesting(false)
+                                }
                                 if let message = workspace.busyMessage {
                                     HStack(spacing: 12) {
                                         ProgressView().controlSize(.small)
@@ -371,6 +376,33 @@ struct PreviewModelChecks: View {
     }
 }
 
+/// Contextual key legend; intentionally noninteractive so it never intercepts transforms.
+private struct TransformKeyGuide: View {
+    let tool: TransformTool
+    let instant: Bool
+    var body: some View {
+        VStack(alignment:.leading,spacing:7) {
+            hint("X","X axis")
+            hint("Y","Y axis")
+            hint("Z","Z axis")
+            if tool != .rotate { hint("⇧ XYZ","Plane constraint") }
+            hint(tool == .move ? "G" : (tool == .rotate ? "R" : "S"),tool == .scale ? "Uniform scale" : "Screen space")
+            if instant {
+                hint("0–9","Enter value")
+                hint("↵","Confirm")
+            }
+            hint("Esc",instant ? "Cancel" : "Close tool")
+        }.font(.system(size:11)).foregroundStyle(.secondary)
+    }
+    private func hint(_ key: String,_ title: String) -> some View {
+        HStack(spacing:8) {
+            Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
+                .frame(width:42,height:20).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:5))
+            Text(title)
+        }
+    }
+}
+
 /// Non-modal tool controls; repeating its shortcut starts the existing modal transform.
 private struct QuickTransformPanel: View {
     @ObservedObject var workspace: Workspace
@@ -397,7 +429,7 @@ private struct QuickTransformPanel: View {
                     .font(.system(size:11)).foregroundStyle(.secondary)
             }
             Divider().overlay(AppTheme.propertySeparator)
-            Text("Press \(key) again for instant \(tool.rawValue.lowercased())")
+            Text("Press X / Y / Z for an axis, or \(key) for free \(tool.rawValue.lowercased())")
                 .font(.system(size:11)).foregroundStyle(.secondary)
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
