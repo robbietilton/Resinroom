@@ -315,8 +315,8 @@ struct PrintPreviewView: View {
 
     private var details: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(preview.name.isEmpty ? "No file" : preview.name).font(.headline).lineLimit(2)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(preview.name.isEmpty ? "No file" : preview.name).font(.system(size: 14,weight: .semibold)).lineLimit(2)
                 if let thumbnail = preview.thumbnail {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
                 }
@@ -327,11 +327,11 @@ struct PrintPreviewView: View {
                     HStack {
                         Text("Price / litre")
                         TextField("Price",value: $pricePerLitre,format: .number).textFieldStyle(.roundedBorder).frame(width: 72)
-                    }.font(.caption)
+                    }.font(.system(size: 11))
                     if let volume = preview.estimatedVolume, let cost = PrintEstimate.cost(millilitres: volume,pricePerLitre: pricePerLitre) {
                         row("Material cost",cost.formatted(.currency(code: "USD")))
                     } else { row("Material cost","Enter resin price") }
-                    Text("Approximate: display-resolution volume, preset motion timing, excludes warmup and handling. Price is USD/litre.").font(.caption).foregroundStyle(.secondary)
+                    Text("Approximate: display-resolution volume, preset motion timing, excludes warmup and handling. Price is USD/litre.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 if !workspace.objects.isEmpty {
                     PreviewModelChecks(workspace: workspace)
@@ -342,41 +342,45 @@ struct PrintPreviewView: View {
                         row("Layer height", "\(plate.thickness.formatted()) mm")
                         row("Current Z", "\((Double(preview.layerIndex+1)*plate.thickness).formatted()) mm")
                         row("Supports", plate.supports == nil ? "Off" : "Included")
-                        Text("Display resolution: \(plate.raster.width) × \(plate.raster.height)").font(.caption).foregroundStyle(.secondary)
+                        Text("Display resolution: \(plate.raster.width) × \(plate.raster.height)").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     section("Current layer checks") {
                         if preview.renderedIndex == preview.layerIndex {
-                            if preview.currentIssues.isEmpty { Text("No empty-layer or edge warnings.").font(.caption).foregroundStyle(.secondary) }
-                            ForEach(preview.currentIssues, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
-                        } else { Text("Rendering layer…").font(.caption) }
-                        Text("Islands highlighted red using adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.caption).foregroundStyle(.secondary)
+                            if preview.currentIssues.isEmpty { Label("No layer warnings",systemImage: "checkmark.circle").foregroundStyle(.green) }
+                            ForEach(preview.currentIssues, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(.primary) }
+                        } else { Text("Rendering layer…").font(.system(size: 11)) }
+                        Text("Islands highlighted red using adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 if preview.plate != nil {
                     section("Whole plate checks") {
-                        if preview.isChecking { ProgressView(value: Double(preview.checkedLayers),total: Double(max(preview.layerCount,1))); Text("\(preview.checkedLayers) / \(preview.layerCount) layers checked").font(.caption) }
-                        else { Text("\(preview.issueCount) layer warnings").font(.caption) }
-                        ForEach(preview.issues) { issue in
-                            Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }.buttonStyle(.link).font(.caption)
+                        if preview.isChecking { ProgressView(value: Double(preview.checkedLayers),total: Double(max(preview.layerCount,1))); Text("\(preview.checkedLayers) / \(preview.layerCount) layers checked").font(.system(size: 11)) }
+                        else {
+                            Label(preview.issueCount == 0 ? "No layer warnings" : "\(preview.issueCount) layer warnings",
+                                  systemImage: preview.issueCount == 0 ? "checkmark.circle" : "exclamationmark.triangle")
+                                .foregroundStyle(preview.issueCount == 0 ? Color.green : Color.primary)
                         }
-                        Text("No detected islands is not a guarantee of print success; thin features and contacts need full-resolution validation.").font(.caption).foregroundStyle(.secondary)
+                        ForEach(preview.issues) { issue in
+                            Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }.buttonStyle(.plain).font(.system(size: 11))
+                        }
+                        Text("No detected islands is not a guarantee of print success; thin features and contacts need full-resolution validation.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 if let file = preview.file {
                     section("Slice checks") {
                         if preview.isChecking {
                             ProgressView(value: Double(preview.checkedLayers), total: Double(max(file.layers.count, 1)))
-                            Text("Checking \(preview.checkedLayers) / \(file.layers.count) layers…").font(.caption)
+                            Text("Checking \(preview.checkedLayers) / \(file.layers.count) layers…").font(.system(size: 11))
                         } else {
-                            Text(preview.issueCount == 0 ? "No empty, edge-touching, or undecodable layers found." : "\(preview.issueCount) layer warnings")
-                                .font(.caption).foregroundStyle(preview.issueCount == 0 ? Color.secondary : .orange)
+                            Text(preview.issueCount == 0 ? "No layer warnings" : "\(preview.issueCount) layer warnings")
+                                .font(.system(size: 11)).foregroundStyle(preview.issueCount == 0 ? Color.green : Color.primary)
                         }
                         ForEach(preview.issues) { issue in
                             Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }
-                                .font(.caption).buttonStyle(.link)
+                                .font(.system(size: 11)).buttonStyle(.plain)
                         }
-                        if preview.issueCount > preview.issues.count { Text("Showing the first 200 warnings.").font(.caption) }
-                        Text("Islands are checked at display resolution. Cavity and mechanical strength checks are not included.").font(.caption).foregroundStyle(.secondary)
+                        if preview.issueCount > preview.issues.count { Text("Showing the first 200 warnings.").font(.system(size: 11)) }
+                        Text("Islands are checked at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     section("Job") {
                         if let resin = file.activeResin { row("Resin", resin.split(separator: "@").dropFirst().joined(separator: " · ")) }
@@ -404,20 +408,37 @@ struct PrintPreviewView: View {
                         row("Pixel", "\(file.machine.pixelX.formatted(.number.precision(.fractionLength(1)))) × \(file.machine.pixelY.formatted(.number.precision(.fractionLength(1)))) µm")
                     }
                     Text("Raw LCD image as stored in the file, before the printer's \(Int(file.machine.rotateZ))° rotation. The Y pixel size is as declared and not yet physically verified.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-            }.padding(18)
+            }.font(.system(size: 12)).tint(.white).padding(12)
         }
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.system(size: 10, weight: .bold)).tracking(1.2).foregroundStyle(accent)
-            content()
-        }
+        PreviewDetailsSection(title,content: content)
     }
     private func row(_ label: String, _ value: String) -> some View {
-        LabeledContent(label, value: value).font(.caption)
+        LabeledContent(label, value: value).font(.system(size: 12)).monospacedDigit()
+    }
+}
+
+/// Consistent neutral hierarchy for Preview's docked diagnostics panel.
+struct PreviewDetailsSection<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String,@ViewBuilder content: () -> Content) {
+        self.title = title; self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading,spacing: 0) {
+            Text(title).font(.system(size: 14,weight: .semibold))
+                .frame(maxWidth: .infinity,alignment: .leading).padding(12)
+                .background(AppTheme.panelHeader)
+            VStack(alignment: .leading,spacing: 9) { content }
+                .font(.system(size: 12)).frame(maxWidth: .infinity,alignment: .leading)
+                .padding(12)
+        }.background(AppTheme.panelBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 12,style: .continuous))
     }
 }
 

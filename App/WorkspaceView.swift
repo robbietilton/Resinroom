@@ -331,75 +331,50 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
 /// Geometry diagnostics share Preview’s right-hand details panel.
 struct PreviewModelChecks: View {
     @ObservedObject var workspace: Workspace
-    private let accent = AppTheme.accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-                if workspace.tab == .preview {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Model checks").font(.headline)
-                        ForEach(workspace.objects) { object in
-                            Button { workspace.select(object.id) } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(object.name).font(.caption.bold())
-                                    if !BuildPlate.contains(object.worldBounds) {
-                                        Text("Outside build volume").foregroundStyle(.orange)
-                                    }
-                                    if let report = workspace.inspections[object.mesh.id] {
-                                        Text(report.hasEdgeIssues ? "\(report.boundaryEdges) open · \(report.nonManifoldEdges) non-manifold · \(report.inconsistentEdges) winding" : "No edge issues found")
-                                            .foregroundStyle(report.hasEdgeIssues ? Color.orange : Color.secondary)
-                                    } else { Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary) }
-                                }.font(.caption)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                    Divider()
-                }
-                if workspace.tab == .preview, workspace.selection.count > 1, let bounds = workspace.selectionBounds {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("\(workspace.selection.count) parts selected").font(.title3.bold())
-                        Text("\(bounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(bounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(bounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm overall")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text("Select a single part to edit exact values or check its mesh.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if workspace.tab == .preview, let object = workspace.selected {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(object.name).font(.title3.bold())
-                        Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if !BuildPlate.contains(object.worldBounds) {
-                            Label("Outside build volume", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                    if workspace.tab == .preview {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 8) {
+        PreviewDetailsSection("Model checks") {
+            ForEach(Array(workspace.objects.enumerated()), id: \.element.id) { index, object in
+                if index > 0 { Divider().overlay(AppTheme.propertySeparator) }
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { workspace.select(object.id) } label: {
                         HStack {
-                            Text("Mesh checks").font(.headline)
-                            Spacer()
-
-                        }
-                        if let report = workspace.inspections[object.mesh.id] {
-                            Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
-                                  systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
-                                .foregroundStyle(report.hasEdgeIssues ? Color.orange : Color.green).font(.caption)
-                            LabeledContent("Open edges", value: report.boundaryEdges.formatted())
-                            LabeledContent("Non-manifold edges", value: report.nonManifoldEdges.formatted())
-                            LabeledContent("Winding conflicts", value: report.inconsistentEdges.formatted())
-                            LabeledContent("Connected shells", value: report.shells.formatted())
-                        } else { Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary) }
-                        Text("Checks exact-coordinate edge connectivity. Self-intersections, resin traps, and support needs are not checked yet.")
-                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }.font(.caption)
+                            Image(systemName: "cube")
+                            Text(object.name).font(.system(size: 12,weight: .semibold)).lineLimit(2)
+                            Spacer(minLength: 0)
+                            if workspace.selection.contains(object.id) {
+                                Image(systemName: "checkmark").foregroundStyle(.secondary)
+                            }
+                        }.foregroundStyle(.primary).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    if !BuildPlate.contains(object.worldBounds) {
+                        Label("Outside build volume",systemImage: "exclamationmark.triangle")
                     }
-                }
+                    if let report = workspace.inspections[object.mesh.id] {
+                        Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
+                              systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
+                            .foregroundStyle(report.hasEdgeIssues ? Color.primary : Color.green)
+                        if workspace.selection.contains(object.id) {
+                            Divider().overlay(AppTheme.propertySeparator)
+                            LabeledContent("Open edges",value: report.boundaryEdges.formatted())
+                            LabeledContent("Non-manifold edges",value: report.nonManifoldEdges.formatted())
+                            LabeledContent("Winding conflicts",value: report.inconsistentEdges.formatted())
+                            LabeledContent("Connected shells",value: report.shells.formatted())
+                        }
+                    } else {
+                        Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical,2)
+            }
+            Divider().overlay(AppTheme.propertySeparator)
+            Text("Checks exact-coordinate edge connectivity. Self-intersections and resin traps are not checked. Layer island checks are separate.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 }
 
-/// Numeric entry for the active tool; values apply on Return.
 struct TransformBar: View {
     let object: SceneObject
     let tool: TransformTool
