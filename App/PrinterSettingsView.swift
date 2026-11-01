@@ -89,7 +89,7 @@ struct NativePrinterSelector: NSViewRepresentable {
     let manage: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSPopUpButton {
-        let button = NSPopUpButton(frame:.zero,pullsDown:true)
+        let button = PrinterSelectorButton(frame:.zero,pullsDown:true)
         let cell = PrinterSelectorCell(textCell:"",pullsDown:true)
         cell.arrowPosition = .noArrow; button.cell = cell; button.isBordered = false
         button.target = context.coordinator; button.action = #selector(Coordinator.choose(_:))
@@ -164,24 +164,52 @@ struct NativePrinterSelector: NSViewRepresentable {
 final class PrinterSelectorCell: NSPopUpButtonCell {
     var printerName = ""
     var dotColor: NSColor = .secondaryLabelColor
+    var isHovered = false
     static func controlWidth(for name: String) -> CGFloat {
         let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width
-        return min(222,ceil(width)+66)
+        return min(222,ceil(width)+54)
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
-        dotColor.setFill()
-        NSBezierPath(ovalIn:NSRect(x:rect.minX+16,y:rect.midY-3,width:6,height:6)).fill()
+        if isHovered || isHighlighted {
+            NSColor(calibratedWhite:isHighlighted ? 0.14 : 0.10,alpha:1).setFill()
+            NSBezierPath(roundedRect:rect,xRadius:8,yRadius:8).fill()
+        }
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
         let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
             .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
         let textHeight = text.size().height
-        let textWidth = min(ceil(text.size().width),max(0,rect.width-66))
-        text.draw(in:NSRect(x:rect.minX+30,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
-        // Match the supplied design: no pill, and a 10 pt gap from name to white chevron.
-        let x = rect.minX+30+textWidth+15, y = rect.midY, sign: CGFloat = controlView.isFlipped ? 1 : -1
+        let textWidth = min(ceil(text.size().width),max(0,rect.width-54))
+        text.draw(in:NSRect(x:rect.minX+10,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
+        let textEnd = rect.minX+10+textWidth
+        dotColor.setFill()
+        NSBezierPath(ovalIn:NSRect(x:textEnd+8,y:rect.midY-3,width:6,height:6)).fill()
+        // Name, status, then disclosure; hover is the only resting-background affordance.
+        let x = textEnd+27, y = rect.midY, sign: CGFloat = controlView.isFlipped ? 1 : -1
         let arrow = NSBezierPath(); arrow.move(to:NSPoint(x:x-5,y:y-2*sign))
         arrow.line(to:NSPoint(x:x,y:y+3*sign)); arrow.line(to:NSPoint(x:x+5,y:y-2*sign))
         arrow.lineWidth = 1.5; arrow.lineJoinStyle = .round; arrow.lineCapStyle = .round
         NSColor.white.setStroke(); arrow.stroke()
+    }
+}
+
+final class PrinterSelectorButton: NSPopUpButton {
+    private var hoverArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self,userInfo:nil)
+        addTrackingArea(area); hoverArea = area
+    }
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with:event)
+        // Menu tracking may consume the exit event; don't leave the hover fill stuck on close.
+        let inside = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream,from:nil)) } ?? false
+        (cell as? PrinterSelectorCell)?.isHovered = inside; needsDisplay = true
+    }
+    override func mouseEntered(with event: NSEvent) {
+        (cell as? PrinterSelectorCell)?.isHovered = true; needsDisplay = true
+    }
+    override func mouseExited(with event: NSEvent) {
+        (cell as? PrinterSelectorCell)?.isHovered = false; needsDisplay = true
     }
 }

@@ -1004,3 +1004,9 @@ Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-printer-
 ## Remove V Move shortcut — 2026-11-01
 
 Removed V tool-selection binding and tooltip/README references. G remains Move's two-stage panel/instant shortcut; toolbar and Tab cycling remain. A/W still select. Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-transform-shortcuts.swift` and `git diff --check` passed. Added explicit real-handler check that V leaves Rotate selected and starts no transform; remaining shortcuts pass. No UI automation. Prior validation backlog unchanged.
+
+## Compact printer name → status → chevron with hover affordance — 2026-11-01
+
+User approved the proposed refinement: reduced horizontal chrome, moved the status dot after the printer name and before the white chevron, and added a subtle grey hover background while keeping the rest state transparent. Content starts 10 pt into the control; width is measured name +54 pt rather than +66, with a 222 pt maximum. Maintains 16 pt title and 40 pt vertical click target. Native PrinterSelectorButton owns hover tracking; after native menu tracking returns it recomputes hover from pointer position so the fill does not stick after leaving. Updated AGENTS.md to this latest explicitly approved design, superseding prior dot-left reference.
+
+Validation: final `bash Scripts/build.sh` Release build, `swift Scripts/check-printer-selector.swift` and `git diff --check` passed. Actual-cell offscreen tests at 1×/2× verify name → green test status dot → white chevron positions, compact short-name width and transparent-rest/grey-hover fill for short/long names. No live UI automation/capture. Next manual check: hover/leave, open/close menu, arrow/dot spacing and long names; existing printer/live-hardware validation backlog remains.
