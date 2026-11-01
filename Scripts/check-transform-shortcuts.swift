@@ -67,8 +67,14 @@ for key in ["g","r","s"] {
         precondition(repeated.key(key) && repeated.key(axisKey,repeatKey:true) && repeated.starts.isEmpty)
     }
 }
-let idle = Harness()
-precondition(!idle.key("x") && idle.starts.isEmpty,"Axis key must need an open tool")
+for (tool,operation) in [(TransformTool.move,KeyboardTransform.Operation.move),(.rotate,.rotate),(.scale,.scale)] {
+    let toolbar = Harness(); toolbar.workspace!.tool = tool
+    precondition(toolbar.workspace!.transformPanel == nil)
+    precondition(toolbar.key("x") && toolbar.starts == [operation] && toolbar.constraints.last!.0 == 0,
+                 "Axis keys must work for toolbar-selected tools without an open panel")
+}
+let idle = Harness(); idle.workspace!.tool = .select
+precondition(!idle.key("x") && idle.starts.isEmpty,"Select tool must not start an axis transform")
 let h = Harness()
 precondition(h.key("g") && h.key("r") && h.starts.isEmpty && h.workspace!.transformPanel == .rotate)
 for key in ["a","w","v","tab"] {

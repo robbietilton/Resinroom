@@ -87,8 +87,9 @@ struct WorkspaceView: View {
                                     QuickTransformPanel(workspace:workspace,tool:tool)
                                         .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
-                                if let tool = workspace.transformPanel, !workspace.selection.isEmpty, workspace.busyMessage == nil {
-                                    TransformKeyGuide(tool:tool,instant:workspace.instantTransformActive)
+                                if workspace.tool != .select, !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                                    TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
+                                                      panelOpen:workspace.transformPanel != nil)
                                         .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
                                         .allowsHitTesting(false)
                                 }
@@ -380,18 +381,20 @@ struct PreviewModelChecks: View {
 private struct TransformKeyGuide: View {
     let tool: TransformTool
     let instant: Bool
+    let panelOpen: Bool
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             hint("X","X axis")
             hint("Y","Y axis")
             hint("Z","Z axis")
             if tool != .rotate { hint("⇧ XYZ","Plane constraint") }
-            hint(tool == .move ? "G" : (tool == .rotate ? "R" : "S"),tool == .scale ? "Uniform scale" : "Screen space")
+            hint(tool == .move ? "G" : (tool == .rotate ? "R" : "S"),
+                 !instant && !panelOpen ? "Open controls" : (tool == .scale ? "Uniform scale" : "Screen space"))
             if instant {
                 hint("0–9","Enter value")
                 hint("↵","Confirm")
             }
-            hint("Esc",instant ? "Cancel" : "Close tool")
+            if instant || panelOpen { hint("Esc",instant ? "Cancel" : "Close controls") }
         }.font(.system(size:11)).foregroundStyle(.secondary)
     }
     private func hint(_ key: String,_ title: String) -> some View {

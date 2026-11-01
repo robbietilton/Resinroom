@@ -321,9 +321,9 @@ final class ViewportView: MTKView {
         }
         guard !workspace.selection.isEmpty else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if let axis = ["x","y","z"].firstIndex(of:key), let panel = workspace.transformPanel, panel != .select {
+        if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool != .select {
             if event.isARepeat { return true }
-            let operation: KeyboardTransform.Operation = panel == .move ? .move : (panel == .rotate ? .rotate : .scale)
+            let operation: KeyboardTransform.Operation = workspace.tool == .move ? .move : (workspace.tool == .rotate ? .rotate : .scale)
             return beginModal(operation,axis:axis,excluding:event.modifierFlags.contains(.shift))
         }
         guard let operation = modalOperation(key) else { return false }
