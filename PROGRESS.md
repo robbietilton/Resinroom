@@ -988,3 +988,9 @@ Increased header printer name from 13 pt regular to 16 pt medium and disclosure 
 ## White printer disclosure arrow — 2026-11-01
 
 Changed header printer chevron from secondary grey to white. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation or new tests for color-only change. Prior validation backlog unchanged.
+
+## Explicit native trailing printer arrow — 2026-11-01
+
+User reported the prior arrow placement was still wrong. Replaced SwiftUI Menu label layout with NativePrinterSelector, a native NSPopUpButton whose custom PrinterSelectorCell draws the 16 pt name/status dot and white chevron explicitly at the trailing edge (22 pt center inset). Label truncates before the arrow rather than moving it. sizeThatFits enforces the 222×40 pt control frame. Retains quick-switch/Connect/Disconnect/Add/Manage actions and shared setup/settings flow. Menu rebuilds only when saved printers/selection/status change, avoiding resets on routine unchanged telemetry; actions run on main actor. Native pop-up interaction remains AppKit's responsibility.
+
+Validation: final `bash Scripts/build.sh` Release build, `swift Scripts/check-printer-selector.swift` and `git diff --check` passed. New offscreen test draws the actual cell with short/long names at 1×/2× and verifies antialiased white chevron coverage in the trailing-edge region. Initial test's near-opaque coverage threshold was too strict for a 1.5 pt diagonal; final test accounts for antialiasing. No UI automation/capture. Next manual check: arrow location/white color and native menu Add/Manage/switch actions. Prior live P1/manual backlog remains.

@@ -586,47 +586,10 @@ struct HeaderPrinterControl: View {
     @Environment(\.openSettings) private var openSettings
     @State private var sheet: PrinterSheet.Mode?
     var body: some View {
-        Menu {
-            if store.printers.isEmpty { Text("No saved printers") }
-            ForEach(store.printers) { config in
-                Button {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    if store.selectedID != config.id { store.select(config.id,connect:config.autoConnect) }
-                } label: {
-                    if store.selectedID == config.id { Label(config.name,systemImage:"checkmark") }
-                    else { Text(config.name) }
-                }
-            }
-            if store.selected != nil {
-                Divider()
-                Text(printer.statusText)
-                if printer.phase == .off || { if case .failed = printer.phase { return true }; return false }() {
-                    Button("Connect",action:store.connect)
-                } else { Button("Disconnect",action:store.disconnect) }
-            }
-            Divider()
-            Button("Add printer…") {
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                sheet = .add
-            }
-            Button("Manage printers…") {
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                openSettings()
-            }
-        } label: {
-            HStack(spacing:8) {
-                PrinterStatusBadge(printer:printer,compact:true)
-                Text(store.selected?.name ?? "Add printer")
-                    .font(.system(size:16,weight:.medium)).foregroundStyle(.primary).lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).fixedSize().foregroundStyle(.white)
-            }.frame(maxWidth:190,alignment:.leading)
-                .padding(.horizontal,16).padding(.vertical,10)
-                .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-                .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        NativePrinterSelector(store:store,printer:printer,
+                              add:{ sheet = .add },manage:{ openSettings() })
+            .frame(width:222,height:40)
             .help("Switch, add or manage printers")
-            .accessibilityLabel("\(store.selected?.name ?? "No printer"), \(printer.statusText). Printer selector")
             .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode,accent:AppTheme.accent) }
     }
 }
