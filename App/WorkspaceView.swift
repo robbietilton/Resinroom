@@ -7,6 +7,7 @@ struct WorkspaceView: View {
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
+    @State private var objectsPanelExpanded = false
     private let accent = AppTheme.accent
 
     var body: some View {
@@ -98,7 +99,7 @@ struct WorkspaceView: View {
                 }
                 }
                 }
-                if workspace.tab == .prepare {
+                if workspace.tab == .prepare && objectsPanelExpanded {
                     Divider()
                     sidebar.frame(width: 220)
                 }
@@ -181,14 +182,20 @@ struct WorkspaceView: View {
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
+            if !objectsPanelExpanded { objectsPanelToggle }
         }
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, 12).frame(height: 40)
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack { Text("OBJECTS").font(.caption.bold()).tracking(1.5); Spacer(); Text("\(workspace.objects.count)").foregroundStyle(.secondary) }.padding(.horizontal, 16).padding(.top, 20)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("OBJECTS").font(.caption.bold()).tracking(1.5)
+                Spacer()
+                objectsPanelToggle
+            }.padding(.horizontal, 12).frame(height: 40)
+            Divider()
             List(selection: $workspace.selection) {
                 ForEach(workspace.objects) { object in
                     HStack(spacing: 10) {
@@ -201,18 +208,23 @@ struct WorkspaceView: View {
                     }.padding(.vertical, 5).tag(object.id)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
+            Divider()
             HStack {
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected")
                 Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected")
                 Spacer()
-            }.disabled(workspace.selection.isEmpty || workspace.busyMessage != nil).padding(.horizontal, 16)
-            Divider()
-            VStack(alignment: .leading, spacing: 10) {
-                Text("WORKSPACE PREVIEW").font(.system(size: 10, weight: .bold)).tracking(1.2).foregroundStyle(accent)
-                Text("Supports are new and unproven in prints. Sending jobs to the printer is coming next.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Add sample block", action: workspace.sample).disabled(workspace.busyMessage != nil)
-            }.padding(16)
+            }.disabled(workspace.selection.isEmpty || workspace.busyMessage != nil).padding(12)
         }
+    }
+
+    private var objectsPanelToggle: some View {
+        Button { objectsPanelExpanded.toggle() } label: {
+            Image(systemName: "sidebar.right").font(.system(size: 16))
+                .frame(width: 28, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(.primary)
+            .help(objectsPanelExpanded ? "Hide objects" : "Show objects")
+            .accessibilityLabel("Objects panel")
+            .accessibilityValue(objectsPanelExpanded ? "Expanded" : "Collapsed")
     }
 
     private var inspector: some View {
