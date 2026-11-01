@@ -34,13 +34,32 @@ struct NeutralButtonStyle: ButtonStyle {
     }
 }
 
-struct NeutralDropdown: ViewModifier {
-    func body(content: Content) -> some View {
-        content.tint(.gray).accentColor(.white).foregroundStyle(.white)
-            .buttonStyle(.borderless)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+struct NeutralDropdown<Content: View>: View {
+    let title: String
+    let accessibilityTitle: String
+    let content: Content
+    @Environment(\.isEnabled) private var isEnabled
+    init(_ title: String, label: String, @ViewBuilder content: () -> Content) {
+        self.title = title; accessibilityTitle = label; self.content = content()
+    }
+    var body: some View {
+        Menu { content } label: {
+            HStack(spacing: 6) {
+                Text(title).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8).padding(.vertical, 5)
             .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityLabel(accessibilityTitle).accessibilityValue(title)
     }
 }
 
