@@ -769,3 +769,7 @@ Validation: `bash Scripts/build.sh` Release build passed. `bash Scripts/test.sh`
 ## Match scale/rotate outer ring sizes — 2026-11-01
 
 Scale and Rotate now share a 94 pt outer-ring radius. Reduced scale's axes, plane rectangles and box tips proportionally by 94/110 (about 14.5%) to retain the inner/outer layout. Move and rotation geometry are unchanged. Shared drawing/picking shapes keep hit targets aligned; native stroke widths and usable click tolerance remain. Validation: `bash Scripts/build.sh` Release build, `swift Scripts/check-gizmo.swift` at 1×/2×, and `git diff --check` passed. No live UI automation/capture. Next: user compares Scale/Rotate at the same view and checks scale-handle clicks; prior manual/physical-print checks remain outstanding.
+
+## Widen support preset dropdown toward trailing padding — 2026-11-01
+
+Expanded the Preset dropdown from 78 to 104 pt by absorbing its former 22 pt unit-column spacer and 4 pt gap. Keeps the original left edge aligned with numeric inputs while extending to the panel's trailing content padding. Numeric fields, units and native trailing arrows are unchanged. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/screenshots. Existing manual/physical-print backlog unchanged.

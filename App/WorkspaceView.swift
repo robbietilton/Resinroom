@@ -599,14 +599,11 @@ struct SupportSettingsView: View {
             HStack {
                 Text("Preset")
                 Spacer(minLength: 12)
-                HStack(spacing: 4) {
                 NeutralDropdown(selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
                                                    set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: preset) } }),
                                 options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
                                     + (workspace.supportSettings.preset == nil ? [DropdownOption("Custom")] : []),
-                                label: "Support preset").frame(width: 78)
-                Color.clear.frame(width: 22, height: 1).accessibilityHidden(true) // Match the unit column below.
-                }
+                                label: "Support preset").frame(width: 104)
             }
             Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
             field("Spacing", \.spacing, unit: "mm")
