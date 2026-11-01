@@ -15,6 +15,8 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             ZStack {
                 HStack(spacing: 14) {
+                HeaderPrinterControl(store: printers,printer: printers.link)
+                    .padding(.leading,76)
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
@@ -262,18 +264,6 @@ struct WorkspaceView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if workspace.tab == .prepare {
                 PrintSettingsCard {
-                    Text("Printer")
-                } content: {
-                    VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("\(printers.selected?.name ?? "Photon P1") • Single Vat").font(.subheadline)
-                        Spacer(minLength: 4)
-                        PrinterStatusBadge(printer: printers.link)
-                    }
-                    Text("223 × 126 × 230 mm").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                PrintSettingsCard {
                     Text("Material")
                 } content: {
                 VStack(alignment: .leading, spacing: 10) {
@@ -473,6 +463,40 @@ private struct CommitTransformField: NSViewRepresentable {
             field.window?.makeFirstResponder(nil)
             return true
         }
+    }
+}
+
+/// Persistent printer context across Prepare, Preview and Device.
+struct HeaderPrinterControl: View {
+    @ObservedObject var store: PrinterStore
+    @ObservedObject var printer: PrinterLink
+    @State private var showingDetails = false
+    var body: some View {
+        Button {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            showingDetails.toggle()
+        } label: {
+            HStack(spacing:8) {
+                PrinterStatusBadge(printer:printer,compact:true)
+                Text(store.selected?.name ?? "Photon P1")
+                    .font(.system(size:12,weight:.medium)).lineLimit(1)
+                    .truncationMode(.middle).frame(maxWidth:130,alignment:.leading)
+                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold)).foregroundStyle(.secondary)
+            }.padding(.horizontal,10).padding(.vertical,8)
+                .background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:10))
+                .contentShape(RoundedRectangle(cornerRadius:10))
+        }.buttonStyle(.plain)
+            .help("Printer details and connection status")
+            .accessibilityLabel("\(store.selected?.name ?? "Photon P1"), \(printer.statusText). Printer details")
+            .popover(isPresented:$showingDetails,arrowEdge:.bottom) {
+                VStack(alignment:.leading,spacing:14) {
+                    if store.selected == nil {
+                        Text("Photon P1").font(.system(size:14,weight:.semibold))
+                        Text(PrinterModel.photonP1.details).font(.system(size:12)).foregroundStyle(.secondary)
+                    }
+                    PrinterStatusView(store:store,printer:printer,accent:AppTheme.accent)
+                }.padding(18).frame(width:340).preferredColorScheme(.dark)
+            }
     }
 }
 
@@ -705,6 +729,7 @@ struct SupportSettingsView: View {
 
 struct PrinterStatusBadge: View {
     @ObservedObject var printer: PrinterLink
+    var compact = false
     private var color: Color {
         switch printer.phase {
         case .off: .secondary
@@ -723,10 +748,10 @@ struct PrinterStatusBadge: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6,height: 6)
-            Text(title).lineLimit(1)
+            if !compact { Text(title).lineLimit(1) }
         }.font(.system(size: 10,weight: .medium))
-            .foregroundStyle(color).padding(.horizontal,7).padding(.vertical,4)
-            .background(color.opacity(0.1),in: Capsule())
+            .foregroundStyle(color).padding(.horizontal,compact ? 0 : 7).padding(.vertical,compact ? 0 : 4)
+            .background(color.opacity(compact ? 0 : 0.1),in: Capsule())
             .help(printer.statusText)
             .accessibilityLabel("Printer status: \(title)")
     }

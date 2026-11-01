@@ -852,3 +852,11 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 ## Remove Current plate heading — 2026-11-01
 
 Removed the redundant Current plate heading above the plate diagnostics cards (the string lived in Preview rather than Prepare). The sidebar starts directly with Print estimate; explicitly opened print files still show their filename. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/screenshots or new tests for the text/layout removal. Prior manual/physical-print checks remain.
+
+## Try persistent header printer control — 2026-11-01
+
+User approved trying the suggested top-left printer placement. Added compact HeaderPrinterControl after a reserved traffic-light area, across Prepare/Preview/Device: status dot, truncated printer name and disclosure chevron. Click opens a dark popover with existing printer selection/configuration/connection UI, single-vat/build-volume details; an unconfigured app still identifies Photon P1 and offers Add Printer. Removed Prepare's Printer card so Material starts its sidebar. Main tabs remain centered and import/send buttons retain their existing placement.
+
+WindowDragArea aligns the real NSWindow traffic-light buttons vertically with the 56 pt header controls during layout, preserving their native actions; fullscreen positioning remains native. Controls are not replaced or reparented. Header printer button finishes native field editing before opening its popover. No automatic connection/control behavior was added beyond the existing store behavior.
+
+Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No live UI automation/capture, printer requests, or new tests for this layout trial. Next manual check: judge header spacing and traffic-light alignment at normal/minimum widths, window resizing/fullscreen transitions, open the printer popover, compare all three tabs. This is an aesthetic trial; existing physical-print/manual checks remain outstanding.
