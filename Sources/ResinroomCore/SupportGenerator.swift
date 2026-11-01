@@ -10,6 +10,7 @@ public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
         public var elevation = 5.0      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
+        public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.5   // mm
         public var tipRadius = 0.2      // mm where a tip touches the part
@@ -23,7 +24,7 @@ public enum SLASupports {
         public init() {}
 
         enum CodingKeys: String, CodingKey {
-            case elevation, padThickness, padMargin, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
+            case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
             case bracing, braceRadius, braceSpan, braceMinHeight
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
@@ -36,6 +37,7 @@ public enum SLASupports {
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
+            padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
         }
 
         public enum Preset: String, CaseIterable, Identifiable, Sendable {
@@ -51,7 +53,9 @@ public enum SLASupports {
             case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7
             }
         }
-        public var preset: Preset? { Preset.allCases.first { Settings(preset: $0) == self } }
+        public var preset: Preset? {
+            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; return candidate == self }
+        }
         /// Ranges keep pillars printable and the tip narrower than the pillar.
         public var isValid: Bool {
             (1...10).contains(spacing) && (0.05...1).contains(tipRadius) && (0.2...2).contains(pillarRadius) && tipRadius < pillarRadius
@@ -115,8 +119,8 @@ public enum SLASupports {
                 let tip = ring(p.x, p.y, p.top, s.tipRadius); band(low, tip); cap(tip, p.x, p.y, p.top, up: true)
             }
             let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
-            if let raft = try SupportRaft.mesh(centers: centers, radius: max(s.pillarRadius+s.padMargin,s.spacing*0.75),
-                                               bottom: -lift, top: s.padThickness-lift, sides: sides) {
+            let raft = try pad?.mesh(bottom: -lift) ?? SupportRaft.mesh(centers: centers,radius: max(s.pillarRadius+s.padMargin,s.spacing*0.75),bottom: -lift,top: s.padThickness-lift,sides: sides)
+            if let raft {
                 let offset = UInt32(positions.count)
                 positions += raft.positions; indices += raft.indices.map { $0+offset }
             }
@@ -140,11 +144,14 @@ public enum SLASupports {
         public let lift: Double     // part z 0 is printed at this height
         public let pillars: [Pillar]
         public var braces: [Brace] = []
+        var pad: SupportRaft.Layout?
 
         /// Pad, pillar and tip cross-sections at print height `z`.
         public func discs(at z: Double) -> [MeshSlicer.Disc] {
             let s = settings
             if z < s.padThickness {
+                guard z >= 0 else { return [] }
+                if let pad { return pad.discs(at: z) }
                 // At least 0.75 × spacing so lattice neighbours (diagonals included) overlap into one continuous slab.
                 let r = max(s.pillarRadius + s.padMargin, s.spacing * 0.75)
                 return pillars.filter { !$0.onPart }.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
@@ -168,7 +175,7 @@ public enum SLASupports {
         }
     }
 
-    /// Approximate resin in the supports (pillars, tips and pad discs, overlaps counted once per disc), in ml.
+    /// Approximate resin in pillars/tips/braces and the merged pad, in ml. Rod overlaps are approximate.
     public static func volume(_ plan: Plan) -> Double {
         let s = plan.settings
         let tip = Double.pi * s.tipLength / 3 * (s.pillarRadius * s.pillarRadius + s.pillarRadius * s.tipRadius + s.tipRadius * s.tipRadius)
@@ -177,6 +184,8 @@ public enum SLASupports {
             let tips = p.onPart ? 2.0 : 1.0, shaft = max(p.top - p.bottom - tips * s.tipLength, 0)
             total += Double.pi * s.pillarRadius * s.pillarRadius * shaft + tips * tip
         }
+        total += plan.pad?.volume ?? 0
+        for brace in plan.braces { total += Double.pi*s.braceRadius*s.braceRadius*simd_distance(brace.low,brace.high) }
         return total / 1000
     }
 
@@ -235,6 +244,10 @@ public enum SLASupports {
         }
         guard pillars.count <= 50_000 else { throw ModelError.invalid("This part would need more than 50,000 supports. Check its orientation and size.") }
         var plan = Plan(settings: settings, lift: lift, pillars: pillars)
+        plan.pad = try SupportRaft.layout(centers: pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
+                                         radius: max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75),
+                                         height: settings.padThickness,pillarRadius: settings.pillarRadius,
+                                         beveled: settings.padBevel,isCancelled: isCancelled)
         if settings.bracing { plan.braces = braces(for: pillars, settings: settings, lift: lift, world: world) }
         return plan
     }

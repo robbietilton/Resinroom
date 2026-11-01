@@ -600,7 +600,11 @@ struct SupportSettingsView: View {
                 Text("Preset")
                 Spacer(minLength: 12)
                 NeutralDropdown(selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
-                                                   set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) { workspace.supportSettings = .init(preset: preset) } }),
+                                                   set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) {
+                                                       var settings = SLASupports.Settings(preset: preset)
+                                                       settings.padBevel = workspace.supportSettings.padBevel
+                                                       workspace.supportSettings = settings
+                                                   } }),
                                 options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
                                     + (workspace.supportSettings.preset == nil ? [DropdownOption("Custom")] : []),
                                 label: "Support preset").frame(width: 104)
@@ -623,6 +627,13 @@ struct SupportSettingsView: View {
                 Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing)
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini)
             }
+            Rectangle().fill(AppTheme.propertySeparator).frame(height: 1).padding(.horizontal, -12)
+            HStack {
+                Text("Scraper edge")
+                Spacer()
+                Toggle("Scraper edge",isOn: $workspace.supportSettings.padBevel)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+            }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
             }.disabled(!workspace.generateSupports)
             if let message = workspace.supportMessage {
                 Text(message).foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)

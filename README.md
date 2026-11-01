@@ -41,6 +41,12 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 
 `Scripts/run.sh` and `Scripts/relaunch.sh` close the running app, discard unsaved changes/recovery (the user's requested development workflow), update the signed runnable copy in `~/Applications/Resinroom.app`, register its model file types, and open it. Build artifacts stay outside Dropbox in the temporary build cache. Local signing is ad hoc. Sparkle/distribution signing and releases are not configured yet.
 
+## Solid support pads
+
+**Supports → Scraper edge** adds a gentle outward taper to each merged pad, keeping the upper support footprint and solid material beneath the stems. It defaults on and can be switched off for straight walls. No intentional perforations are generated; natural spaces between disconnected pad footprints remain. The density preset preserves this independent setting.
+
+Each connected pad tapers around its own center. The edge is a bounded component taper, rather than a constant 45° local bevel. The 3D preview and printed cross-sections share that taper; the preview uses 32-sided circular tessellation and slicing uses analytic circles. Support material estimates include merged pad volume and approximate rods/braces. Removal and adhesion still require a physical print check.
+
 ## Appearance preview
 
 **Viewport → Glass Panels (Preview)** compares dark translucent Prepare panels with the original solid layout. Enabled initially for evaluation; your choice persists. On macOS 26+, the settings sidebar, transform bar and expanded Objects panel use neutral dark Liquid Glass over a native behind-window material. The header and viewport keep their colors, and the scene/camera layout is preserved. Earlier macOS versions use native frosted material; Reduce Transparency uses opaque surfaces. This is an optional visual experiment.
