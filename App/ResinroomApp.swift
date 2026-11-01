@@ -231,14 +231,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         didSet {
             if let workspace, !pendingOpenURLs.isEmpty {
                 let urls = pendingOpenURLs; pendingOpenURLs.removeAll()
-                workspace.requestImports(urls)
+                workspace.openFiles(urls)
             }
         }
     }
     private var pendingOpenURLs: [URL] = []
     func application(_ application: NSApplication, open urls: [URL]) {
         NSApp.activate(ignoringOtherApps: true)
-        if let workspace { workspace.requestImports(urls) }
+        if let workspace { workspace.openFiles(urls) }
         else { pendingOpenURLs.append(contentsOf: urls) }
     }
     func application(_ application: NSApplication, openFiles filenames: [String]) {

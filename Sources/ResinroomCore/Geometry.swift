@@ -229,8 +229,12 @@ public struct Project: Codable, Sendable {
     public let formatVersion: Int
     public var objects: [SceneObject]
     public var material: MaterialProfile?
-    public init(objects: [SceneObject], material: MaterialProfile? = nil) {
+    public var supportSettings: SLASupports.Settings?
+    public var supportsEnabled: Bool?
+    public init(objects: [SceneObject], material: MaterialProfile? = nil,
+                supportSettings: SLASupports.Settings? = nil,supportsEnabled: Bool? = nil) {
         formatVersion = 2; self.objects = objects; self.material = material
+        self.supportSettings = supportSettings; self.supportsEnabled = supportsEnabled
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
@@ -238,6 +242,7 @@ public struct Project: Codable, Sendable {
             throw ModelError.invalid("This project uses an unsupported format version.")
         }
         let result = try JSONDecoder().decode(Project.self, from: data)
+        guard result.supportSettings?.isValid != false else { throw ModelError.invalid("The saved support settings have invalid values.") }
         guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
               result.objects.allSatisfy({ $0.transform.isValid }) else {
@@ -253,7 +258,7 @@ public struct Project: Codable, Sendable {
         return result
     }
     /// Always writes the current format, even for a project that was read from an older one.
-    public func data() throws -> Data { try JSONEncoder().encode(Project(objects: objects, material: material)) }
+    public func data() throws -> Data { try JSONEncoder().encode(Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:supportsEnabled)) }
 }
 
 extension SIMD3 where Scalar == Float {

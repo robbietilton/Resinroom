@@ -44,6 +44,7 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<array>
+					<string>resin</string>
 					<string>resinroom</string>
 				</array>
 			</dict>
@@ -51,6 +52,23 @@
 	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Resinroom Project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>resin</string>
+				<string>resinroom</string>
+			</array>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.robbietilton.resinroom.project</string>
+			</array>
+		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>3D Model</string>

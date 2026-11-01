@@ -130,7 +130,7 @@ struct WorkspaceView: View {
                     if let url { urls.append(url) }
                 }
                 guard urls.count == providers.count else { workspace.errorMessage = "Some dropped files couldn’t be read. Try Import model to choose them."; return }
-                workspace.requestImports(urls)
+                workspace.openFiles(urls)
             }
             return true
         }

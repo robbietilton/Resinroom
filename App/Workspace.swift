@@ -40,6 +40,7 @@ final class Workspace: ObservableObject {
     @Published var showExternalPrint = false
     @Published var generateSupports = UserDefaults.standard.object(forKey: "exportWithSupports") as? Bool ?? true {
         didSet {
+            if generateSupports != oldValue,busyMessage == nil,!objects.isEmpty { isDirty = true }
             UserDefaults.standard.set(generateSupports, forKey: "exportWithSupports")
             plateRevision = UUID()
             scheduleSupportPlan()
@@ -66,7 +67,7 @@ final class Workspace: ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: "supportSettings"),
               let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
         return saved
-    }() { didSet { plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
+    }() { didSet { if supportSettings != oldValue,busyMessage == nil,!objects.isEmpty { isDirty = true }; plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
     var showSupports: Bool { generateSupports }
     @Published private(set) var supportPlan: SLASupports.Plan?
     @Published private(set) var supportMesh: Mesh?
@@ -315,6 +316,14 @@ final class Workspace: ObservableObject {
         if panel.runModal() == .OK { requestImports(panel.urls) }
     }
     /// All model-entry routes share the same sequential queue and validation.
+    func openFiles(_ urls: [URL]) {
+        do {
+            switch try DocumentFiles.route(urls) {
+            case .project(let url): openProject(url:url)
+            case .models(let urls): requestImports(urls)
+            }
+        } catch { errorMessage = error.localizedDescription }
+    }
     func requestImports(_ urls: [URL]) {
         guard busyMessage == nil, pendingImport == nil, !importUnitDialogActive, importQueue.isEmpty else {
             errorMessage = "Finish the current operation before importing more models."; return
@@ -465,14 +474,16 @@ final class Workspace: ObservableObject {
 
     func save(asNew: Bool = false) {
         guard busyMessage == nil else { return }
-        var destination = asNew ? nil : projectURL
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        guard supportSettings.isValid else { errorMessage = "Fix the support settings before saving the project."; return }
+        var destination = asNew || projectURL?.pathExtension.lowercased() != "resin" ? nil : projectURL
         if destination == nil {
             let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
-            panel.nameFieldStringValue = "Untitled.resinroom"
+            panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled")+".resin"
             guard panel.runModal() == .OK else { return }; destination = panel.url
         }
         guard let destination else { return }
-        let snapshot = Project(objects: objects, material: material); busyMessage = "Saving project…"
+        let snapshot = Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:generateSupports); busyMessage = "Saving project…"
         job = Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try snapshot.data().write(to: destination, options: .atomic) }.value
@@ -537,10 +548,10 @@ final class Workspace: ObservableObject {
     }
 
     private func writeRecovery() {
-        guard isDirty, !objects.isEmpty else { return }
+        guard isDirty, !objects.isEmpty,supportSettings.isValid else { return }
         guard !recoveryWriting else { recoveryPending = true; return }
         recoveryWriting = true
-        let snapshot = Project(objects: objects, material: material), url = Self.recoveryURL
+        let snapshot = Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:generateSupports), url = Self.recoveryURL
         Task {
             try? await Task.detached(priority: .utility) {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -559,7 +570,7 @@ final class Workspace: ObservableObject {
 
     func offerRecovery() {
         let url = Self.recoveryURL
-        guard objects.isEmpty, let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+        guard busyMessage == nil,pendingImport == nil,importQueue.isEmpty,objects.isEmpty, let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
               let size = values.fileSize, size > 0 else { return }
         let alert = NSAlert(); alert.messageText = "Recover your unsaved plate?"
         let when = values.contentModificationDate?.formatted(date: .abbreviated, time: .shortened) ?? "earlier"
@@ -571,7 +582,9 @@ final class Workspace: ObservableObject {
         job = Task {
             do {
                 let project = try await Task.detached(priority: .userInitiated) { try Project.read(Data(contentsOf: url)) }.value
-                objects = project.objects; material = project.material; selection = objects.first.map { [$0.id] } ?? []; projectURL = nil
+                objects = project.objects; material = project.material
+                supportSettings = project.supportSettings ?? .init(); generateSupports = project.supportsEnabled ?? true
+                selection = objects.first.map { [$0.id] } ?? []; projectURL = nil
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil; isDirty = true
                 cameraCommand = .init(action: .home)
             } catch { busyMessage = nil; errorMessage = "The recovered plate couldn’t be read: \(error.localizedDescription)" }
@@ -588,9 +601,18 @@ final class Workspace: ObservableObject {
         return true
     }
     func openProject() {
-        guard busyMessage == nil, confirmDiscard() else { return }
+        guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty else { return }
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK,let url = panel.url else { return }
+        openProject(url:url)
+    }
+    func openProject(url: URL) {
+        guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty,interactionStart == nil else {
+            errorMessage = "Finish the current operation before opening a project."; return
+        }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        guard confirmDiscard() else { return }
+        transformPanel = nil
         busyMessage = "Opening project…"
         job = Task {
             do {
@@ -600,6 +622,8 @@ final class Workspace: ObservableObject {
                     return try Project.read(Data(contentsOf: url))
                 }.value
                 objects = project.objects; material = project.material
+                supportSettings = project.supportSettings ?? .init(); generateSupports = project.supportsEnabled ?? true
+                tab = .prepare; showExternalPrint = false
                 selection = objects.first.map { [$0.id] } ?? []; projectURL = url; isDirty = false
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil
                 cameraCommand = .init(action: .home)
