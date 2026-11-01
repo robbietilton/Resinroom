@@ -984,3 +984,7 @@ Validation: final `bash Scripts/build.sh` Release build, `swift Scripts/check-tr
 ## Larger header printer name with adjacent arrow — 2026-11-01
 
 Increased header printer name from 13 pt regular to 16 pt medium and disclosure chevron to 11 pt. Removed the name's reserved 130 pt frame so the arrow follows the actual name; capped the whole label group at 190 pt to retain truncation for long names without spreading the name/arrow apart. Preserved native quick-menu actions/padding. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/new tests for typography. Next manual check: normal/long printer names and minimum window header spacing; prior validation backlog remains.
+
+## White printer disclosure arrow — 2026-11-01
+
+Changed header printer chevron from secondary grey to white. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation or new tests for color-only change. Prior validation backlog unchanged.

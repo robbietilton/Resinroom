@@ -619,7 +619,7 @@ struct HeaderPrinterControl: View {
                 Text(store.selected?.name ?? "Add printer")
                     .font(.system(size:16,weight:.medium)).foregroundStyle(.primary).lineLimit(1)
                     .truncationMode(.middle)
-                Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).fixedSize().foregroundStyle(.secondary)
+                Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).fixedSize().foregroundStyle(.white)
             }.frame(maxWidth:190,alignment:.leading)
                 .padding(.horizontal,16).padding(.vertical,10)
                 .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:12,style:.continuous))
