@@ -150,7 +150,11 @@ struct WorkspaceView: View {
     private var workspaceTabs: some View {
         HStack(spacing: 4) {
             ForEach(WorkspaceTab.allCases) { tab in
-                Button { workspace.tab = tab } label: {
+                Button {
+                    // Finish native field editing before Prepare's controls are removed.
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    workspace.tab = tab
+                } label: {
                     Text(tab.rawValue)
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 72)
@@ -379,7 +383,6 @@ struct TransformBar: View {
     let object: SceneObject
     let tool: TransformTool
     let apply: (Transform) -> Void
-    @State private var draft = Transform()
     var body: some View {
         HStack(spacing: 8) {
             switch tool {
@@ -387,27 +390,89 @@ struct TransformBar: View {
             case .rotate: vector(\.rotation, unit: "°")
             case .scale:
                 Text("Uniform").font(.caption).foregroundStyle(.secondary)
-                field(Binding(get: { draft.scale*100 }, set: { draft.scale = $0/100 }))
+                field(object.transform.scale*100) { value in
+                    var next = object.transform; next.scale = value/100; apply(next)
+                }
                 Text("%").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear { draft = object.transform }.onChange(of: object.transform) { _, value in draft = value }
     }
     private func vector(_ path: WritableKeyPath<Transform, SIMD3<Float>>, unit: String) -> some View {
         HStack(spacing: 8) {
             ForEach(0..<3) { axis in
                 HStack(spacing: 3) {
                     Text(["X","Y","Z"][axis]).font(.system(size: 10, weight: .bold)).foregroundStyle([Color.red,.green,.blue][axis])
-                    field(Binding(get: { draft[keyPath: path][axis] }, set: { draft[keyPath: path][axis] = $0 }))
+                    field(object.transform[keyPath: path][axis]) { value in
+                        var next = object.transform; next[keyPath: path][axis] = value; apply(next)
+                    }
                 }
             }
             Text(unit).font(.caption).foregroundStyle(.secondary)
         }
     }
-    private func field(_ value: Binding<Float>) -> some View {
-        TextField("", value: value, format: .number.precision(.fractionLength(0...2)))
-            .textFieldStyle(.roundedBorder).frame(width: 64).controlSize(.small)
-            .onSubmit { apply(draft) }
+    private func field(_ value: Float, commit: @escaping (Float) -> Void) -> some View {
+        CommitTransformField(value: value,commit: commit)
+            .padding(.horizontal,6).frame(width:64,height:22)
+            .background(AppTheme.controlBackground,in: RoundedRectangle(cornerRadius:7))
+    }
+}
+
+/// Commit a complete number when editing ends, including Tab/click focus changes.
+private struct CommitTransformField: NSViewRepresentable {
+    let value: Float
+    let commit: (Float) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.isBezeled = false; field.drawsBackground = false
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.textColor = .labelColor; field.focusRingType = .exterior
+        field.delegate = context.coordinator
+        field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
+        field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
+        field.setContentCompressionResistancePriority(.defaultLow,for: .horizontal)
+        return field
+    }
+    func updateNSView(_ field: NSTextField,context: Context) {
+        context.coordinator.parent = self
+        // Keep incomplete numbers (minus sign, decimal point, etc.) intact while typing.
+        if field.currentEditor() == nil {
+            field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
+        }
+    }
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: CommitTransformField
+        var dirty = false
+        init(_ parent: CommitTransformField) { self.parent = parent }
+        func controlTextDidChange(_ notification: Notification) { dirty = true }
+        func finish(_ field: NSTextField) {
+            guard dirty else { return }
+            dirty = false
+            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let number = try? Float(text,format: .number), number.isFinite else {
+                field.stringValue = parent.value.formatted(.number.precision(.fractionLength(0...2)))
+                return
+            }
+            guard number != parent.value else { return }
+            // Set the local value first so Enter followed by focus loss commits only once.
+            let commit = parent.commit
+            parent = CommitTransformField(value: number,commit: commit)
+            commit(number)
+        }
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if let field = notification.object as? NSTextField { finish(field) }
+        }
+        @objc func submit(_ field: NSTextField) {
+            finish(field)
+            field.window?.makeFirstResponder(nil)
+        }
+        func control(_ control: NSControl,textView: NSTextView,doCommandBy command: Selector) -> Bool {
+            guard command == #selector(NSResponder.cancelOperation(_:)), let field = control as? NSTextField else { return false }
+            dirty = false
+            field.stringValue = parent.value.formatted(.number.precision(.fractionLength(0...2)))
+            field.window?.makeFirstResponder(nil)
+            return true
+        }
     }
 }
 
