@@ -294,7 +294,11 @@ final class ViewportView: MTKView {
         case .mouseMoved, .leftMouseDragged:
             let point = convert(event.locationInWindow,from: nil)
             modal?.input.movePointer(to: SIMD2(Float(point.x),Float(point.y)),precision: event.modifierFlags.contains(.shift))
-        case .leftMouseDown: finishModal(confirm: true); return true
+        case .leftMouseDown:
+            let point = convert(event.locationInWindow,from: nil)
+            modal?.input.movePointer(to: SIMD2(Float(point.x),Float(point.y)),precision: event.modifierFlags.contains(.shift))
+            updateModal(modifiers: event.modifierFlags)
+            finishModal(confirm: true); return true
         case .rightMouseDown: finishModal(confirm: false); return true
         case .keyDown:
             if event.modifierFlags.contains(.command) { finishModal(confirm: false); return false }
@@ -358,7 +362,7 @@ final class ViewportView: MTKView {
     override func magnify(with event: NSEvent) { renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true }
     override func keyDown(with event: NSEvent) {
         if modal != nil { _ = handleModal(event); return }
-        if let operation = modalOperation(event.charactersIgnoringModifiers?.lowercased()),
+        if !event.isARepeat, let operation = modalOperation(event.charactersIgnoringModifiers?.lowercased()),
            event.modifierFlags.intersection([.command,.control,.option]).isEmpty, beginModal(operation) { return }
         if cameraDrag.isActive, event.keyCode == 53 { cameraDrag.finish(cancelled: true); return }
         if !isSlicePreview, drag == nil, boxDrag == nil {

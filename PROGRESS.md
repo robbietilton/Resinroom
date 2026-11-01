@@ -1,11 +1,11 @@
 # Resinroom progress and handoff
 
-Updated: 2026-10-31 (America/Los_Angeles).
+Updated: 2026-11-01 (America/Los_Angeles).
 
 ## Current ownership
 
 
-**Paused at the user's request, 2026-10-31 evening. Resume only when the user returns.** No background agent or ongoing build remains. The latest G/R/S modal-transform implementation is checkpointed in Git and builds, but has not been relaunched or manually exercised. Next session should read the final checkpoint below, review the modal interaction/lifecycle code, then relaunch the latest build and let the user test. Do not assume the running app contains these shortcuts. The user uses Claude Desktop; PROGRESS.md/PLAN.md/CLAUDE.md are the shared handoff.
+Resumed at the user's request on 2026-11-01. G/R/S modal transforms were reviewed, built, regression-checked and launched together with a reversible dark glass panel preview. The running app now contains both features; the October 31 paused checkpoint below is historical. No background agent/build remains. Manual UI feedback and physical print validation remain with the user; no UI automation/capture is authorized. PROGRESS.md/PLAN.md/CLAUDE.md are the shared handoff for Codex, Claude Desktop and humans.
 
 ## Constraints
 
@@ -754,3 +754,14 @@ Core math: Sources/ResinroomCore/KeyboardTransform.swift. Native routing/session
 Validation already done: latest `bash Scripts/build.sh` Release build passed; `bash Scripts/test.sh` executed 124 tests, 2 optional skipped, zero failures; validated 42 installed P1 material presets. Seven new KeyboardTransformTests cover free/group movement, world-axis/plane constraints in tilted views, precision without jumps, snapping, numeric/invalid values, pivot rotation/angle wrap, uniform/axis/plane scale and end-on/centered cases. `git diff --check` passed. No live UI automation/capture or printer actions.
 
 Next on resume: review modal native event routing and confirmation/cancellation/undo lifecycle (not manually exercised); relaunch with `bash Scripts/relaunch.sh` when ready and ask the user to try G/mouse/click, R/Z/90/Enter, S/1.5/Enter, G/X/10/Enter, Esc/right click/Undo, text-field typing, and focus-loss cancellation. Ensure the latest build is launched before claiming the shortcuts are delivered. Existing capture/physical-print manual validation remains outstanding. No timed reminder or automatic continuation was scheduled.
+
+
+## Resumed: finish G/R/S and preview dark glass panels — 2026-11-01
+
+User explicitly resumed both the modal keyboard task and a visual experiment for the blue-highlighted regions in their screenshot (blue was annotation only). Reviewed the keyboard checkpoint and fixed shortcut auto-repeat fallback so holding G/R/S cannot restart an operation immediately after confirmation. Confirming left click now consumes the final pointer coordinates before committing. The existing modal session restores previous tool and mouse-move delivery settings; numeric entry, world-axis/plane locks, incremental Shift precision, Ctrl snapping, confirm/cancel and one-step undo remain as documented. No local-axis/trackball/expression feature is claimed.
+
+Added dark native panel surfaces behind Prepare's settings sidebar, transform bar and expanded Objects panel. On macOS 26+, uses SwiftUI regular Liquid Glass with an explicit translucent black tint over a native dark behind-window sidebar material. This samples behind the window rather than extending/reframing the Metal scene under the sidebars; camera geometry, print/model data and controls are unchanged. Small outer insets and rounded edges distinguish the glass panels. Inner settings sections use subtle translucent neutral fills, retaining readable solid grey fields and the existing orange accent. No blue tint was added. macOS 14/15 use native frosted-material fallback; Reduce Transparency uses opaque surfaces.
+
+The experiment defaults on and is reversible through Viewport → Glass Panels (Preview), persisted as glassPanelsPreview. Turning it off restores the original black containers, exact section fills and spacing. Not a permanent decision to adopt glass. Top-level header and viewport colors remain unchanged.
+
+Validation: `bash Scripts/build.sh` Release build passed. `bash Scripts/test.sh` executed 124 tests, 2 optional skipped, zero failures; validated 42 installed P1 material presets. `swift Scripts/check-relative-mouse.swift`, `swift Scripts/check-gizmo.swift`, `swift Scripts/check-shader.swift`, and `git diff --check` passed. `bash Scripts/relaunch.sh` successfully installed/launched the latest build. No UI automation/screenshots/printer actions. Next: user compares glass with the menu toggle (expand Objects to inspect its material) and tests G → X → 10 → Enter, R → Z → 90 → Enter, S → 1.5 → Enter, Escape/right-click/Undo and normal field typing. Physical print validation still outstanding.

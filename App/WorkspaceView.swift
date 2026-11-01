@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
+    @AppStorage("glassPanelsPreview") private var glassPanelsPreview = true
     private let accent = AppTheme.accent
 
     var body: some View {
@@ -53,7 +54,10 @@ struct WorkspaceView: View {
             } else {
             HStack(spacing: 0) {
                 if workspace.tab == .prepare {
-                    inspector.frame(width: 280)
+                    inspector
+                        .background(WorkspacePanelSurface())
+                        .padding(glassPanelsPreview ? 6 : 0)
+                        .frame(width: 280)
                     Divider()
                 }
                 VStack(spacing: 0) {
@@ -61,6 +65,9 @@ struct WorkspaceView: View {
                     PrintPreviewView(preview: preview, workspace: workspace)
                 } else {
                 toolStrip
+                    .background(WorkspacePanelSurface(cornerRadius: 12))
+                    .padding(.horizontal,glassPanelsPreview ? 6 : 0)
+                    .padding(.vertical,glassPanelsPreview ? 4 : 0)
                 Divider()
                 ZStack(alignment: .topLeading) {
                     MetalViewport(workspace: workspace)
@@ -89,7 +96,10 @@ struct WorkspaceView: View {
                 }
                 if workspace.tab == .prepare && objectsPanelExpanded {
                     Divider()
-                    sidebar.frame(width: 220)
+                    sidebar
+                        .background(WorkspacePanelSurface())
+                        .padding(glassPanelsPreview ? 6 : 0)
+                        .frame(width: 220)
                 }
             }
             }
@@ -294,6 +304,9 @@ struct WorkspaceView: View {
 }
 
 private struct PrintSettingsCard<Header: View, Content: View>: View {
+    @AppStorage("glassPanelsPreview") private var glassPanelsPreview = true
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var translucent: Bool { glassPanelsPreview && !reduceTransparency }
     let header: Header
     let content: Content
     init(@ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
@@ -306,12 +319,12 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
                 .font(.system(size: 14, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(AppTheme.panelHeader)
+                .background(translucent ? Color.white.opacity(0.045) : AppTheme.panelHeader)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
         }
-        .background(AppTheme.panelBackground)
+        .background(translucent ? Color.white.opacity(0.025) : AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

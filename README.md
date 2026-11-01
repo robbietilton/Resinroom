@@ -41,6 +41,10 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 
 `Scripts/run.sh` and `Scripts/relaunch.sh` close the running app, discard unsaved changes/recovery (the user's requested development workflow), update the signed runnable copy in `~/Applications/Resinroom.app`, register its model file types, and open it. Build artifacts stay outside Dropbox in the temporary build cache. Local signing is ad hoc. Sparkle/distribution signing and releases are not configured yet.
 
+## Appearance preview
+
+**Viewport → Glass Panels (Preview)** compares dark translucent Prepare panels with the original solid layout. Enabled initially for evaluation; your choice persists. On macOS 26+, the settings sidebar, transform bar and expanded Objects panel use neutral dark Liquid Glass over a native behind-window material. The header and viewport keep their colors, and the scene/camera layout is preserved. Earlier macOS versions use native frosted material; Reduce Transparency uses opaque surfaces. This is an optional visual experiment.
+
 ## Controls and manual verification
 
 The 3D viewport always uses geometric flat shading for imported models and support meshes. Lighting is derived from transformed triangle faces, ignoring authored or averaged shading normals. This reveals actual mesh facets; it does not change the model or sliced geometry.
