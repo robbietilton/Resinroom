@@ -252,9 +252,9 @@ private final class CameraNavigationButton: NSButton {
         case .zoom: symbol = "plus.magnifyingglass"; label = "Zoom — drag up or down; click to zoom in"
         case .pan: symbol = "hand.raised.fill"; label = "Pan — drag to move the camera"
         case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
-        case .projection: symbol = "cube"; label = "Switch to orthographic view"
+        case .projection: symbol = "square.grid.3x3"; label = "Switch to orthographic view"
         }
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        image = action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
         toolTip = label
         setAccessibilityLabel(label)
@@ -267,9 +267,31 @@ private final class CameraNavigationButton: NSButton {
         guard navigationAction == .projection else { return }
         let label = orthographic ? "Switch to perspective view" : "Switch to orthographic view"
         guard toolTip != label else { return }
-        image = NSImage(systemSymbolName: orthographic ? "square.grid.3x3" : "cube", accessibilityDescription: label)
+        image = Self.projectionIcon(orthographic: orthographic)
         toolTip = label
         setAccessibilityLabel(label)
+    }
+    /// Matching line grids: square in orthographic mode, receding trapezoid in perspective mode.
+    private static func projectionIcon(orthographic: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 22, height: 22), flipped: false) { _ in
+            func point(_ u: CGFloat, _ t: CGFloat) -> NSPoint {
+                let v = orthographic ? t : 2*t/(1+t)
+                let left: CGFloat = orthographic ? 3 : 2+4*v
+                let right: CGFloat = orthographic ? 19 : 20-4*v
+                return NSPoint(x: left+(right-left)*u, y: 3+16*v)
+            }
+            let grid = NSBezierPath()
+            grid.lineWidth = 1.3
+            for i in 0...3 {
+                let t = CGFloat(i)/3
+                grid.move(to: point(t,0)); grid.line(to: point(t,1))
+                grid.move(to: point(0,t)); grid.line(to: point(1,t))
+            }
+            NSColor.black.setStroke(); grid.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
     @objc private func activate() {
         guard let viewport, let workspace = viewport.workspace else { return }
