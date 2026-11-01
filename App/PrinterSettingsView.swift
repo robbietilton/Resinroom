@@ -167,12 +167,16 @@ enum HeaderControlMetrics {
 }
 
 final class PrinterSelectorCell: NSPopUpButtonCell {
+    private static let horizontalPadding: CGFloat = 10
+    private static let statusGap: CGFloat = 8
+    private static let statusDiameter: CGFloat = 6
+    private static var horizontalChrome: CGFloat { 2*horizontalPadding+statusGap+statusDiameter }
     var printerName = ""
     var dotColor: NSColor = .secondaryLabelColor
     var isHovered = false
     static func controlWidth(for name: String) -> CGFloat {
         let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width
-        return min(222,ceil(width)+44)
+        return min(222,ceil(width)+horizontalChrome)
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
         if isHovered || isHighlighted {
@@ -186,11 +190,11 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
         let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
             .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
         let textHeight = text.size().height
-        let textWidth = min(ceil(text.size().width),max(0,rect.width-44))
-        text.draw(in:NSRect(x:rect.minX+20,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
-        let textEnd = rect.minX+20+textWidth
+        let textWidth = min(ceil(text.size().width),max(0,rect.width-Self.horizontalChrome))
+        text.draw(in:NSRect(x:rect.minX+Self.horizontalPadding,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
+        let textEnd = rect.minX+Self.horizontalPadding+textWidth
         dotColor.setFill()
-        NSBezierPath(ovalIn:NSRect(x:textEnd+8,y:rect.midY-3,width:6,height:6)).fill()
+        NSBezierPath(ovalIn:NSRect(x:textEnd+Self.statusGap,y:rect.midY-Self.statusDiameter/2,width:Self.statusDiameter,height:Self.statusDiameter)).fill()
 
     }
 }

@@ -1052,3 +1052,9 @@ Renamed the visible Device tab to Monitor and updated the shared UI naming agree
 Moved camera on/off from the camera card's corner switch to the Monitor tab's top-right header button. It uses the shared 40 pt header CTA sizing, says Turn camera on/off based on real requested state, observes PrinterLink directly and reuses setCameraEnabled. Offline start remains disabled; existing tab-leave/disconnect cleanup is retained. Removed the card switch. Reduced header printer leading reservation from 76 to 60 pt: halves the approximately 32 pt gap after native traffic lights without overlapping them; preserves the printer button's own recently adjusted padding.
 
 Validation: Release build, `swift Scripts/check-printer-controls.swift` (captured sends only; includes camera lifecycle) and `git diff --check` passed. No live camera/printer operations or UI automation. Next manual check: Monitor header CTA toggles camera and card has no switch; header printer gap. Existing live-P1 validation remains pending.
+
+## Correct symmetric printer-button padding — 2026-11-01
+
+User clarified that the previous 20 pt left inset was too large: padding before Photon’s P must match the gap after the status dot. Restored 10 pt on both sides and derive total control width/text space from shared padding, status-gap and dot-diameter constants, preventing asymmetric arithmetic. Preserved the reduced external gap beside traffic lights. Recorded the exact symmetry requirement in AGENTS.md.
+
+Validation: Release build, existing offscreen printer selector checks at 1×/2× and `git diff --check` passed. No UI automation or printer operations. Next manual check: equal internal hover padding before name and after dot; prior backlog unchanged.
