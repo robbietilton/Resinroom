@@ -1058,3 +1058,9 @@ Validation: Release build, `swift Scripts/check-printer-controls.swift` (capture
 User clarified that the previous 20 pt left inset was too large: padding before Photon’s P must match the gap after the status dot. Restored 10 pt on both sides and derive total control width/text space from shared padding, status-gap and dot-diameter constants, preventing asymmetric arithmetic. Preserved the reduced external gap beside traffic lights. Recorded the exact symmetry requirement in AGENTS.md.
 
 Validation: Release build, existing offscreen printer selector checks at 1×/2× and `git diff --check` passed. No UI automation or printer operations. Next manual check: equal internal hover padding before name and after dot; prior backlog unchanged.
+
+## Explicit +7 left inset — 2026-11-01
+
+Applied user's exact follow-up: add 7 to the printer button's internal leading padding (10 → 17 pt), keep trailing padding at 10 pt and external traffic-light gap unchanged. Separate leading/trailing constants now drive width and text placement. Updated shared agreement to the latest explicit adjustment.
+
+Validation: Release build, existing offscreen printer selector checks and `git diff --check` passed. No UI automation or printer actions. Next manual check: requested extra leading space; prior backlog unchanged.

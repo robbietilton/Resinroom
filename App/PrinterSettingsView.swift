@@ -167,10 +167,11 @@ enum HeaderControlMetrics {
 }
 
 final class PrinterSelectorCell: NSPopUpButtonCell {
-    private static let horizontalPadding: CGFloat = 10
+    private static let leadingPadding: CGFloat = 17
+    private static let trailingPadding: CGFloat = 10
     private static let statusGap: CGFloat = 8
     private static let statusDiameter: CGFloat = 6
-    private static var horizontalChrome: CGFloat { 2*horizontalPadding+statusGap+statusDiameter }
+    private static var horizontalChrome: CGFloat { leadingPadding+trailingPadding+statusGap+statusDiameter }
     var printerName = ""
     var dotColor: NSColor = .secondaryLabelColor
     var isHovered = false
@@ -191,8 +192,8 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
             .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
         let textHeight = text.size().height
         let textWidth = min(ceil(text.size().width),max(0,rect.width-Self.horizontalChrome))
-        text.draw(in:NSRect(x:rect.minX+Self.horizontalPadding,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
-        let textEnd = rect.minX+Self.horizontalPadding+textWidth
+        text.draw(in:NSRect(x:rect.minX+Self.leadingPadding,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
+        let textEnd = rect.minX+Self.leadingPadding+textWidth
         dotColor.setFill()
         NSBezierPath(ovalIn:NSRect(x:textEnd+Self.statusGap,y:rect.midY-Self.statusDiameter/2,width:Self.statusDiameter,height:Self.statusDiameter)).fill()
 
