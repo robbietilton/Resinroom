@@ -108,8 +108,7 @@ final class ViewportView: MTKView {
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let handled = MainActor.assumeIsolated {
                 guard let self, self.modal == nil, event.window === self.window,
-                      !(self.window?.firstResponder is NSTextView),
-                      event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return false }
+                      !(self.window?.firstResponder is NSTextView) else { return false }
                 if self.handleToolShortcut(event) { return true }
                 return self.handleTransformShortcut(event)
             }
@@ -280,16 +279,13 @@ final class ViewportView: MTKView {
     }
     /// Tool selection is separate from the G/R/S modal transforms.
     private func handleToolShortcut(_ event: NSEvent) -> Bool {
-        let key = event.charactersIgnoringModifiers?.lowercased()
-        guard event.keyCode == 48 || ["a", "w"].contains(key ?? ""),
-              event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
+        let shortcuts = ShortcutSettings.shared
+        guard shortcuts.matches(.cycleTool,event) || shortcuts.reverseCycle(event),
               !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil else { return false }
-        if event.isARepeat { return true } // Don't let held Tab fall through to focus traversal.
-        let next: TransformTool = event.keyCode == 48
-            ? workspace.tool.cycled(backward: event.modifierFlags.contains(.shift))
-            : .select
+        if event.isARepeat { return true }
+        let next = workspace.tool.cycled(backward:shortcuts.reverseCycle(event))
         // Tool switching cancels an unfinished modal operation rather than committing it.
         finishModal(confirm: false)
         workspace.transformPanel = nil
@@ -297,13 +293,16 @@ final class ViewportView: MTKView {
         renderer?.highlightedAxis = nil; needsDisplay = true
         return true
     }
-    private func modalOperation(_ key: String?) -> KeyboardTransform.Operation? {
-        switch key { case "g": .move; case "r": .rotate; case "s": .scale; default: nil }
+    private func modalOperation(_ event: NSEvent) -> KeyboardTransform.Operation? {
+        let shortcuts = ShortcutSettings.shared
+        if shortcuts.matches(.move,event) { return .move }
+        if shortcuts.matches(.rotate,event) { return .rotate }
+        if shortcuts.matches(.scale,event) { return .scale }
+        return nil
     }
     /// First press opens numeric controls; the same key with its panel open starts motion.
     private func handleTransformShortcut(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
-              !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
+        guard !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil else { return false }
         if event.keyCode == 53, workspace.transformPanel != nil {
@@ -312,12 +311,13 @@ final class ViewportView: MTKView {
         }
         guard !workspace.selection.isEmpty else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool != .select {
+        if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool != .select,
+           event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
             if event.isARepeat { return true }
             let operation: KeyboardTransform.Operation = workspace.tool == .move ? .move : (workspace.tool == .rotate ? .rotate : .scale)
             return beginModal(operation,axis:axis,excluding:event.modifierFlags.contains(.shift))
         }
-        guard let operation = modalOperation(key) else { return false }
+        guard let operation = modalOperation(event) else { return false }
         if event.isARepeat { return true }
         let tool: TransformTool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
         if workspace.transformPanel == tool { return beginModal(operation) }
@@ -377,14 +377,15 @@ final class ViewportView: MTKView {
             finishModal(confirm: true); return true
         case .rightMouseDown: finishModal(confirm: false); return true
         case .keyDown:
-            if event.modifierFlags.contains(.command) { finishModal(confirm: false); return false }
+            if event.modifierFlags.contains(.command),modalOperation(event) == nil,
+               !ShortcutSettings.shared.matches(.cycleTool,event),!ShortcutSettings.shared.reverseCycle(event) { finishModal(confirm: false); return false }
             if event.keyCode == 53 { finishModal(confirm: false); return true }
             if event.keyCode == 36 || event.keyCode == 76 { finishModal(confirm: true); return true }
             if handleToolShortcut(event) { return true }
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-            if event.isARepeat, ["x","y","z","g","r","s"].contains(key) { return true }
-            if let axis = ["x","y","z"].firstIndex(of: key) { modal?.input.lock(axis: axis,excluding: event.modifierFlags.contains(.shift)) }
-            else if modalOperation(key) == modal?.input.operation {
+            if event.isARepeat, ["x","y","z"].contains(key) || modalOperation(event) != nil { return true }
+            if let axis = ["x","y","z"].firstIndex(of: key),event.modifierFlags.intersection([.command,.control,.option]).isEmpty { modal?.input.lock(axis: axis,excluding: event.modifierFlags.contains(.shift)) }
+            else if modalOperation(event) == modal?.input.operation {
                 // The tool key returns an axis/plane-constrained transform to screen space/uniform.
                 if let constraint = modal?.input.constraint, constraint != .view {
                     modal?.input.lock(axis:constraint.rawValue%3,excluding:constraint.rawValue >= 3)
@@ -456,19 +457,20 @@ final class ViewportView: MTKView {
         if handleTransformShortcut(event) { return }
         if cameraDrag.isActive, event.keyCode == 53 { cameraDrag.finish(cancelled: true); return }
         if !isSlicePreview, drag == nil, boxDrag == nil {
-            if [51,117].contains(event.keyCode), event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
+            if ShortcutSettings.shared.matches(.deleteSelection,event) {
                 picking?.cancel(); workspace?.deleteFromKeyboard(); return
             }
-            if event.charactersIgnoringModifiers == "d", event.modifierFlags.contains(.command) {
+            if ShortcutSettings.shared.matches(.duplicate,event) {
                 picking?.cancel(); workspace?.duplicateFromKeyboard(); return
             }
         }
+        let shortcuts = ShortcutSettings.shared
+        if shortcuts.matches(.frame,event) { workspace?.frameSelection(); return }
+        if shortcuts.matches(.cameraFront,event) { renderer?.camera.yaw = 0; renderer?.camera.pitch = 0; needsDisplay = true; return }
+        if shortcuts.matches(.cameraRight,event) { renderer?.camera.yaw = .pi/2; renderer?.camera.pitch = 0; needsDisplay = true; return }
+        if shortcuts.matches(.cameraTop,event) { renderer?.camera.pitch = .pi/2-0.001; needsDisplay = true; return }
+        if shortcuts.matches(.projection,event) { renderer?.camera.orthographic.toggle(); needsDisplay = true; return }
         switch event.charactersIgnoringModifiers {
-        case ".": workspace?.frameSelection()
-        case "1": renderer?.camera.yaw = 0; renderer?.camera.pitch = 0; needsDisplay = true
-        case "3": renderer?.camera.yaw = .pi/2; renderer?.camera.pitch = 0; needsDisplay = true
-        case "7": renderer?.camera.pitch = .pi/2-0.001; needsDisplay = true
-        case "5": renderer?.camera.orthographic.toggle(); needsDisplay = true
         case "\u{1b}":
             if boxDrag != nil { boxDrag = nil; selectionMarquee.rectangle = nil; picking?.cancel() }
             else if let drag { workspace?.preview(drag.starts); finishDrag() } else { picking?.cancel(); super.keyDown(with: event) }

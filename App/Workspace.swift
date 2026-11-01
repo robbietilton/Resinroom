@@ -609,12 +609,15 @@ final class Workspace: ObservableObject {
 }
 
 enum TransformTool: String, CaseIterable, Identifiable {
+    // Select is a renderer-only sentinel for slice preview; it is never an available workspace tool.
     case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
+    static var allCases: [TransformTool] { [.move,.rotate,.scale] }
+    var shortcutAction: ShortcutAction { switch self { case .select,.move: .move; case .rotate: .rotate; case .scale: .scale } }
     var id: String { rawValue }
     var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
-    var key: String { switch self { case .select: "A / W"; case .move: "G opens panel, G again moves"; case .rotate: "R opens panel, R again rotates"; case .scale: "S opens panel, S again scales" } }
     func cycled(backward: Bool = false) -> TransformTool {
-        let tools = Self.allCases, index = tools.firstIndex(of: self)!
+        let tools = Self.allCases
+        guard let index = tools.firstIndex(of:self) else { return .move }
         return tools[(index+(backward ? tools.count-1 : 1)) % tools.count]
     }
 }

@@ -300,8 +300,8 @@ struct PrintPreviewView: View {
 
     private var scrubber: some View {
         HStack(spacing: 12) {
-            Button { preview.step(-1) } label: { Image(systemName: "chevron.left") }.keyboardShortcut(.leftArrow, modifiers: [])
-            Button { preview.step(1) } label: { Image(systemName: "chevron.right") }.keyboardShortcut(.rightArrow, modifiers: [])
+            Button { preview.step(-1) } label: { Image(systemName: "chevron.left") }.configuredShortcut(.previousLayer)
+            Button { preview.step(1) } label: { Image(systemName: "chevron.right") }.configuredShortcut(.nextLayer)
             if preview.layerCount > 0 {
                 Slider(value: Binding(get: { Double(preview.layerIndex) }, set: { preview.layerIndex = Int($0.rounded()) }),
                        in: 0...Double(max(preview.layerCount - 1, 1))).disabled(preview.layerCount < 2)
@@ -449,7 +449,7 @@ struct PrintPreviewCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true; workspace.tab = .preview } }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .configuredShortcut(.openPrint)
         }
     }
 }

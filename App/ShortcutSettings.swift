@@ -1,0 +1,76 @@
+import SwiftUI
+import AppKit
+import ResinroomCore
+
+@MainActor
+final class ShortcutSettings: ObservableObject {
+    static let shared = ShortcutSettings()
+    @Published private(set) var preferences: ShortcutPreferences
+    private let storageKey = "keyboardShortcuts.v1"
+    private let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let saved = defaults.data(forKey:"keyboardShortcuts.v1").flatMap { try? JSONDecoder().decode(ShortcutPreferences.self,from:$0) }
+        if let saved,ShortcutAction.allCases.allSatisfy({ action in saved.binding(action).map { saved.problem(for:action,binding:$0) == nil } ?? true }) {
+            preferences = saved
+        } else { preferences = .init() }
+    }
+    func binding(_ action: ShortcutAction) -> ShortcutBinding? { preferences.binding(action) }
+    func title(_ action: ShortcutAction) -> String { binding(action)?.display ?? "Unassigned" }
+    func assign(_ action: ShortcutAction,_ binding: ShortcutBinding?) -> String? {
+        if let binding,let problem = preferences.problem(for:action,binding:binding) { return problem }
+        if let binding { preferences.overrides[action.rawValue] = binding; preferences.disabled.remove(action.rawValue) }
+        else { preferences.overrides.removeValue(forKey:action.rawValue); preferences.disabled.insert(action.rawValue) }
+        save(); return nil
+    }
+    func reset() { preferences = .init(); save() }
+    private func save() { defaults.set(try? JSONEncoder().encode(preferences),forKey:storageKey) }
+    static func captured(_ event: NSEvent) -> ShortcutBinding? {
+        let keys: [UInt16:String] = [48:"tab",123:"left",124:"right",125:"down",126:"up",51:"delete",117:"forwarddelete",49:"space"]
+        guard event.keyCode != 53,event.keyCode != 36,event.keyCode != 76 else { return nil }
+        guard let key = keys[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased(),!key.isEmpty else { return nil }
+        let flags = event.modifierFlags
+        return ShortcutBinding(key,(flags.contains(.command) ? 1 : 0)|(flags.contains(.control) ? 2 : 0)|(flags.contains(.option) ? 4 : 0)|(flags.contains(.shift) ? 8 : 0))
+    }
+    func matches(_ action: ShortcutAction,_ event: NSEvent) -> Bool {
+        guard let binding = binding(action),let pressed = Self.captured(event) else { return false }
+        if action == .deleteSelection,binding == ShortcutBinding("delete"),pressed == ShortcutBinding("forwarddelete") { return true }
+        return pressed == binding
+    }
+    func reverseCycle(_ event: NSEvent) -> Bool {
+        guard var binding = binding(.cycleTool),let pressed = Self.captured(event) else { return false }
+        binding.modifiers ^= 8; return pressed == binding
+    }
+}
+extension ShortcutBinding {
+    var equivalent: KeyboardShortcut {
+        let key: KeyEquivalent
+        switch self.key {
+        case "tab": key = .tab; case "left": key = .leftArrow; case "right": key = .rightArrow
+        case "up": key = .upArrow; case "down": key = .downArrow; case "delete": key = .delete; case "forwarddelete": key = .deleteForward
+        case "space": key = .space; default: key = KeyEquivalent(self.key.first ?? " ")
+        }
+        var flags: EventModifiers = []
+        if modifiers&1 != 0 { flags.insert(.command) }; if modifiers&2 != 0 { flags.insert(.control) }
+        if modifiers&4 != 0 { flags.insert(.option) }; if modifiers&8 != 0 { flags.insert(.shift) }
+        return KeyboardShortcut(key,modifiers:flags)
+    }
+}
+private struct ConfiguredShortcut: ViewModifier {
+    @ObservedObject var settings = ShortcutSettings.shared
+    let action: ShortcutAction
+    @State private var editingText = false
+    func body(content: Content) -> some View {
+        let binding = settings.binding(action)
+        let editing = editingText || NSApp.keyWindow?.firstResponder is NSTextView
+        // Plain keys belong to the field editor while typing, including decimal points,
+        // camera digits and custom letter/arrow bindings. Command menu actions remain.
+        let shortcut = editing && (binding?.modifiers ?? 0)&1 == 0 ? nil : binding?.equivalent
+        return content.keyboardShortcut(shortcut)
+            .onReceive(NotificationCenter.default.publisher(for:NSControl.textDidBeginEditingNotification)) { _ in editingText = true }
+            .onReceive(NotificationCenter.default.publisher(for:NSControl.textDidEndEditingNotification)) { _ in editingText = false }
+    }
+}
+extension View {
+    func configuredShortcut(_ action: ShortcutAction) -> some View { modifier(ConfiguredShortcut(action:action)) }
+}

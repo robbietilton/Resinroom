@@ -170,39 +170,43 @@ struct ResinroomApp: App {
         .commands { PrintPreviewCommands(preview: preview, workspace: workspace) }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Import Model…", action: workspace.chooseImport).keyboardShortcut("i")
-                Button("Open Project…", action: workspace.openProject).keyboardShortcut("o")
+                Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
+                Button("Open Project…", action: workspace.openProject).configuredShortcut(.openProject)
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Save Project") { workspace.save() }.keyboardShortcut("s")
-                Button("Save Project As…") { workspace.save(asNew: true) }.keyboardShortcut("s", modifiers: [.command,.shift])
+                Button("Save Project") { workspace.save() }.configuredShortcut(.saveProject)
+                Button("Save Project As…") { workspace.save(asNew: true) }.configuredShortcut(.saveAs)
                 Divider()
-                Button("Export Print File…", action: workspace.exportPrint).keyboardShortcut("e")
+                Button("Export Print File…", action: workspace.exportPrint).configuredShortcut(.exportPrint)
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
                 Button("Choose Print Template…") { _ = workspace.chooseTemplate() }
             }
             CommandGroup(replacing: .undoRedo) {
-                Button("Undo", action: workspace.undo).keyboardShortcut("z").disabled(!workspace.canUndo || workspace.busyMessage != nil)
-                Button("Redo", action: workspace.redo).keyboardShortcut("z", modifiers: [.command,.shift]).disabled(!workspace.canRedo || workspace.busyMessage != nil)
+                Button("Undo", action: workspace.undo).configuredShortcut(.undo).disabled(!workspace.canUndo || workspace.busyMessage != nil)
+                Button("Redo", action: workspace.redo).configuredShortcut(.redo).disabled(!workspace.canRedo || workspace.busyMessage != nil)
             }
             CommandGroup(after: .pasteboard) {
-                Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).keyboardShortcut("d")
+                Button("Delete Selected",action:workspace.deleteFromKeyboard).configuredShortcut(.deleteSelection)
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil || workspace.tab != .prepare)
+                Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).configuredShortcut(.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil || workspace.tab != .prepare)
             }
             CommandMenu("Viewport") {
-                Button("Frame Selected", action: workspace.frameSelection).keyboardShortcut(".", modifiers: [])
+                Button("Frame Selected", action: workspace.frameSelection).configuredShortcut(.frame)
                 Button("Home") { workspace.cameraCommand = .init(action: .home) }
-                Button("Front") { workspace.cameraCommand = .init(action: .front) }
-                Button("Right") { workspace.cameraCommand = .init(action: .right) }
-                Button("Top") { workspace.cameraCommand = .init(action: .top) }
-                Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
+                Button("Front") { workspace.cameraCommand = .init(action: .front) }.configuredShortcut(.cameraFront)
+                Button("Right") { workspace.cameraCommand = .init(action: .right) }.configuredShortcut(.cameraRight)
+                Button("Top") { workspace.cameraCommand = .init(action: .top) }.configuredShortcut(.cameraTop)
+                Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }.configuredShortcut(.projection)
             }
         }
         Settings {
             TabView {
                 PrinterSettingsView(store:printers,printer:printers.link)
                     .tabItem { Label("Printers",systemImage:"printer") }
-            }.frame(width:680,height:480)
+                KeyboardSettingsView().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
+                UpdatesSettingsView().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
+            }.frame(width:760,height:560)
                 .preferredColorScheme(.dark).tint(AppTheme.accent)
                 .buttonStyle(NeutralButtonStyle())
         }

@@ -6,6 +6,7 @@ let end = viewport.range(of:"    @discardableResult\n    private func beginModal
 let workspace = try String(contentsOfFile:"App/Workspace.swift",encoding:.utf8)
 let toolStart = workspace.range(of:"enum TransformTool:")!.lowerBound
 let toolEnd = workspace.range(of:"\nfinal class CancelFlag",range:toolStart..<workspace.endIndex)!.lowerBound
+let catalog = try String(contentsOfFile:"Sources/ResinroomCore/KeyboardShortcuts.swift",encoding:.utf8)
 let adapters = #"""
 struct NSEvent {
     struct ModifierFlags: OptionSet {
@@ -17,6 +18,18 @@ struct NSEvent {
     var charactersIgnoringModifiers: String?
     var modifierFlags: ModifierFlags = []
     var isARepeat = false
+}
+final class ShortcutSettings {
+    static let shared = ShortcutSettings()
+    var preferences = ShortcutPreferences()
+    func matches(_ action:ShortcutAction,_ event:NSEvent) -> Bool {
+        preferences.binding(action) == ShortcutBinding(event.charactersIgnoringModifiers ?? "",event.modifierFlags.rawValue)
+    }
+    func reverseCycle(_ event:NSEvent) -> Bool {
+        guard var binding = preferences.binding(.cycleTool) else { return false }
+        binding.modifiers ^= 8
+        return binding == ShortcutBinding(event.charactersIgnoringModifiers ?? "",event.modifierFlags.rawValue)
+    }
 }
 enum KeyboardTransform { enum Operation { case move, rotate, scale } }
 final class Workspace {
@@ -79,10 +92,19 @@ let idle = Harness(); idle.workspace!.tool = .select
 precondition(!idle.key("x") && idle.starts.isEmpty,"Select tool must not start an axis transform")
 let h = Harness()
 precondition(h.key("g") && h.key("r") && h.starts.isEmpty && h.workspace!.transformPanel == .rotate)
-for key in ["a","w","tab"] {
-    _ = h.key("r")
-    precondition(h.key(key) && h.workspace!.transformPanel == nil,"Tool switch must close panel")
+for key in ["a","w","v"] {
+    precondition(!h.key(key) && h.workspace!.tool == .rotate,"Removed selection/move bindings must do nothing")
 }
+precondition(TransformTool.allCases == [.move,.rotate,.scale])
+precondition(h.key("tab") && h.workspace!.tool == .scale && h.workspace!.transformPanel == nil)
+precondition(h.key("tab") && h.workspace!.tool == .move)
+precondition(h.key("tab",mods:.shift) && h.workspace!.tool == .scale)
+ShortcutSettings.shared.preferences.overrides["move"] = ShortcutBinding("t")
+let remapped = Harness()
+precondition(!remapped.key("g"))
+precondition(remapped.key("t") && remapped.starts.isEmpty)
+precondition(remapped.key("t") && remapped.starts == [.move])
+ShortcutSettings.shared.preferences = .init()
 h.workspace!.transformPanel = nil
 precondition(!h.key("g",mods:.command) && h.workspace!.transformPanel == nil)
 h.workspace!.selection = []
@@ -99,7 +121,7 @@ print("PASS: two-stage G/R/S, direct axis/plane entry, repeat suppression, reope
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-shortcut-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }
-try ("import Foundation\n"+String(workspace[toolStart..<toolEnd])+adapters+String(viewport[start..<end])+checks).write(to:file,atomically:true,encoding:.utf8)
+try (catalog+"\n"+String(workspace[toolStart..<toolEnd])+adapters+String(viewport[start..<end])+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process()
 process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

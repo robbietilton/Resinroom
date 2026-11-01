@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
+    @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
 
     var body: some View {
@@ -150,7 +151,6 @@ struct WorkspaceView: View {
                 }
             }.padding(28).frame(width: 400)
         }
-        .onDeleteCommand(perform: workspace.deleteFromKeyboard)
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
@@ -189,7 +189,7 @@ struct WorkspaceView: View {
         HStack(spacing: 12) {
             Picker("Tool", selection: $workspace.tool) {
                 ForEach(TransformTool.allCases) { tool in
-                    Image(systemName: tool.symbol).help("\(tool.rawValue) (\(tool.key)) · Tab cycles tools").tag(tool)
+                    Image(systemName: tool.symbol).help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools").tag(tool)
                 }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
             if !workspace.selection.isEmpty {
@@ -239,8 +239,7 @@ struct WorkspaceView: View {
                     }.padding(.vertical, 5).tag(object.id)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
-                .onDeleteCommand(perform: workspace.deleteFromKeyboard)
-            Divider()
+                    Divider()
             HStack {
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
                 Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected (Delete / Backspace)")
@@ -379,14 +378,16 @@ private struct TransformKeyGuide: View {
     let tool: TransformTool
     let instant: Bool
     let panelOpen: Bool
+    @ObservedObject private var shortcuts = ShortcutSettings.shared
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             hint("X","X axis")
             hint("Y","Y axis")
             hint("Z","Z axis")
             if tool != .rotate { hint("⇧ XYZ","Plane constraint") }
-            hint(tool == .move ? "G" : (tool == .rotate ? "R" : "S"),
-                 !instant && !panelOpen ? "Open controls" : (tool == .scale ? "Uniform scale" : "Screen space"))
+            if let binding = shortcuts.binding(tool.shortcutAction) {
+                hint(binding.display,!instant && !panelOpen ? "Open controls" : (tool == .scale ? "Uniform scale" : "Screen space"))
+            }
             if instant {
                 hint("0–9","Enter value")
                 hint("↵","Confirm")
@@ -407,7 +408,8 @@ private struct TransformKeyGuide: View {
 private struct QuickTransformPanel: View {
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
-    private var key: String { tool == .move ? "G" : (tool == .rotate ? "R" : "S") }
+    @ObservedObject private var shortcuts = ShortcutSettings.shared
+    private var key: String { shortcuts.binding(tool.shortcutAction)?.display ?? "" }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
             HStack {
@@ -453,11 +455,11 @@ private struct QuickTransformPanel: View {
                 TransformBar(object:object,tool:tool,apply:workspace.apply).id(object.id)
             } else {
                 Text("\(workspace.selection.count) parts selected").font(.system(size:12))
-                Text("Use the gizmo to transform the group, or press \(key) again for free movement.")
+                Text(key.isEmpty ? "Use the gizmo or X/Y/Z to transform the group." : "Use the gizmo to transform the group, or press \(key) again for free movement.")
                     .font(.system(size:11)).foregroundStyle(.secondary)
             }
             Divider().overlay(AppTheme.propertySeparator)
-            Text(workspace.instantTransformActive ? "Type a value · Enter to confirm · Esc to cancel" : "Press X / Y / Z for an axis, or \(key) for free \(tool.rawValue.lowercased())")
+            Text(workspace.instantTransformActive ? "Type a value · Enter to confirm · Esc to cancel" : (key.isEmpty ? "Press X / Y / Z for an axis" : "Press X / Y / Z for an axis, or \(key) for free \(tool.rawValue.lowercased())"))
                 .font(.system(size:11)).foregroundStyle(.secondary)
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
