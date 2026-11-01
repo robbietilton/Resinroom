@@ -86,15 +86,30 @@ public struct Transform: Codable, Sendable, Equatable {
     public var position: SIMD3<Float> = .zero
     public var rotation: SIMD3<Float> = .zero
     public var scale: Float = 1
+    // Optional for backward-compatible project decoding. Keeps world-axis stretching exact,
+    // including rotated selections, without baking or repeatedly resampling mesh vertices.
+    private var deformation: LinearDeformation?
+    private struct LinearDeformation: Codable, Sendable, Equatable {
+        var x: SIMD3<Float>; var y: SIMD3<Float>; var z: SIMD3<Float>
+        var matrix: simd_float3x3 { simd_float3x3(columns: (x,y,z)) }
+        init(_ m: simd_float3x3) { x = m.columns.0; y = m.columns.1; z = m.columns.2 }
+    }
     public init() {}
     public var isValid: Bool {
         [position.x,position.y,position.z,rotation.x,rotation.y,rotation.z,scale].allSatisfy(\.isFinite)
+            && deformationIsValid
             && scale >= 0.0001 && scale <= 10_000 && simd_reduce_max(abs(position)) < 1_000_000
     }
     public var matrix: simd_float4x4 {
         let r = rotation * (.pi / 180)
         let qx = simd_quatf(angle: r.x, axis: SIMD3(1,0,0)), qy = simd_quatf(angle: r.y, axis: SIMD3(0,1,0)), qz = simd_quatf(angle: r.z, axis: SIMD3(0,0,1))
         var result = simd_float4x4(qz * qy * qx)
+        if let deformation {
+            let linear = simd_float3x3(orientation) * deformation.matrix
+            result.columns.0 = SIMD4(linear.columns.0,0)
+            result.columns.1 = SIMD4(linear.columns.1,0)
+            result.columns.2 = SIMD4(linear.columns.2,0)
+        }
         result.columns.0 *= scale; result.columns.1 *= scale; result.columns.2 *= scale
         result.columns.3 = SIMD4(position, 1)
         return result
@@ -115,6 +130,24 @@ public struct Transform: Codable, Sendable, Equatable {
         var result = self
         result.scale = scale * factor
         result.position = pivot + (position - pivot) * factor
+        return result
+    }
+    private var deformationIsValid: Bool {
+        guard let m = deformation?.matrix else { return true }
+        let columns = [m.columns.0,m.columns.1,m.columns.2]
+        guard columns.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && simd_length($0)*scale <= 10_000 }),
+              simd_determinant(m) > 0 else { return false }
+        let inverse = m.inverse
+        return [inverse.columns.0,inverse.columns.1,inverse.columns.2].allSatisfy { simd_length($0)/scale <= 10_000 }
+    }
+    /// Exact world-axis scale about a shared pivot. A rotated object may acquire shear;
+    /// retaining the full linear map preserves the intended geometry and group spacing.
+    public func scaled(by factors: SIMD3<Float>, about pivot: SIMD3<Float>) -> Transform {
+        var result = self
+        let r = simd_float3x3(orientation)
+        let stretch = simd_float3x3(diagonal: factors)
+        result.deformation = LinearDeformation(r.transpose * stretch * r * (deformation?.matrix ?? matrix_identity_float3x3))
+        result.position = pivot + (position-pivot)*factors
         return result
     }
     /// Euler angles (degrees) for the Z·Y·X convention used by `matrix`.

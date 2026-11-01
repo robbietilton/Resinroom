@@ -94,12 +94,12 @@ final class ViewportView: MTKView {
            !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
             picking?.cancel()
             let starts = Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id, $0.transform) })
-            drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot)
+            drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot, viewNormal: renderer.camera.back)
             // Compute before assigning: `drag?.reference = dragParameter(…)` holds write access to `drag`
             // while dragParameter reads it, which traps at runtime (exclusivity violation).
             let reference = dragParameter(point: point)
             drag?.reference = reference
-            renderer.dragPivot = workspace.tool == .rotate ? pivot : nil; renderer.highlightedAxis = axis
+            renderer.dragPivot = workspace.tool == .move ? nil : pivot; renderer.highlightedAxis = axis
             workspace.beginInteraction(); return
         }
         boxDrag = BoxDrag(start: point, end: point, extend: event.modifierFlags.contains(.shift), original: workspace.selection)
@@ -157,41 +157,51 @@ final class ViewportView: MTKView {
         guard drag != nil else { return }
         drag = nil; renderer?.dragPivot = nil; workspace?.endInteraction(); needsDisplay = true
     }
-    /// Move/scale: distance along the axis. Rotate: screen-space angle around the pivot.
-    private func dragParameter(point: NSPoint) -> Float? {
-        guard let renderer, let drag else { return nil }
-        let a = axisVector(drag.axis)
+    /// Evaluate in a fixed world plane for the entire interaction (also in perspective).
+    private func dragParameter(point: NSPoint) -> SIMD3<Float>? {
+        guard let renderer, let drag, let handle = GizmoConstraint(rawValue: drag.axis) else { return nil }
+        let (o,d) = renderer.ray(point: point,size: bounds.size)
         if drag.tool == .rotate {
-            guard let centre = renderer.screen(drag.pivot, size: bounds.size) else { return nil }
-            return atan2(Float(point.y) - centre.y, Float(point.x) - centre.x)
+            let normal = handle.axisIndex.map(axisVector) ?? drag.viewNormal
+            let denominator = simd_dot(d,normal)
+            if abs(denominator) < 0.08, let axis = handle.axisIndex {
+                return renderer.edgeOnRotationVector(point: point,pivot: drag.pivot,axis: axis,size: bounds.size)
+            }
+            guard abs(denominator) > 1e-4 else { return nil }
+            let v = o+d*(simd_dot(drag.pivot-o,normal)/denominator)-drag.pivot
+            return simd_length_squared(v) > 1e-8 ? v : nil
         }
-        let (o, d) = renderer.ray(point: point, size: bounds.size)
-        let w = drag.pivot - o, b = simd_dot(a, d), denominator = 1 - b*b
-        guard denominator > 1e-5 else { return nil } // Axis points straight at the camera.
-        return (b*simd_dot(d, w) - simd_dot(a, w)) / denominator
+        return handle.point(origin: o,direction: d,pivot: drag.pivot,viewNormal: drag.viewNormal).map { $0-drag.pivot }
     }
     private func updateDrag(point: NSPoint, snap: Bool) {
-        guard var drag, let renderer, let workspace, let reference = drag.reference, let value = dragParameter(point: point) else { return }
-        let a = axisVector(drag.axis)
+        guard var drag, let workspace, let handle = GizmoConstraint(rawValue: drag.axis),
+              let reference = drag.reference, let value = dragParameter(point: point) else { return }
         let update: (Transform) -> Transform
         switch drag.tool {
         case .move:
-            var delta = value - reference; if snap { delta = delta.rounded() }
-            update = { var t = $0; t.position += a*delta; return t }
+            var delta = value-reference
+            if handle != .view { delta *= handle.mask }
+            if snap { delta = delta.rounded(.toNearestOrAwayFromZero) }
+            update = { var t = $0; t.position += delta; return t }
         case .scale:
-            guard abs(reference) > 1e-4 else { return }
-            var factor = max(value/reference, 0.01); if snap { factor = max((factor*20).rounded()/20, 0.05) }
-            update = { $0.scaled(by: factor, about: drag.pivot) }
+            let denominator = simd_length_squared(reference)
+            guard denominator > 1e-6 else { return }
+            var factor = max(simd_dot(value,reference)/denominator,0.01)
+            if snap { factor = max((factor*20).rounded()/20,0.05) }
+            if handle == .view {
+                update = { $0.scaled(by: factor,about: drag.pivot) }
+            } else {
+                let factors = SIMD3<Float>(repeating: 1)+handle.mask*(factor-1)
+                update = { $0.scaled(by: factors,about: drag.pivot) }
+            }
         case .rotate:
-            var step = value - (drag.lastAngle ?? reference)
-            if step > .pi { step -= 2 * .pi } else if step < -.pi { step += 2 * .pi }
-            drag.accumulated += step; drag.lastAngle = value; self.drag = drag
-            // Screen angles are counter-clockwise; flip when the axis points away from the viewer.
-            let facing: Float = simd_dot(a, renderer.toCamera(from: drag.pivot)) >= 0 ? 1 : -1
-            var angle = drag.accumulated*facing
+            let normal = handle.axisIndex.map(axisVector) ?? drag.viewNormal
+            drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)
+            drag.lastVector = value; self.drag = drag
+            var angle = drag.accumulated
             if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
-            let rotation = simd_quatf(angle: angle, axis: a)
-            update = { $0.rotated(by: rotation, about: drag.pivot) }
+            let rotation = simd_quatf(angle: angle,axis: normal)
+            update = { $0.rotated(by: rotation,about: drag.pivot) }
         case .select: return
         }
         workspace.preview(drag.starts.mapValues(update))
@@ -371,12 +381,13 @@ private struct GizmoDrag {
     let axis: Int
     let starts: [UUID: Transform] // Every selected object's transform when the drag began.
     let pivot: SIMD3<Float>
-    var reference: Float?
-    var lastAngle: Float?
+    let viewNormal: SIMD3<Float>
+    var reference: SIMD3<Float>?
+    var lastVector: SIMD3<Float>?
     var accumulated: Float = 0
 }
 
-private func axisVector(_ axis: Int) -> SIMD3<Float> { [SIMD3<Float>(1,0,0), SIMD3(0,1,0), SIMD3(0,0,1)][axis] }
+private func axisVector(_ axis: Int) -> SIMD3<Float> { GizmoConstraint.axis(axis) }
 
 struct Camera {
     var target = SIMD3<Float>(0,0,20)
@@ -648,7 +659,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setDepthStencilState(overlay)
             for (axis, vertices) in handles.enumerated() where !vertices.isEmpty {
                 guard let buffer = device.makeBuffer(bytes: vertices, length: vertices.count*MemoryLayout<Vertex>.stride) else { continue }
-                let color = axis == highlightedAxis ? SIMD4<Float>(1,0.86,0.35,1) : [SIMD4<Float>(0.93,0.32,0.36,1),SIMD4(0.40,0.85,0.50,1),SIMD4(0.38,0.58,1,1)][axis]
+                let colors = [SIMD4<Float>(0.93,0.32,0.36,1),SIMD4(0.40,0.85,0.50,1),SIMD4(0.38,0.58,1,1)]
+                let color = axis == highlightedAxis ? SIMD4<Float>(1,0.86,0.35,1) : (axis == 6 ? SIMD4<Float>(0.85,0.85,0.85,1) : colors[axis%3])
                 uniforms(matrix_identity_float4x4,color,mode: 1)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: vertices.count)
             }
@@ -728,58 +740,124 @@ final class Renderer: NSObject, MTKViewDelegate {
         if camera.orthographic { return 2*camera.distance*0.45/h }
         return 2*max(simd_dot(point-camera.eye, -camera.back),0.01)*tan(45 * .pi/360)/h
     }
-    private static let handleLength: Float = 95, ringRadius: Float = 80
-    /// Each axis as a world-space polyline used for both drawing and hit testing.
-    private func gizmoPaths(size: CGSize) -> (pivot: SIMD3<Float>, unit: Float, paths: [[SIMD3<Float>]])? {
-        guard let pivot = gizmoPivot else { return nil }
-        let unit = worldPerPoint(at: pivot, height: size.height)
-        let paths = (0..<3).map { axis -> [SIMD3<Float>] in
-            if tool == .rotate {
-                let u = axisVector((axis+1)%3), v = axisVector((axis+2)%3), r = Self.ringRadius*unit
-                return (0...64).map { i in let a = Float(i)/64*2 * .pi; return pivot + (u*cos(a)+v*sin(a))*r }
-            }
-            return [pivot, pivot+axisVector(axis)*Self.handleLength*unit]
+    /// When a rotation plane is edge-on, ray/plane intersection is singular. Project the
+    /// visible semicircle instead and choose its closest segment; never jump to its rear half.
+    func edgeOnRotationVector(point: NSPoint,pivot: SIMD3<Float>,axis: Int,size: CGSize) -> SIMD3<Float>? {
+        let u = axisVector((axis+1)%3), v = axisVector((axis+2)%3)
+        let radius = Self.ringRadius*worldPerPoint(at: pivot,height: size.height)
+        let p = SIMD2(Float(point.x),Float(point.y)), back = toCamera(from: pivot)
+        var best: Float = .infinity, vector: SIMD3<Float>?
+        for i in 0..<192 {
+            let a = Float(i)/192*2 * .pi, b = Float(i+1)/192*2 * .pi
+            let va = (u*cos(a)+v*sin(a))*radius, vb = (u*cos(b)+v*sin(b))*radius
+            guard simd_dot((va+vb)*0.5,back) >= 0,
+                  let sa = screen(pivot+va,size: size), let sb = screen(pivot+vb,size: size) else { continue }
+            let ab = sb-sa, t = simd_clamp(simd_dot(p-sa,ab)/max(simd_length_squared(ab),1e-6),0,1)
+            let distance = simd_distance_squared(p,sa+ab*t)
+            if distance < best { best = distance; vector = va+(vb-va)*t }
         }
-        return (pivot, unit, paths)
+        return vector
+    }
+    private static let handleLength: Float = 95, ringRadius: Float = 80
+    private struct HandleShape {
+        var path: [SIMD3<Float>] = []
+        var face: [SIMD3<Float>] = []
+    }
+    /// Geometry is shared by rendering and picking; handles remain fixed in view points.
+    private func gizmoShapes(size: CGSize) -> (unit: Float, shapes: [HandleShape])? {
+        guard let pivot = gizmoPivot else { return nil }
+        let unit = worldPerPoint(at: pivot,height: size.height)
+        let back = toCamera(from: pivot)
+        var shapes = Array(repeating: HandleShape(),count: 7)
+        func ring(_ u: SIMD3<Float>, _ v: SIMD3<Float>, radius: Float) -> [SIMD3<Float>] {
+            (0...96).map { i in let a = Float(i)/96*2 * .pi; return pivot+(u*cos(a)+v*sin(a))*radius*unit }
+        }
+        for axis in 0..<3 {
+            let u = axisVector((axis+1)%3), v = axisVector((axis+2)%3)
+            if tool == .rotate {
+                // Only the front semicircle is interactive, as in Blender. Break hidden segments.
+                let full = ring(u,v,radius: Self.ringRadius)
+                shapes[axis].path = full
+            } else {
+                if abs(simd_dot(axisVector(axis),back)) < 0.98 {
+                    shapes[axis].path = [pivot+axisVector(axis)*12*unit,pivot+axisVector(axis)*Self.handleLength*unit]
+                }
+                // Plane handles exclude their color axis: red=YZ, green=ZX, blue=XY.
+                if abs(simd_dot(axisVector(axis),back)) > 0.12 {
+                    let corners: [SIMD3<Float>] = [pivot+(u*27+v*27)*unit,pivot+(u*42+v*27)*unit,
+                                                 pivot+(u*42+v*42)*unit,pivot+(u*27+v*42)*unit]
+                    shapes[axis+3] = HandleShape(path: corners+[corners[0]],face: corners)
+                }
+            }
+        }
+        shapes[6].path = ring(camera.right,camera.up,radius: tool == .rotate ? 94 : (tool == .scale ? 110 : 10))
+        return (unit,shapes)
+    }
+    private func visibleSegment(_ a: SIMD3<Float>, _ b: SIMD3<Float>, handle: Int, unit: Float) -> Bool {
+        guard tool == .rotate, handle < 3, let pivot = gizmoPivot else { return true }
+        return simd_dot((a+b)*0.5-pivot,toCamera(from: pivot)) >= -unit*0.5
     }
     func hitGizmo(point: NSPoint, size: CGSize) -> Int? {
-        guard let gizmo = gizmoPaths(size: size) else { return nil }
-        let p = SIMD2(Float(point.x), Float(point.y))
-        var best: (axis: Int, distance: Float)?
-        for (axis, path) in gizmo.paths.enumerated() {
-            let points = path.compactMap { screen($0, size: size) }
-            guard points.count == path.count else { continue }
-            for (a, b) in zip(points, points.dropFirst()) {
-                let ab = b-a, t = simd_clamp(simd_dot(p-a, ab)/max(simd_length_squared(ab),1e-6), 0, 1)
-                let distance = simd_distance(p, a+ab*t)
-                if distance < 9, distance < best?.distance ?? .infinity { best = (axis, distance) }
+        guard let gizmo = gizmoShapes(size: size) else { return nil }
+        let p = SIMD2(Float(point.x),Float(point.y))
+        var best: (axis: Int,distance: Float)?
+        for (handle,shape) in gizmo.shapes.enumerated() {
+            if tool != .rotate, handle < 3, let tip = shape.path.last,
+               let pTip = screen(tip+axisVector(handle)*(tool == .move ? 7*gizmo.unit : 0),size: size) {
+                let distance = simd_distance(p,pTip)
+                if distance < 10, distance < best?.distance ?? .infinity { best = (handle,distance) }
+            }
+            let face = shape.face.compactMap { screen($0,size: size) }
+            if face.count == 4 {
+                let signs = (0..<4).map { i -> Float in
+                    let a = face[i], b = face[(i+1)%4]
+                    return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
+                }
+                if signs.allSatisfy({ $0 >= 0 }) || signs.allSatisfy({ $0 <= 0 }) { return handle }
+            }
+            for (a,b) in zip(shape.path,shape.path.dropFirst()) where visibleSegment(a,b,handle: handle,unit: gizmo.unit) {
+                guard let sa = screen(a,size: size), let sb = screen(b,size: size) else { continue }
+                let ab = sb-sa, t = simd_clamp(simd_dot(p-sa,ab)/max(simd_length_squared(ab),1e-6),0,1)
+                let distance = simd_distance(p,sa+ab*t)
+                if distance < (handle >= 3 && handle < 6 ? 4 : 8), distance < best?.distance ?? .infinity {
+                    best = (handle,distance)
+                }
             }
         }
         return best?.axis
     }
-    /// Camera-facing ribbons (plus arrow or box tips) so handles stay legible at any zoom.
     private func gizmoGeometry(size: CGSize) -> [[Vertex]]? {
-        guard let gizmo = gizmoPaths(size: size) else { return nil }
-        func vertex(_ p: SIMD3<Float>) -> Vertex { Vertex(position: p, normal: SIMD3(0,0,1)) }
-        return gizmo.paths.enumerated().map { axis, path in
-            let width = (axis == highlightedAxis ? 2.4 : 1.6)*gizmo.unit
+        guard let gizmo = gizmoShapes(size: size) else { return nil }
+        func vertex(_ p: SIMD3<Float>) -> Vertex { Vertex(position: p,normal: SIMD3(0,0,1)) }
+        return gizmo.shapes.enumerated().map { handle,shape in
+            let width = (handle == highlightedAxis ? 1.8 : 1.1)*gizmo.unit
             var out: [Vertex] = []
-            for (a, b) in zip(path, path.dropFirst()) {
-                let side = simd_cross(simd_normalize(b-a), toCamera(from: a))
+            for (a,b) in zip(shape.path,shape.path.dropFirst()) where visibleSegment(a,b,handle: handle,unit: gizmo.unit) {
+                let side = simd_cross(simd_normalize(b-a),toCamera(from: a))
                 guard simd_length_squared(side) > 1e-8 else { continue }
                 let s = simd_normalize(side)*width
-                out += [a-s, a+s, b+s, a-s, b+s, b-s].map(vertex)
+                out += [a-s,a+s,b+s,a-s,b+s,b-s].map(vertex)
             }
-            guard tool != .rotate, let tip = path.last else { return out }
-            let direction = axisVector(axis)
+            if shape.face.count == 4, handle == highlightedAxis {
+                let f = shape.face
+                out += [f[0],f[1],f[2],f[0],f[2],f[3]].map(vertex)
+            }
+            guard tool != .rotate, handle < 3, let tip = shape.path.last else { return out }
+            let direction = axisVector(handle)
             if tool == .scale {
-                let r = camera.right*6*gizmo.unit, u = camera.up*6*gizmo.unit
-                out += [tip-r-u, tip+r-u, tip+r+u, tip-r-u, tip+r+u, tip-r+u].map(vertex)
+                // Actual 3D box tips rather than camera-facing squares.
+                let u = axisVector((handle+1)%3)*4*gizmo.unit, v = axisVector((handle+2)%3)*4*gizmo.unit
+                let w = direction*4*gizmo.unit
+                let corners = [tip-u-v-w,tip+u-v-w,tip+u+v-w,tip-u+v-w,
+                               tip-u-v+w,tip+u-v+w,tip+u+v+w,tip-u+v+w]
+                for (a,b,c,d) in [(0,1,2,3),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)] {
+                    out += [corners[a],corners[b],corners[c],corners[a],corners[c],corners[d]].map(vertex)
+                }
             } else {
-                let side = simd_cross(direction, toCamera(from: tip))
+                let side = simd_cross(direction,toCamera(from: tip))
                 if simd_length_squared(side) > 1e-8 {
-                    let s = simd_normalize(side)*6*gizmo.unit
-                    out += [tip-s, tip+s, tip+direction*16*gizmo.unit].map(vertex)
+                    let s = simd_normalize(side)*5*gizmo.unit
+                    out += [tip-s,tip+s,tip+direction*14*gizmo.unit].map(vertex)
                 }
             }
             return out
@@ -826,7 +904,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
         Out o; o.position = u.vp * u.model * float4(v[id].position,1);
-        o.normal = normalize((u.model * float4(v[id].normal,0)).xyz);
+        float3x3 m = float3x3(u.model[0].xyz,u.model[1].xyz,u.model[2].xyz);
+        float3x3 cofactors = float3x3(cross(m[1],m[2]),cross(m[2],m[0]),cross(m[0],m[1]));
+        o.normal = normalize(cofactors*v[id].normal);
         o.plateXY = v[id].position.xy; o.worldZ = (u.model * float4(v[id].position,1)).z; return o;
     }
     fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]], texture2d<float> plateLabel [[texture(1)]]) {

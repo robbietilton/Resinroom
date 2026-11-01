@@ -37,4 +37,8 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 
 Middle-drag or Option-left-drag orbits; Shift pans; wheel/pinch zooms. Drag the orientation cube to orbit or click a face to align. Camera buttons beneath it provide zoom/pan/focus/projection. Left-drag selects a box of parts, Shift adds, Escape cancels. Transform handles have priority over box selection. Numeric values apply on Return. Parts dipping below the plate lift back onto it when an edit finishes.
 
+Move and Scale provide single-axis handles and colored plane rectangles (red = YZ, green = ZX, blue = XY). Move's center ring drags in the camera plane; Scale's outer white ring scales uniformly. Rotation shows front-facing axis arcs and an outer white ring for rotation about the view axis. Scale constraints act on world axes, including rotated parts and groups. Shift snaps movement to 1 mm, rotation to 15°, and scale to 5% increments; Escape restores the selection's starting transforms. Each drag is one undo step. Numeric scale remains a uniform multiplier.
+
+For gizmo verification, test each rectangle and axis on a rotated part, then a multi-part selection; check the excluded axes remain fixed, use Shift/Escape/Undo, save/reopen, and check Preview reflects the changed geometry. Below-plate edits still lift onto the plate when released.
+
 After a build, manually test window and Dock drops (including a cold launch), a mixed-file batch, cancelling/skipping unit prompts, FBX scale/axes, and a representative STEP part/assembly. No computer-use automation or screen capture is part of this workflow.
