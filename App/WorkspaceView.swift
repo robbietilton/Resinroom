@@ -20,6 +20,7 @@ struct WorkspaceView: View {
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
                     Label("Import model", systemImage: "plus")
+                        .font(.system(size:13))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .foregroundStyle(.primary)
@@ -33,6 +34,7 @@ struct WorkspaceView: View {
                 if workspace.tab == .preview {
                 Button {} label: {
                     Label("Send to printer",systemImage: "paperplane")
+                        .font(.system(size:13))
                         .padding(.horizontal,16).padding(.vertical,10)
                         .foregroundStyle(.primary)
                         .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: 12,style: .continuous))
@@ -474,12 +476,12 @@ struct HeaderPrinterControl: View {
             HStack(spacing:8) {
                 PrinterStatusBadge(printer:printer,compact:true)
                 Text(store.selected?.name ?? "Photon P1")
-                    .font(.system(size:12,weight:.medium)).lineLimit(1)
+                    .font(.system(size:13)).lineLimit(1)
                     .truncationMode(.middle).frame(maxWidth:130,alignment:.leading)
-                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold)).foregroundStyle(.secondary)
-            }.padding(.horizontal,10).padding(.vertical,8)
-                .background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:10))
-                .contentShape(RoundedRectangle(cornerRadius:10))
+                Image(systemName:"chevron.down").font(.system(size:10,weight:.semibold)).foregroundStyle(.secondary)
+            }.padding(.horizontal,16).padding(.vertical,10)
+                .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+                .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
         }.buttonStyle(.plain)
             .help("Printer details and connection status")
             .accessibilityLabel("\(store.selected?.name ?? "Photon P1"), \(printer.statusText). Printer details")

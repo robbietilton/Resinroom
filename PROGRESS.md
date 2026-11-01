@@ -892,3 +892,7 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 ## Remove support qualification footer from UI — 2026-11-01
 
 Removed the requested “Resinroom’s own supports aren’t proven…” note from Supports. Support counts/status still display when available; footer divider now appears only when a status message exists, avoiding an empty footer. This UI text removal does not change the documented physical validation status. Validation: final `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation or new tests for text removal. Prior manual/physical-print backlog remains.
+
+## Match header printer/import button styling — 2026-11-01
+
+Printer control now matches Import model/Send to printer with explicit 13 pt regular text, 16 pt horizontal and 10 pt vertical padding, 12 pt continuous corners and the same 8% white fill. Increased disclosure chevron to 10 pt. Status dot, native traffic lights, popover and centered tabs remain. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation or new tests for styling. Next manual check: compare header control height/type balance and long printer names at minimum window width; prior backlog remains.
