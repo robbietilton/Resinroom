@@ -81,7 +81,7 @@ struct PrinterSettingsView: View {
     }
 }
 
-/// Use a native popup cell so macOS cannot move the disclosure icon before the label.
+/// Native popup preserves the compact name/status layout and standard menu interaction.
 struct NativePrinterSelector: NSViewRepresentable {
     let store: PrinterStore
     let printer: PrinterLink
@@ -96,7 +96,7 @@ struct NativePrinterSelector: NSViewRepresentable {
         return button
     }
     func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSPopUpButton,context: Context) -> CGSize? {
-        CGSize(width:proposal.width ?? PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:40)
+        CGSize(width:proposal.width ?? PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:HeaderControlMetrics.height)
     }
     func updateNSView(_ button: NSPopUpButton,context: Context) {
         context.coordinator.parent = self
@@ -161,34 +161,37 @@ struct NativePrinterSelector: NSViewRepresentable {
     }
 }
 
+enum HeaderControlMetrics {
+    static let height: CGFloat = 40
+    static let cornerRadius: CGFloat = 12
+}
+
 final class PrinterSelectorCell: NSPopUpButtonCell {
     var printerName = ""
     var dotColor: NSColor = .secondaryLabelColor
     var isHovered = false
     static func controlWidth(for name: String) -> CGFloat {
         let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width
-        return min(222,ceil(width)+54)
+        return min(222,ceil(width)+34)
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
         if isHovered || isHighlighted {
             NSColor(calibratedWhite:isHighlighted ? 0.14 : 0.10,alpha:1).setFill()
-            NSBezierPath(roundedRect:rect,xRadius:8,yRadius:8).fill()
+            if let context = NSGraphicsContext.current?.cgContext {
+                context.addPath(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous).path(in:rect).cgPath)
+                context.fillPath()
+            }
         }
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
         let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
             .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
         let textHeight = text.size().height
-        let textWidth = min(ceil(text.size().width),max(0,rect.width-54))
+        let textWidth = min(ceil(text.size().width),max(0,rect.width-34))
         text.draw(in:NSRect(x:rect.minX+10,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
         let textEnd = rect.minX+10+textWidth
         dotColor.setFill()
         NSBezierPath(ovalIn:NSRect(x:textEnd+8,y:rect.midY-3,width:6,height:6)).fill()
-        // Name, status, then disclosure; hover is the only resting-background affordance.
-        let x = textEnd+27, y = rect.midY, sign: CGFloat = controlView.isFlipped ? 1 : -1
-        let arrow = NSBezierPath(); arrow.move(to:NSPoint(x:x-5,y:y-2*sign))
-        arrow.line(to:NSPoint(x:x,y:y+3*sign)); arrow.line(to:NSPoint(x:x+5,y:y-2*sign))
-        arrow.lineWidth = 1.5; arrow.lineJoinStyle = .round; arrow.lineCapStyle = .round
-        NSColor.white.setStroke(); arrow.stroke()
+
     }
 }
 

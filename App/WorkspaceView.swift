@@ -22,10 +22,10 @@ struct WorkspaceView: View {
                     Label("Import model", systemImage: "plus")
                         .font(.system(size:13))
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                        .frame(height:HeaderControlMetrics.height)
                         .foregroundStyle(.primary)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
                 }
                     .buttonStyle(.plain)
                     .opacity(workspace.busyMessage == nil ? 1 : 0.5)
@@ -35,10 +35,10 @@ struct WorkspaceView: View {
                 Button {} label: {
                     Label("Send to printer",systemImage: "paperplane")
                         .font(.system(size:13))
-                        .padding(.horizontal,16).padding(.vertical,10)
+                        .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
                         .foregroundStyle(.primary)
-                        .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: 12,style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius,style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
                 }.buttonStyle(.plain).disabled(true).opacity(0.5)
                     .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
                 }
@@ -588,7 +588,7 @@ struct HeaderPrinterControl: View {
     var body: some View {
         NativePrinterSelector(store:store,printer:printer,
                               add:{ sheet = .add },manage:{ openSettings() })
-            .frame(width:PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:40)
+            .frame(width:PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:HeaderControlMetrics.height)
             .help("Switch, add or manage printers")
             .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode,accent:AppTheme.accent) }
     }
