@@ -1036,3 +1036,9 @@ Added Settings → Updates with actual installed bundle version/build, Developme
 Validation: Release build, `bash Scripts/test.sh` (147 tests, 2 optional skips, 0 failures, 42 P1 presets), `swift Scripts/check-shortcut-settings.swift`, `swift Scripts/check-transform-shortcuts.swift`, `swift Scripts/check-transform-fields.swift`, and `git diff --check` passed. One new validation test exposed that a multi-character special key could satisfy the letter test; fixed to require one printable letter before the passing run. Native handler checks cover removed A/W/V bindings, three-tool cycling, remapped two-stage transforms, repeat guards and axis entry. No UI screenshots/automation or printer operations.
 
 Next manual check: ⌘, → Keyboard Shortcuts; remap G to T, verify first/second press and hints, restart persistence, reject a conflict, clear/reset, normal number/decimal entry in settings and transform fields, and Updates placeholder layout. Prior live P1/physical support validation remains pending.
+
+## Header printer left padding — 2026-11-01
+
+Increased the printer selector name's left inset from 10 to 20 pt to visually balance the trailing status-dot padding per the user's screenshot. Expanded measured control width by 10 pt; preserved trailing padding, 40 pt height and 12 pt continuous hover corners. Long names truncate with the revised available width.
+
+Validation: Release `bash Scripts/build.sh`, updated existing `swift Scripts/check-printer-selector.swift` (short/long names at 1×/2×) and `git diff --check` passed. No UI automation or printer activity. Next manual check: header hover padding balance. Other validation backlog remains unchanged.

@@ -172,7 +172,7 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
     var isHovered = false
     static func controlWidth(for name: String) -> CGFloat {
         let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width
-        return min(222,ceil(width)+34)
+        return min(222,ceil(width)+44)
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
         if isHovered || isHighlighted {
@@ -186,9 +186,9 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
         let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
             .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
         let textHeight = text.size().height
-        let textWidth = min(ceil(text.size().width),max(0,rect.width-34))
-        text.draw(in:NSRect(x:rect.minX+10,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
-        let textEnd = rect.minX+10+textWidth
+        let textWidth = min(ceil(text.size().width),max(0,rect.width-44))
+        text.draw(in:NSRect(x:rect.minX+20,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
+        let textEnd = rect.minX+20+textWidth
         dotColor.setFill()
         NSBezierPath(ovalIn:NSRect(x:textEnd+8,y:rect.midY-3,width:6,height:6)).fill()
 

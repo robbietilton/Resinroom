@@ -16,16 +16,16 @@ for scale in [1,2] {
         cell.draw(withFrame:NSRect(x:0,y:0,width:222,height:HeaderControlMetrics.height),in:NSView())
         NSGraphicsContext.restoreGraphicsState()
         let bytes = context.data!.assumingMemoryBound(to:UInt8.self)
-        let nameWidth = min(ceil((name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width),188)
+        let nameWidth = min(ceil((name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width),178)
         for y in 13*scale..<27*scale {
-            for x in Int(10+nameWidth+17)*scale..<width {
+            for x in Int(20+nameWidth+17)*scale..<width {
                 let at = (y*width+x)*4
                 precondition(bytes[at]<100 && bytes[at+1]<100 && bytes[at+2]<100,"No chevron after the status dot")
             }
         }
         let empty = (20*scale*width+4*scale)*4
         precondition(hovered ? bytes[empty+3]>200 : bytes[empty+3] == 0,"Background must appear only on hover/press")
-        let dot = (20*scale*width+Int(10+nameWidth+11)*scale)*4
+        let dot = (20*scale*width+Int(20+nameWidth+11)*scale)*4
         precondition(Int(bytes[dot+1]) > Int(bytes[dot])*13/10 && Int(bytes[dot+1]) > Int(bytes[dot+2]),"Status dot must be after the name")
         if name == "Photon P1" {
             precondition(PrinterSelectorCell.controlWidth(for:name) < 222,"Short name should have compact click area")
