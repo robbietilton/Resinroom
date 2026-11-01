@@ -106,7 +106,24 @@ struct WindowDragArea: NSViewRepresentable {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var workspace: Workspace?
+    weak var workspace: Workspace? {
+        didSet {
+            if let workspace, !pendingOpenURLs.isEmpty {
+                let urls = pendingOpenURLs; pendingOpenURLs.removeAll()
+                workspace.requestImports(urls)
+            }
+        }
+    }
+    private var pendingOpenURLs: [URL] = []
+    func application(_ application: NSApplication, open urls: [URL]) {
+        NSApp.activate(ignoringOtherApps: true)
+        if let workspace { workspace.requestImports(urls) }
+        else { pendingOpenURLs.append(contentsOf: urls) }
+    }
+    func application(_ application: NSApplication, openFiles filenames: [String]) {
+        self.application(application,open: filenames.map { URL(fileURLWithPath: $0) })
+        application.reply(toOpenOrPrint: .success)
+    }
     /// Posted by `Scripts/quit.swift --discard` so a rebuild can relaunch without prompts (the user's standing preference).
     static let discardAndQuit = Notification.Name("com.robbietilton.Resinroom.discardAndQuit")
     private var discarding = false

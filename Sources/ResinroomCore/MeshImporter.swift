@@ -10,11 +10,13 @@ public enum ImportUnit: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum MeshImporter {
+    public static let supportedExtensions = ["stl", "obj", "fbx", "step", "stp"]
     public static let maximumFileBytes = 256 * 1024 * 1024
     public static let maximumTriangles = 5_000_000
     public static func load(url: URL, unit: ImportUnit) throws -> Mesh {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= maximumFileBytes else { throw ModelError.invalid("This prototype imports files up to 256 MB.") }
+        if ["fbx","step","stp"].contains(url.pathExtension.lowercased()) { return try NativeModelImporter.load(url: url) }
         return try load(data: Data(contentsOf: url), fileExtension: url.pathExtension, unit: unit)
     }
     public static func load(data: Data, fileExtension: String, unit: ImportUnit = .millimeters) throws -> Mesh {
@@ -22,7 +24,12 @@ public enum MeshImporter {
         switch fileExtension.lowercased() {
         case "stl": return try stl(data, unit.millimetersPerUnit)
         case "obj": return try obj(data, unit.millimetersPerUnit)
-        default: throw ModelError.invalid("Only STL and OBJ are implemented in this checkpoint.")
+        case "fbx", "step", "stp":
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(fileExtension)
+            try data.write(to: url, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: url) }
+            return try NativeModelImporter.load(url: url)
+        default: throw ModelError.invalid("Import an STL, OBJ, FBX, STEP, or STP model.")
         }
     }
     private static func stl(_ data: Data, _ scale: Float) throws -> Mesh {

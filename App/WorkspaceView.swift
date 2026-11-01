@@ -68,7 +68,7 @@ struct WorkspaceView: View {
                         VStack(spacing: 14) {
                             Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
                             Text("Start with a model").font(.system(size: 25, weight: .medium))
-                            Text("Drop an STL or OBJ onto the plate").foregroundStyle(.secondary)
+                            Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
                             HStack {
                                 Button("Choose file…", action: workspace.chooseImport)
                                 Button("Try a sample", action: workspace.sample)
@@ -84,18 +84,6 @@ struct WorkspaceView: View {
                         }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
                     }
-                }
-                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                    guard workspace.busyMessage == nil, workspace.pendingImport == nil, let provider = providers.first else { return false }
-                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                        guard let url else { return }
-                        Task { @MainActor in
-                            guard workspace.busyMessage == nil else { return }
-                            if ["stl","obj"].contains(url.pathExtension.lowercased()) { workspace.pendingImport = url }
-                            else { workspace.errorMessage = "Drop an STL or OBJ model. Other import formats are planned." }
-                        }
-                    }
-                    return true
                 }
                 }
                 }
@@ -115,7 +103,22 @@ struct WorkspaceView: View {
             }
         }
         .background(AppTheme.background)
-        .sheet(isPresented: Binding(get: { workspace.pendingImport != nil }, set: { if !$0 { workspace.pendingImport = nil } })) {
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard workspace.busyMessage == nil, workspace.pendingImport == nil, !providers.isEmpty else { return false }
+            Task { @MainActor in
+                var urls: [URL] = []
+                for provider in providers {
+                    let url: URL? = await withCheckedContinuation { continuation in
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+                    }
+                    if let url { urls.append(url) }
+                }
+                guard urls.count == providers.count else { workspace.errorMessage = "Some dropped files couldn’t be read. Try Import model to choose them."; return }
+                workspace.requestImports(urls)
+            }
+            return true
+        }
+        .sheet(isPresented: Binding(get: { workspace.pendingImport != nil }, set: { if !$0 { workspace.skipPendingImport() } }), onDismiss: workspace.importUnitDialogDismissed) {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Choose model units").font(.title2.bold())
                 Text(workspace.pendingImport?.lastPathComponent ?? "").foregroundStyle(.secondary)
@@ -123,7 +126,7 @@ struct WorkspaceView: View {
                 Picker("Source units", selection: $importUnit) { ForEach(ImportUnit.allCases) { Text($0.rawValue).tag($0) } }
                 HStack {
                     Spacer()
-                    Button("Cancel") { workspace.pendingImport = nil }.keyboardShortcut(.cancelAction)
+                    Button("Cancel", action: workspace.skipPendingImport).keyboardShortcut(.cancelAction)
                     Button("Import") { if let url = workspace.pendingImport { workspace.importModel(url: url, unit: importUnit) } }
                         .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
                 }

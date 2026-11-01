@@ -1,0 +1,151 @@
+use std::{collections::HashMap, fs, io::{BufWriter, Write, Seek, SeekFrom}, path::Path};
+use truck_assembly::assy::*;
+use truck_meshalgo::prelude::*;
+use truck_stepio::r#in::{convert::*, *};
+
+const MAX_TRIANGLES: usize = 5_000_000;
+type Result<T> = std::result::Result<T, String>;
+struct Output { writer: BufWriter<fs::File>, triangles: usize }
+impl Output {
+    fn triangle(&mut self, p: [[f64;3];3]) -> Result<()> {
+        if self.triangles >= MAX_TRIANGLES { return Err("The file exceeds five million triangles.".into()); }
+        if p.iter().flatten().any(|x| !x.is_finite() || x.abs() > 1.0e9) { return Err("Invalid or excessively large coordinates.".into()); }
+        let u = [p[1][0]-p[0][0],p[1][1]-p[0][1],p[1][2]-p[0][2]];
+        let v = [p[2][0]-p[0][0],p[2][1]-p[0][1],p[2][2]-p[0][2]];
+        let n = [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+        if n.iter().map(|x|x*x).sum::<f64>() <= 1.0e-16 { return Ok(()); }
+        self.writer.write_all(&[0u8;12]).map_err(|e|e.to_string())?;
+        for v in p { for x in v { self.writer.write_all(&(x as f32).to_le_bytes()).map_err(|e|e.to_string())?; } }
+        self.writer.write_all(&[0u8;2]).map_err(|e|e.to_string())?;
+        self.triangles += 1; Ok(())
+    }
+}
+fn fbx(input: &str, output: &mut Output) -> Result<()> {
+    let opts = ufbx::LoadOpts {
+        target_axes: ufbx::CoordinateAxes::right_handed_z_up(), target_unit_meters: 0.001,
+        ignore_animation: true, ignore_embedded: true, load_external_files: false,
+        temp_allocator: ufbx::AllocatorOpts { memory_limit: 768*1024*1024, ..Default::default() },
+        result_allocator: ufbx::AllocatorOpts { memory_limit: 768*1024*1024, ..Default::default() },
+        ..Default::default()
+    };
+    let scene = ufbx::load_file(input, opts).map_err(|e|format!("FBX: {e:?}"))?;
+    let mut indices = Vec::new();
+    for node in scene.nodes.iter() {
+        let Some(mesh) = &node.mesh else { continue };
+        if output.triangles + mesh.num_triangles > MAX_TRIANGLES { return Err("The file exceeds five million triangles.".into()); }
+        let m = &node.geometry_to_world;
+        let determinant = m.m00*(m.m11*m.m22-m.m12*m.m21)-m.m01*(m.m10*m.m22-m.m12*m.m20)+m.m02*(m.m10*m.m21-m.m11*m.m20);
+        for face in mesh.faces.iter() {
+            let count = ufbx::triangulate_face_vec(&mut indices,mesh,*face) as usize;
+            for triangle in indices[..count*3].chunks_exact(3) {
+                let mut points = [[0.0;3];3];
+                for (i,&index) in triangle.iter().enumerate() {
+                    let p = ufbx::transform_position(m,mesh.vertex_position[index as usize]);
+                    points[i] = [p.x,p.y,p.z];
+                }
+                if determinant < 0.0 { points.swap(1,2); }
+                output.triangle(points)?;
+            }
+        }
+    }
+    Ok(())
+}
+// Resolve physical length units from STEP entities. Mixed length contexts are rejected rather than mis-scaled.
+fn step_scale(text: &str) -> Result<f64> {
+    let entity = regex::Regex::new(r"(?is)#(\d+)\s*=\s*([^;]+);").unwrap();
+    let entities: HashMap<u64,String> = entity.captures_iter(text).filter_map(|c|Some((c[1].parse().ok()?,c[2].to_uppercase()))).collect();
+    let si = regex::Regex::new(r"SI_UNIT\s*\(\s*(\$|\.[A-Z]+\.)\s*,\s*\.METRE\.\s*\)").unwrap();
+    let reference = regex::Regex::new(r"#(\d+)").unwrap();
+    let measure = regex::Regex::new(r"LENGTH_MEASURE\s*\(\s*([+\-0-9.E]+)\s*\)").unwrap();
+    fn resolve(id: u64, entities: &HashMap<u64,String>, si: &regex::Regex, reference: &regex::Regex, measure: &regex::Regex, depth: usize) -> Result<f64> {
+        if depth > 8 { return Err("Invalid STEP unit reference cycle.".into()); }
+        let e = entities.get(&id).ok_or("Missing STEP length unit.")?;
+        if let Some(c) = si.captures(e) {
+            return Ok(match &c[1] { "$"=>1000.0,".MILLI."=>1.0,".CENTI."=>10.0,".DECI."=>100.0,".MICRO."=>0.001,".NANO."=>0.000001,".KILO."=>1_000_000.0,_=>return Err("Unsupported STEP SI length prefix.".into()) });
+        }
+        if e.contains("CONVERSION_BASED_UNIT") || e.contains("LENGTH_MEASURE_WITH_UNIT") || e.contains("MEASURE_WITH_UNIT") {
+            let factor = measure.captures(e).map(|c|c[1].parse::<f64>().map_err(|e|e.to_string())).transpose()?.unwrap_or(1.0);
+            let id = reference.captures(e).ok_or("Missing STEP conversion unit.")?[1].parse().map_err(|_|"Invalid unit reference")?;
+            return Ok(factor*resolve(id,entities,si,reference,measure,depth+1)?);
+        }
+        Err("Unsupported STEP length unit.".into())
+    }
+    let mut scales = Vec::new();
+    let radians = regex::Regex::new(r"SI_UNIT\s*\(\s*\$\s*,\s*\.RADIAN\.\s*\)").unwrap();
+    let contexts = regex::Regex::new(r"GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\s*\(([^)]+)\)\s*\)").unwrap();
+    for e in entities.values() {
+        for context in contexts.captures_iter(e) {
+            for id in reference.captures_iter(&context[1]) {
+                let id: u64 = id[1].parse().map_err(|_|"Invalid context unit")?;
+                if entities.get(&id).is_some_and(|e|e.contains("PLANE_ANGLE_UNIT") && !radians.is_match(e)) {
+                    return Err("STEP angular units other than radians are not supported yet.".into());
+                }
+                if entities.get(&id).is_some_and(|e|e.contains("LENGTH_UNIT")) {
+                    scales.push(resolve(id,&entities,&si,&reference,&measure,0)?);
+                }
+            }
+        }
+    }
+    let scale = *scales.first().ok_or("STEP has no supported physical length unit.")?;
+    if !scale.is_finite() || scale <= 0.0 || scales.iter().any(|s|(s-scale).abs()>scale*1.0e-9) { return Err("STEP with mixed length units is not supported yet.".into()); }
+    Ok(scale)
+}
+fn step(input: &str, output: &mut Output) -> Result<()> {
+    let text = fs::read_to_string(input).map_err(|e|e.to_string())?;
+    let scale = step_scale(&text)?;
+    let table = Table::from_step(&text).ok_or("STEP parsing failed.")?;
+    // The upstream converter can omit unsupported faces. Detect this before any tessellation.
+    for source in table.shell.values() {
+        let shell = table.to_compressed_shell(source).map_err(|e|format!("STEP shell: {e:?}"))?;
+        if shell.faces.len() != source.cfs_faces.len() { return Err("STEP contains unsupported faces; import would omit geometry.".into()); }
+    }
+    let assembly = table.step_assy().map_err(|e|format!("STEP assembly: {e:?}"))?;
+    let meshed = assembly.map(|node: &ProductEntity| {
+        let mut meshes = Vec::new();
+        for shape in &node.shape {
+            let shells = match shape { ProductShape::Solid(s)=>&s.boundaries, ProductShape::Shells(s)=>s, ProductShape::Matrix(_)=>continue };
+            for shell in shells {
+                let tessellated = shell.robust_triangulation(0.02/scale);
+                if tessellated.faces.iter().any(|f|f.surface.is_none()) { return NodeEntity { shape: Err("STEP face tessellation failed.".to_string()),attrs: () }; }
+                meshes.push(tessellated.to_polygon());
+            }
+        }
+        NodeEntity { shape: Ok(meshes),attrs: () }
+    }, |edge: &AssembleEntity| EdgeEntity { matrix: Matrix4::try_from(&edge.matrix).expect("Unsupported STEP assembly placement"),attrs: () });
+    for top in meshed.top_nodes() {
+        for path in meshed.paths_iter(top.index()) {
+            let matrix = path.matrix();
+            let node = path.terminal_node();
+            let meshes = node.shape().as_ref().map_err(|e|e.clone())?;
+            for mesh in meshes {
+                for face in mesh.faces().triangle_iter() {
+                    let mut points = [[0.0;3];3];
+                    for (i, vertex) in face.iter().enumerate() {
+                        let p = matrix.transform_point(mesh.positions()[vertex.pos]);
+                        points[i] = [p.x*scale,p.y*scale,p.z*scale];
+                    }
+                    if matrix.determinant() < 0.0 { points.swap(1,2); }
+                    output.triangle(points)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn run() -> Result<()> {
+    // Keep parser/tessellator failures isolated from the app, including pathological input.
+    unsafe { let cpu = libc::rlimit { rlim_cur: 60,rlim_max: 60 }; libc::setrlimit(libc::RLIMIT_CPU,&cpu); let heap = libc::rlimit { rlim_cur: 2*1024*1024*1024,rlim_max: 2*1024*1024*1024 }; libc::setrlimit(libc::RLIMIT_DATA,&heap); }
+    let args: Vec<_> = std::env::args().collect();
+    if args.len()!=3 { return Err("Usage: resinroom-import INPUT OUTPUT.stl".into()); }
+    if fs::metadata(&args[1]).map_err(|e|e.to_string())?.len() > 256*1024*1024 { return Err("Model files are limited to 256 MB.".into()); }
+    let mut output = Output { writer: BufWriter::new(fs::File::create(&args[2]).map_err(|e|e.to_string())?),triangles: 0 };
+    output.writer.write_all(&[0u8;84]).map_err(|e|e.to_string())?;
+    let ext = Path::new(&args[1]).extension().and_then(|s|s.to_str()).unwrap_or("").to_lowercase();
+    match ext.as_str() { "fbx"=>fbx(&args[1],&mut output)?,"step"|"stp"=>step(&args[1],&mut output)?,_=>return Err("Unsupported model format.".into()) }
+    if output.triangles==0 { return Err("No printable mesh geometry was found.".into()); }
+    output.writer.seek(SeekFrom::Start(80)).map_err(|e|e.to_string())?;
+    output.writer.write_all(&(output.triangles as u32).to_le_bytes()).map_err(|e|e.to_string())?;
+    output.writer.flush().map_err(|e|e.to_string())?;
+    Ok(())
+}
+fn main() { if let Err(message) = run() { eprintln!("{message}");std::process::exit(1); } }

@@ -8,7 +8,12 @@ final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] { didSet { plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections() } }
     @Published var selection: Set<UUID> = []
     @Published var pendingImport: URL?
-    @Published var errorMessage: String?
+    @Published var errorMessage: String? {
+        didSet { if errorMessage == nil { DispatchQueue.main.async { [weak self] in self?.advanceImportQueue() } } }
+    }
+    private var importQueue: [URL] = []
+    private var importUnitDialogActive = false
+    private var importedIDs = Set<UUID>()
     @Published var busyMessage: String?
     @Published var isDirty = false { didSet { scheduleRecovery() } }
     @Published var projectURL: URL?
@@ -225,10 +230,36 @@ final class Workspace: ObservableObject {
     }
     func chooseImport() {
         guard busyMessage == nil else { return }
-        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "stl")!, UTType(filenameExtension: "obj")!]
-        panel.message = "Import mesh geometry. You’ll choose the file’s units next."
-        if panel.runModal() == .OK { pendingImport = panel.url }
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = MeshImporter.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.message = "Import STL, OBJ, FBX, or STEP models. FBX and STEP use their file's units."
+        if panel.runModal() == .OK { requestImports(panel.urls) }
+    }
+    /// All model-entry routes share the same sequential queue and validation.
+    func requestImports(_ urls: [URL]) {
+        guard busyMessage == nil, pendingImport == nil, !importUnitDialogActive, importQueue.isEmpty else {
+            errorMessage = "Finish the current operation before importing more models."; return
+        }
+        let files = urls.filter { $0.isFileURL && MeshImporter.supportedExtensions.contains($0.pathExtension.lowercased()) }
+        guard files.count == urls.count, !files.isEmpty else {
+            errorMessage = "Import local STL, OBJ, FBX, STEP, or STP files."; return
+        }
+        tab = .prepare; importedIDs = []; importQueue = files
+        advanceImportQueue()
+    }
+    func skipPendingImport() {
+        guard pendingImport != nil else { return }
+        pendingImport = nil
+    }
+    func importUnitDialogDismissed() {
+        importUnitDialogActive = false
+        advanceImportQueue()
+    }
+    private func advanceImportQueue() {
+        guard busyMessage == nil, pendingImport == nil, !importUnitDialogActive, errorMessage == nil, !importQueue.isEmpty else { return }
+        let next = importQueue.removeFirst()
+        if ["stl","obj"].contains(next.pathExtension.lowercased()) { importUnitDialogActive = true; pendingImport = next }
+        else { importModel(url: next,unit: .millimeters) }
     }
     func importModel(url: URL, unit: ImportUnit) {
         pendingImport = nil; busyMessage = "Importing \(url.lastPathComponent)…"
@@ -243,16 +274,22 @@ final class Workspace: ObservableObject {
                 let mesh = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, generation == revision else { return }
                 var object = SceneObject(name: url.deletingPathExtension().lastPathComponent, mesh: mesh)
-                object.centerOnPlate(); change { $0.append(object) }; selection = [object.id]
+                object.centerOnPlate(); change { $0.append(object) }
+                importedIDs.insert(object.id); selection = importedIDs
                 busyMessage = nil; frameSelection()
+                advanceImportQueue()
             } catch {
                 guard generation == revision else { return }
                 busyMessage = nil
                 if !(error is CancellationError) { errorMessage = error.localizedDescription }
+                advanceImportQueue()
             }
         }
     }
-    func cancelJob() { generation = UUID(); exportCancel?.set(); job?.cancel(); job = nil; busyMessage = nil }
+    func cancelJob() {
+        importQueue.removeAll(); pendingImport = nil
+        generation = UUID(); exportCancel?.set(); job?.cancel(); job = nil; busyMessage = nil
+    }
 
     // MARK: Print export
 
