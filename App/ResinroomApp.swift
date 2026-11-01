@@ -47,8 +47,9 @@ struct NeutralDropdown: View {
     @Binding var selection: String
     let options: [DropdownOption]
     let label: String
+    var fontSize: CGFloat = NSFont.systemFontSize
     var body: some View {
-        NativeDropdown(selection: $selection, options: options, label: label)
+        NativeDropdown(selection: $selection, options: options, label: label,fontSize:fontSize)
             .frame(height: 18).frame(maxWidth: .infinity)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .modifier(PanelInputSurface())
@@ -77,6 +78,7 @@ private struct NativeDropdown: NSViewRepresentable {
     @Binding var selection: String
     let options: [DropdownOption]
     let label: String
+    let fontSize: CGFloat
     @Environment(\.isEnabled) private var isEnabled
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSPopUpButton {
@@ -88,7 +90,7 @@ private struct NativeDropdown: NSViewRepresentable {
         cell.usesSingleLineMode = true
         button.cell = cell
         button.isBordered = false
-        button.font = .systemFont(ofSize: NSFont.systemFontSize)
+        button.font = .systemFont(ofSize: fontSize)
         button.contentTintColor = .white
         button.setContentHuggingPriority(.defaultLow, for: .horizontal)
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -108,10 +110,11 @@ private struct NativeDropdown: NSViewRepresentable {
             context.coordinator.lastOptions = options
         }
         button.selectItem(at: options.firstIndex { $0.value == selection } ?? 0)
+        button.font = .systemFont(ofSize:fontSize)
         button.isEnabled = isEnabled
         button.setAccessibilityLabel(label)
         button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            .font: NSFont.systemFont(ofSize: fontSize),
             .foregroundColor: isEnabled ? NSColor.white : NSColor.disabledControlTextColor
         ])
     }

@@ -267,7 +267,7 @@ struct WorkspaceView: View {
                 } content: {
                 VStack(alignment: .leading, spacing: 10) {
                     NeutralDropdown(selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial),
-                                    options: materialOptions, label: "Material")
+                                    options: materialOptions, label: "Material",fontSize:11)
                         .disabled(workspace.isLoadingMaterials)
                     if let profile = workspace.material {
                         Text(profile.resin).font(.subheadline.bold())
@@ -665,15 +665,12 @@ struct SupportSettingsView: View {
                                                    } }),
                                 options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
                                     + (workspace.supportSettings.preset == nil ? [DropdownOption("Custom")] : []),
-                                label: "Support preset").frame(width: 104)
+                                label: "Support preset",fontSize:11).frame(width: 104)
             }
             groupDivider
             VStack(spacing: 8) {
                 field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
                 field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-            }
-            groupDivider
-            VStack(spacing: 8) {
                 field("Spacing", \.spacing, unit: "mm")
                 field("Lift above pad", \.elevation, unit: "mm")
                 field("Overhang angle", \.overhangAngle, unit: "°")
