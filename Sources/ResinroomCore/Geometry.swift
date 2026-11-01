@@ -114,6 +114,14 @@ public struct Transform: Codable, Sendable, Equatable {
         result.columns.3 = SIMD4(position, 1)
         return result
     }
+    /// Stretch along the fixed world axes, including uniform scale and retained deformation.
+    /// World-axis scaling multiplies the corresponding row norm without changing the other two.
+    public var worldAxisScale: SIMD3<Float> {
+        let m = matrix
+        return SIMD3(simd_length(SIMD3(m.columns.0.x,m.columns.1.x,m.columns.2.x)),
+                     simd_length(SIMD3(m.columns.0.y,m.columns.1.y,m.columns.2.y)),
+                     simd_length(SIMD3(m.columns.0.z,m.columns.1.z,m.columns.2.z)))
+    }
     public var orientation: simd_quatf {
         let r = rotation * (.pi / 180)
         return simd_quatf(angle: r.z, axis: SIMD3(0,0,1)) * simd_quatf(angle: r.y, axis: SIMD3(0,1,0)) * simd_quatf(angle: r.x, axis: SIMD3(1,0,0))

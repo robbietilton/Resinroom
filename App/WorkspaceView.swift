@@ -198,12 +198,14 @@ struct WorkspaceView: View {
                 }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
             if !workspace.selection.isEmpty {
+                if workspace.tool != .scale {
                 Divider().frame(height: 20)
                 if let object = workspace.selected, workspace.transformPanel == nil {
                     TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
                 } else {
                     Text("\(workspace.selection.count) parts selected · drag the handles to transform them together")
                         .font(.caption).foregroundStyle(.secondary)
+                }
                 }
                 Divider().frame(height: 20)
                 Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
@@ -438,7 +440,16 @@ private struct QuickTransformPanel: View {
                             }
                         }
                     case .rotate(let radians): readout(radians*180 / .pi,unit:"°")
-                    case .scale(let factor): readout(factor,unit:"×")
+                    case .scale(let factor):
+                        let factors = SIMD3<Float>(repeating:1)+workspace.transformMask*(factor-1)
+                        HStack(spacing:8) {
+                            ForEach(0..<3) { axis in
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(["X","Y","Z"][axis]).font(.system(size:10)).foregroundStyle(.secondary)
+                                    readout(factors[axis],unit:"×")
+                                }
+                            }
+                        }
                     }
                 } else { Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary) }
             } else if let object = workspace.selected {
@@ -476,11 +487,21 @@ struct TransformBar: View {
             case .select, .move: vector(\.position, unit: "mm")
             case .rotate: vector(\.rotation, unit: "°")
             case .scale:
-                Text("Uniform").font(.caption).foregroundStyle(.secondary)
-                field(object.transform.scale*100) { value in
-                    var next = object.transform; next.scale = value/100; apply(next)
+                HStack(spacing:8) {
+                    ForEach(0..<3) { axis in
+                        HStack(spacing:3) {
+                            Text(["X","Y","Z"][axis]).font(.system(size:10,weight:.bold))
+                                .foregroundStyle([Color.red,.green,.blue][axis])
+                            field(object.transform.worldAxisScale[axis]*100) { value in
+                                let current = object.transform.worldAxisScale[axis]
+                                var factors = SIMD3<Float>(repeating:1)
+                                factors[axis] = value/100/current
+                                apply(object.transform.scaled(by:factors,about:object.worldBounds.center))
+                            }
+                        }
+                    }
+                    Text("%").font(.caption).foregroundStyle(.secondary)
                 }
-                Text("%").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

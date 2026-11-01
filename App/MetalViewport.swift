@@ -411,6 +411,7 @@ final class ViewportView: MTKView {
         let names = ["X","Y","Z","YZ","XZ","XY","View"]
         workspace.transformReadout = valid == nil ? nil : modal.input.value(snapping:modifiers.contains(.control))
         workspace.transformConstraint = names[modal.input.constraint.rawValue]
+        workspace.transformMask = modal.input.constraint.mask
         renderer?.highlightedAxis = modal.input.constraint.rawValue
         renderer?.activeConstraint = modal.input.constraint.rawValue
         needsDisplay = true

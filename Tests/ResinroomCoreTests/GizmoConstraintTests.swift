@@ -3,6 +3,17 @@ import simd
 @testable import ResinroomCore
 
 final class GizmoConstraintTests: XCTestCase {
+    func testWorldAxisScaleIncludesRotationDeformationAndUniformScale() {
+        var t = Transform(); t.rotation = [23,41,-17]; t.scale = 2
+        XCTAssertLessThan(simd_distance(t.worldAxisScale,SIMD3(repeating:2)),0.0001)
+        t = t.scaled(by:SIMD3(1.5,0.75,2),about:[4,5,6])
+        XCTAssertLessThan(simd_distance(t.worldAxisScale,SIMD3(3,1.5,4)),0.0001)
+        let before = t.worldAxisScale
+        let adjusted = t.scaled(by:SIMD3(1,2.5/before.y,1),about:[4,5,6])
+        XCTAssertLessThan(simd_distance(adjusted.worldAxisScale,SIMD3(3,2.5,4)),0.0001)
+        XCTAssertTrue(adjusted.isValid)
+    }
+
     func testAxisAndPlaneMovementPreserveExcludedCoordinates() {
         let pivot = SIMD3<Float>(5,7,9)
         let axis = GizmoConstraint.x.point(origin: [15,10,30],direction: [0,0,-1],pivot: pivot,viewNormal: [0,0,1])!

@@ -57,6 +57,7 @@ final class Workspace: ObservableObject {
     @Published var instantTransformActive = false
     @Published var transformReadout: KeyboardTransform.Value?
     @Published var transformConstraint = "View"
+    @Published var transformMask = SIMD3<Float>(repeating:1)
     @Published var tool: TransformTool = .move {
         didSet { if transformPanel != tool { transformPanel = nil } }
     }
