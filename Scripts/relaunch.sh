@@ -9,6 +9,5 @@ if [ ! -d "$build_root/Build/Products/$configuration/Resinroom.app" ]; then
   exit 1
 fi
 # The user prefers relaunches to discard unsaved changes rather than prompt (2026-10-28).
-swift Scripts/quit.swift --discard
 bash Scripts/run.sh
 printf '%s\n' 'Launched the latest Resinroom build.'

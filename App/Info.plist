@@ -15,7 +15,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHighResolutionCapable</key>
@@ -84,6 +84,7 @@
 			<string>FBX Model</string>
 			<key>UTTypeConformsTo</key>
 			<array>
+				<string>public.data</string>
 				<string>public.3d-content</string>
 			</array>
 			<key>UTTypeTagSpecification</key>
@@ -101,6 +102,7 @@
 			<string>STEP CAD Model</string>
 			<key>UTTypeConformsTo</key>
 			<array>
+				<string>public.data</string>
 				<string>public.3d-content</string>
 			</array>
 			<key>UTTypeTagSpecification</key>

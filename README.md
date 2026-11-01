@@ -31,7 +31,7 @@ The Xcode target also builds/copies the helper automatically. `ImportHelper/Carg
 
 On this development machine, an isolated Rust toolchain is currently under `/private/tmp/resinroom-cargo` and `/private/tmp/resinroom-rustup`; the build script detects it. Install a normal stable Rust toolchain if those temporary directories have been removed.
 
-`Scripts/relaunch.sh` closes the running app, discards unsaved changes/recovery (the user's requested development workflow), and opens the new Release build. Local signing is ad hoc. Sparkle/distribution signing and releases are not configured yet.
+`Scripts/run.sh` and `Scripts/relaunch.sh` close the running app, discard unsaved changes/recovery (the user's requested development workflow), update the signed runnable copy in `~/Applications/Resinroom.app`, register its model file types, and open it. Build artifacts stay outside Dropbox in the temporary build cache. Local signing is ad hoc. Sparkle/distribution signing and releases are not configured yet.
 
 ## Controls and manual verification
 
