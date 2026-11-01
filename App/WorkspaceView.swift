@@ -8,7 +8,6 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
-    @AppStorage("glassPanelsPreview") private var glassPanelsPreview = true
     private let accent = AppTheme.accent
 
     var body: some View {
@@ -57,15 +56,15 @@ struct WorkspaceView: View {
                 PrintPreviewView(preview: preview,workspace: workspace)
             } else {
                 ZStack {
-                    // A single scene extends behind the actual docked containers in both modes.
+                    // The scene and docked controls share a stable canvas layout.
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
                                   contentInsets: NSEdgeInsets(top: 41,left: 281,bottom: 0,right: objectsPanelExpanded ? 221 : 0))
                     HStack(spacing: 0) {
-                        inspector.frame(width: 280).background(WorkspacePanelSurface())
+                        inspector.frame(width: 280).background(AppTheme.background)
                         Divider().frame(width: 1)
                         VStack(spacing: 0) {
-                            toolStrip.background(WorkspacePanelSurface())
+                            toolStrip.background(AppTheme.background)
                             Divider().frame(height: 1)
                             ZStack {
                                 Color.clear.allowsHitTesting(false)
@@ -93,7 +92,7 @@ struct WorkspaceView: View {
                         }
                         if objectsPanelExpanded {
                             Divider().frame(width: 1)
-                            sidebar.frame(width: 220).background(WorkspacePanelSurface())
+                            sidebar.frame(width: 220).background(AppTheme.background)
                         }
                     }
                 }
@@ -297,9 +296,6 @@ struct WorkspaceView: View {
 }
 
 private struct PrintSettingsCard<Header: View, Content: View>: View {
-    @AppStorage("glassPanelsPreview") private var glassPanelsPreview = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var translucent: Bool { glassPanelsPreview && !reduceTransparency }
     let header: Header
     let content: Content
     init(@ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
@@ -312,12 +308,12 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
                 .font(.system(size: 14, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(translucent ? Color.white.opacity(0.045) : AppTheme.panelHeader)
+                .background(AppTheme.panelHeader)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
         }
-        .background(translucent ? Color.white.opacity(0.025) : AppTheme.panelBackground)
+        .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

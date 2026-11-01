@@ -23,35 +23,6 @@ enum AppTheme {
     }
 }
 
-/// Reversible visual experiment; shared preference also controls the section-card fills.
-struct WorkspacePanelSurface: View {
-    @AppStorage("glassPanelsPreview") private var enabled = true
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    var cornerRadius: CGFloat = 0
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius,style: .continuous)
-        Group {
-            if enabled && !reduceTransparency {
-                if #available(macOS 26.0, *) {
-                    // One glass surface over the scene: no second blur layer or floating card.
-                    Color.clear.glassEffect(.regular.tint(.black.opacity(0.25)),in: shape)
-                } else {
-                    ZStack { WorkspacePanelBackdrop(); Color.black.opacity(0.18) }.clipShape(shape)
-                }
-            } else { AppTheme.background }
-        }.allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-private struct WorkspacePanelBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar; view.blendingMode = .withinWindow; view.state = .active
-        view.appearance = NSAppearance(named: .vibrantDark)
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView,context: Context) {}
-}
-
 struct NeutralButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
@@ -160,7 +131,6 @@ struct ResinroomApp: App {
     @StateObject private var workspace = Workspace()
     @StateObject private var printers = PrinterStore(link: PrinterLink())
     @StateObject private var preview = PrintPreview()
-    @AppStorage("glassPanelsPreview") private var glassPanelsPreview = true
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
             WorkspaceView(workspace: workspace, printers: printers, preview: preview)
@@ -203,8 +173,6 @@ struct ResinroomApp: App {
                 Button("Right") { workspace.cameraCommand = .init(action: .right) }
                 Button("Top") { workspace.cameraCommand = .init(action: .top) }
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
-                Divider()
-                Toggle("Glass Panels (Preview)",isOn: $glassPanelsPreview)
             }
         }
     }

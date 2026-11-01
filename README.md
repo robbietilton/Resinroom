@@ -47,10 +47,6 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 
 Each connected pad tapers around its own center. The edge is a bounded component taper, rather than a constant 45° local bevel. The 3D preview and printed cross-sections share that taper; the preview uses 32-sided circular tessellation and slicing uses analytic circles. Support material estimates include merged pad volume and approximate rods/braces. Removal and adhesion still require a physical print check.
 
-## Appearance preview
-
-**Viewport → Glass Panels (Preview)** compares dark translucent Prepare containers with solid black containers. Enabled initially for evaluation; your choice persists. The settings sidebar, transform bar and expanded Objects panel stay docked with identical spacing in both modes. A single Metal scene extends beneath these containers, with camera framing and interaction coordinates preserved in the central viewport. On macOS 26+, native dark Liquid Glass blurs the scene within the window; earlier macOS versions use native in-window frosted material. Inner settings cards retain subtle neutral fills rather than separate glass surfaces. Reduce Transparency uses opaque containers. This is an optional visual experiment; visual blur still needs manual review.
-
 ## Controls and manual verification
 
 The 3D viewport always uses geometric flat shading for imported models and support meshes. Lighting is derived from transformed triangle faces, ignoring authored or averaged shading normals. This reveals actual mesh facets; it does not change the model or sliced geometry.
