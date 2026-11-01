@@ -10,20 +10,21 @@ struct DeviceView: View {
     private var connected: Bool { printer.phase == .online }
     private var job: PrinterJob { printer.job }
     var body: some View {
-        VStack(spacing:0) {
-            HStack(alignment:.top,spacing:16) {
-                cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity)
-                ScrollView {
-                    VStack(spacing:16) {
-                        printerCard
-                        alertsCard
-                    }
-                }.frame(width:300)
-            }.padding(16).frame(maxWidth:.infinity,maxHeight:.infinity)
-            Divider().overlay(AppTheme.propertySeparator)
-            // Outside all scrolling content: progress and controls remain visible at any scroll position.
-            progressCard.fixedSize(horizontal:false,vertical:true)
-                .padding(.horizontal,16).padding(.top,12).padding(.bottom,16)
+        HStack(spacing:0) {
+            ScrollView {
+                VStack(spacing:16) {
+                    printerCard
+                    alertsCard
+                }.padding(12)
+            }.frame(width:280).frame(maxHeight:.infinity)
+            Divider().frame(width:1).overlay(AppTheme.propertySeparator)
+            VStack(spacing:0) {
+                cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity).padding(16)
+                Divider().overlay(AppTheme.propertySeparator)
+                // Pinned within the right workspace; the sidebar continues down beside it.
+                progressCard.fixedSize(horizontal:false,vertical:true)
+                    .padding(.horizontal,16).padding(.top,12).padding(.bottom,16)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }.background(AppTheme.background)
             .onAppear { printer.refreshPrint(); camera.start(printer.cameraURL) }
             .onChange(of:printer.cameraURL) { _,url in camera.start(url) }
