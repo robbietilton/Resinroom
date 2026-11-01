@@ -640,3 +640,7 @@ No UI automation/capture was used. Next manual validation: single/multiple windo
 Final OS metadata verification found STEP still resolving dynamically: the custom 3D-content type lacked public.data conformance, which Finder/open-panel lookup expects. Corrected both imported model declarations, incremented CFBundleVersion to 2, and confirmed STL/OBJ/FBX/STEP/STP all resolve to declared file-data types. Runnable builds now install/update ~/Applications/Resinroom.app via Scripts/run.sh, verify its signature, unregister the temporary build as an Open With handler, register the stable app, and launch it. The destination must carry Resinroom's bundle identifier before it can be updated. Both run/relaunch scripts retain the user's discard-unsaved development workflow. Source stays in Dropbox; build caches stay temporary.
 
 Validation: final Release build, run/relaunch shell syntax, diff checks, and actual Launch Services lookups passed for all five extensions. The installed copy was launched; manual window/Dock drop interaction remains for the user, with no UI automation.
+
+## Full-hand pan icon — 2026-10-31
+
+Replaced the viewport pan button's hand.draw symbol with hand.raised.fill, showing an open full hand. Shared by Prepare and 3D Preview. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing backlog unchanged.

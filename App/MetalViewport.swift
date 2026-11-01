@@ -250,7 +250,7 @@ private final class CameraNavigationButton: NSButton {
         let label: String
         switch action {
         case .zoom: symbol = "plus.magnifyingglass"; label = "Zoom — drag up or down; click to zoom in"
-        case .pan: symbol = "hand.draw"; label = "Pan — drag to move the camera"
+        case .pan: symbol = "hand.raised.fill"; label = "Pan — drag to move the camera"
         case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
         case .projection: symbol = "cube"; label = "Switch to orthographic view"
         }
