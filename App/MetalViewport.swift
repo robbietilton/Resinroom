@@ -1067,7 +1067,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         return vector
     }
-    private static let handleLength: Float = 95, ringRadius: Float = 80
+    private static let handleLength: Float = 95, ringRadius: Float = 80, outerRingRadius: Float = 94
+    // Preserve scale-handle proportions while matching the rotation ring's diameter.
+    private static let scaleHandleRatio = outerRingRadius/110
     private struct HandleShape {
         var path: [SIMD3<Float>] = []
         var face: [SIMD3<Float>] = []
@@ -1076,6 +1078,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private func gizmoShapes(size: CGSize) -> (unit: Float, shapes: [HandleShape])? {
         guard let pivot = gizmoPivot else { return nil }
         let unit = worldPerPoint(at: pivot,height: size.height)
+        let innerUnit = unit*(tool == .scale ? Self.scaleHandleRatio : 1)
         let back = toCamera(from: pivot)
         var shapes = Array(repeating: HandleShape(),count: 7)
         func ring(_ u: SIMD3<Float>, _ v: SIMD3<Float>, radius: Float) -> [SIMD3<Float>] {
@@ -1089,17 +1092,17 @@ final class Renderer: NSObject, MTKViewDelegate {
                 shapes[axis].path = full
             } else {
                 if abs(simd_dot(axisVector(axis),back)) < 0.98 {
-                    shapes[axis].path = [pivot+axisVector(axis)*12*unit,pivot+axisVector(axis)*Self.handleLength*unit]
+                    shapes[axis].path = [pivot+axisVector(axis)*12*innerUnit,pivot+axisVector(axis)*Self.handleLength*innerUnit]
                 }
                 // Plane handles exclude their color axis: red=YZ, green=ZX, blue=XY.
                 if abs(simd_dot(axisVector(axis),back)) > 0.12 {
-                    let corners: [SIMD3<Float>] = [pivot+(u*27+v*27)*unit,pivot+(u*42+v*27)*unit,
-                                                 pivot+(u*42+v*42)*unit,pivot+(u*27+v*42)*unit]
+                    let corners: [SIMD3<Float>] = [pivot+(u*27+v*27)*innerUnit,pivot+(u*42+v*27)*innerUnit,
+                                                 pivot+(u*42+v*42)*innerUnit,pivot+(u*27+v*42)*innerUnit]
                     shapes[axis+3] = HandleShape(path: corners+[corners[0]],face: corners)
                 }
             }
         }
-        shapes[6].path = ring(camera.right,camera.up,radius: tool == .rotate ? 94 : (tool == .scale ? 110 : 10))
+        shapes[6].path = ring(camera.right,camera.up,radius: tool == .move ? 10 : Self.outerRingRadius)
         return (unit,shapes)
     }
     private func visibleSegment(_ a: SIMD3<Float>, _ b: SIMD3<Float>, handle: Int, unit: Float) -> Bool {
@@ -1170,8 +1173,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             guard tool != .rotate, handle < 3, let tip = shape.path.last else { continue }
             let direction = axisVector(handle)
             if tool == .scale {
-                let u = axisVector((handle+1)%3)*4*gizmo.unit, v = axisVector((handle+2)%3)*4*gizmo.unit
-                let w = direction*4*gizmo.unit
+                let tipUnit = gizmo.unit*Self.scaleHandleRatio
+                let u = axisVector((handle+1)%3)*4*tipUnit, v = axisVector((handle+2)%3)*4*tipUnit
+                let w = direction*4*tipUnit
                 let corners = [tip-u-v-w,tip+u-v-w,tip+u+v-w,tip-u+v-w,
                                tip-u-v+w,tip+u-v+w,tip+u+v+w,tip-u+v+w]
                 if let points = project(corners) {
