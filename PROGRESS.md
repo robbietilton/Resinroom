@@ -648,3 +648,7 @@ Replaced the viewport pan button's hand.draw symbol with hand.raised.fill, showi
 ## Paired projection grid icons — 2026-10-31
 
 Projection toggle now uses matching native vector template icons inspired by the supplied Blender references: a square 3×3 grid for orthographic mode and a receding trapezoid grid for perspective. Both show the current camera mode; the tooltip/accessibility label describes the switch action. Existing circular button background and camera behavior remain. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing backlog unchanged.
+
+## Flipped outline pan hand — 2026-10-31
+
+Changed pan to the unfilled hand.raised symbol and vertically mirrored its template image, per user request. Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Existing backlog unchanged.

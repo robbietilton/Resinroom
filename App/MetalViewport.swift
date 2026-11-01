@@ -250,12 +250,24 @@ private final class CameraNavigationButton: NSButton {
         let label: String
         switch action {
         case .zoom: symbol = "plus.magnifyingglass"; label = "Zoom — drag up or down; click to zoom in"
-        case .pan: symbol = "hand.raised.fill"; label = "Pan — drag to move the camera"
+        case .pan: symbol = "hand.raised"; label = "Pan — drag to move the camera"
         case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
         case .projection: symbol = "square.grid.3x3"; label = "Switch to orthographic view"
         }
         image = action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+        if action == .pan, let source = image?.withSymbolConfiguration(symbolConfiguration!) {
+            let flipped = NSImage(size: source.size, flipped: false) { rect in
+                let transform = NSAffineTransform()
+                transform.translateX(by: 0, yBy: rect.height)
+                transform.scaleX(by: 1, yBy: -1)
+                transform.concat()
+                source.draw(in: rect)
+                return true
+            }
+            flipped.isTemplate = true
+            image = flipped
+        }
         toolTip = label
         setAccessibilityLabel(label)
         target = self
