@@ -174,6 +174,8 @@ final class ViewportView: MTKView {
             let reference = dragParameter(point: point)
             drag?.reference = reference
             renderer.dragPivot = workspace.tool == .move ? nil : pivot; renderer.highlightedAxis = axis
+            renderer.activeConstraint = axis
+            needsDisplay = true
             workspace.beginInteraction(); return
         }
         boxDrag = BoxDrag(start: point, end: point, extend: event.modifierFlags.contains(.shift), original: workspace.selection)
@@ -233,7 +235,8 @@ final class ViewportView: MTKView {
     }
     private func finishDrag() {
         guard drag != nil else { return }
-        drag = nil; renderer?.dragPivot = nil; workspace?.endInteraction(); needsDisplay = true
+        drag = nil; renderer?.dragPivot = nil; renderer?.activeConstraint = nil
+        renderer?.highlightedAxis = nil; workspace?.endInteraction(); needsDisplay = true
     }
     /// Evaluate in a fixed world plane for the entire interaction (also in perspective).
     private func dragParameter(point: NSPoint) -> SIMD3<Float>? {
@@ -405,6 +408,7 @@ final class ViewportView: MTKView {
         modalHint.stringValue = "  \(modal.input.operation.rawValue) · \(names[modal.input.constraint.rawValue])" + (typed.isEmpty ? " · Enter confirm / Esc cancel" : " · \(typed)\(unit)") + (valid == nil ? " · Invalid value" : "")
         modalHint.isHidden = false
         renderer?.highlightedAxis = modal.input.constraint.rawValue
+        renderer?.activeConstraint = modal.input.constraint.rawValue
         needsDisplay = true
     }
     private func finishModal(confirm: Bool) {
@@ -421,7 +425,7 @@ final class ViewportView: MTKView {
         if !confirm { workspace?.preview(modal.starts) }
         workspace?.endInteraction()
         workspace?.tool = modal.previousTool
-        renderer?.dragPivot = nil; renderer?.highlightedAxis = nil
+        renderer?.dragPivot = nil; renderer?.highlightedAxis = nil; renderer?.activeConstraint = nil
         modalHint.isHidden = true; needsDisplay = true
     }
     private func navigate(_ event: NSEvent) {
@@ -749,6 +753,25 @@ fileprivate struct GizmoDrawing {
         if let fill { fill.setFill(); path.fill() }
         if lineWidth > 0 { color.setStroke(); path.stroke() }
     }
+    /// Intersect an infinite screen-space axis with the exposed viewport, including offscreen pivots.
+    static func axisLine(origin: NSPoint,direction: NSPoint,rect: NSRect) -> [NSPoint]? {
+        guard !rect.isEmpty, [origin.x,origin.y,direction.x,direction.y].allSatisfy({ $0.isFinite }) else { return nil }
+        let length = hypot(direction.x,direction.y)
+        guard length > 1e-6 else { return nil } // Axis viewed end-on has no visible line.
+        let d = NSPoint(x:direction.x/length,y:direction.y/length)
+        var low = -CGFloat.infinity, high = CGFloat.infinity
+        for (p,v,minimum,maximum) in [(origin.x,d.x,rect.minX,rect.maxX),(origin.y,d.y,rect.minY,rect.maxY)] {
+            if abs(v) < 1e-8 {
+                if p < minimum || p > maximum { return nil }
+            } else {
+                let a = (minimum-p)/v, b = (maximum-p)/v
+                low = max(low,min(a,b)); high = min(high,max(a,b))
+            }
+        }
+        guard low <= high, low.isFinite, high.isFinite else { return nil }
+        return [NSPoint(x:origin.x+d.x*low,y:origin.y+d.y*low),
+                NSPoint(x:origin.x+d.x*high,y:origin.y+d.y*high)]
+    }
     static func convexHull(_ points: [NSPoint]) -> [NSPoint] {
         let sorted = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
         func cross(_ a: NSPoint,_ b: NSPoint,_ c: NSPoint) -> CGFloat {
@@ -847,6 +870,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var selection: Set<UUID> = []
     private var tool: TransformTool = .move
     var highlightedAxis: Int?
+    var activeConstraint: Int?
     var dragPivot: SIMD3<Float>?
     private let overlay: MTLDepthStencilState
     private var lastCommand: UUID?
@@ -1249,9 +1273,29 @@ final class Renderer: NSObject, MTKViewDelegate {
             return result.count == points.count ? result : nil
         }
         var drawings: [GizmoDrawing] = []
+        if let activeConstraint, activeConstraint < 6, let pivot = gizmoPivot {
+            let axes = activeConstraint < 3 ? [activeConstraint] : (0..<3).filter { $0 != activeConstraint-3 }
+            let matrix = viewProjection(size:size), p = matrix*SIMD4(pivot,1)
+            let rect = (view?.interactionRect ?? NSRect(origin:.zero,size:size)).insetBy(dx:1,dy:1)
+            if p.w > 1e-5 {
+                let origin = NSPoint(x:CGFloat((p.x/p.w+1)*0.5)*size.width,
+                                     y:CGFloat((p.y/p.w+1)*0.5)*size.height)
+                for axis in axes {
+                    let d = matrix*SIMD4(axisVector(axis),0)
+                    // Homogeneous derivative stays correct for perspective and orthographic views.
+                    let direction = NSPoint(x:CGFloat(d.x*p.w-p.x*d.w)*size.width,
+                                            y:CGFloat(d.y*p.w-p.y*d.w)*size.height)
+                    if let points = GizmoDrawing.axisLine(origin:origin,direction:direction,rect:rect) {
+                        drawings.append(GizmoDrawing(points:points,closed:false,
+                                                     color:ViewportAxisPalette.colors[axis].withAlphaComponent(0.60),lineWidth:1))
+                    }
+                }
+            }
+        }
         for (handle,shape) in gizmo.shapes.enumerated() {
-            let color = handle == highlightedAxis ? NSColor(srgbRed: 1,green: 0.86,blue: 0.35,alpha: 1) :
-                        (handle == 6 ? NSColor(calibratedWhite: 0.85,alpha: 1) : ViewportAxisPalette.colors[handle%3])
+            let base = handle == 6 ? NSColor(calibratedWhite: 0.85,alpha: 1) : ViewportAxisPalette.colors[handle%3]
+            let color = handle == highlightedAxis ? (base.blended(withFraction:0.35,of:.white) ?? base) :
+                        base.withAlphaComponent(activeConstraint == nil ? 1 : 0.45)
             let width: CGFloat = handle == highlightedAxis ? 3.6 : 2.2
             if shape.face.count == 4, let face = project(shape.face) {
                 drawings.append(GizmoDrawing(points: face,closed: true,color: color,lineWidth: width,

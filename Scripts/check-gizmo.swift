@@ -5,6 +5,17 @@ let start = source.range(of: "// MARK: Antialiased transform drawing")!.upperBou
 let end = source.range(of: "// MARK: Camera",range: start..<source.endIndex)!.lowerBound
 let helper = String(source[start..<end])
 let checks = #"""
+let rect = NSRect(x:20,y:30,width:180,height:120)
+let horizontal = GizmoDrawing.axisLine(origin:NSPoint(x:100,y:80),direction:NSPoint(x:1,y:0),rect:rect)!
+precondition(horizontal == [NSPoint(x:20,y:80),NSPoint(x:200,y:80)])
+let vertical = GizmoDrawing.axisLine(origin:NSPoint(x:100,y:-900),direction:NSPoint(x:0,y:1),rect:rect)!
+precondition(vertical == [NSPoint(x:100,y:30),NSPoint(x:100,y:150)],"Offscreen pivot must still span exposed viewport")
+let diagonal = GizmoDrawing.axisLine(origin:NSPoint(x:0,y:10),direction:NSPoint(x:1,y:1),rect:rect)!
+precondition(abs(diagonal[0].x-20)<0.001 && abs(diagonal[0].y-30)<0.001)
+precondition(abs(diagonal[1].x-140)<0.001 && abs(diagonal[1].y-150)<0.001)
+precondition(GizmoDrawing.axisLine(origin:NSPoint(x:0,y:0),direction:NSPoint(x:0,y:1),rect:rect) == nil)
+precondition(GizmoDrawing.axisLine(origin:NSPoint(x:100,y:80),direction:.zero,rect:rect) == nil)
+precondition(GizmoDrawing.axisLine(origin:NSPoint(x:CGFloat.nan,y:80),direction:NSPoint(x:1,y:1),rect:rect) == nil)
 for scale in [1,2] {
 let size = 128*scale
 let context = CGContext(data: nil,width: size,height: size,bitsPerComponent: 8,bytesPerRow: size*4,
@@ -33,7 +44,7 @@ let hull = GizmoDrawing.convexHull(corners+[NSPoint(x: 64,y: 64),corners[0]])
 precondition(hull.count == 4,"Scale box silhouette must remove interior/duplicate projected points")
 NSGraphicsContext.restoreGraphicsState()
 }
-print("PASS: closed corner coverage, hollow center, antialiased edges and scale-tip silhouette at 1×/2× (offscreen only).")
+print("PASS: axis clipping/degenerate cases, closed corner coverage, hollow center, antialiased edges and scale-tip silhouette at 1×/2× (offscreen only).")
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-gizmo-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at: file) }
