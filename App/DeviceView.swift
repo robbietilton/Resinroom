@@ -44,8 +44,6 @@ struct DeviceView: View {
             HStack {
                 Label("Camera",systemImage:"video").font(.system(size:13,weight:.semibold))
                 Spacer()
-                Toggle("Camera",isOn:Binding(get:{ printer.cameraRequested },set:printer.setCameraEnabled))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(!connected)
             }.padding(14)
             ZStack {
                 Color.black

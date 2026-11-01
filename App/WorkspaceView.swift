@@ -16,7 +16,7 @@ struct WorkspaceView: View {
             ZStack {
                 HStack(spacing: 14) {
                 HeaderPrinterControl(store: printers,printer: printers.link)
-                    .padding(.leading,76)
+                    .padding(.leading,60)
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
@@ -31,6 +31,9 @@ struct WorkspaceView: View {
                     .buttonStyle(.plain)
                     .opacity(workspace.busyMessage == nil ? 1 : 0.5)
                     .disabled(workspace.busyMessage != nil)
+                }
+                if workspace.tab == .device {
+                    HeaderCameraControl(printer:printers.link)
                 }
                 if workspace.tab == .preview {
                 Button {} label: {
@@ -582,6 +585,24 @@ private struct CommitTransformField: NSViewRepresentable {
 }
 
 /// Persistent printer context: quick selector; full configuration lives in Settings → Printers.
+struct HeaderCameraControl: View {
+    @ObservedObject var printer: PrinterLink
+    var body: some View {
+        Button { printer.setCameraEnabled(!printer.cameraRequested) } label: {
+            Label(printer.cameraRequested ? "Turn camera off" : "Turn camera on",
+                  systemImage:printer.cameraRequested ? "video.slash" : "video")
+                .font(.system(size:13))
+                .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
+                .foregroundStyle(.primary)
+                .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
+                .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
+        }.buttonStyle(.plain)
+            .disabled(printer.phase != .online && !printer.cameraRequested)
+            .opacity(printer.phase == .online || printer.cameraRequested ? 1 : 0.5)
+            .help(printer.phase == .online ? "Toggle the printer camera" : "Connect the printer to view its camera")
+    }
+}
+
 struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink

@@ -1046,3 +1046,9 @@ Validation: Release `bash Scripts/build.sh`, updated existing `swift Scripts/che
 ## Monitor tab label — 2026-11-01
 
 Renamed the visible Device tab to Monitor and updated the shared UI naming agreement. Internal routing remains unchanged. Validation: Release `bash Scripts/build.sh` and `git diff --check` passed. No tests added for the label-only change. Next manual check: top tab reads Monitor; prior validation backlog unchanged.
+
+## Monitor header camera control and printer spacing — 2026-11-01
+
+Moved camera on/off from the camera card's corner switch to the Monitor tab's top-right header button. It uses the shared 40 pt header CTA sizing, says Turn camera on/off based on real requested state, observes PrinterLink directly and reuses setCameraEnabled. Offline start remains disabled; existing tab-leave/disconnect cleanup is retained. Removed the card switch. Reduced header printer leading reservation from 76 to 60 pt: halves the approximately 32 pt gap after native traffic lights without overlapping them; preserves the printer button's own recently adjusted padding.
+
+Validation: Release build, `swift Scripts/check-printer-controls.swift` (captured sends only; includes camera lifecycle) and `git diff --check` passed. No live camera/printer operations or UI automation. Next manual check: Monitor header CTA toggles camera and card has no switch; header printer gap. Existing live-P1 validation remains pending.
