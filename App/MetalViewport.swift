@@ -1,5 +1,6 @@
 import SwiftUI
 import MetalKit
+import QuartzCore
 import CoreText
 import simd
 import ResinroomCore
@@ -41,6 +42,7 @@ final class ViewportView: MTKView {
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
     func installOrientationCube() {
+        transformOverlay.wantsLayer = true
         addSubview(transformOverlay)
         addSubview(selectionMarquee)
         modalHint.isHidden = true
@@ -790,6 +792,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         view.colorPixelFormat = .bgra8Unorm_srgb; view.depthStencilPixelFormat = .depth32Float
         view.clearColor = MTLClearColor(red: 0,green: 0,blue: 0,alpha: 1)
         view.isPaused = true; view.enableSetNeedsDisplay = true
+        guard let metalLayer = view.layer as? CAMetalLayer else { throw ModelError.invalid("Could not create the viewport presentation layer.") }
+        // Present the model and native vector overlay in one compositor transaction.
+        metalLayer.presentsWithTransaction = true
         let library = try device.makeLibrary(source: Self.shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "vertexMain")
@@ -911,6 +916,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer() else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let showOutline = !selection.isEmpty && clipHeight == nil
         if showOutline { pass.depthAttachment.storeAction = .store }
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -966,16 +974,28 @@ final class Renderer: NSObject, MTKViewDelegate {
         if showOutline {
             encoder.endEncoding()
             guard let resumed = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) else {
-                command.present(drawable); command.commit(); return
+                present(command,drawable: drawable,in: view); return
             }
             encoder = resumed
             encoder.setRenderPipelineState(pipeline)
             encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
             encoder.setFragmentTexture(plateLabel,index: 1)
         }
-        self.view?.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
         encoder.endEncoding()
-        command.present(drawable); command.commit()
+        present(command,drawable: drawable,in: view)
+    }
+
+    /// Native path rasterization and the Metal drawable must become visible together.
+    /// Waiting for scheduling (not GPU completion) is required by transactional presentation.
+    private func present(_ command: MTLCommandBuffer,drawable: CAMetalDrawable,in view: MTKView) {
+        if let viewport = self.view {
+            viewport.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
+            viewport.transformOverlay.displayIfNeeded()
+            viewport.orientationCube.displayIfNeeded()
+        }
+        command.commit()
+        command.waitUntilScheduled()
+        drawable.present()
     }
 
     /// Outline only the visible selection silhouette, at constant screen width. Reuse one R8 mask;
