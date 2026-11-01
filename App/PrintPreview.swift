@@ -316,7 +316,9 @@ struct PrintPreviewView: View {
     private var details: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(preview.name.isEmpty ? "No file" : preview.name).font(.system(size: 14,weight: .semibold)).lineLimit(2)
+                if preview.file != nil {
+                    Text(preview.name).font(.system(size: 14,weight: .semibold)).lineLimit(2)
+                }
                 if let thumbnail = preview.thumbnail {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
                 }

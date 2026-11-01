@@ -848,3 +848,7 @@ Moved Preview details to the left at 280 pt, matching Prepare's sidebar, with a 
 Newly generated plate slices and newly opened PP1 files now initialize the scrubber to their last valid layer (count minus one, bounded at zero). Scrubbing still renders normally, and reopening Preview without a plate revision preserves the user's chosen layer. Full model is initially exposed in 3D slice view once rendering finishes. Existing layer checks continue across every layer independently of the scrubber position.
 
 Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. Source review checked both slice/open initialization paths and unchanged zero-based slider bounds. No UI automation/screenshots, no new tests for layout/index initialization. Next manual check: enter Preview after model edits and confirm slider at top layer, scrub downward in split/3D modes, compare sidebar width/location with Prepare and inspect consolidated Print estimate. Existing physical-print/manual backlog remains.
+
+## Remove Current plate heading — 2026-11-01
+
+Removed the redundant Current plate heading above the plate diagnostics cards (the string lived in Preview rather than Prepare). The sidebar starts directly with Print estimate; explicitly opened print files still show their filename. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No UI automation/screenshots or new tests for the text/layout removal. Prior manual/physical-print checks remain.
