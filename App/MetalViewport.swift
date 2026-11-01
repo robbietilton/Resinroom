@@ -281,7 +281,7 @@ final class ViewportView: MTKView {
     /// Tool selection is separate from the G/R/S modal transforms.
     private func handleToolShortcut(_ event: NSEvent) -> Bool {
         let key = event.charactersIgnoringModifiers?.lowercased()
-        guard event.keyCode == 48 || ["a", "w", "v"].contains(key ?? ""),
+        guard event.keyCode == 48 || ["a", "w"].contains(key ?? ""),
               event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
               !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
@@ -289,7 +289,7 @@ final class ViewportView: MTKView {
         if event.isARepeat { return true } // Don't let held Tab fall through to focus traversal.
         let next: TransformTool = event.keyCode == 48
             ? workspace.tool.cycled(backward: event.modifierFlags.contains(.shift))
-            : (key == "v" ? .move : .select)
+            : .select
         // Tool switching cancels an unfinished modal operation rather than committing it.
         finishModal(confirm: false)
         workspace.transformPanel = nil
