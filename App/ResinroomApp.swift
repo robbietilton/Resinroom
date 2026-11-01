@@ -198,6 +198,14 @@ struct ResinroomApp: App {
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }
             }
         }
+        Settings {
+            TabView {
+                PrinterSettingsView(store:printers,printer:printers.link)
+                    .tabItem { Label("Printers",systemImage:"printer") }
+            }.frame(width:680,height:480)
+                .preferredColorScheme(.dark).tint(AppTheme.accent)
+                .buttonStyle(NeutralButtonStyle())
+        }
     }
 }
 

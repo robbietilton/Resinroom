@@ -579,102 +579,54 @@ private struct CommitTransformField: NSViewRepresentable {
     }
 }
 
-/// Persistent printer context across Prepare, Preview and Device.
+/// Persistent printer context: quick selector; full configuration lives in Settings → Printers.
 struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink
-    @State private var showingDetails = false
+    @Environment(\.openSettings) private var openSettings
+    @State private var sheet: PrinterSheet.Mode?
     var body: some View {
-        Button {
-            NSApp.keyWindow?.makeFirstResponder(nil)
-            showingDetails.toggle()
+        Menu {
+            if store.printers.isEmpty { Text("No saved printers") }
+            ForEach(store.printers) { config in
+                Button {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    if store.selectedID != config.id { store.select(config.id,connect:config.autoConnect) }
+                } label: {
+                    if store.selectedID == config.id { Label(config.name,systemImage:"checkmark") }
+                    else { Text(config.name) }
+                }
+            }
+            if store.selected != nil {
+                Divider()
+                Text(printer.statusText)
+                if printer.phase == .off || { if case .failed = printer.phase { return true }; return false }() {
+                    Button("Connect",action:store.connect)
+                } else { Button("Disconnect",action:store.disconnect) }
+            }
+            Divider()
+            Button("Add printer…") {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                sheet = .add
+            }
+            Button("Manage printers…") {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                openSettings()
+            }
         } label: {
             HStack(spacing:8) {
                 PrinterStatusBadge(printer:printer,compact:true)
-                Text(store.selected?.name ?? "Photon P1")
-                    .font(.system(size:13)).lineLimit(1)
+                Text(store.selected?.name ?? "Add printer")
+                    .font(.system(size:13)).foregroundStyle(.primary).lineLimit(1)
                     .truncationMode(.middle).frame(maxWidth:130,alignment:.leading)
                 Image(systemName:"chevron.down").font(.system(size:10,weight:.semibold)).foregroundStyle(.secondary)
             }.padding(.horizontal,16).padding(.vertical,10)
                 .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:12,style:.continuous))
                 .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.buttonStyle(.plain)
-            .help("Printer details and connection status")
-            .accessibilityLabel("\(store.selected?.name ?? "Photon P1"), \(printer.statusText). Printer details")
-            .popover(isPresented:$showingDetails,arrowEdge:.bottom) {
-                VStack(alignment:.leading,spacing:14) {
-                    if store.selected == nil {
-                        Text("Photon P1").font(.system(size:14,weight:.semibold))
-                        Text(PrinterModel.photonP1.details).font(.system(size:12)).foregroundStyle(.secondary)
-                    }
-                    PrinterStatusView(store:store,printer:printer,accent:AppTheme.accent)
-                }.padding(18).frame(width:340).preferredColorScheme(.dark)
-            }
-    }
-}
-
-struct PrinterStatusView: View {
-    @ObservedObject var store: PrinterStore
-    @ObservedObject var printer: PrinterLink
-    let accent: Color
-    @State private var sheet: PrinterSheet.Mode?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let selected = store.selected {
-                HStack {
-                    Menu {
-                        ForEach(store.printers) { p in
-                            Button { store.select(p.id, connect: p.autoConnect) } label: {
-                                if p.id == selected.id { Label(p.name, systemImage: "checkmark") } else { Text(p.name) }
-                            }
-                        }
-                        Divider()
-                        Button("Add Printer…") { sheet = .add }
-                        Button("Edit \(selected.name)…") { sheet = .edit(selected) }
-                    } label: { Label(selected.name, systemImage: "printer").font(.headline) }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    Spacer()
-                }
-                Text("\(selected.model.details) · \(selected.host)").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 7) {
-                    Circle().fill(dotColor).frame(width: 7, height: 7)
-                    Text(printer.statusText).font(.caption.bold()).fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    if printer.phase == .off { Button("Connect", action: store.connect).controlSize(.small) }
-                    else { Button("Disconnect", action: store.disconnect).controlSize(.small) }
-                }
-                if printer.phase == .online {
-                    Group {
-                        if let temperature = printer.resinTemperature {
-                            LabeledContent("Resin temperature", value: "\(temperature.formatted(.number.precision(.fractionLength(1)))) °C")
-                        }
-                        ForEach(printer.printFields.keys.sorted(), id: \.self) { key in
-                            LabeledContent(key.replacingOccurrences(of: "_", with: " ").capitalized, value: printer.printFields[key] ?? "")
-                        }
-                        if let date = printer.lastUpdate {
-                            Text("Updated \(date.formatted(date: .omitted, time: .standard))").foregroundStyle(.secondary)
-                        }
-                    }.font(.caption)
-                }
-                Text("Camera viewing and print controls are available in Device. Sending new print jobs is not implemented.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Label("No printer", systemImage: "printer").font(.headline).foregroundStyle(.secondary)
-                Text("Add your printer to see its live status here.").font(.caption).foregroundStyle(.secondary)
-                Button { sheet = .add } label: { Label("Add Printer…", systemImage: "plus") }
-                    .buttonStyle(.borderedProminent).tint(accent).foregroundStyle(.white)
-            }
-        }
-        .sheet(item: $sheet) { mode in PrinterSheet(store: store, mode: mode, accent: accent) }
-    }
-    private var dotColor: Color {
-        switch printer.phase {
-        case .online: accent
-        case .connecting: .yellow
-        case .failed: .orange
-        case .off: .secondary
-        }
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Switch, add or manage printers")
+            .accessibilityLabel("\(store.selected?.name ?? "No printer"), \(printer.statusText). Printer selector")
+            .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode,accent:AppTheme.accent) }
     }
 }
 

@@ -72,3 +72,7 @@ Device shows the P1 camera (off initially), print progress, percentage, elapsed/
 Camera viewing sends the documented LAN start/stop-capture commands and decodes HTTP-FLV/H.264 using native AVFoundation/CoreMedia. It stops when you leave Device, switch printers, disconnect, or turn the toggle off. No FFmpeg dependency or recordings are used in the app. Camera/control compatibility still requires testing on the printer’s firmware. Protocol reference: [P1 LAN research](https://github.com/modrzew/hass-anycubic-photon-p1/blob/main/docs/protocol.md).
 
 Offline checks: `swift Scripts/check-printer-controls.swift` captures outgoing commands without opening a connection. `swift Scripts/check-printer-camera.swift /path/to/fixture.flv` consumes a baseline H.264 FLV fixture without network/window access. A local fixture can be generated with `ffmpeg -f lavfi -i color=c=red:s=64x48:r=10 -t 0.5 -c:v libx264 -profile:v baseline -pix_fmt yuv420p -f flv /tmp/resinroom-camera-test.flv` (FFmpeg is a test-fixture tool only).
+
+## Saved printers
+
+Use the header printer menu to switch between saved printers, connect/disconnect, or choose **Add printer…**. **Manage printers…** opens **Resinroom → Settings… → Printers** (⌘,): name/model/IP/status, Use printer, Edit and Remove. Both Add entry points use the same setup sheet. Removal forgets a saved connection and does not cancel a print; removing the selected printer selects the next saved one when available. Settings and the workspace share one printer store/connection.
