@@ -1114,3 +1114,5 @@ Also fixed missing project state: saves/recovery now include support settings an
 Validation: Release build; `bash Scripts/test.sh` (150 tests, 2 optional skips, 0 failures, 42 factory presets); `swift Scripts/check-project-opening.swift` (actual delegate methods with inert adapters, deferred cold-start single delivery, document-role/preferred-extension plist validation); `plutil -lint App/Info.plist`; `git diff --check` all passed. No Finder/Dock UI automation or printer actions. Relaunch script installs/registers the updated bundle with Launch Services.
 
 Next manual check: Save a plate as .resin, modify it, reopen by Finder double-click and Dock/window drop, confirm discard/cancel behavior and support/material restoration; try a preexisting .resinroom file. No user-supplied saved file was inspected. Prior live-P1/physical support validation remains pending.
+
+Post-install registration check (read-only UniformTypeIdentifiers/CoreServices, no UI): `.resin` resolves to `com.robbietilton.resinroom.project`, preferred extension is `resin`, and default Editor is `com.robbietilton.Resinroom`. Updated build was installed and relaunched successfully.
