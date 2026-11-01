@@ -233,6 +233,14 @@ final class ViewportView: MTKView {
     }
     override func magnify(with event: NSEvent) { renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true }
     override func keyDown(with event: NSEvent) {
+        if !isSlicePreview, drag == nil, boxDrag == nil {
+            if [51,117].contains(event.keyCode), event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
+                picking?.cancel(); workspace?.deleteFromKeyboard(); return
+            }
+            if event.charactersIgnoringModifiers == "d", event.modifierFlags.contains(.command) {
+                picking?.cancel(); workspace?.duplicateFromKeyboard(); return
+            }
+        }
         switch event.charactersIgnoringModifiers {
         case ".": workspace?.frameSelection()
         case "1": renderer?.camera.yaw = 0; renderer?.camera.pitch = 0; needsDisplay = true

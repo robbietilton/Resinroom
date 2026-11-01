@@ -132,6 +132,7 @@ struct WorkspaceView: View {
                 }
             }.padding(28).frame(width: 400)
         }
+        .onDeleteCommand(perform: workspace.deleteFromKeyboard)
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
@@ -214,10 +215,11 @@ struct WorkspaceView: View {
                     }.padding(.vertical, 5).tag(object.id)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
+                .onDeleteCommand(perform: workspace.deleteFromKeyboard)
             Divider()
             HStack {
-                Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected")
-                Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected")
+                Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
+                Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected (Delete / Backspace)")
                 Spacer()
             }.disabled(workspace.selection.isEmpty || workspace.busyMessage != nil).padding(12)
         }

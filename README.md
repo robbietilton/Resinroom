@@ -42,6 +42,8 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 
 ## Controls and manual verification
 
+Delete/Backspace removes selected parts in Prepare; ⌘D duplicates them into nearby available plate space. Copies keep size, orientation, height and group offsets, and become the selection. Existing parts stay put; no space means no changes. Placement reserves 5 mm between bounding-box envelopes and a 3 mm plate margin, including pad clearance when supports are enabled. Each operation is one undo step. Text fields retain normal editing behavior.
+
 Middle-drag or Option-left-drag orbits; Shift pans; wheel/pinch zooms. Drag the orientation cube to orbit or click a face to align. Camera buttons beneath it provide zoom/pan/focus/projection. Left-drag selects a box of parts, Shift adds, Escape cancels. Transform handles have priority over box selection. Numeric values apply on Return. Parts dipping below the plate lift back onto it when an edit finishes.
 
 Move and Scale provide single-axis handles and colored plane rectangles (red = YZ, green = ZX, blue = XY). Move's center ring drags in the camera plane; Scale's outer white ring scales uniformly. Rotation shows front-facing axis arcs and an outer white ring for rotation about the view axis. Scale constraints act on world axes, including rotated parts and groups. Shift snaps movement to 1 mm, rotation to 15°, and scale to 5% increments; Escape restores the selection's starting transforms. Each drag is one undo step. Numeric scale remains a uniform multiplier.

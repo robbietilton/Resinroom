@@ -265,15 +265,29 @@ final class Workspace: ObservableObject {
         let ids = selection
         change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].dropToPlate() } }
     }
+    func duplicateFromKeyboard() {
+        guard !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
+        duplicate()
+    }
     func duplicate() {
-        let copies = selectedObjects.map { original -> SceneObject in
-            var copy = original; copy.id = UUID(); copy.name += " copy"; copy.transform.position.x += 10; return copy
+        guard busyMessage == nil, tab == .prepare, !selection.isEmpty, interactionStart == nil else { return }
+        guard !generateSupports || supportSettings.isValid else {
+            errorMessage = "Fix the support settings before duplicating with support clearance."; return
         }
-        guard !copies.isEmpty else { return }
-        change { $0.append(contentsOf: copies) }; selection = Set(copies.map(\.id))
+        let padding = generateSupports ? Float(max(supportSettings.pillarRadius+supportSettings.padMargin,supportSettings.spacing*0.75)) : 0
+        let lift = generateSupports ? Float(supportSettings.padThickness+supportSettings.elevation) : 0
+        do {
+            let copies = try SceneDuplicator.copies(of: selection,in: objects,padding: padding,lift: lift)
+            guard !copies.isEmpty else { return }
+            change { $0.append(contentsOf: copies) }; selection = Set(copies.map(\.id))
+        } catch { errorMessage = error.localizedDescription }
+    }
+    func deleteFromKeyboard() {
+        guard !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
+        deleteSelection()
     }
     func deleteSelection() {
-        guard !selection.isEmpty else { return }
+        guard busyMessage == nil, tab == .prepare, !selection.isEmpty, interactionStart == nil else { return }
         let ids = selection
         change { $0.removeAll { ids.contains($0.id) } }; selection = objects.last.map { [$0.id] } ?? []
     }

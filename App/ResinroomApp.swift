@@ -162,6 +162,10 @@ struct ResinroomApp: App {
                 Button("Undo", action: workspace.undo).keyboardShortcut("z").disabled(!workspace.canUndo || workspace.busyMessage != nil)
                 Button("Redo", action: workspace.redo).keyboardShortcut("z", modifiers: [.command,.shift]).disabled(!workspace.canRedo || workspace.busyMessage != nil)
             }
+            CommandGroup(after: .pasteboard) {
+                Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).keyboardShortcut("d")
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil || workspace.tab != .prepare)
+            }
             CommandMenu("Viewport") {
                 Button("Frame Selected", action: workspace.frameSelection).keyboardShortcut(".", modifiers: [])
                 Button("Home") { workspace.cameraCommand = .init(action: .home) }
