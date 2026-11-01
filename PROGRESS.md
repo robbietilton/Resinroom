@@ -1098,3 +1098,7 @@ Validation: Release build, `swift Scripts/check-printer-selector.swift`, `swift 
 Removed repeated disabled status from printer submenus per user's latest decision. Root rows keep name • status; attributed menu titles leave the printer name in native text color and render separator/status in secondary grey. Submenus contain only Connect/Disconnect and, for inactive printers, Use printer. Live in-place updates now copy attributed titles too, so retry state and grey styling remain synchronized without replacing tracked menus. No tooltips added.
 
 Validation: Release build, `swift Scripts/check-printer-selector.swift` and `git diff --check` passed. Updated existing checks verify actions-only counts, status-only grey attributes, native name color and live attributed status changes. No UI automation/live printer actions. Next manual check: root status is grey, name stays white, submenu has actions only; prior backlog unchanged.
+
+## Remove Services app-menu item — 2026-11-01
+
+User explicitly requested removing Services from Resinroom's macOS application menu. Replaced SwiftUI's systemServices command group with an empty group using the SDK-supported command placement. No OS settings or other applications changed. Validation: Release build and `git diff --check` passed. No new tests for this menu declaration; no UI automation. Next manual check: Resinroom application menu no longer lists Services. Prior backlog unchanged.

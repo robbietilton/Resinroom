@@ -169,6 +169,7 @@ struct ResinroomApp: App {
         .defaultSize(width: 1400, height: 900)
         .commands { PrintPreviewCommands(preview: preview, workspace: workspace) }
         .commands {
+            CommandGroup(replacing: .systemServices) {}
             CommandGroup(replacing: .newItem) {
                 Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
                 Button("Open Project…", action: workspace.openProject).configuredShortcut(.openProject)
