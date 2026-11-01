@@ -31,6 +31,7 @@ bash Scripts/test.sh
 bash Scripts/build.sh
 swift Scripts/check-shader.swift
 swift Scripts/check-gizmo.swift
+swift Scripts/check-relative-mouse.swift
 bash Scripts/relaunch.sh
 ```
 
@@ -43,6 +44,8 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 ## Controls and manual verification
 
 Delete/Backspace removes selected parts in Prepare; ⌘D duplicates them into nearby available plate space. Copies keep size, orientation, height and group offsets, and become the selection. Existing parts stay put; no space means no changes. Placement reserves 5 mm between bounding-box envelopes and a 3 mm plate margin, including pad clearance when supports are enabled. Each operation is one undo step. Text fields retain normal editing behavior.
+
+Hold-drag the orientation cube, Pan, or Zoom button to navigate using a hidden, captured cursor and relative mouse deltas, without screen-edge limits. Release or Escape ends capture; switching apps or closing the window also restores the cursor. Cube clicks still snap to faces and a Zoom click still zooms one step. The cursor remains at the pressed control during capture, so no cursor warping is needed.
 
 Middle-drag or Option-left-drag orbits; Shift pans; wheel/pinch zooms. Drag the orientation cube to orbit or click a face to align. Camera buttons beneath it provide zoom/pan/focus/projection. Left-drag selects a box of parts, Shift adds, Escape cancels. Transform handles have priority over box selection. Numeric values apply on Return. Parts dipping below the plate lift back onto it when an edit finishes.
 

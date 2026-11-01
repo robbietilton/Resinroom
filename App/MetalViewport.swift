@@ -35,6 +35,7 @@ struct MetalViewport: NSViewRepresentable {
 final class ViewportView: MTKView {
     var renderer: Renderer?
     var isSlicePreview = false
+    fileprivate let cameraDrag = RelativeMouseDrag()
     let orientationCube = OrientationCubeView(frame: .zero)
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
@@ -73,7 +74,7 @@ final class ViewportView: MTKView {
     override var acceptsFirstResponder: Bool { true }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window else { return }
+        guard let window else { cameraDrag.finish(cancelled: true); return }
         // AppKit otherwise selects the first editable sidebar field (Support Spacing).
         // Establish focus once on viewport attachment, not during subsequent scene updates.
         window.initialFirstResponder = self
@@ -233,6 +234,7 @@ final class ViewportView: MTKView {
     }
     override func magnify(with event: NSEvent) { renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true }
     override func keyDown(with event: NSEvent) {
+        if cameraDrag.isActive, event.keyCode == 53 { cameraDrag.finish(cancelled: true); return }
         if !isSlicePreview, drag == nil, boxDrag == nil {
             if [51,117].contains(event.keyCode), event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
                 picking?.cancel(); workspace?.deleteFromKeyboard(); return
@@ -259,13 +261,92 @@ final class ViewportView: MTKView {
     }
 }
 
+// MARK: Relative camera drag
+/// One foreground relative-mouse session across all viewports. System calls happen only
+/// in response to a real user press; an injectable driver supports offscreen lifecycle tests.
+@MainActor
+fileprivate final class RelativeMouseDrag {
+    struct Driver {
+        var associate: (Bool) -> Bool
+        var hide: () -> Void
+        var show: () -> Void
+        static var system: Driver {
+            Driver(associate: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) == .success },
+                   hide: { NSCursor.hide() },show: { NSCursor.unhide() })
+        }
+    }
+    // Keep an active session alive until an explicit release/lifecycle cancellation.
+    private static var active: RelativeMouseDrag?
+    private let driver: Driver
+    private let observeLifecycle: Bool
+    private var observers: [NSObjectProtocol] = []
+    private var monitor: Any?
+    private var completion: ((Bool) -> Void)?
+    private var pending = SIMD2<Float>.zero
+    private(set) var isActive = false
+    private(set) var hasDragged = false
+    init(driver: Driver? = nil,observeLifecycle: Bool = true) {
+        self.driver = driver ?? .system; self.observeLifecycle = observeLifecycle
+    }
+    @discardableResult
+    func begin(window: NSWindow?,completion: @escaping (Bool) -> Void) -> Bool {
+        Self.active?.finish(cancelled: true)
+        guard driver.associate(false) else { return false }
+        driver.hide(); isActive = true; hasDragged = false; pending = .zero
+        self.completion = completion; Self.active = self
+        if observeLifecycle {
+            let center = NotificationCenter.default
+            for (name,object) in [(NSApplication.willResignActiveNotification,nil as AnyObject?),
+                                  (NSApplication.willTerminateNotification,nil),
+                                  (NSWindow.didResignKeyNotification,window),
+                                  (NSWindow.willCloseNotification,window)] {
+                observers.append(center.addObserver(forName: name,object: object,queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.finish(cancelled: true) }
+                })
+            }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp,.keyDown]) { [weak self] event in
+                let consumed = MainActor.assumeIsolated {
+                    guard let self, self.isActive else { return false }
+                    if event.type == .leftMouseUp { self.finish(cancelled: false) }
+                    else if event.keyCode == 53 { self.finish(cancelled: true); return true }
+                    return false
+                }
+                return consumed ? nil : event
+            }
+        }
+        return true
+    }
+    /// Total movement sets the click/drag threshold; subsequent motion is purely relative.
+    func delta(dx: Float,dy: Float) -> SIMD2<Float>? {
+        guard isActive, dx.isFinite, dy.isFinite else { return nil }
+        let delta = SIMD2(dx,dy)
+        if !hasDragged {
+            pending += delta
+            guard simd_length(pending) > 3 else { return nil }
+            hasDragged = true
+            return pending
+        }
+        return delta
+    }
+    func finish(cancelled: Bool) {
+        guard isActive else { return }
+        isActive = false
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
+        _ = driver.associate(true)
+        driver.show()
+        if Self.active === self { Self.active = nil }
+        let callback = completion; completion = nil
+        callback?(cancelled)
+    }
+}
+// MARK: Camera navigation buttons
 /// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
 @MainActor
 private final class CameraNavigationButton: NSButton {
     enum Action: CaseIterable { case zoom, pan, focus, projection }
     private let navigationAction: Action
     private weak var viewport: ViewportView?
-    private var didDrag = false
 
     init(action: Action, viewport: ViewportView) {
         navigationAction = action
@@ -365,25 +446,32 @@ private final class CameraNavigationButton: NSButton {
     }
     override func mouseDown(with event: NSEvent) {
         guard navigationAction == .zoom || navigationAction == .pan else { super.mouseDown(with: event); return }
-        viewport?.window?.makeFirstResponder(viewport)
-        didDrag = false
+        guard let viewport, let window else { return }
+        window.makeFirstResponder(viewport)
         highlight(true)
+        let captured = viewport.cameraDrag.begin(window: window) { [weak self, weak viewport] cancelled in
+            guard let self else { return }
+            self.highlight(false)
+            if !cancelled, viewport?.cameraDrag.hasDragged == false, self.navigationAction == .zoom { self.activate() }
+        }
+        if !captured { highlight(false) }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let viewport, let renderer = viewport.renderer else { return }
+        guard navigationAction == .zoom || navigationAction == .pan,
+              let viewport, let renderer = viewport.renderer,
+              let delta = viewport.cameraDrag.delta(dx: Float(event.deltaX),dy: Float(event.deltaY)) else { return }
         switch navigationAction {
-        case .zoom: renderer.camera.zoom(Float(event.deltaY)*0.015)
-        case .pan: renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(viewport.bounds.height))
+        case .zoom: renderer.camera.zoom(delta.y*0.015)
+        case .pan: renderer.camera.pan(dx: delta.x,dy: delta.y,height: Float(viewport.bounds.height))
         default: return
         }
-        didDrag = true
         viewport.needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
         guard navigationAction == .zoom || navigationAction == .pan else { super.mouseUp(with: event); return }
-        highlight(false)
-        if !didDrag, navigationAction == .zoom { activate() }
+        viewport?.cameraDrag.finish(cancelled: false)
     }
+
 }
 
 private struct BoxDrag: Sendable {
@@ -1093,8 +1181,6 @@ final class OrientationCubeView: NSView {
     weak var viewport: ViewportView?
     private var yaw: Float = 0.65, pitch: Float = 0.65
     private var hovered: ViewCube.Face?
-    private var start = NSPoint.zero, previous = NSPoint.zero
-    private var dragging = false
     private let scale: Float = 14
     func setAngles(yaw: Float, pitch: Float) {
         guard self.yaw != yaw || self.pitch != pitch else { return }
@@ -1174,18 +1260,22 @@ final class OrientationCubeView: NSView {
     }
     override func mouseExited(with event: NSEvent) { hovered = nil; needsDisplay = true; NSCursor.arrow.set() }
     override func mouseDown(with event: NSEvent) {
-        start = convert(event.locationInWindow,from: nil); previous = start; dragging = false
+        guard let viewport, let window else { return }
+        window.makeFirstResponder(viewport)
+        let pressedFace = face(at: convert(event.locationInWindow,from: nil))
+        viewport.cameraDrag.begin(window: window) { [weak self,weak viewport] cancelled in
+            guard let self else { return }
+            self.hovered = nil; self.needsDisplay = true
+            if !cancelled, viewport?.cameraDrag.hasDragged == false, let pressedFace { self.snap(pressedFace) }
+        }
     }
     override func mouseDragged(with event: NSEvent) {
-        let p = convert(event.locationInWindow,from: nil)
-        if hypot(p.x-start.x,p.y-start.y) > 3 { dragging = true }
-        guard dragging else { return }
-        viewport?.renderer?.camera.orbit(dx: Float(p.x-previous.x),dy: Float(previous.y-p.y))
-        previous = p; hovered = nil; viewport?.needsDisplay = true
+        guard let viewport, let delta = viewport.cameraDrag.delta(dx: Float(event.deltaX),dy: Float(event.deltaY)) else { return }
+        viewport.renderer?.camera.orbit(dx: delta.x,dy: delta.y)
+        hovered = nil; viewport.needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
-        if !dragging, let face = face(at: convert(event.locationInWindow,from: nil)) { snap(face) }
-        dragging = false
+        viewport?.cameraDrag.finish(cancelled: false)
     }
     private func snap(_ face: ViewCube.Face) {
         viewport?.workspace?.cameraCommand = .init(action: .face(face))
