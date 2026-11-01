@@ -1067,7 +1067,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     using namespace metal;
     struct Vertex { float3 position; float3 normal; };
     struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; };
-    struct Out { float4 position [[position]]; float3 normal; float2 plateXY; float worldZ; };
+    struct Out { float4 position [[position]]; float3 worldPosition; float2 plateXY; float worldZ; };
     struct OutlineOut { float4 position [[position]]; };
     vertex OutlineOut outlineVertex(uint id [[vertex_id]]) {
         float2 p = float2((id << 1) & 2, id & 2);
@@ -1101,13 +1101,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         return float4(0);
     }
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
-        Out o; o.position = u.vp * u.model * float4(v[id].position,1);
-        float3x3 m = float3x3(u.model[0].xyz,u.model[1].xyz,u.model[2].xyz);
-        float3x3 cofactors = float3x3(cross(m[1],m[2]),cross(m[2],m[0]),cross(m[0],m[1]));
-        o.normal = normalize(cofactors*v[id].normal);
-        o.plateXY = v[id].position.xy; o.worldZ = (u.model * float4(v[id].position,1)).z; return o;
+        float4 world = u.model * float4(v[id].position,1);
+        Out o; o.position = u.vp * world;
+        o.worldPosition = world.xyz;
+        o.plateXY = v[id].position.xy; o.worldZ = world.z; return o;
     }
     fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]], texture2d<float> plateLabel [[texture(1)]]) {
+        // Geometric face normal in world space: source normals cannot smooth print geometry.
+        // Evaluate derivatives before divergent/discard branches; Metal pixel Y points down.
+        float3 faceNormal = cross(dfdy(in.worldPosition),dfdx(in.worldPosition));
         if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z) discard_fragment();
         if (u.options.x > 3.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
@@ -1142,7 +1144,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             return float4(mix(color,u.accent.rgb,frontEdge),1);
         }
         if (u.options.x > 0.5) return u.color;
-        float3 normal = normalize(in.normal) * (front ? 1.0 : -1.0);
+        float3 normal = normalize(faceNormal);
         float diffuse = max(dot(normal,normalize(float3(-0.4,-0.6,1.0))),0.0);
         float rim = max(dot(normal,normalize(float3(0.7,0.4,0.2))),0.0);
         return float4(u.color.rgb*(0.30+0.62*diffuse+0.15*rim),1);

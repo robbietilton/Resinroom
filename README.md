@@ -43,6 +43,8 @@ On this development machine, an isolated Rust toolchain is currently under `/pri
 
 ## Controls and manual verification
 
+The 3D viewport always uses geometric flat shading for imported models and support meshes. Lighting is derived from transformed triangle faces, ignoring authored or averaged shading normals. This reveals actual mesh facets; it does not change the model or sliced geometry.
+
 Delete/Backspace removes selected parts in Prepare; ⌘D duplicates them into nearby available plate space. Copies keep size, orientation, height and group offsets, and become the selection. Existing parts stay put; no space means no changes. Placement reserves 5 mm between bounding-box envelopes and a 3 mm plate margin, including pad clearance when supports are enabled. Each operation is one undo step. Text fields retain normal editing behavior.
 
 Hold-drag the orientation cube, Pan, or Zoom button to navigate using a hidden, captured cursor and relative mouse deltas, without screen-edge limits. Release or Escape ends capture; switching apps or closing the window also restores the cursor. Cube clicks still snap to faces and a Zoom click still zooms one step. The cursor remains at the pressed control during capture, so no cursor warping is needed.

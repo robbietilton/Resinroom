@@ -15,7 +15,7 @@ descriptor.vertexFunction = library.makeFunction(name: "vertexMain")
 descriptor.fragmentFunction = library.makeFunction(name: "fragmentMain")
 descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
 descriptor.depthAttachmentPixelFormat = .depth32Float
-_ = try device.makeRenderPipelineState(descriptor: descriptor)
+let basePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
 let maskDescriptor = MTLRenderPipelineDescriptor()
 maskDescriptor.vertexFunction = library.makeFunction(name: "vertexMain")
 maskDescriptor.fragmentFunction = library.makeFunction(name: "selectionFragment")
@@ -115,4 +115,36 @@ precondition(abs(Double(row.reduce(0,+))/16-expectedGrey) < 0.5, "Dithering chan
 for i in 0..<(16*16) {
     precondition(backdrop[i*4] == backdrop[i*4+1] && backdrop[i*4+1] == backdrop[i*4+2], "Background dither introduced colored speckles")
 }
-print("PASS: base/mask/outline/background pipelines and offscreen selection/gradient checks (no UI automation).")
+// Flat mesh shading must be independent of imported/averaged vertex normals.
+func renderMesh(_ vertices: [CheckVertex]) -> [UInt8] {
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = output
+    pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
+    pass.depthAttachment.texture = depthTexture
+    pass.depthAttachment.loadAction = .clear; pass.depthAttachment.storeAction = .dontCare
+    let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor: pass)!
+    encoder.setRenderPipelineState(basePipeline); encoder.setDepthStencilState(overlayDepth); encoder.setCullMode(.none)
+    var uniforms = CheckUniforms(); uniforms.color = SIMD4(0.52,0.62,0.74,1); uniforms.options = .zero
+    encoder.setVertexBytes(&uniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
+    encoder.setFragmentBytes(&uniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
+    let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<CheckVertex>.stride)!
+    encoder.setVertexBuffer(buffer,offset: 0,index: 0)
+    encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: vertices.count)
+    encoder.endEncoding(); finish(command)
+    return read(output,bytesPerPixel: 4)
+}
+let flatPositions: [SIMD3<Float>] = [[-1,-1,0.3],[1,-1,0.3],[1,1,0.3],[-1,-1,0.3],[1,1,0.3],[-1,1,0.3]]
+let smoothNormals: [SIMD3<Float>] = [[0,0,1],[1,0,0],[0,1,0],[0,0,1],[0,1,0],[-1,0,0]]
+let flatPixels = renderMesh(zip(flatPositions,smoothNormals).map { CheckVertex(position: $0,normal: $1) })
+let samples = [(3,3),(12,3),(3,12),(12,12),(7,8)].map { x,y in Array(flatPixels[(y*16+x)*4..<(y*16+x)*4+4]) }
+precondition(samples.allSatisfy { $0 == samples[0] }, "A planar face is smoothed by vertex normals")
+precondition(samples[0][2] > 150, "Flat face normal points away from the camera/light")
+let reversed = renderMesh(flatPositions.reversed().map { CheckVertex(position: $0,normal: [0,0,-1]) })
+precondition(flatPixels == reversed, "Two-sided geometric lighting depends on source normal/winding")
+let folded: [SIMD3<Float>] = [[-1,-1,0.2],[0,-1,0.5],[0,1,0.5],[-1,-1,0.2],[0,1,0.5],[-1,1,0.2],
+                             [0,-1,0.5],[1,-1,0.2],[1,1,0.2],[0,-1,0.5],[1,1,0.2],[0,1,0.5]]
+let foldedPixels = renderMesh(folded.map { CheckVertex(position: $0,normal: [0,0,1]) })
+func foldedPixel(_ x: Int,_ y: Int) -> [UInt8] { Array(foldedPixels[(y*16+x)*4..<(y*16+x)*4+4]) }
+precondition(foldedPixel(3,8) == foldedPixel(5,8) && foldedPixel(10,8) == foldedPixel(12,8) && foldedPixel(3,8) != foldedPixel(12,8),
+             "Angled faces must each shade uniformly with a hard geometric lighting edge")
+print("PASS: shader pipelines, selection/gradient pixels, flat faces, source-normal independence and hard edges (no UI automation).")
