@@ -61,9 +61,19 @@ final class Workspace: ObservableObject {
     @Published private(set) var supportMessage: String?
     private var supportWork: DispatchWorkItem?
     private var supportGeneration = UUID()
-    private var interactionStart: Project?
-    private var undoStates: [Project] = []
-    private var redoStates: [Project] = []
+    private struct HistoryState {
+        let objects: [SceneObject]
+        let material: MaterialProfile?
+        let supportsEnabled: Bool
+        let settings: SLASupports.Settings
+    }
+    private var historyState: HistoryState {
+        HistoryState(objects: objects,material: material,supportsEnabled: generateSupports,settings: supportSettings)
+    }
+    private var interactionStart: HistoryState?
+    private var undoStates: [HistoryState] = []
+    private var redoStates: [HistoryState] = []
+    private var installingAutoPrepare = false
     private var job: Task<Void, Never>?
     private var recoveryWork: DispatchWorkItem?
     private var recoveryWriting = false, recoveryPending = false
@@ -87,19 +97,19 @@ final class Workspace: ObservableObject {
     var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
 
     func change(_ edit: (inout [SceneObject]) -> Void) {
-        undoStates.append(Project(objects: objects, material: material))
+        undoStates.append(historyState)
         if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); edit(&objects); isDirty = true; refreshUndo()
     }
     private func refreshUndo() { canUndo = !undoStates.isEmpty; canRedo = !redoStates.isEmpty }
     func undo() {
-        guard let previous = undoStates.popLast() else { return }
-        redoStates.append(Project(objects: objects, material: material)); objects = previous.objects; material = previous.material; isDirty = true; refreshUndo()
+        guard busyMessage == nil, let previous = undoStates.popLast() else { return }
+        redoStates.append(historyState); objects = previous.objects; material = previous.material; generateSupports = previous.supportsEnabled; supportSettings = previous.settings; isDirty = true; refreshUndo()
         pruneSelection()
     }
     func redo() {
-        guard let next = redoStates.popLast() else { return }
-        undoStates.append(Project(objects: objects, material: material)); objects = next.objects; material = next.material; isDirty = true; refreshUndo()
+        guard busyMessage == nil, let next = redoStates.popLast() else { return }
+        undoStates.append(historyState); objects = next.objects; material = next.material; generateSupports = next.supportsEnabled; supportSettings = next.settings; isDirty = true; refreshUndo()
         pruneSelection()
     }
     func selectMaterial(_ id: String) {
@@ -170,7 +180,7 @@ final class Workspace: ObservableObject {
         change { $0 = next }
     }
     /// Live gizmo drags update the scene directly and record a single undo step when they end.
-    func beginInteraction() { interactionStart = Project(objects: objects, material: material) }
+    func beginInteraction() { interactionStart = historyState }
     /// Applies live transforms by object ID; the whole batch is skipped if any value is invalid.
     func preview(_ transforms: [UUID: Transform]) {
         guard interactionStart != nil, transforms.values.allSatisfy(\.isValid) else { return }
@@ -205,6 +215,49 @@ final class Workspace: ObservableObject {
                 }
                 busyMessage = nil; cameraCommand = .init(action: .home)
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+        }
+    }
+    /// Prepare a complete snapshot off the main thread and commit only after every stage succeeds.
+    func autoPrepare() {
+        guard busyMessage == nil, !objects.isEmpty else { return }
+        guard supportSettings.isValid else { errorMessage = "Fix the support settings before auto-preparing."; return }
+        let snapshot = objects, settings = supportSettings, revision = plateRevision
+        let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset: $0).thickness } ?? 0.05
+        let request = UUID(); generation = request
+        busyMessage = "Auto-preparing · Finding orientations…"
+        let owner = self
+        job = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                let result = try AutoPreparer.prepare(snapshot,settings: settings,thickness: thickness,
+                                                     isCancelled: { Task.isCancelled },progress: { message in
+                    Task { @MainActor in
+                        guard owner.generation == request, owner.busyMessage?.hasPrefix("Auto-preparing") == true else { return }
+                        owner.busyMessage = "Auto-preparing · " + message
+                    }
+                })
+                try Task.checkCancellation()
+                let mesh = try result.supports.mesh()
+                try Task.checkCancellation()
+                return (result,mesh)
+            }
+            do {
+                let (result,mesh) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, generation == request else { return }
+                guard plateRevision == revision else {
+                    busyMessage = nil; errorMessage = "The plate or settings changed while auto-preparing. Run it again to use those changes."; return
+                }
+                installingAutoPrepare = true
+                supportWork?.cancel(); supportGeneration = UUID()
+                change { $0 = result.objects }
+                generateSupports = true
+                installSupportPlan(result.supports,mesh: mesh)
+                installingAutoPrepare = false
+                busyMessage = nil; cameraCommand = .init(action: .home)
+            } catch {
+                guard generation == request else { return }
+                busyMessage = nil
+                if !(error is CancellationError) { errorMessage = error.localizedDescription }
+            }
         }
     }
     func drop() {
@@ -404,6 +457,7 @@ final class Workspace: ObservableObject {
     // MARK: Supports preview
 
     private func scheduleSupportPlan() {
+        guard !installingAutoPrepare else { return }
         supportWork?.cancel()
         let revision = UUID(); supportGeneration = revision
         guard showSupports, !objects.isEmpty else { supportPlan = nil; supportMesh = nil; supportMessage = nil; return }
@@ -424,14 +478,18 @@ final class Workspace: ObservableObject {
                     return (plan, try plan.mesh())
                 }.value
                 guard supportGeneration == revision else { return }
-                supportPlan = plan; supportMesh = mesh
-                let braces = plan.braces.isEmpty ? "" : ", \(plan.braces.count) braces"
-                supportMessage = "\(plan.pillars.count) supports (\(plan.pillars.filter(\.onPart).count) on the part)\(braces) · about \(SLASupports.volume(plan).formatted(.number.precision(.fractionLength(1)))) ml"
+                installSupportPlan(plan,mesh: mesh)
             } catch {
                 guard supportGeneration == revision else { return }
                 supportPlan = nil; supportMesh = nil; supportMessage = error.localizedDescription
             }
         }
+    }
+
+    private func installSupportPlan(_ plan: SLASupports.Plan,mesh: Mesh?) {
+        supportPlan = plan; supportMesh = mesh
+        let braces = plan.braces.isEmpty ? "" : ", \(plan.braces.count) braces"
+        supportMessage = "\(plan.pillars.count) supports (\(plan.pillars.filter(\.onPart).count) on the part)\(braces) · about \(SLASupports.volume(plan).formatted(.number.precision(.fractionLength(1)))) ml"
     }
 
     // MARK: Crash recovery

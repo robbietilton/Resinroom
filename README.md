@@ -16,6 +16,12 @@ Use Import model, drop one or more model files anywhere in the app window, or dr
 
 Imports run sequentially; multiple STL/OBJ files receive individual unit prompts. Cancelling an active import cancels the remaining queue. Files are limited to 256 MB and converted geometry to five million triangles. The FBX/STEP worker has a 65-second wall timeout and can be cancelled. Arrange can lay out separately imported parts after import.
 
+## Auto-prepare
+
+In Prepare, **Auto-prepare** sits immediately to the right of Arrange. It suggests orientations for every part, packs the plate with clearance for support bases, and generates supports using the current support settings. Model dimensions and the chosen resin/exposure profile stay unchanged. It enables supports on success; Undo restores the previous transforms and supports state. Cancel or a failed fit leaves the setup unchanged.
+
+Orientation search evaluates 48 deterministic candidates per part using bounded surface samples. Scores balance broad horizontal faces, downward projected area, approximate support height, footprint and build height; six shelf-layout strategies try to fit the selected candidates. This is a geometric heuristic, without cosmetic-surface knowledge, hollowing/drainage analysis, or a physical peel-force simulation. It does not guarantee an optimal orientation or a successful print. Inspect the result and island checks in Preview; generated supports still need physical validation. Arrange alone preserves current orientations and drops parts to the plate.
+
 ## Build and test
 
 Requires an Apple-silicon Mac, macOS 14+, Xcode with Swift 6 support, and a stable **Rust toolchain for building** the model-import helper. End users need no Rust, Homebrew, Blender, CAD application, Rosetta, or separate slicer: the signed arm64 helper is bundled in the app. The helper uses pinned ufbx and Truck dependencies, not Open CASCADE or a filament-slicer engine. License notices ship in `Contents/Resources/ThirdPartyNotices.txt`.

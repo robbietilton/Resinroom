@@ -80,7 +80,7 @@ struct WorkspaceView: View {
                         HStack(spacing: 12) {
                             ProgressView().controlSize(.small)
                             Text(message)
-                            if message.hasPrefix("Importing") || message.hasPrefix("Slicing") { Button("Cancel", action: workspace.cancelJob) }
+                            if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
                         }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
                     }
@@ -185,6 +185,9 @@ struct WorkspaceView: View {
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
+            Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
+                .help("Suggest orientations for all parts, arrange with space for support bases, and generate supports using your current settings. Undo restores the previous setup.")
+                .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
             if !objectsPanelExpanded { objectsPanelToggle }
         }
         .disabled(workspace.busyMessage != nil)
