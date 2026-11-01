@@ -204,6 +204,10 @@ final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
     static func printerItem(name: String,status: String,id: UUID,selected: Bool,disconnect: Bool,
                             target: AnyObject,action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title:"\(name) • \(status)",action:nil,keyEquivalent:"")
+        let title = NSMutableAttributedString(string:item.title,attributes:[.font:NSFont.menuFont(ofSize:0)])
+        title.addAttribute(.foregroundColor,value:NSColor.secondaryLabelColor,
+                           range:NSRange(location:name.utf16.count,length:item.title.utf16.count-name.utf16.count))
+        item.attributedTitle = title
         item.state = selected ? .on : .off; item.representedObject = id.uuidString
         let submenu = NSMenu(); submenu.autoenablesItems = false
         func command(_ title: String,_ tag: Int) -> NSMenuItem {
@@ -211,8 +215,6 @@ final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
             command.target = target; command.tag = tag; command.representedObject = id.uuidString
             return command
         }
-        let statusItem = NSMenuItem(title:status,action:nil,keyEquivalent:"")
-        statusItem.isEnabled = false; submenu.addItem(statusItem); submenu.addItem(.separator())
         if !selected { submenu.addItem(command("Use printer",0)); submenu.addItem(.separator()) }
         submenu.addItem(command(disconnect ? "Disconnect" : "Connect",disconnect ? -2 : -1))
         item.submenu = submenu
@@ -250,7 +252,7 @@ final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
     }
     private static func updateItems(_ current: NSMenu,from replacement: NSMenu) {
         for (old,new) in zip(current.items,replacement.items) {
-            old.title = new.title; old.state = new.state; old.isEnabled = new.isEnabled; old.isHidden = new.isHidden
+            old.title = new.title; old.attributedTitle = new.attributedTitle; old.state = new.state; old.isEnabled = new.isEnabled; old.isHidden = new.isHidden
             old.tag = new.tag; old.target = new.target; old.action = new.action
             if let oldMenu = old.submenu,let newMenu = new.submenu { updateItems(oldMenu,from:newMenu) }
         }

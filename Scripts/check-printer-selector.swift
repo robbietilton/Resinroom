@@ -11,12 +11,15 @@ for (selected,disconnect) in [(true,false),(true,true),(false,false)] {
     let command = row.submenu!.items.last!
     precondition(command.title == (disconnect ? "Disconnect" : "Connect") && command.tag == (disconnect ? -2 : -1))
     precondition(command.representedObject as? String == id.uuidString && command.target === target)
-    precondition(row.submenu!.items.count == (selected ? 3 : 5))
+    precondition(row.submenu!.items.count == (selected ? 1 : 3))
 }
 let connectingRow = PrinterSelectorButton.printerItem(name:"Photon P1",status:"Connecting…",id:id,selected:true,
     disconnect:true,target:target,action:#selector(NSObject.description))
 precondition(connectingRow.toolTip == nil)
-precondition(connectingRow.submenu!.items[0].title == "Connecting…" && !connectingRow.submenu!.items[0].isEnabled)
+precondition(connectingRow.submenu!.items.count == 1)
+let statusColor = connectingRow.attributedTitle!.attribute(.foregroundColor,at:"Photon P1 • ".utf16.count,effectiveRange:nil) as! NSColor
+precondition(statusColor == .secondaryLabelColor)
+precondition(connectingRow.attributedTitle!.attribute(.foregroundColor,at:0,effectiveRange:nil) == nil,"Name keeps native menu text color")
 precondition(connectingRow.submenu!.items.last!.title == "Disconnect")
 let liveButton = PrinterSelectorButton(frame:.zero,pullsDown:true)
 func liveMenu(_ status:String,_ disconnect:Bool) -> NSMenu {
@@ -31,7 +34,9 @@ let liveAction = offline.items[1].submenu!.items.last!
 for status in ["Connecting…","Reconnecting…","Idle"] {
     liveButton.installMenu(liveMenu(status,true))
     precondition(liveButton.menu === offline && offline.items[1].submenu!.items.last === liveAction)
-    precondition(offline.items[1].submenu!.items[0].title == status)
+    precondition(offline.items[1].title == "Photon P1 • \(status)")
+    precondition(offline.items[1].attributedTitle!.string == offline.items[1].title)
+    precondition(offline.items[1].attributedTitle!.attribute(.foregroundColor,at:"Photon P1 • ".utf16.count,effectiveRange:nil) as? NSColor == .secondaryLabelColor)
     precondition(liveAction.title == "Disconnect" && liveAction.tag == -2)
 }
 liveButton.menuDidClose(offline)
