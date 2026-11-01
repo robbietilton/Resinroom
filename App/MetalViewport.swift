@@ -1200,7 +1200,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         return vector
     }
     private static let handleLength: Float = 95, ringRadius: Float = 80, outerRingRadius: Float = 94
-    // Preserve scale-handle proportions while matching the rotation ring's diameter.
+    private static let scaleCenterRingRadius: Float = 24
+    // Preserve the existing scale-axis/plane proportions independently of its compact center ring.
     private static let scaleHandleRatio = outerRingRadius/110
     private struct HandleShape {
         var path: [SIMD3<Float>] = []
@@ -1234,7 +1235,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 }
             }
         }
-        shapes[6].path = ring(camera.right,camera.up,radius: tool == .move ? 10 : Self.outerRingRadius)
+        shapes[6].path = ring(camera.right,camera.up,radius: tool == .move ? 10 : (tool == .scale ? Self.scaleCenterRingRadius : Self.outerRingRadius))
         return (unit,shapes)
     }
     private func visibleSegment(_ a: SIMD3<Float>, _ b: SIMD3<Float>, handle: Int, unit: Float) -> Bool {
@@ -1304,8 +1305,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                         base.withAlphaComponent(activeConstraint == nil ? 1 : 0.45)
             let width: CGFloat = handle == highlightedAxis ? 3.6 : 2.2
             if shape.face.count == 4, let face = project(shape.face) {
-                drawings.append(GizmoDrawing(points: face,closed: true,color: color,lineWidth: width,
-                                             fill: handle == highlightedAxis ? color.withAlphaComponent(0.18) : nil))
+                drawings.append(GizmoDrawing(points: face,closed: true,color: color,lineWidth: 0,fill: color))
             } else {
                 var run: [SIMD3<Float>] = []
                 func appendRun() {
