@@ -968,3 +968,7 @@ Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed.
 ## Full-height Device sidebar on left — 2026-11-01
 
 Moved printer details/alerts into a docked 280 pt far-left sidebar matching Prepare/Preview. Its scroll region extends to the bottom of Device. Camera and pinned progress now occupy a separate right-hand column; progress remains outside scrolling content at that column's bottom, rather than extending under the sidebar. No data/camera/control changes. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No new tests for layout-only change, no UI automation/capture. Next manual check: left sidebar extends beside bottom progress, progress remains visible at minimum window height, camera fits remaining space. Prior live P1 and physical-print validation remains pending.
+
+## Align Device card tops — 2026-11-01
+
+Matched Camera's top inset to Printer's 12 pt inset and explicitly top-aligned the Device columns. Horizontal spacing/bottom drawer remain. Validation: `bash Scripts/build.sh` Release build and `git diff --check` passed. No new tests or UI automation for this padding adjustment. Prior live P1/manual checks remain pending.

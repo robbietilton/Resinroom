@@ -10,7 +10,7 @@ struct DeviceView: View {
     private var connected: Bool { printer.phase == .online }
     private var job: PrinterJob { printer.job }
     var body: some View {
-        HStack(spacing:0) {
+        HStack(alignment:.top,spacing:0) {
             ScrollView {
                 VStack(spacing:16) {
                     printerCard
@@ -19,7 +19,8 @@ struct DeviceView: View {
             }.frame(width:280).frame(maxHeight:.infinity)
             Divider().frame(width:1).overlay(AppTheme.propertySeparator)
             VStack(spacing:0) {
-                cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity).padding(16)
+                cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .padding(.horizontal,16).padding(.top,12).padding(.bottom,16)
                 Divider().overlay(AppTheme.propertySeparator)
                 // Pinned within the right workspace; the sidebar continues down beside it.
                 progressCard.fixedSize(horizontal:false,vertical:true)
