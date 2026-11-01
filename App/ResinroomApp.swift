@@ -184,22 +184,6 @@ struct WindowDragArea: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     private final class DragView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            needsLayout = true
-        }
-        override func layout() {
-            super.layout()
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
-            // Keep the real macOS buttons, aligned to the same header center as the controls.
-            for kind: NSWindow.ButtonType in [.closeButton,.miniaturizeButton,.zoomButton] {
-                guard let button = window.standardWindowButton(kind), let host = button.superview else { continue }
-                let center = host.convert(NSPoint(x:bounds.midX,y:bounds.midY),from:self)
-                var frame = button.frame
-                frame.origin.y = (center.y-frame.height/2).rounded()
-                if button.frame != frame { button.frame = frame }
-            }
-        }
         override var mouseDownCanMoveWindow: Bool { true }
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
     }
