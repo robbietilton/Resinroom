@@ -82,6 +82,11 @@ struct WorkspaceView: View {
                                     }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
+                                if let tool = workspace.transformPanel, !workspace.instantTransformActive,
+                                   !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                                    QuickTransformPanel(workspace:workspace,tool:tool)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                }
                                 if let message = workspace.busyMessage {
                                     HStack(spacing: 12) {
                                         ProgressView().controlSize(.small)
@@ -188,7 +193,7 @@ struct WorkspaceView: View {
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
             if !workspace.selection.isEmpty {
                 Divider().frame(height: 20)
-                if let object = workspace.selected {
+                if let object = workspace.selected, workspace.transformPanel == nil {
                     TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
                 } else {
                     Text("\(workspace.selection.count) parts selected · drag the handles to transform them together")
@@ -363,6 +368,40 @@ struct PreviewModelChecks: View {
             Text("Checks exact-coordinate edge connectivity. Self-intersections and resin traps are not checked. Layer island checks are separate.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Non-modal tool controls; repeating its shortcut starts the existing modal transform.
+private struct QuickTransformPanel: View {
+    @ObservedObject var workspace: Workspace
+    let tool: TransformTool
+    private var key: String { tool == .move ? "G" : (tool == .rotate ? "R" : "S") }
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack {
+                Text(tool.rawValue).font(.system(size:13,weight:.semibold))
+                Spacer()
+                Button {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    workspace.transformPanel = nil
+                } label: { Image(systemName:"xmark").font(.system(size:10,weight:.semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Close transform panel (Esc)")
+            }
+            if let object = workspace.selected {
+                Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
+                    .font(.system(size:11)).foregroundStyle(.secondary)
+                TransformBar(object:object,tool:tool,apply:workspace.apply).id(object.id)
+            } else {
+                Text("\(workspace.selection.count) parts selected").font(.system(size:12))
+                Text("Use the gizmo to transform the group, or press \(key) again for free movement.")
+                    .font(.system(size:11)).foregroundStyle(.secondary)
+            }
+            Divider().overlay(AppTheme.propertySeparator)
+            Text("Press \(key) again for instant \(tool.rawValue.lowercased())")
+                .font(.system(size:11)).foregroundStyle(.secondary)
+        }.padding(14).frame(width:320,alignment:.leading)
+            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
 }
 

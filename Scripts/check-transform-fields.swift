@@ -2,7 +2,7 @@
 import Foundation
 let source = try String(contentsOfFile: "App/WorkspaceView.swift",encoding: .utf8)
 let start = source.range(of: "private struct CommitTransformField:")!.lowerBound
-let end = source.range(of: "\nstruct PrinterStatusView",range: start..<source.endIndex)!.lowerBound
+let end = source.range(of: "/// Persistent printer context",range: start..<source.endIndex)!.lowerBound
 let helper = String(source[start..<end])
 let checks = #"""
 MainActor.assumeIsolated {

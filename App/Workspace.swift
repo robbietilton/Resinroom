@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 @MainActor
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] { didSet { plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections() } }
-    @Published var selection: Set<UUID> = []
+    @Published var selection: Set<UUID> = [] {
+        didSet { if selection != oldValue { transformPanel = nil } }
+    }
     @Published var pendingImport: URL?
     @Published var errorMessage: String? {
         didSet { if errorMessage == nil { DispatchQueue.main.async { [weak self] in self?.advanceImportQueue() } } }
@@ -30,7 +32,10 @@ final class Workspace: ObservableObject {
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
     @Published var tab: WorkspaceTab = .prepare {
-        didSet { if tab == .prepare { showExternalPrint = false } }
+        didSet {
+            if tab == .prepare { showExternalPrint = false }
+            else { transformPanel = nil }
+        }
     }
     @Published var showExternalPrint = false
     @Published var generateSupports = UserDefaults.standard.object(forKey: "exportWithSupports") as? Bool ?? true {
@@ -48,7 +53,11 @@ final class Workspace: ObservableObject {
     private var inspectionTask: Task<Void, Never>?
     private var inspectedIDs: Set<UUID> = []
 
-    @Published var tool: TransformTool = .move
+    @Published var transformPanel: TransformTool?
+    @Published var instantTransformActive = false
+    @Published var tool: TransformTool = .move {
+        didSet { if transformPanel != tool { transformPanel = nil } }
+    }
     // Supports preview: settings are saved; the plan follows the plate a moment after each change.
     @Published var supportSettings: SLASupports.Settings = {
         guard let data = UserDefaults.standard.data(forKey: "supportSettings"),
@@ -600,7 +609,7 @@ enum TransformTool: String, CaseIterable, Identifiable {
     case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
     var id: String { rawValue }
     var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
-    var key: String { switch self { case .select: "A / W"; case .move: "V; G starts moving"; case .rotate: "R"; case .scale: "S" } }
+    var key: String { switch self { case .select: "A / W"; case .move: "V selects; G opens panel, G again moves"; case .rotate: "R opens panel, R again rotates"; case .scale: "S opens panel, S again scales" } }
     func cycled(backward: Bool = false) -> TransformTool {
         let tools = Self.allCases, index = tools.firstIndex(of: self)!
         return tools[(index+(backward ? tools.count-1 : 1)) % tools.count]

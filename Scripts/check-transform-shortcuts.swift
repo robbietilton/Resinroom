@@ -1,0 +1,81 @@
+// Test actual routing methods against inert event/window/modal adapters; no input injection or windows.
+import Foundation
+let viewport = try String(contentsOfFile:"App/MetalViewport.swift",encoding:.utf8)
+let start = viewport.range(of:"    /// Tool selection is separate")!.lowerBound
+let end = viewport.range(of:"    @discardableResult\n    private func beginModal",range:start..<viewport.endIndex)!.lowerBound
+let workspace = try String(contentsOfFile:"App/Workspace.swift",encoding:.utf8)
+let toolStart = workspace.range(of:"enum TransformTool:")!.lowerBound
+let toolEnd = workspace.range(of:"\nfinal class CancelFlag",range:toolStart..<workspace.endIndex)!.lowerBound
+let adapters = #"""
+struct NSEvent {
+    struct ModifierFlags: OptionSet {
+        let rawValue: Int
+        static let command = Self(rawValue:1), control = Self(rawValue:2), option = Self(rawValue:4), shift = Self(rawValue:8)
+    }
+    static let pressedMouseButtons = 0
+    var keyCode: Int = 0
+    var charactersIgnoringModifiers: String?
+    var modifierFlags: ModifierFlags = []
+    var isARepeat = false
+}
+enum KeyboardTransform { enum Operation { case move, rotate, scale } }
+final class Workspace {
+    enum Tab { case prepare, preview }
+    var tab: Tab = .prepare, busyMessage: String?
+    var tool: TransformTool = .move, transformPanel: TransformTool?
+    var selection: Set<Int> = [1]
+}
+final class FakeWindow { func makeFirstResponder(_ responder: Any) {} }
+final class FakeRenderer { var highlightedAxis: Int? }
+final class FakePicking { func cancel() {} }
+final class Harness {
+    var workspace: Workspace? = Workspace()
+    var isSlicePreview = false, needsDisplay = false
+    var drag: Int?, boxDrag: Int?
+    var cameraDrag = (isActive:false, unused:0)
+    var window: FakeWindow? = FakeWindow(), renderer: FakeRenderer? = FakeRenderer(), picking: FakePicking?
+    var starts: [KeyboardTransform.Operation] = []
+    func beginModal(_ operation: KeyboardTransform.Operation) -> Bool { starts.append(operation); return true }
+    func finishModal(confirm: Bool) {}
+    func key(_ text: String,repeatKey: Bool = false,mods: NSEvent.ModifierFlags = []) -> Bool {
+        let event = NSEvent(keyCode:text == "escape" ? 53 : (text == "tab" ? 48 : 0),charactersIgnoringModifiers:text,modifierFlags:mods,isARepeat:repeatKey)
+        return handleToolShortcut(event) || handleTransformShortcut(event)
+    }
+"""#
+let checks = #"""
+}
+for (key,tool,operation) in [("g",TransformTool.move,KeyboardTransform.Operation.move),("r",.rotate,.rotate),("s",.scale,.scale)] {
+    let h = Harness()
+    precondition(h.key(key) && h.workspace!.transformPanel == tool && h.workspace!.tool == tool && h.starts.isEmpty)
+    precondition(h.key(key,repeatKey:true) && h.starts.isEmpty,"Held key must not enter instant mode")
+    precondition(h.key(key) && h.starts == [operation],"Second explicit press must enter instant mode")
+    precondition(h.key("escape") && h.workspace!.transformPanel == nil)
+    h.starts = []
+    precondition(h.key(key) && h.starts.isEmpty,"After close, first press must open only")
+}
+let h = Harness()
+precondition(h.key("g") && h.key("r") && h.starts.isEmpty && h.workspace!.transformPanel == .rotate)
+for key in ["a","w","v","tab"] {
+    _ = h.key("r")
+    precondition(h.key(key) && h.workspace!.transformPanel == nil,"Tool switch must close panel")
+}
+h.workspace!.transformPanel = nil
+precondition(!h.key("g",mods:.command) && h.workspace!.transformPanel == nil)
+h.workspace!.selection = []
+precondition(!h.key("g"))
+h.workspace!.selection = [1]; h.workspace!.busyMessage = "Busy"
+precondition(!h.key("g"))
+h.workspace!.busyMessage = nil; h.isSlicePreview = true
+precondition(!h.key("g"))
+h.isSlicePreview = false; h.drag = 1
+precondition(!h.key("g"))
+h.drag = nil; h.workspace!.tab = .preview
+precondition(!h.key("g"))
+print("PASS: two-stage G/R/S, repeat suppression, reopening, tool switches, Escape and routing guards (inert adapters).")
+"""#
+let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-shortcut-check-\(UUID()).swift")
+defer { try? FileManager.default.removeItem(at:file) }
+try ("import Foundation\n"+String(workspace[toolStart..<toolEnd])+adapters+String(viewport[start..<end])+checks).write(to:file,atomically:true,encoding:.utf8)
+let process = Process()
+process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
+try process.run(); process.waitUntilExit(); exit(process.terminationStatus)
