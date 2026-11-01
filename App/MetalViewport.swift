@@ -278,6 +278,19 @@ private final class CameraNavigationButton: NSButton {
             flipped.isTemplate = true
             image = flipped
         }
+        if action == .focus, let source = image?.withSymbolConfiguration(symbolConfiguration!) {
+            let focused = NSImage(size: source.size, flipped: false) { rect in
+                source.draw(in: rect)
+                let diameter = min(rect.width,rect.height)*0.46
+                let circle = NSBezierPath(ovalIn: NSRect(x: rect.midX-diameter/2,y: rect.midY-diameter/2,
+                                                        width: diameter,height: diameter))
+                circle.lineWidth = 1.3
+                NSColor.black.setStroke(); circle.stroke()
+                return true
+            }
+            focused.isTemplate = true
+            image = focused
+        }
         toolTip = label
         setAccessibilityLabel(label)
         target = self
