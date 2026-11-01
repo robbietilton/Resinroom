@@ -259,8 +259,8 @@ private final class CameraNavigationButton: NSButton {
         if action == .pan, let source = image?.withSymbolConfiguration(symbolConfiguration!) {
             let flipped = NSImage(size: source.size, flipped: false) { rect in
                 let transform = NSAffineTransform()
-                transform.translateX(by: 0, yBy: rect.height)
-                transform.scaleX(by: 1, yBy: -1)
+                transform.translateX(by: rect.width, yBy: 0)
+                transform.scaleX(by: -1, yBy: 1)
                 transform.concat()
                 source.draw(in: rect)
                 return true

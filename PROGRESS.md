@@ -664,3 +664,7 @@ Camera now starts in orthographic projection, including Home resets. Projection 
 ## Subtle viewport background gradient — 2026-10-31
 
 Added a screen-space Metal background pass fading from black at the top to #1D1D1D charcoal at the bottom in Prepare/3D Preview. It stays fixed while orbiting and renders before geometry with depth writes disabled. Build-plate fill remains #1D1D1D. Extended offscreen shader checks to verify gradient direction and brightness alongside selection-mask/outline behavior. Release build (`bash Scripts/build.sh`), `swift Scripts/check-shader.swift`, and `git diff --check` passed. Existing backlog unchanged.
+
+## Upright pan hand with left thumb — 2026-10-31
+
+Corrected the outline hand transformation to horizontal mirroring instead of vertical mirroring. Fingers now point up and the thumb is on the left. Verified the isolated generated symbol asset (no live UI capture), Release build (`bash Scripts/build.sh`), and `git diff --check`. Existing backlog unchanged.
