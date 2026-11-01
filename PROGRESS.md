@@ -1080,3 +1080,7 @@ Validation: Release build, existing `swift Scripts/check-printer-selector.swift`
 ## Remove printer menu tooltip — 2026-11-01
 
 Removed the per-printer status tooltip at user's request. While the selected printer is connecting, its submenu now begins with a disabled grey Connecting… item followed by Disconnect. Other printer actions/status remain unchanged. Validation: Release build, existing offscreen menu checks (extended for no tooltip and disabled connecting row) and `git diff --check` passed. No live printer actions or UI automation. Next manual check: submenu hover has no tooltip; connecting row appears grey. Prior backlog unchanged.
+
+## Manage-only header printer menu — 2026-11-01
+
+Removed Add printer… from the header dropdown; Manage printers… remains and Settings retains its Add controls. Removed the now-unused header Add callback/sheet and its old help tooltip. Validation: Release build and `git diff --check` passed. No tests added for menu-entry removal; no UI automation/printer actions. Next manual check: header menu contains printer submenus and Manage, with Add available through Settings. Prior backlog unchanged.

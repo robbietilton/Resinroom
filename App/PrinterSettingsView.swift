@@ -85,7 +85,6 @@ struct PrinterSettingsView: View {
 struct NativePrinterSelector: NSViewRepresentable {
     let store: PrinterStore
     let printer: PrinterLink
-    let add: () -> Void
     let manage: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSPopUpButton {
@@ -128,7 +127,7 @@ struct NativePrinterSelector: NSViewRepresentable {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        for (title,tag) in [("Add printer…",-3),("Manage printers…",-4)] {
+        for (title,tag) in [("Manage printers…",-4)] {
             let item = NSMenuItem(title:title,action:nil,keyEquivalent:""); item.tag = tag; menu.addItem(item)
         }
         (button as? PrinterSelectorButton)?.installMenu(menu)
@@ -157,7 +156,6 @@ struct NativePrinterSelector: NSViewRepresentable {
             let tag = sender.selectedItem?.tag ?? 0
             NSApp.keyWindow?.makeFirstResponder(nil)
             switch tag {
-            case -3: parent.add()
             case -4: parent.manage()
             default: break
             }

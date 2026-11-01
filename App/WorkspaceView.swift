@@ -607,13 +607,9 @@ struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink
     @Environment(\.openSettings) private var openSettings
-    @State private var sheet: PrinterSheet.Mode?
     var body: some View {
-        NativePrinterSelector(store:store,printer:printer,
-                              add:{ sheet = .add },manage:{ openSettings() })
+        NativePrinterSelector(store:store,printer:printer,manage:{ openSettings() })
             .frame(width:PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:HeaderControlMetrics.height)
-            .help("Switch, add or manage printers")
-            .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode,accent:AppTheme.accent) }
     }
 }
 
