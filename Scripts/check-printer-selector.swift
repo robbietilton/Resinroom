@@ -15,17 +15,26 @@ for scale in [1,2] {
         cell.draw(withFrame:NSRect(x:0,y:0,width:222,height:40),in:NSView())
         NSGraphicsContext.restoreGraphicsState()
         let bytes = context.data!.assumingMemoryBound(to:UInt8.self)
+        let nameWidth = min(ceil((name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width),156)
+        let arrowX = Int(30+nameWidth+15)
         var whites = 0
         for y in 13*scale..<27*scale {
-            for x in 193*scale..<208*scale {
+            for x in (arrowX-7)*scale..<(arrowX+8)*scale {
                 let at = (y*width+x)*4
                 if bytes[at]>160 && bytes[at+1]>160 && bytes[at+2]>160 && bytes[at+3]>160 { whites += 1 }
             }
         }
-        precondition(whites>8*scale,"White arrow must remain at right edge for short/long printer names")
+        precondition(whites>8*scale,"White arrow must follow the name with a 10 pt gap")
+        precondition(bytes[(2*scale*width+2*scale)*4+3] == 0,"No pill/background fill")
+        if name == "Photon P1" {
+            precondition(PrinterSelectorCell.controlWidth(for:name) < 222,"Short name should have compact click area")
+            for y in 0..<height {
+                for x in 190*scale..<width { precondition(bytes[(y*width+x)*4+3] == 0,"No fixed far-edge arrow or background") }
+            }
+        }
     }
 }
-print("PASS: actual white printer chevron stays at trailing edge for short/long names at 1×/2× (offscreen).")
+print("PASS: background-free printer label with adjacent white chevron for short/long names at 1×/2× (offscreen).")
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-printer-selector-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }

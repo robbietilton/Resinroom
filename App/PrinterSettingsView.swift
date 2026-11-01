@@ -96,7 +96,7 @@ struct NativePrinterSelector: NSViewRepresentable {
         return button
     }
     func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSPopUpButton,context: Context) -> CGSize? {
-        CGSize(width:proposal.width ?? 222,height:40)
+        CGSize(width:proposal.width ?? PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:40)
     }
     func updateNSView(_ button: NSPopUpButton,context: Context) {
         context.coordinator.parent = self
@@ -164,18 +164,21 @@ struct NativePrinterSelector: NSViewRepresentable {
 final class PrinterSelectorCell: NSPopUpButtonCell {
     var printerName = ""
     var dotColor: NSColor = .secondaryLabelColor
+    static func controlWidth(for name: String) -> CGFloat {
+        let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width
+        return min(222,ceil(width)+66)
+    }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
-        NSColor.white.withAlphaComponent(isHighlighted ? 0.12 : 0.08).setFill()
-        NSBezierPath(roundedRect:rect,xRadius:12,yRadius:12).fill()
         dotColor.setFill()
         NSBezierPath(ovalIn:NSRect(x:rect.minX+16,y:rect.midY-3,width:6,height:6)).fill()
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
         let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
             .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
         let textHeight = text.size().height
-        text.draw(in:NSRect(x:rect.minX+30,y:rect.midY-textHeight/2,width:max(0,rect.width-68),height:textHeight))
-        // Arrow is always at the physical trailing edge; name length cannot move it.
-        let x = rect.maxX-22, y = rect.midY, sign: CGFloat = controlView.isFlipped ? 1 : -1
+        let textWidth = min(ceil(text.size().width),max(0,rect.width-66))
+        text.draw(in:NSRect(x:rect.minX+30,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))
+        // Match the supplied design: no pill, and a 10 pt gap from name to white chevron.
+        let x = rect.minX+30+textWidth+15, y = rect.midY, sign: CGFloat = controlView.isFlipped ? 1 : -1
         let arrow = NSBezierPath(); arrow.move(to:NSPoint(x:x-5,y:y-2*sign))
         arrow.line(to:NSPoint(x:x,y:y+3*sign)); arrow.line(to:NSPoint(x:x+5,y:y-2*sign))
         arrow.lineWidth = 1.5; arrow.lineJoinStyle = .round; arrow.lineCapStyle = .round
