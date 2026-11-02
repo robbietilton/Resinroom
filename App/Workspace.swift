@@ -18,6 +18,19 @@ final class Workspace: ObservableObject {
     @Published var xrayBlur = false
     @Published var xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]
+    static let defaultViewportColors = ["plate":"1D1D1D","grid":"515151","outline":"767676","top":"000000","bottom":"1D1D1D"]
+    @Published var viewportColors = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String] ?? Workspace.defaultViewportColors {
+        didSet { UserDefaults.standard.set(viewportColors,forKey:"viewportColors") }
+    }
+    func viewportColor(_ key:String) -> SIMD4<Float> {
+        let hex = viewportColors[key] ?? Self.defaultViewportColors[key] ?? "000000"
+        let n = UInt32(hex,radix:16) ?? 0
+        func linear(_ v:UInt32) -> Float {
+            let x = Float(v)/255
+            return x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
+        }
+        return SIMD4(linear((n>>16)&255),linear((n>>8)&255),linear(n&255),1)
+    }
     @Published var pendingImport: URL?
     @Published var errorMessage: String? {
         didSet { if errorMessage == nil { DispatchQueue.main.async { [weak self] in self?.advanceImportQueue() } } }

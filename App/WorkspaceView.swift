@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
+    @State private var showViewportColors = false
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
@@ -206,6 +207,11 @@ struct WorkspaceView: View {
                 Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
             }
             Spacer(minLength: 0)
+            Button { showViewportColors.toggle() } label: { Image(systemName:"paintpalette") }
+                .help("Viewport colors")
+                .popover(isPresented:$showViewportColors) {
+                    ViewportColorPanel(workspace:workspace)
+                }
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
@@ -952,5 +958,31 @@ private final class VisibilityEyeDrag {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
         workspace.endVisibilityPaint()
         if Self.active === self { Self.active = nil }
+    }
+}
+
+private struct ViewportColorPanel: View {
+    @ObservedObject var workspace:Workspace
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack { Text("Viewport colors").font(.headline); Spacer()
+                Button("Reset") { workspace.viewportColors = Workspace.defaultViewportColors }.buttonStyle(.plain)
+            }
+            ForEach(["plate","grid","outline","top","bottom"],id:\.self) { key in
+                ColorPicker(label(key),selection:binding(key),supportsOpacity:false)
+            }
+        }.padding(18).frame(width:270)
+    }
+    private func label(_ key:String) -> String {
+        ["plate":"Build plate","grid":"Grid lines","outline":"Plate outline","top":"Background · top","bottom":"Background · bottom"][key]!
+    }
+    private func binding(_ key:String) -> Binding<Color> {
+        Binding(get:{
+            let n = UInt32(workspace.viewportColors[key] ?? Workspace.defaultViewportColors[key]!,radix:16) ?? 0
+            return Color(red:Double((n>>16)&255)/255,green:Double((n>>8)&255)/255,blue:Double(n&255)/255)
+        },set:{ color in
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+            workspace.viewportColors[key] = String(format:"%02X%02X%02X",Int((rgb.redComponent*255).rounded()),Int((rgb.greenComponent*255).rounded()),Int((rgb.blueComponent*255).rounded()))
+        })
     }
 }

@@ -34,6 +34,9 @@ struct CheckUniforms {
     var vp = matrix_identity_float4x4, model = matrix_identity_float4x4
     var color = SIMD4<Float>(1,0.1,0,1), options = SIMD4<Float>(0,0,0,1)
     var accent = SIMD4<Float>(1,0.1,0,1)
+    var gridColor = SIMD4<Float>(0.083,0.083,0.083,1)
+    var edgeColor = SIMD4<Float>(0.18,0.18,0.18,1)
+    var backgroundTop = SIMD4<Float>(0,0,0,1)
 }
 struct CheckVertex { var position: SIMD3<Float>; var normal = SIMD3<Float>(0,0,1) }
 let queue = device.makeCommandQueue()!

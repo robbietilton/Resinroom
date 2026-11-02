@@ -913,6 +913,9 @@ private struct Uniforms {
     var color: SIMD4<Float>
     var options: SIMD4<Float> // x: 0 = lit mesh, 1 = unlit, 2 = analytic plate grid
     var accent: SIMD4<Float> = AppTheme.accentLinearRGBA
+    var gridColor = SIMD4<Float>(0.083,0.083,0.083,1)
+    var edgeColor = SIMD4<Float>(0.18,0.18,0.18,1)
+    var backgroundTop = SIMD4<Float>(0,0,0,1)
 }
 private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
 
@@ -1106,19 +1109,24 @@ final class Renderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
+            if let workspace = self.view?.workspace {
+                u.gridColor = workspace.viewportColor("grid")
+                u.edgeColor = workspace.viewportColor("outline")
+                u.backgroundTop = workspace.viewportColor("top")
+            }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
         }
         // Screen-space background stays fixed while orbiting and never writes scene depth.
         encoder.setRenderPipelineState(backgroundPipeline); encoder.setDepthStencilState(overlay)
         let background = Float(AppTheme.viewportBackgroundLinear)
-        uniforms(matrix_identity_float4x4,SIMD4(background,background,background,1),mode: -1)
+        uniforms(matrix_identity_float4x4,self.view?.workspace?.viewportColor("bottom") ?? SIMD4(background,background,background,1),mode: -1)
         encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth)
         // With supports shown, the plate is drawn lower so the parts sit on their pillars as they will print.
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
         let plateGray = AppTheme.plateBackgroundLinear
-        uniforms(lowered,SIMD4(plateGray,plateGray,plateGray,1),mode: 2)
+        uniforms(lowered,self.view?.workspace?.viewportColor("plate") ?? SIMD4(plateGray,plateGray,plateGray,1),mode: 2)
         encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
         uniforms(lowered,AppTheme.accentRGBA,mode: 4)
         encoder.drawPrimitives(type: .triangle,vertexStart: 6,vertexCount: 6)
@@ -1478,7 +1486,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     #include <metal_stdlib>
     using namespace metal;
     struct Vertex { float3 position; float3 normal; };
-    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; };
+    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; float4 gridColor; float4 edgeColor; float4 backgroundTop; };
     struct Out { float4 position [[position]]; float3 worldPosition; float2 plateXY; float worldZ; };
     struct OutlineOut { float4 position [[position]]; };
     vertex OutlineOut outlineVertex(uint id [[vertex_id]]) {
@@ -1489,14 +1497,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
         float t = clamp(in.position.y/max(u.options.w,1.0),0.0,1.0);
-        float grey = u.color.r*t;
+        float3 grey = mix(u.backgroundTop.rgb,u.color.rgb,t);
         // Dither in display space at one 8-bit level, then decode for the sRGB render target.
         // Pixel-locked interleaved noise breaks up bands without animation or colored speckles.
-        float encoded = grey <= 0.0031308 ? grey*12.92 : 1.055*pow(grey,1.0/2.4)-0.055;
+        float3 encoded = select(1.055*pow(grey,float3(1.0/2.4))-0.055,grey*12.92,grey<=0.0031308);
         float noise = fract(52.9829189*fract(dot(floor(in.position.xy),float2(0.06711056,0.00583715))))-0.5;
         encoded = clamp(encoded+noise/255.0,0.0,1.0);
-        grey = encoded <= 0.04045 ? encoded/12.92 : pow((encoded+0.055)/1.055,2.4);
-        return float4(grey,grey,grey,1);
+        grey = select(pow((encoded+0.055)/1.055,float3(2.4)),encoded/12.92,encoded<=0.04045);
+        return float4(grey,1);
     }
     fragment float4 outlineFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]], texture2d<float> mask [[texture(0)]]) {
         constexpr sampler s(coord::pixel,address::clamp_to_zero,filter::nearest);
@@ -1552,9 +1560,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             // diffuse lift adds surface depth without a sharp/glossy reflection.
             float2 lightOffset = (in.plateXY-float2(-45.0,25.0))/float2(145.0,100.0);
             float diffuse = 0.003 * exp(-dot(lightOffset,lightOffset)*1.5);
-            float3 plateColor = float3(u.color.r+diffuse);
-            float3 color = mix(plateColor,float3(0.0),grid);
-            color = mix(color,float3(0.18),edge);
+            float3 plateColor = u.color.rgb+diffuse;
+            float3 color = mix(plateColor,u.gridColor.rgb,grid);
+            color = mix(color,u.edgeColor.rgb,edge);
             // Front is -Y, consistent with the camera cube's Front view.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
                 (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));

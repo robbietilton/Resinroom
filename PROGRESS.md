@@ -1358,3 +1358,7 @@ Reduced neutral grid-line linear intensity by 50% (0.083 -> 0.0415). Plate fill,
 ## Black plate grid — 2026-11-02
 
 User preferred trying black grid lines over the dimmed grey. Analytic grid target is now neutral black (0 linear RGB); antialiasing still blends edges into the plate. Release build and diff check passed; relaunched.
+
+## Live viewport color palette — 2026-11-02
+
+Added paint-palette button beside Arrange in Prepare toolbar. Popover exposes native macOS color pickers for plate fill, grid, perimeter, background gradient top/bottom and Reset. Updates live through workspace observation/explicit frame requests; saved in UserDefaults, shared with Preview and X-Ray environments. Default grid returns to neutral grey #515151 after user rejected black. Material/print settings and semantic FRONT/axis colors unchanged. Shader uniforms now include grid/edge/background-top colors; full RGB sRGB-aware dithering preserves gradient quality for colored backgrounds. Broad matte plate light follows selected fill color. Release build, updated actual shader pixel regression harness and diff check passed; relaunched.
