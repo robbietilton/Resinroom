@@ -1096,30 +1096,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if let workspace = self.view?.workspace, workspace.xrayEnabled {
-            do {
-                if xray == nil { xray = try XRayGPU(device:device,format:view.colorPixelFormat) }
-                var draws: [XRayGPU.Draw] = objects.compactMap { object in
-                    guard let mesh = cache[object.mesh.id] else { return nil }
-                    let checked = workspace.inspections[object.mesh.id]
-                    return .init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,
-                                 model:object.transform.matrix,density:Float(workspace.xrayObjectDensity[object.id] ?? 1),
-                                 shell:checked == nil || checked!.hasEdgeIssues)
-                }
-                for support in supports {
-                    guard let mesh = cache[support.mesh.id] else { continue }
-                    var model = matrix_identity_float4x4; model.columns.3 = SIMD4(support.translation,1)
-                    draws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,shell:false))
-                }
-                try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
-                                 draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
-                                 contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
-                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight)
-                present(command,drawable:drawable,in:view); return
-            } catch {
-                workspace.xrayEnabled = false; workspace.errorMessage = "X-Ray: \(error.localizedDescription)"
-            }
-        }
         let showOutline = !selection.isEmpty && clipHeight == nil
         if showOutline { pass.depthAttachment.storeAction = .store }
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -1149,6 +1125,32 @@ final class Renderer: NSObject, MTKViewDelegate {
         for i in 0..<3 {
             uniforms(lowered,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
             encoder.setVertexBuffer(axis,offset: 0,index: 0); encoder.drawPrimitives(type: .line,vertexStart: i*2,vertexCount: 2)
+        }
+        if let workspace = self.view?.workspace, workspace.xrayEnabled {
+            encoder.endEncoding()
+            do {
+                if xray == nil { xray = try XRayGPU(device:device,format:view.colorPixelFormat) }
+                var draws: [XRayGPU.Draw] = objects.compactMap { object in
+                    guard let mesh = cache[object.mesh.id] else { return nil }
+                    let checked = workspace.inspections[object.mesh.id]
+                    return .init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,
+                                 model:object.transform.matrix,density:Float(workspace.xrayObjectDensity[object.id] ?? 1),
+                                 shell:checked == nil || checked!.hasEdgeIssues)
+                }
+                for support in supports {
+                    guard let mesh = cache[support.mesh.id] else { continue }
+                    var model = matrix_identity_float4x4; model.columns.3 = SIMD4(support.translation,1)
+                    draws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,shell:false))
+                }
+                try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
+                                 draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
+                                 contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true)
+                present(command,drawable:drawable,in:view); return
+            } catch {
+                workspace.xrayEnabled = false; workspace.errorMessage = "X-Ray: \(error.localizedDescription)"
+                present(command,drawable:drawable,in:view); return
+            }
         }
         let objectColor = SIMD4<Float>(0.52,0.62,0.74,1)
         for object in objects {
@@ -1723,6 +1725,11 @@ final class XRayGPU {
             c.pixelFormat = format; c.isBlendingEnabled = add
             c.sourceRGBBlendFactor = .one; c.destinationRGBBlendFactor = .one
             c.sourceAlphaBlendFactor = .one; c.destinationAlphaBlendFactor = .one
+            if fragment == "displayFragment" {
+                c.isBlendingEnabled = true
+                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            }
             return try device.makeRenderPipelineState(descriptor:d)
         }
         boundary = try pipeline("boundaryVertex","boundaryFragment",.rg32Float,true)
@@ -1731,7 +1738,7 @@ final class XRayGPU {
     }
     func encode(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,size:CGSize,vp:simd_float4x4,
                 draws:[Draw],density:Float,exposure:Float,contrast:Float,invert:Bool,
-                blur:Bool,grain:Bool,clip:Float?) throws {
+                blur:Bool,grain:Bool,clip:Float?,preserveScene:Bool = false) throws {
         // Native drawable resolution at rest AND in motion; four coverage samples per surface.
         let w = max(1,Int(size.width)), h = max(1,Int(size.height))
         if lengths?.width != w || lengths?.height != h {
@@ -1780,7 +1787,8 @@ final class XRayGPU {
         // Use only the drawable color attachment: regular mode's depth/plate never occludes radiography.
         let output = MTLRenderPassDescriptor()
         output.colorAttachments[0].texture = pass.colorAttachments[0].texture
-        output.colorAttachments[0].loadAction = .dontCare; output.colorAttachments[0].storeAction = .store
+        output.colorAttachments[0].loadAction = preserveScene ? .load : .clear;
+        output.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0); output.colorAttachments[0].storeAction = .store
         guard let e = command.makeRenderCommandEncoder(descriptor:output) else { throw ModelError.invalid("X-Ray display encoder unavailable.") }
         u.size.x = Float(size.width); u.size.y = Float(size.height)
         e.setRenderPipelineState(display); e.setFragmentTexture(opticalDepth,index:0)
@@ -1836,6 +1844,7 @@ final class XRayGPU {
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
         float2 uv=in.position.xy/u.size.xy;
         float tau=optical.sample(s,uv).r;
+        if(tau<=0) discard_fragment();
         float transmission=exp(-max(tau,0.0));
         if(u.effects.x>0) {
             float2 px=1.0/float2(optical.get_width(),optical.get_height());
@@ -1851,7 +1860,7 @@ final class XRayGPU {
         // Stable pixel-locked grain: no temporal shimmer while idle.
         float noise=fract(52.9829189*fract(dot(floor(in.position.xy),float2(0.06711056,0.00583715))))-0.5;
         signal=clamp(signal+noise*(u.effects.y>0 ? 0.012:0.001),0.0,1.0);
-        return float4(float3(signal),1);
+        return float4(float3(signal),signal);
     }
     """
 }
