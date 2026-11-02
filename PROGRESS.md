@@ -1390,3 +1390,11 @@ Final Release build and relaunch succeeded; checkpoint committed/pushed for user
 Fixed X-Ray density increased to 6.0 and contrast to 3.0. User's ghost mode interpreted as existing X-Ray toggle. Supports now get their own thickness-integrated radiograph composited at 50% opacity after model radiography, leaving the model's attenuation independent of the support-opacity styling. Full-resolution/4x MSAA, plate/background and half-opacity current slice remain. Separate support optical pass has extra cost when supports are present; it intentionally provides visual separation rather than treating supports/model as one physical exposure. Normal shaded support appearance unchanged.
 
 Release build, check-xray.swift regression suite plus new numerical half-opacity pixel assertion, and diff check passed. Relaunched. Fixed values remain without user-adjustment UI.
+
+## Ghost-support bright-dot correction — 2026-11-02
+
+Inspected actual support mesh construction after user screenshot of bright end dots. Plan.mesh omitted base caps for plate-attached pillars (the separate raft does not geometrically close those openings) and both caps on braces. These open surfaces violate signed entry/exit integration, leaving camera-distance residuals at endpoints that saturate white. Added downward base caps to every pillar and correctly oriented low/high brace caps using each rod's existing ring basis. Intersections between closed primitives still add genuine thickness; no voxel union or blurring required. Analytic support discs used for actual slices are unchanged; this fixes display mesh closure in both Prepare and Preview. Half-opacity ghost composition retained.
+
+New SupportClosureTests verifies on-part pillars plus angled braces have zero boundary/inconsistent/nonmanifold edges, and plate pillars have their own downward-facing entry cap. Full core suite: 176 tests, 2 optional skips, zero failures; 42 presets validated. Final Release build/relaunch recorded below; visual artifact confirmation remains with user. No personal model or printer access.
+
+Release build succeeded and app relaunched with regenerated support display meshes. Checkpoint committed/pushed.

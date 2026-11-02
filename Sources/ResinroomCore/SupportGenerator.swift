@@ -108,7 +108,9 @@ public enum SLASupports {
             for p in pillars {
                 // Bottom (pad top or a tip on the part), shaft, top tip.
                 let base = p.onPart ? ring(p.x, p.y, p.bottom, s.tipRadius) : ring(p.x, p.y, p.bottom, s.pillarRadius)
-                if p.onPart { cap(base, p.x, p.y, p.bottom, up: false) }
+                // Each display primitive must be closed for signed X-Ray thickness.
+                // The raft is a separate solid, so it cannot supply a pillar's entry face.
+                cap(base, p.x, p.y, p.bottom, up: false)
                 var low = base
                 if p.onPart, p.top - p.bottom > 2 * s.tipLength {
                     let shaftStart = ring(p.x, p.y, p.bottom + s.tipLength, s.pillarRadius); band(low, shaftStart); low = shaftStart
@@ -135,7 +137,10 @@ public enum SLASupports {
                     }
                     return start
                 }
-                band(rod(b.low), rod(b.high))
+                let low = rod(b.low), high = rod(b.high)
+                band(low,high)
+                cap(low,b.low.x,b.low.y,b.low.z,up:false)
+                cap(high,b.high.x,b.high.y,b.high.z,up:true)
             }
             return try Mesh(positions: positions, indices: indices)
         }
