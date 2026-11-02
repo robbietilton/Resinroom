@@ -676,7 +676,7 @@ private final class CameraNavigationButton: NSButton {
     func updateXRay(enabled:Bool) {
         guard navigationAction == .xray else { return }
         if xrayActive != enabled { xrayActive = enabled; image = Self.xrayIcon(active:enabled) }
-        contentTintColor = enabled ? NSColor.systemOrange : NSColor.white.withAlphaComponent(hovered ? 1:0.7)
+        contentTintColor = NSColor.white.withAlphaComponent(hovered ? 1:0.7)
         setAccessibilityValue(enabled ? "On":"Off")
     }
     func updateProjection(orthographic: Bool) {
@@ -918,17 +918,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    private var xraySettle: DispatchWorkItem?
-    private var xrayMovingUntil: CFTimeInterval = 0
     var camera = Camera() {
         didSet {
-            if view?.workspace?.xrayEnabled == true {
-                xrayMovingUntil = CACurrentMediaTime()+0.18
-                xraySettle?.cancel()
-                let refresh = DispatchWorkItem { [weak self] in self?.view?.requestFrame() }
-                xraySettle = refresh
-                DispatchQueue.main.asyncAfter(deadline:.now()+0.2,execute:refresh)
-            }
             view?.requestFrame()
             RenderTrace.write("camera changed")
             view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
@@ -1123,8 +1114,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
                                  draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                  contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
-                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,
-                                 maxDimension:CACurrentMediaTime() < xrayMovingUntil ? 768:1536)
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight)
                 present(command,drawable:drawable,in:view); return
             } catch {
                 workspace.xrayEnabled = false; workspace.errorMessage = "X-Ray: \(error.localizedDescription)"
@@ -1719,6 +1709,7 @@ final class XRayGPU {
     private let boundary: MTLRenderPipelineState
     private let integrate: MTLRenderPipelineState
     private let display: MTLRenderPipelineState
+    private var lengthsMSAA: MTLTexture?
     private var lengths: MTLTexture?
     private(set) var opticalDepth: MTLTexture?
     init(device: MTLDevice, format: MTLPixelFormat) throws {
@@ -1726,6 +1717,7 @@ final class XRayGPU {
         let library = try device.makeLibrary(source:Self.source,options:nil)
         func pipeline(_ vertex:String,_ fragment:String,_ format:MTLPixelFormat,_ add:Bool) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
+            d.rasterSampleCount = fragment == "boundaryFragment" ? 4:1
             d.vertexFunction = library.makeFunction(name:vertex); d.fragmentFunction = library.makeFunction(name:fragment)
             let c = d.colorAttachments[0]!
             c.pixelFormat = format; c.isBlendingEnabled = add
@@ -1739,10 +1731,9 @@ final class XRayGPU {
     }
     func encode(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,size:CGSize,vp:simd_float4x4,
                 draws:[Draw],density:Float,exposure:Float,contrast:Float,invert:Bool,
-                blur:Bool,grain:Bool,clip:Float?,maxDimension:CGFloat = 1536) throws {
-        // Bound fill rate/memory: 768px during camera motion; 1536px after settling.
-        let scale = min(1,maxDimension/max(size.width,size.height))
-        let w = max(1,Int(size.width*scale)), h = max(1,Int(size.height*scale))
+                blur:Bool,grain:Bool,clip:Float?) throws {
+        // Native drawable resolution at rest AND in motion; four coverage samples per surface.
+        let w = max(1,Int(size.width)), h = max(1,Int(size.height))
         if lengths?.width != w || lengths?.height != h {
             func texture(_ format:MTLPixelFormat) -> MTLTexture? {
                 let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:w,height:h,mipmapped:false)
@@ -1750,8 +1741,12 @@ final class XRayGPU {
                 return device.makeTexture(descriptor:d)
             }
             lengths = texture(.rg32Float); opticalDepth = texture(.r32Float)
+            let ms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rg32Float,width:w,height:h,mipmapped:false)
+            ms.textureType = .type2DMultisample; ms.sampleCount = 4
+            ms.usage = [.renderTarget]; ms.storageMode = .private
+            lengthsMSAA = device.makeTexture(descriptor:ms)
         }
-        guard let lengths,let opticalDepth else { throw ModelError.invalid("Could not allocate X-Ray buffers.") }
+        guard let lengths,let lengthsMSAA,let opticalDepth else { throw ModelError.invalid("Could not allocate X-Ray buffers.") }
         func target(_ texture:MTLTexture,_ clear:Bool) -> MTLRenderPassDescriptor {
             let p = MTLRenderPassDescriptor()
             p.colorAttachments[0].texture = texture; p.colorAttachments[0].loadAction = clear ? .clear : .load
@@ -1766,7 +1761,10 @@ final class XRayGPU {
         clear.endEncoding()
         for draw in draws {
             u.model = draw.model; u.size.z = draw.density; u.size.w = draw.shell ? 1:0
-            guard let e = command.makeRenderCommandEncoder(descriptor:target(lengths,true)) else { throw ModelError.invalid("X-Ray boundary encoder unavailable.") }
+            let boundaryPass = target(lengthsMSAA,true)
+            boundaryPass.colorAttachments[0].resolveTexture = lengths
+            boundaryPass.colorAttachments[0].storeAction = .multisampleResolve
+            guard let e = command.makeRenderCommandEncoder(descriptor:boundaryPass) else { throw ModelError.invalid("X-Ray boundary encoder unavailable.") }
             e.setRenderPipelineState(boundary); e.setCullMode(.none); e.setFrontFacing(.counterClockwise)
             e.setDepthClipMode(.clamp)
             e.setVertexBytes(&u,length:MemoryLayout<U>.stride,index:1)

@@ -81,10 +81,6 @@ struct WorkspaceView: View {
                                     }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                                if workspace.xrayEnabled {
-                                    XRayControls(workspace:workspace).padding(16)
-                                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-                                }
                                 if workspace.tool != .select,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     QuickTransformPanel(workspace:workspace,tool:workspace.tool)
@@ -956,32 +952,5 @@ private final class VisibilityEyeDrag {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
         workspace.endVisibilityPaint()
         if Self.active === self { Self.active = nil }
-    }
-}
-
-struct XRayControls: View {
-    @ObservedObject var workspace: Workspace
-    var body: some View {
-        VStack(alignment:.leading,spacing:8) {
-            HStack { Text("X-Ray").font(.system(size:14,weight:.semibold)); Spacer()
-                Button { workspace.xrayEnabled = false } label: { Image(systemName:"xmark") }.buttonStyle(.plain)
-            }
-            row("Density",value:$workspace.xrayDensity,range:0.05...4)
-            row("Contrast",value:$workspace.xrayContrast,range:0.4...2.5)
-            row("Exposure",value:$workspace.xrayExposure,range:-3...3)
-            if let id = workspace.selection.first, workspace.selection.count == 1 {
-                row("Selected density",value:Binding(get:{workspace.xrayObjectDensity[id] ?? 1},set:{workspace.xrayObjectDensity[id] = $0}),range:0.05...5)
-            }
-            Toggle("Invert · white background",isOn:$workspace.xrayInvert)
-            HStack { Toggle("Detector blur",isOn:$workspace.xrayBlur); Toggle("Grain",isOn:$workspace.xrayGrain) }
-            Text("Open / unchecked meshes use a 0.5 mm shell approximation. Density is visual, not calibrated material data.")
-                .font(.system(size:10)).foregroundStyle(.secondary)
-        }.font(.system(size:11)).padding(12).frame(width:250)
-            .background(Color(white:0.075),in:RoundedRectangle(cornerRadius:12))
-    }
-    private func row(_ title:String,value:Binding<Double>,range:ClosedRange<Double>) -> some View {
-        HStack { Text(title).frame(width:90,alignment:.leading); Slider(value:value,in:range)
-            Text(String(format:"%.2f",value.wrappedValue)).monospacedDigit().frame(width:32)
-        }
     }
 }
