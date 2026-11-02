@@ -186,7 +186,7 @@ struct WorkspaceView: View {
 
     private var toolStrip: some View {
         HStack(spacing: 12) {
-            HStack(spacing:4) {
+            HStack(spacing:2) {
                 ForEach(TransformTool.allCases) { tool in
                     Button { workspace.tool = tool } label: {
                         Image(systemName:tool.symbol).font(.system(size:13))

@@ -1168,3 +1168,7 @@ Validation: Release build and `git diff --check` passed. No new tests for hover-
 ## Transform button spacing — 2026-11-01
 
 Added a 4 pt gap between Move/Rotate/Scale buttons in the top toolbar, preserving their sizes, selection and hover states. Validation: Release build and `git diff --check` passed. No tests for spacing-only change or UI automation. Next manual check: small visible gaps in the three-tool group; prior backlog unchanged.
+
+## Transform button gap refinement — 2026-11-01
+
+Reduced Move/Rotate/Scale gaps from 4 to 2 pt per user request. Release build and `git diff --check` passed. No new tests for this spacing-only change; no UI automation or printer actions. Prior validation backlog unchanged.
