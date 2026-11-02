@@ -25,13 +25,45 @@ enum AppTheme {
     }
 }
 
+/// Shared hover/press feedback without changing a control's sizing.
+private struct ButtonSurface: ViewModifier {
+    let background: Color
+    let cornerRadius: CGFloat
+    var selected = false
+    var pressed = false
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+    private var fill: Color {
+        if !enabled { return selected ? AppTheme.accent : background }
+        if selected {
+            return pressed ? Color(red:0.82,green:0.19,blue:0.05) :
+                (hovered ? Color(red:1,green:0.30,blue:0.12) : AppTheme.accent)
+        }
+        return pressed ? Color.white.opacity(0.24) : (hovered ? AppTheme.controlPressed : background)
+    }
+    func body(content: Content) -> some View {
+        content
+            .background(fill,in:RoundedRectangle(cornerRadius:cornerRadius,style:.continuous))
+            .contentShape(RoundedRectangle(cornerRadius:cornerRadius,style:.continuous))
+            .onHover { hovered = $0 }
+    }
+}
+struct SurfaceButtonStyle: ButtonStyle {
+    var background: Color = .clear
+    var cornerRadius: CGFloat = 7
+    var selected = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(ButtonSurface(background:background,cornerRadius:cornerRadius,
+                                                    selected:selected,pressed:configuration.isPressed))
+    }
+}
 struct NeutralButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(.white)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(configuration.isPressed ? AppTheme.controlPressed : AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal,10).padding(.vertical,5)
+            .modifier(ButtonSurface(background:AppTheme.controlBackground,cornerRadius:7,pressed:configuration.isPressed))
             .opacity(isEnabled ? 1 : 0.4)
     }
 }

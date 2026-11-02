@@ -25,10 +25,9 @@ struct WorkspaceView: View {
                         .padding(.horizontal, 16)
                         .frame(height:HeaderControlMetrics.height)
                         .foregroundStyle(.primary)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
                         .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
                 }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SurfaceButtonStyle(background:Color.white.opacity(0.08),cornerRadius:HeaderControlMetrics.cornerRadius))
                     .opacity(workspace.busyMessage == nil ? 1 : 0.5)
                     .disabled(workspace.busyMessage != nil)
                 }
@@ -41,9 +40,8 @@ struct WorkspaceView: View {
                         .font(.system(size:13))
                         .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
                         .foregroundStyle(.primary)
-                        .background(Color.white.opacity(0.08),in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius,style: .continuous))
                         .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-                }.buttonStyle(.plain).disabled(true).opacity(0.5)
+                }.buttonStyle(SurfaceButtonStyle(background:Color.white.opacity(0.08),cornerRadius:HeaderControlMetrics.cornerRadius)).disabled(true).opacity(0.5)
                     .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
                 }
                 }
@@ -173,11 +171,9 @@ struct WorkspaceView: View {
                         .padding(.horizontal, 18)
                         .padding(.vertical, 7)
                         .foregroundStyle(workspace.tab == tab ? Color.white : Color.secondary)
-                        .background(workspace.tab == tab ? accent : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab))
                 .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
             }
         }
@@ -190,11 +186,17 @@ struct WorkspaceView: View {
 
     private var toolStrip: some View {
         HStack(spacing: 12) {
-            Picker("Tool", selection: $workspace.tool) {
+            HStack(spacing:0) {
                 ForEach(TransformTool.allCases) { tool in
-                    Image(systemName: tool.symbol).help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools").tag(tool)
+                    Button { workspace.tool = tool } label: {
+                        Image(systemName:tool.symbol).font(.system(size:13))
+                            .frame(width:27,height:24)
+                    }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
+                        .help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools")
+                        .accessibilityLabel(tool.rawValue)
+                        .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
             if !workspace.selection.isEmpty {
                 if workspace.tool != .scale {
                 Divider().frame(height: 20)
@@ -255,7 +257,7 @@ struct WorkspaceView: View {
         Button { objectsPanelExpanded.toggle() } label: {
             Image(systemName: "sidebar.right").font(.system(size: 16))
                 .frame(width: 28, height: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(.primary)
+        }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.primary)
             .help(objectsPanelExpanded ? "Hide objects" : "Show objects")
             .accessibilityLabel("Objects panel")
             .accessibilityValue(objectsPanelExpanded ? "Expanded" : "Collapsed")
@@ -594,9 +596,8 @@ struct HeaderCameraControl: View {
                 .font(.system(size:13))
                 .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
                 .foregroundStyle(.primary)
-                .background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
                 .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
-        }.buttonStyle(.plain)
+        }.buttonStyle(SurfaceButtonStyle(background:Color.white.opacity(0.08),cornerRadius:HeaderControlMetrics.cornerRadius))
             .disabled(printer.phase != .online && !printer.cameraRequested)
             .opacity(printer.phase == .online || printer.cameraRequested ? 1 : 0.5)
             .help(printer.phase == .online ? "Toggle the printer camera" : "Connect the printer to view its camera")
