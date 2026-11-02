@@ -414,7 +414,7 @@ private struct QuickTransformPanel: View {
                 Spacer()
                 if hasNonDefaultTransform {
                     Button { workspace.resetTransform(tool) } label: {
-                        Image(systemName:"arrow.counterclockwise").font(.system(size:11,weight:.medium))
+                        Image(systemName:"smallcircle.filled.circle").font(.system(size:11,weight:.medium))
                             .frame(width:22,height:22)
                     }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.secondary)
                         .disabled(workspace.instantTransformActive || workspace.busyMessage != nil)

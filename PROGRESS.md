@@ -1264,3 +1264,7 @@ IMPORTANT integration limitation / next task: installed extensions are visible/e
 Lower-left transform Reset now appears only if any selected visible object has a non-default active component: position/rotation differs from 0,0,0 or displayed world-axis scale differs from 100%,100%,100%. Tiny floating-point residue is ignored. Header height stays fixed when the icon appears/disappears. Existing reset behavior, undo, interaction guards and current arrow.counterclockwise icon are unchanged; alternative icons discussed with the user, no replacement chosen yet.
 
 Validation: Release build and git diff --check passed. UI-only visibility change; no additional tests or UI automation. Relaunched for manual checking. Prior Finder/Quick Look activation limitation and physical-printer backlog remain.
+
+## Center-point reset icon — 2026-11-01
+
+User chose option D from the zeroing icon comparison. Replaced the transform Reset symbol with smallcircle.filled.circle (outlined circle with filled center dot). Default-value visibility, behavior, size, hover and accessibility remain unchanged. Validation: Release build and git diff --check passed; no tests needed for symbol-only change. Relaunched the new build. Prior Finder activation limitation and print-validation backlog remain.
