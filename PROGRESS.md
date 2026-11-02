@@ -1402,3 +1402,7 @@ Release build succeeded and app relaunched with regenerated support display mesh
 ## 2D slice Preview front orientation — 2026-11-02
 
 Vertically flipped the SwiftUI 2D raster display in both Split and Slice modes so -Y/front is at the bottom, matching the 3D top view. Flip is display-only; island highlights travel with their image and layer data, export orientation and 3D section mapping are unchanged. Release build and diff check passed; relaunched for manual comparison using the user's asymmetric controller features.
+
+## Restore unrestricted X-Ray tuning — 2026-11-02
+
+Restored top-left X-Ray panel in Prepare and 3D Preview. Density/Contrast start at 6/3; Exposure, Selected density, Invert, Detector blur and Grain available again. Numeric fields replace bounded sliders: no imposed upper limit; density/contrast reject negatives, exposure accepts signed values, finite-number validation uses existing numeric control. Enter and focus loss commit edits. Values are view/session state, not print calibration. Half-opacity supports retained. Release build and diff check passed; relaunched.
