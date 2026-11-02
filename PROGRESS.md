@@ -1128,3 +1128,9 @@ Validation: Release build and `git diff --check` passed. No tests added for styl
 Added shared enabled-only hover/pressed surfaces to workspace tabs, Import model/Send/Monitor camera header CTAs, object-panel toggle, and neutral buttons (including Arrange/Auto-prepare/center/drop). Neutral buttons brighten to #333 on hover and a distinct lighter press; selected tab/tool surfaces keep orange with separate hover/press feedback. Disabled controls retain resting fill/dim state. Existing CTA dimensions/corners retained. Replaced the native transform segmented Picker with three explicit Move/Rotate/Scale buttons to provide per-handle hover feedback, preserving workspace.tool bindings, shortcut hints and selected accessibility traits. Native printer selector retains its existing hover implementation.
 
 Validation: final Release build and `git diff --check` passed. No new tests for reversible styling; no UI automation/screenshots or printer actions. Next manual check: hover/press active/inactive tabs, import CTA, transform tools, Arrange/Auto-prepare with a loaded object, and object-panel toggle; disabled buttons should not light up. Prior validation backlog unchanged.
+
+## Clear transform axis labels — 2026-11-01
+
+Reserved a noncompressing 12 pt width for X/Y/Z labels in TransformBar and increased label-to-field gap from 3 to 6 pt for Move/Rotate/Scale controls. CommitTransformField now honors SwiftUI's proposed size explicitly, preventing native intrinsic-width layout from extending into adjacent labels. Numeric field width and commit behavior unchanged.
+
+Validation: Release build, `swift Scripts/check-transform-fields.swift` and `git diff --check` passed. No new tests for label spacing; existing native delegate checks verify editing behavior. No UI automation or printer actions. Next manual check: axis glyphs remain unobscured in top toolbar/lower-left transform panel including field focus; prior backlog unchanged.

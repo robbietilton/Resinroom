@@ -491,9 +491,8 @@ struct TransformBar: View {
             case .scale:
                 HStack(spacing:8) {
                     ForEach(0..<3) { axis in
-                        HStack(spacing:3) {
-                            Text(["X","Y","Z"][axis]).font(.system(size:10,weight:.bold))
-                                .foregroundStyle([Color.red,.green,.blue][axis])
+                        HStack(spacing:6) {
+                            axisLabel(axis)
                             field(object.transform.worldAxisScale[axis]*100) { value in
                                 let current = object.transform.worldAxisScale[axis]
                                 var factors = SIMD3<Float>(repeating:1)
@@ -510,8 +509,8 @@ struct TransformBar: View {
     private func vector(_ path: WritableKeyPath<Transform, SIMD3<Float>>, unit: String) -> some View {
         HStack(spacing: 8) {
             ForEach(0..<3) { axis in
-                HStack(spacing: 3) {
-                    Text(["X","Y","Z"][axis]).font(.system(size: 10, weight: .bold)).foregroundStyle([Color.red,.green,.blue][axis])
+                HStack(spacing: 6) {
+                    axisLabel(axis)
                     field(object.transform[keyPath: path][axis]) { value in
                         var next = object.transform; next[keyPath: path][axis] = value; apply(next)
                     }
@@ -519,6 +518,11 @@ struct TransformBar: View {
             }
             Text(unit).font(.caption).foregroundStyle(.secondary)
         }
+    }
+    private func axisLabel(_ axis: Int) -> some View {
+        Text(["X","Y","Z"][axis]).font(.system(size:10,weight:.bold))
+            .foregroundStyle([Color.red,.green,.blue][axis])
+            .fixedSize().frame(width:12).layoutPriority(1)
     }
     private func field(_ value: Float, commit: @escaping (Float) -> Void) -> some View {
         CommitTransformField(value: value,commit: commit)
@@ -542,6 +546,10 @@ private struct CommitTransformField: NSViewRepresentable {
         field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
         field.setContentCompressionResistancePriority(.defaultLow,for: .horizontal)
         return field
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSTextField,context: Context) -> CGSize? {
+        // Honor SwiftUI's allocated width so the native field cannot overdraw its axis label.
+        CGSize(width:proposal.width ?? 52,height:proposal.height ?? 22)
     }
     func updateNSView(_ field: NSTextField,context: Context) {
         context.coordinator.parent = self
