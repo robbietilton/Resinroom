@@ -1342,3 +1342,7 @@ Release build, check-xray.swift numerical GPU regressions and diff check passed.
 ## Keep viewport environment in X-Ray — 2026-11-02
 
 X-Ray now runs after the existing gradient, lowered build plate/grid, FRONT label and axes have rendered. Only model/support attenuation changes: the completed Beer-Lambert radiograph is composited over that scene using its attenuation-derived intensity; surfaces are still integrated as thickness, not individually alpha blended. Pixels without material are discarded, preserving the original background exactly. Fixed density/contrast, full native resolution and 4x MSAA remain. Release build, X-Ray numerical tests, normal shader tests and diff check passed; rebuilt/relaunched for user visual confirmation.
+
+## Neutral matte build plate — 2026-11-02
+
+Removed blue tint from analytic grid and perimeter: equal RGB channels at similar brightness. Plate base was already neutral; shader explicitly keeps it neutral. Added a restrained broad neutral environment-light patch (maximum +0.003 linear intensity) for a subtle matte/diffuse surface appearance. This is soft illumination, not a screen-space reflection of models. Front marker/accent and axis identifiers retain their semantic colors. Shared plate shader covers normal and X-Ray environments. Release build, normal shader pixel regressions and diff check passed; relaunched. No extra render passes/textures or continuous rendering.

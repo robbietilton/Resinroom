@@ -1524,8 +1524,13 @@ final class Renderer: NSObject, MTKViewDelegate {
             float grid = max(coverage.x,coverage.y);
             float2 edgePixels = (float2(111.5,63.0)-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
             float edge = 1.0 - smoothstep(0.5,1.5,min(edgePixels.x,edgePixels.y));
-            float3 color = mix(u.color.rgb,float3(0.07,0.085,0.10),grid);
-            color = mix(color,float3(0.16,0.18,0.20),edge);
+            // Neutral matte plate under a broad, soft environment light. A small
+            // diffuse lift adds surface depth without a sharp/glossy reflection.
+            float2 lightOffset = (in.plateXY-float2(-45.0,25.0))/float2(145.0,100.0);
+            float diffuse = 0.003 * exp(-dot(lightOffset,lightOffset)*1.5);
+            float3 plateColor = float3(u.color.r+diffuse);
+            float3 color = mix(plateColor,float3(0.083),grid);
+            color = mix(color,float3(0.18),edge);
             // Front is -Y, consistent with the camera cube's Front view.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
                 (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
