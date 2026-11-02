@@ -56,4 +56,15 @@ final class VisibilityTests: XCTestCase {
         var show = VisibilityStroke(startingVisible:false)
         XCTAssertTrue(show.visible); XCTAssertTrue(show.visit(first)); XCTAssertFalse(show.visit(first))
     }
+    func testFastEyeSwipeIncludesEveryCrossedRowAndMissesOutsideColumn() {
+        for y in [0.0,30,60,90] {
+            let low = SIMD2<Double>(0,y),high = SIMD2<Double>(22,y+24)
+            XCTAssertTrue(VisibilityStroke.crosses(from:[10,-10],to:[10,125],minimum:low,maximum:high))
+            XCTAssertTrue(VisibilityStroke.crosses(from:[10,125],to:[10,-10],minimum:low,maximum:high))
+            XCTAssertFalse(VisibilityStroke.crosses(from:[30,-10],to:[30,125],minimum:low,maximum:high))
+        }
+        XCTAssertTrue(VisibilityStroke.crosses(from:[10,10],to:[10,10],minimum:[0,0],maximum:[22,24]))
+        XCTAssertFalse(VisibilityStroke.crosses(from:[30,10],to:[30,10],minimum:[0,0],maximum:[22,24]))
+        XCTAssertFalse(VisibilityStroke.crosses(from:[0,-10],to:[0,-1],minimum:[0,0],maximum:[22,24]))
+    }
 }

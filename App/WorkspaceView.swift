@@ -825,66 +825,109 @@ struct PrinterStatusBadge: View {
 }
 
 
-/// Native tracking preserves single-click and drag-across-eyes behavior inside the list.
+/// Visibility eyes don't use NSButton's focus, selection or highlight appearance.
 private struct ObjectVisibilityEye: NSViewRepresentable {
     @ObservedObject var workspace: Workspace
     let object: SceneObject
-    func makeNSView(context: Context) -> VisibilityEyeButton { VisibilityEyeButton(frame:.zero) }
-    func updateNSView(_ button: VisibilityEyeButton,context: Context) {
-        button.workspace = workspace; button.objectID = object.id
-        button.image = NSImage(systemSymbolName:object.isVisible ? "eye" : "eye.slash",accessibilityDescription:nil)
-        button.contentTintColor = object.isVisible ? .labelColor : .secondaryLabelColor
-        button.isEnabled = workspace.busyMessage == nil && !workspace.instantTransformActive
-        button.setAccessibilityLabel("\(object.isVisible ? "Hide" : "Show") \(object.name)")
+    func makeNSView(context: Context) -> VisibilityEyeControl { VisibilityEyeControl(frame:.zero) }
+    func updateNSView(_ control: VisibilityEyeControl,context: Context) {
+        control.workspace = workspace; control.objectID = object.id; control.objectVisible = object.isVisible
+        control.isEnabled = workspace.busyMessage == nil && !workspace.instantTransformActive
+        control.setAccessibilityLabel("\(object.isVisible ? "Hide" : "Show") \(object.name)")
+        control.needsDisplay = true
     }
 }
-private final class VisibilityEyeButton: NSButton {
+private final class VisibilityEyeControl: NSControl {
+    private final class WeakEye { weak var value: VisibilityEyeControl?; init(_ value: VisibilityEyeControl) { self.value = value } }
+    private static var eyes: [WeakEye] = []
+    static var registered: [VisibilityEyeControl] { eyes.compactMap(\.value) }
     weak var workspace: Workspace?
     var objectID: UUID?
-    private var painting = false
-    private var observers: [NSObjectProtocol] = []
+    var objectVisible = true
+    override var acceptsFirstResponder: Bool { false }
     override init(frame:NSRect) {
         super.init(frame:frame)
-        title = ""; isBordered = false; imagePosition = .imageOnly
-        symbolConfiguration = NSImage.SymbolConfiguration(pointSize:13,weight:.regular)
-        target = self; action = #selector(toggleVisibility)
+        focusRingType = .none
+        setAccessibilityElement(true); setAccessibilityRole(.button)
+        Self.eyes.removeAll { $0.value == nil }; Self.eyes.append(WeakEye(self))
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
-    @objc private func toggleVisibility() {
-        guard isEnabled,let objectID,let workspace,workspace.beginVisibilityPaint(objectID) else { return }
-        workspace.endVisibilityPaint()
+    override func draw(_ dirtyRect:NSRect) {
+        let tint = NSColor.white.withAlphaComponent(isEnabled ? (objectVisible ? 0.85 : 0.5) : 0.3)
+        let configuration = NSImage.SymbolConfiguration(pointSize:13,weight:.regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors:[tint]))
+        let image = NSImage(systemSymbolName:objectVisible ? "eye" : "eye.slash",accessibilityDescription:nil)?
+            .withSymbolConfiguration(configuration)
+        if let image {
+            let size = image.size
+            image.draw(in:NSRect(x:bounds.midX-size.width/2,y:bounds.midY-size.height/2,width:size.width,height:size.height))
+        }
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled,let workspace,let objectID,workspace.beginVisibilityPaint(objectID) else { return false }
+        workspace.endVisibilityPaint(); return true
     }
     override func mouseDown(with event:NSEvent) {
-        guard isEnabled,let objectID,let workspace else { return }
-        window?.makeFirstResponder(self)
-        guard workspace.beginVisibilityPaint(objectID) else { return }
-        painting = true
+        guard isEnabled,let workspace,let objectID,let window else { return }
+        // Commit an existing field editor without focusing the eye or selecting its row.
+        window.makeFirstResponder(nil)
+        VisibilityEyeDrag.begin(workspace:workspace,id:objectID,window:window,point:event.locationInWindow)
+    }
+}
+
+/// Capture one app-local stroke independently of the initiating row's lifetime.
+@MainActor
+private final class VisibilityEyeDrag {
+    private static var active: VisibilityEyeDrag?
+    private let workspace: Workspace
+    private weak var window: NSWindow?
+    private var lastPoint: NSPoint
+    private var monitor: Any?
+    private var observers: [NSObjectProtocol] = []
+    private var finished = false
+    private init(workspace: Workspace,window: NSWindow,point:NSPoint) {
+        self.workspace = workspace; self.window = window; lastPoint = point
+    }
+    static func begin(workspace:Workspace,id:UUID,window:NSWindow,point:NSPoint) {
+        active?.finish()
+        guard workspace.beginVisibilityPaint(id) else { return }
+        let session = VisibilityEyeDrag(workspace:workspace,window:window,point:point)
+        active = session
+        session.monitor = NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDragged,.leftMouseUp]) { [weak session] event in
+            let handled = MainActor.assumeIsolated {
+                guard let session,!session.finished else { return false }
+                if event.window === session.window { session.paint(to:event.locationInWindow,event:event) }
+                if event.type == .leftMouseUp { session.finish() }
+                return true
+            }
+            return handled ? nil : event
+        }
         for (name,object) in [(NSApplication.willResignActiveNotification,nil as AnyObject?),
                               (NSWindow.didResignKeyNotification,window),(NSWindow.willCloseNotification,window)] {
-            observers.append(NotificationCenter.default.addObserver(forName:name,object:object,queue:.main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.finishPainting() }
+            session.observers.append(NotificationCenter.default.addObserver(forName:name,object:object,queue:.main) { [weak session] _ in
+                MainActor.assumeIsolated { session?.finish() }
             })
         }
     }
-    override func mouseDragged(with event:NSEvent) {
-        guard painting,let content = window?.contentView else { return }
-        _ = autoscroll(with:event)
-        var hit = content.hitTest(content.convert(event.locationInWindow,from:nil))
-        while let view = hit {
-            if let eye = view as? VisibilityEyeButton,eye.isEnabled,eye.workspace === workspace,let id = eye.objectID {
-                workspace?.paintVisibility(id); break
-            }
-            hit = view.superview
+    private func paint(to point:NSPoint,event:NSEvent) {
+        let eyes = VisibilityEyeControl.registered.filter {
+            $0.workspace === workspace && $0.window === window && $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor
         }
+        _ = eyes.first?.autoscroll(with:event)
+        for eye in eyes {
+            let rect = eye.convert(eye.visibleRect,to:nil)
+            guard !rect.isEmpty,let id = eye.objectID else { continue }
+            if VisibilityStroke.crosses(from:SIMD2(Double(lastPoint.x),Double(lastPoint.y)),
+                to:SIMD2(Double(point.x),Double(point.y)),minimum:SIMD2(Double(rect.minX),Double(rect.minY)),
+                maximum:SIMD2(Double(rect.maxX),Double(rect.maxY))) { workspace.paintVisibility(id) }
+        }
+        lastPoint = point
     }
-    override func mouseUp(with event:NSEvent) { finishPainting() }
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil { finishPainting() }
-    }
-    private func finishPainting() {
-        guard painting else { return }; painting = false
-        workspace?.endVisibilityPaint()
+    private func finish() {
+        guard !finished else { return }; finished = true
+        if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
+        workspace.endVisibilityPaint()
+        if Self.active === self { Self.active = nil }
     }
 }

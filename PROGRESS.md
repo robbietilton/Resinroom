@@ -1212,3 +1212,13 @@ Validation: Release build and `git diff --check` passed. No new tests for render
 User still saw ivory/yellow supports after the previous Preview-only change. Removed the conditional Prepare fallback so all 3D viewport support geometry uses the model's blue-grey base hue darkened by 20% in linear RGB. This also avoids the old color while a Preview slice height is temporarily unavailable. Slice/island overlays unchanged.
 
 Validation: Release build and `git diff --check` passed. No tests for uniform-color-only change or UI automation. Next manual check: supports are blue-grey/darker in Prepare as well as split/3D Preview; prior backlog unchanged.
+
+## Repair Photoshop-style eye dragging and remove blue highlight — 2026-11-01
+
+User reported eye drag still failed and eye clicks highlighted blue. Replaced the NSButton (which explicitly took first responder) with a custom focus-free NSControl: no focus ring, no button selection/pressed tint, explicit neutral eye drawing and accessibility press action. It ends existing text editing without focusing the eye or selecting a list row.
+
+Moved stroke lifetime/event routing into a retained, app-local VisibilityEyeDrag session instead of the originating row. It monitors only the active drag/up sequence, so SwiftUI recycling/remounting rows no longer ends the stroke. A weak registry supplies visible eye rectangles in the same workspace/window; segment/rectangle intersections paint all eyes crossed between sparse events, including fast upward/downward swipes. Re-entered eyes retain the first eye's target state via existing VisibilityStroke. Mouse-up or app/window deactivation finishes one undo transaction and removes monitors/observers. Autoscroll and accessibility single-toggle remain. This captures user gestures inside the app; tests never inject OS input.
+
+Validation: Release build; full core suite (156 tests, 2 optional skips, zero failures, 42 presets); `swift Scripts/check-visibility-paint.swift`; new `swift Scripts/check-eye-drag.swift`; `git diff --check` passed. New session harness runs actual drag/workspace methods against inert window/event/row adapters, verifying original-row replacement, skipped-row swipes, revisits, single clicks, one undo and release/focus-loss cleanup. Core segment tests cover both directions, outside-column misses and stationary clicks. Initial harness lacked CoreGraphics import; corrected before passing. No UI automation/screenshots or live printer operations.
+
+Next manual check: click eyes without blue focus/row selection; drag both directions across mixed hidden/visible rows, including quick swipes and scrolling, and undo once. Prior validation backlog remains.
