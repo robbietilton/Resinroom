@@ -565,6 +565,8 @@ private final class CameraNavigationButton: NSButton {
     enum Action: CaseIterable { case zoom, pan, focus, projection }
     private let navigationAction: Action
     private weak var viewport: ViewportView?
+    private var hoverArea: NSTrackingArea?
+    private var hovered = false
 
     init(action: Action, viewport: ViewportView) {
         navigationAction = action
@@ -576,7 +578,7 @@ private final class CameraNavigationButton: NSButton {
         wantsLayer = true
         layer?.cornerRadius = 16
         layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
-        contentTintColor = .labelColor
+        contentTintColor = NSColor.white.withAlphaComponent(0.7)
         let symbol: String
         let label: String
         switch action {
@@ -618,6 +620,21 @@ private final class CameraNavigationButton: NSButton {
         self.action = #selector(activate)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self,userInfo:nil)
+        addTrackingArea(area); hoverArea = area
+        hovered = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream,from:nil)) } ?? false
+        updateIconTint()
+    }
+    override func mouseEntered(with event: NSEvent) { hovered = true; updateIconTint() }
+    override func mouseExited(with event: NSEvent) { hovered = false; updateIconTint() }
+    private func updateIconTint() {
+        contentTintColor = NSColor.white.withAlphaComponent(hovered ? 1 : 0.7)
+        needsDisplay = true
+    }
 
     func updateProjection(orthographic: Bool) {
         guard navigationAction == .projection else { return }

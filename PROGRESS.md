@@ -1158,3 +1158,9 @@ The lower-left panel now renders from active Move/Rotate/Scale tool plus selecti
 G/R/S two-stage shortcut arming remains unchanged; Escape disarms an idle shortcut or cancels an active modal transform without changing the active tool or hiding controls. Repeated idle Escape is consumed without affecting the panel. Bottom-right key guidance no longer advertises opening/closing an always-visible panel. Added the explicit layout rule to AGENTS.md and refreshed README.
 
 Validation: final Release build, `swift Scripts/check-transform-shortcuts.swift`, `swift Scripts/check-transform-fields.swift` and `git diff --check` passed. Native routing checks now assert Escape/repeated idle Escape preserve the tool, while first/second press behavior, axis locks and editing regressions remain passing. No UI automation/screenshots or printer actions. Next manual check: select a model, switch all tools via toolbar/Tab/G/R/S, Escape during a drag and idle; lower-left panel remains, top numeric fields/X/footer absent. Prior backlog unchanged.
+
+## Camera icon-only hover opacity — 2026-11-01
+
+Viewport Zoom/Pan/Focus/Projection icons now use white at 70% opacity at rest and 100% when hovered, in both Prepare and 3D Preview via the shared native button. Native tracking areas update tint on enter/exit and refresh from pointer position when layout changes. Circle layer background remains its existing black 18% alpha; hover never changes it. Existing click/relative-drag behavior untouched.
+
+Validation: Release build and `git diff --check` passed. No new tests for hover-only styling, no UI automation/screenshots or printer actions. Next manual check: icons brighten on hover and dim on leave while circle fills remain unchanged; pan/zoom drag still works. Prior validation backlog unchanged.
