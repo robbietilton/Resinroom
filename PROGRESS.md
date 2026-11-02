@@ -1164,3 +1164,7 @@ Validation: final Release build, `swift Scripts/check-transform-shortcuts.swift`
 Viewport Zoom/Pan/Focus/Projection icons now use white at 70% opacity at rest and 100% when hovered, in both Prepare and 3D Preview via the shared native button. Native tracking areas update tint on enter/exit and refresh from pointer position when layout changes. Circle layer background remains its existing black 18% alpha; hover never changes it. Existing click/relative-drag behavior untouched.
 
 Validation: Release build and `git diff --check` passed. No new tests for hover-only styling, no UI automation/screenshots or printer actions. Next manual check: icons brighten on hover and dim on leave while circle fills remain unchanged; pan/zoom drag still works. Prior validation backlog unchanged.
+
+## Transform button spacing — 2026-11-01
+
+Added a 4 pt gap between Move/Rotate/Scale buttons in the top toolbar, preserving their sizes, selection and hover states. Validation: Release build and `git diff --check` passed. No tests for spacing-only change or UI automation. Next manual check: small visible gaps in the three-tool group; prior backlog unchanged.
