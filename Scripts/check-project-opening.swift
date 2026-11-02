@@ -5,6 +5,8 @@ let exported = (plist["UTExportedTypeDeclarations"] as! [[String:Any]])[0]
 let identifier = exported["UTTypeIdentifier"] as! String
 let tags = exported["UTTypeTagSpecification"] as! [String:Any]
 precondition(tags["public.filename-extension"] as? [String] == ["resin","resinroom"])
+let icons = exported["UTTypeIcons"] as! [String:String]
+precondition(icons["UTTypeIconBadgeName"] == "AppIcon" && icons["UTTypeIconText"] == "RESIN")
 let documents = plist["CFBundleDocumentTypes"] as! [[String:Any]]
 precondition(documents.contains { ($0["LSItemContentTypes"] as? [String])?.contains(identifier) == true && $0["CFBundleTypeRole"] as? String == "Editor" && $0["LSHandlerRank"] as? String == "Owner" })
 let app = try String(contentsOfFile:"App/ResinroomApp.swift",encoding:.utf8)
