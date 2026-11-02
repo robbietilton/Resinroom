@@ -1176,3 +1176,9 @@ Reduced Move/Rotate/Scale gaps from 4 to 2 pt per user request. Release build an
 ## Lighter workspace tabs background — 2026-11-01
 
 Lightened the shared Prepare/Preview/Monitor tab container from white 4.5% to 8% over black. Selected orange and individual hover/press styles unchanged. Validation: Release build and `git diff --check` passed. No new tests for color-only change, UI automation or printer actions. Prior backlog unchanged.
+
+## Preserve camera through Arrange and Auto-prepare — 2026-11-01
+
+Removed the explicit Home camera command after Arrange and Auto-prepare. Both continue moving/preparing geometry and updating supports/history as before, but leave the current camera target, rotation, zoom and projection unchanged. Renderer already applies camera changes only when the command UUID changes, so no additional renderer behavior was needed.
+
+Validation: Release build and `git diff --check` passed. No new tests for removal of two presentation commands; no UI automation or printer actions. Next manual check: pan/orbit/zoom to a distinct view, run either action and verify view stays fixed while objects update. Prior backlog unchanged.

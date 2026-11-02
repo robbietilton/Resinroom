@@ -227,7 +227,7 @@ final class Workspace: ObservableObject {
                 if zip(objects, arranged).contains(where: { $0.transform != $1.transform }) {
                     change { $0 = arranged }
                 }
-                busyMessage = nil; cameraCommand = .init(action: .home)
+                busyMessage = nil
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
         }
     }
@@ -266,7 +266,7 @@ final class Workspace: ObservableObject {
                 generateSupports = true
                 installSupportPlan(result.supports,mesh: mesh)
                 installingAutoPrepare = false
-                busyMessage = nil; cameraCommand = .init(action: .home)
+                busyMessage = nil
             } catch {
                 guard generation == request else { return }
                 busyMessage = nil
