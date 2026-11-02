@@ -60,6 +60,7 @@ struct WorkspaceView: View {
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
                                   contentInsets: NSEdgeInsets(top: 41,left: 281,bottom: 0,right: objectsPanelExpanded ? 221 : 0))
+                        .id(workspace.documentRevision)
                     HStack(spacing: 0) {
                         inspector.frame(width: 280).background(AppTheme.background)
                         Divider().frame(width: 1)

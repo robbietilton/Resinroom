@@ -92,6 +92,9 @@ final class Workspace: ObservableObject {
     private var undoStates: [HistoryState] = []
     private var redoStates: [HistoryState] = []
     private var installingAutoPrepare = false
+    private var installingProject = false
+    private var openingProjectURL: URL?
+    @Published private(set) var documentRevision = UUID()
     private var job: Task<Void, Never>?
     private var recoveryWork: DispatchWorkItem?
     private var recoveryWriting = false, recoveryPending = false
@@ -191,6 +194,7 @@ final class Workspace: ObservableObject {
         }
     }
     private func scheduleInspections() {
+        guard !installingProject else { return }
         let ids = Set(visibleObjects.map { $0.mesh.id })
         guard ids != inspectedIDs else { return }
         inspectedIDs = ids; inspectionTask?.cancel()
@@ -423,7 +427,7 @@ final class Workspace: ObservableObject {
     }
     func cancelJob() {
         importQueue.removeAll(); pendingImport = nil
-        generation = UUID(); exportCancel?.set(); job?.cancel(); job = nil; busyMessage = nil
+        generation = UUID(); exportCancel?.set(); job?.cancel(); job = nil; busyMessage = nil; openingProjectURL = nil
     }
 
     // MARK: Print export
@@ -549,7 +553,7 @@ final class Workspace: ObservableObject {
     // MARK: Supports preview
 
     private func scheduleSupportPlan() {
-        guard !installingAutoPrepare else { return }
+        guard !installingAutoPrepare,!installingProject else { return }
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
         supportCache.retain(objects:objects)
@@ -673,30 +677,76 @@ final class Workspace: ObservableObject {
         guard panel.runModal() == .OK,let url = panel.url else { return }
         openProject(url:url)
     }
+    /// Avoid nested app-modal loops while handling Finder/Dock open Apple events.
+    private func confirmDiscardForOpening() async -> Bool {
+        guard isDirty else { return true }
+        guard let window = NSApp.mainWindow ?? NSApp.keyWindow else {
+            errorMessage = "Bring the Resinroom window forward before opening another project."
+            return false
+        }
+        let alert = NSAlert(); alert.messageText = "Discard unsaved changes?"
+        alert.informativeText = "Save your project first if you want to keep this plate."
+        alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Discard Changes")
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for:window) { response in
+                continuation.resume(returning:response == .alertSecondButtonReturn)
+            }
+        }
+    }
     func openProject(url: URL) {
+        // Some external callers can deliver the same open request more than once.
+        guard openingProjectURL?.standardizedFileURL != url.standardizedFileURL else { return }
         guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty,interactionStart == nil else {
             errorMessage = "Finish the current operation before opening a project."; return
         }
         NSApp.keyWindow?.makeFirstResponder(nil)
-        guard confirmDiscard() else { return }
-        transformPanel = nil
-        busyMessage = "Opening project…"
+        let revision = UUID(); generation = revision
+        openingProjectURL = url; busyMessage = "Opening project…"
         job = Task {
+            guard !Task.isCancelled,generation == revision else { return }
+            guard await confirmDiscardForOpening(),!Task.isCancelled,generation == revision else {
+                if generation == revision { busyMessage = nil; openingProjectURL = nil }
+                return
+            }
             do {
-                let project = try await Task.detached(priority: .userInitiated) {
+                let worker = Task.detached(priority: .userInitiated) {
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
                     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     guard size <= 512*1024*1024 else { throw ModelError.invalid("This prototype opens projects up to 512 MB.") }
                     return try Project.read(Data(contentsOf: url))
-                }.value
-                objects = project.objects; material = project.material
-                supportSettings = project.supportSettings ?? .init(); generateSupports = project.supportsEnabled ?? true
-                tab = .prepare; showExternalPrint = false
-                selection = objects.first.map { [$0.id] } ?? []; projectURL = url; isDirty = false
-                undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil
-                cameraCommand = .init(action: .home)
-            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+                }
+                let project = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled,generation == revision else { return }
+                installProject(project,url:url)
+                busyMessage = nil; openingProjectURL = nil
+            } catch {
+                guard generation == revision else { return }
+                busyMessage = nil; openingProjectURL = nil
+                if !(error is CancellationError) { errorMessage = error.localizedDescription }
+            }
         }
     }
+    private func installProject(_ project: Project,url: URL) {
+        // Publish a coherent document, then launch each derived job once with its saved settings.
+        supportWork?.cancel(); supportTask?.cancel(); supportGeneration = UUID()
+        inspectionTask?.cancel()
+        installingProject = true
+        supportCache = SupportPreviewCache(); supportMeshes = []; supportMessage = nil
+        inspections = [:]; inspectionMessages = [:]; inspectedIDs = []
+        objects = project.objects; material = project.material
+        supportSettings = project.supportSettings ?? .init(); generateSupports = project.supportsEnabled ?? true
+        tab = .prepare; showExternalPrint = false; transformPanel = nil
+        selection = objects.first(where: \.isVisible).map { [$0.id] } ?? []
+        projectURL = url; isDirty = false
+        undoStates.removeAll(); redoStates.removeAll(); refreshUndo()
+        cameraCommand = .init(action: .home)
+        // A new document owns a fresh viewport/cache, even if it reuses saved mesh IDs.
+        documentRevision = UUID()
+        installingProject = false
+        scheduleSupportPlan(); scheduleInspections()
+    }
+
 }
 
 enum TransformTool: String, CaseIterable, Identifiable {

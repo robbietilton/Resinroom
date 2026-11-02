@@ -21,11 +21,17 @@ class Delegate {
 let delegate = Delegate(), application = NSApplication()
 let project = URL(fileURLWithPath:"/tmp/plate.resin")
 delegate.application(application,open:[project])
+precondition(delegate.hasPendingOpenRequests,"Pending external open must suppress the startup recovery dialog")
+RunLoop.current.run(until:Date().addingTimeInterval(0.05))
 let workspace = Workspace(); delegate.workspace = workspace
+precondition(workspace.received.isEmpty,"Delivery must wait until the current OS/view callback returns")
+RunLoop.current.run(until:Date().addingTimeInterval(0.05))
 precondition(workspace.received == [[project]],"Cold-start URL must queue until workspace is ready")
+precondition(!delegate.hasPendingOpenRequests)
 delegate.workspace = workspace
 precondition(workspace.received.count == 1,"Queued project must open once")
 delegate.application(application,openFiles:["/tmp/legacy.resinroom"])
+RunLoop.current.run(until:Date().addingTimeInterval(0.05))
 precondition(workspace.received.last == [URL(fileURLWithPath:"/tmp/legacy.resinroom")])
 print("PASS: queued cold-start project URL, single delivery and openFiles routing through unified intake (inert adapters).")
 """#

@@ -192,7 +192,11 @@ struct ResinroomApp: App {
         Window("Resinroom", id: "workspace") {
             WorkspaceView(workspace: workspace, printers: printers, preview: preview)
                 .ignoresSafeArea(.container, edges: .top)
-                .onAppear { delegate.workspace = workspace; workspace.loadMaterials(); printers.resume(); workspace.offerRecovery() }
+                .onAppear {
+                    delegate.workspace = workspace
+                    workspace.loadMaterials(); printers.resume()
+                    if !delegate.hasPendingOpenRequests { workspace.offerRecovery() }
+                }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(.dark)
                 .tint(AppTheme.accent)
@@ -263,17 +267,28 @@ struct WindowDragArea: NSViewRepresentable {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var workspace: Workspace? {
         didSet {
-            if let workspace, !pendingOpenURLs.isEmpty {
+            if workspace != nil, !pendingOpenURLs.isEmpty {
                 let urls = pendingOpenURLs; pendingOpenURLs.removeAll()
-                workspace.openFiles(urls)
+                queueOpen(urls)
             }
         }
     }
     private var pendingOpenURLs: [URL] = []
+    private var queuedOpenDeliveries = 0
+    var hasPendingOpenRequests: Bool { queuedOpenDeliveries > 0 || !pendingOpenURLs.isEmpty }
+    private func queueOpen(_ urls: [URL]) {
+        queuedOpenDeliveries += 1
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.queuedOpenDeliveries -= 1 }
+            if let workspace = self.workspace { workspace.openFiles(urls) }
+            else { self.pendingOpenURLs.append(contentsOf: urls) }
+        }
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
         NSApp.activate(ignoringOtherApps: true)
-        if let workspace { workspace.openFiles(urls) }
-        else { pendingOpenURLs.append(contentsOf: urls) }
+        // Return from the OS open event before presenting sheets or publishing a new scene.
+        queueOpen(urls)
     }
     func application(_ application: NSApplication, openFiles filenames: [String]) {
         self.application(application,open: filenames.map { URL(fileURLWithPath: $0) })
