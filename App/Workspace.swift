@@ -9,6 +9,15 @@ final class Workspace: ObservableObject {
     @Published var selection: Set<UUID> = [] {
         didSet { if selection != oldValue { transformPanel = nil } }
     }
+    // View-only settings; never change printable geometry or resin exposure.
+    @Published var xrayEnabled = false
+    @Published var xrayDensity: Double = 1
+    @Published var xrayExposure: Double = 0
+    @Published var xrayContrast: Double = 1
+    @Published var xrayInvert = false
+    @Published var xrayBlur = false
+    @Published var xrayGrain = false
+    @Published var xrayObjectDensity: [UUID: Double] = [:]
     @Published var pendingImport: URL?
     @Published var errorMessage: String? {
         didSet { if errorMessage == nil { DispatchQueue.main.async { [weak self] in self?.advanceImportQueue() } } }

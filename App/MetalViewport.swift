@@ -81,7 +81,8 @@ final class ViewportView: MTKView {
         }
     }
     func updateCameraControls() {
-        navigationButtons.last?.updateProjection(orthographic: renderer?.camera.orthographic ?? false)
+        navigationButtons.forEach { $0.updateXRay(enabled:workspace?.xrayEnabled ?? false) }
+        navigationButtons.first(where: { $0.isProjection })?.updateProjection(orthographic: renderer?.camera.orthographic ?? false)
     }
     weak var workspace: Workspace?
     private var picking: Task<Void, Never>?
@@ -279,6 +280,9 @@ final class ViewportView: MTKView {
     }
     /// Tool selection is separate from the G/R/S modal transforms.
     private func handleToolShortcut(_ event: NSEvent) -> Bool {
+        if ShortcutSettings.shared.matches(.xray,event), !event.isARepeat {
+            workspace?.xrayEnabled.toggle(); needsDisplay = true; return true
+        }
         let shortcuts = ShortcutSettings.shared
         guard shortcuts.matches(.cycleTool,event) || shortcuts.reverseCycle(event),
               !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
@@ -562,7 +566,8 @@ fileprivate final class RelativeMouseDrag {
 /// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
 @MainActor
 private final class CameraNavigationButton: NSButton {
-    enum Action: CaseIterable { case zoom, pan, focus, projection }
+    enum Action: CaseIterable { case zoom, pan, focus, projection, xray }
+    var isProjection: Bool { navigationAction == .projection }
     private let navigationAction: Action
     private weak var viewport: ViewportView?
     private var hoverArea: NSTrackingArea?
@@ -585,6 +590,7 @@ private final class CameraNavigationButton: NSButton {
         case .zoom: symbol = "plus.magnifyingglass"; label = "Zoom — drag up or down; click to zoom in"
         case .pan: symbol = "hand.raised"; label = "Pan — drag to move the camera"
         case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
+        case .xray: symbol = "square.stack.3d.up"; label = "Toggle X-Ray (Option Z)"
         case .projection: symbol = "square.grid.3x3"; label = "Switch to orthographic view"
         }
         image = action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label)
@@ -632,10 +638,16 @@ private final class CameraNavigationButton: NSButton {
     override func mouseEntered(with event: NSEvent) { hovered = true; updateIconTint() }
     override func mouseExited(with event: NSEvent) { hovered = false; updateIconTint() }
     private func updateIconTint() {
+        if navigationAction == .xray { updateXRay(enabled:viewport?.workspace?.xrayEnabled ?? false); return }
         contentTintColor = NSColor.white.withAlphaComponent(hovered ? 1 : 0.7)
         needsDisplay = true
     }
 
+    func updateXRay(enabled:Bool) {
+        guard navigationAction == .xray else { return }
+        contentTintColor = enabled ? NSColor.systemOrange : NSColor.white.withAlphaComponent(hovered ? 1:0.7)
+        setAccessibilityValue(enabled ? "On":"Off")
+    }
     func updateProjection(orthographic: Bool) {
         guard navigationAction == .projection else { return }
         let label = orthographic ? "Switch to perspective view" : "Switch to orthographic view"
@@ -675,6 +687,7 @@ private final class CameraNavigationButton: NSButton {
         case .focus:
             let bounds = workspace.selectionBounds ?? (workspace.visibleObjects.isEmpty ? nil : Bounds(points: workspace.visibleObjects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] }))
             if let bounds { workspace.cameraCommand = .init(action: .frame(bounds)) }
+        case .xray: workspace.xrayEnabled.toggle()
         case .projection: viewport.renderer?.camera.orthographic.toggle()
         }
         viewport.needsDisplay = true
@@ -874,8 +887,17 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
+    private var xraySettle: DispatchWorkItem?
+    private var xrayMovingUntil: CFTimeInterval = 0
     var camera = Camera() {
         didSet {
+            if view?.workspace?.xrayEnabled == true {
+                xrayMovingUntil = CACurrentMediaTime()+0.18
+                xraySettle?.cancel()
+                let refresh = DispatchWorkItem { [weak self] in self?.view?.needsDisplay = true }
+                xraySettle = refresh
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.2,execute:refresh)
+            }
             view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
             view?.updateCameraControls()
             view?.workspace?.cameraState = camera; view?.workspace?.cameraStateCommand = lastCommand
@@ -883,6 +905,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     private let device: MTLDevice
     private let queue: MTLCommandQueue
+    private var xray: XRayGPU?
     private let pipeline: MTLRenderPipelineState
     private let selectionPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
@@ -1043,6 +1066,31 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        if let workspace = self.view?.workspace, workspace.xrayEnabled {
+            do {
+                if xray == nil { xray = try XRayGPU(device:device,format:view.colorPixelFormat) }
+                var draws: [XRayGPU.Draw] = objects.compactMap { object in
+                    guard let mesh = cache[object.mesh.id] else { return nil }
+                    let checked = workspace.inspections[object.mesh.id]
+                    return .init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,
+                                 model:object.transform.matrix,density:Float(workspace.xrayObjectDensity[object.id] ?? 1),
+                                 shell:checked == nil || checked!.hasEdgeIssues)
+                }
+                for support in supports {
+                    guard let mesh = cache[support.mesh.id] else { continue }
+                    var model = matrix_identity_float4x4; model.columns.3 = SIMD4(support.translation,1)
+                    draws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,shell:false))
+                }
+                try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
+                                 draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
+                                 contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,
+                                 maxDimension:CACurrentMediaTime() < xrayMovingUntil ? 768:1536)
+                present(command,drawable:drawable,in:view); return
+            } catch {
+                workspace.xrayEnabled = false; workspace.errorMessage = "X-Ray: \(error.localizedDescription)"
+            }
+        }
         let showOutline = !selection.isEmpty && clipHeight == nil
         if showOutline { pass.depthAttachment.storeAction = .store }
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -1603,4 +1651,170 @@ final class OrientationCubeView: NSView {
     @objc private func selectFace(_ sender: NSMenuItem) {
         if let name = sender.representedObject as? String, let face = ViewCube.Face(rawValue: name) { snap(face) }
     }
+}
+
+// MARK: X-ray optical depth renderer
+// Signed boundary integration: sum(exit distances) - sum(entry distances).
+// For a consistently wound closed solid this equals the sum of all paired intervals,
+// independent of ordering and layer count. Resolve each object BEFORE adding optical
+// depths, preserving its density and avoiding cancellation between separate objects.
+// No depth rejection, alpha transparency, ray tracing, or geometry readback.
+final class XRayGPU {
+    struct Draw {
+        var vertices: MTLBuffer
+        var indices: MTLBuffer
+        var count: Int
+        var model: simd_float4x4
+        var density: Float
+        var shell: Bool
+    }
+    struct U {
+        var vp: simd_float4x4
+        var model: simd_float4x4
+        var inverse: simd_float4x4
+        var size: SIMD4<Float> // width height object mu shell
+        var settings: SIMD4<Float> // global mu exposure contrast invert
+        var effects: SIMD4<Float> // blur grain clipEnabled clipZ
+    }
+    private let device: MTLDevice
+    private let boundary: MTLRenderPipelineState
+    private let integrate: MTLRenderPipelineState
+    private let display: MTLRenderPipelineState
+    private var lengths: MTLTexture?
+    private(set) var opticalDepth: MTLTexture?
+    init(device: MTLDevice, format: MTLPixelFormat) throws {
+        self.device = device
+        let library = try device.makeLibrary(source:Self.source,options:nil)
+        func pipeline(_ vertex:String,_ fragment:String,_ format:MTLPixelFormat,_ add:Bool) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name:vertex); d.fragmentFunction = library.makeFunction(name:fragment)
+            let c = d.colorAttachments[0]!
+            c.pixelFormat = format; c.isBlendingEnabled = add
+            c.sourceRGBBlendFactor = .one; c.destinationRGBBlendFactor = .one
+            c.sourceAlphaBlendFactor = .one; c.destinationAlphaBlendFactor = .one
+            return try device.makeRenderPipelineState(descriptor:d)
+        }
+        boundary = try pipeline("boundaryVertex","boundaryFragment",.rg32Float,true)
+        integrate = try pipeline("screenVertex","integrateFragment",.r32Float,true)
+        display = try pipeline("screenVertex","displayFragment",format,false)
+    }
+    func encode(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,size:CGSize,vp:simd_float4x4,
+                draws:[Draw],density:Float,exposure:Float,contrast:Float,invert:Bool,
+                blur:Bool,grain:Bool,clip:Float?,maxDimension:CGFloat = 1536) throws {
+        // Bound fill rate/memory: 768px during camera motion; 1536px after settling.
+        let scale = min(1,maxDimension/max(size.width,size.height))
+        let w = max(1,Int(size.width*scale)), h = max(1,Int(size.height*scale))
+        if lengths?.width != w || lengths?.height != h {
+            func texture(_ format:MTLPixelFormat) -> MTLTexture? {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:w,height:h,mipmapped:false)
+                d.usage = [.renderTarget,.shaderRead]; d.storageMode = .private
+                return device.makeTexture(descriptor:d)
+            }
+            lengths = texture(.rg32Float); opticalDepth = texture(.r32Float)
+        }
+        guard let lengths,let opticalDepth else { throw ModelError.invalid("Could not allocate X-Ray buffers.") }
+        func target(_ texture:MTLTexture,_ clear:Bool) -> MTLRenderPassDescriptor {
+            let p = MTLRenderPassDescriptor()
+            p.colorAttachments[0].texture = texture; p.colorAttachments[0].loadAction = clear ? .clear : .load
+            p.colorAttachments[0].storeAction = .store; p.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0)
+            return p
+        }
+        var u = U(vp:vp,model:matrix_identity_float4x4,inverse:vp.inverse,
+                  size:SIMD4(Float(w),Float(h),1,0),settings:SIMD4(density*0.035,exposure,contrast,invert ? 1:0),
+                  effects:SIMD4(blur ? 1:0,grain ? 1:0,clip == nil ? 0:1,clip ?? 0))
+        // Always clear, including the empty scene.
+        guard let clear = command.makeRenderCommandEncoder(descriptor:target(opticalDepth,true)) else { throw ModelError.invalid("X-Ray encoder unavailable.") }
+        clear.endEncoding()
+        for draw in draws {
+            u.model = draw.model; u.size.z = draw.density; u.size.w = draw.shell ? 1:0
+            guard let e = command.makeRenderCommandEncoder(descriptor:target(lengths,true)) else { throw ModelError.invalid("X-Ray boundary encoder unavailable.") }
+            e.setRenderPipelineState(boundary); e.setCullMode(.none); e.setFrontFacing(.counterClockwise)
+            e.setDepthClipMode(.clamp)
+            e.setVertexBytes(&u,length:MemoryLayout<U>.stride,index:1)
+            e.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
+            e.setVertexBuffer(draw.vertices,offset:0,index:0)
+            e.drawIndexedPrimitives(type:.triangle,indexCount:draw.count,indexType:.uint32,indexBuffer:draw.indices,indexBufferOffset:0)
+            e.endEncoding()
+            guard let sum = command.makeRenderCommandEncoder(descriptor:target(opticalDepth,false)) else { throw ModelError.invalid("X-Ray integration encoder unavailable.") }
+            sum.setRenderPipelineState(integrate); sum.setFragmentTexture(lengths,index:0)
+            sum.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
+            sum.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); sum.endEncoding()
+        }
+        // Use only the drawable color attachment: regular mode's depth/plate never occludes radiography.
+        let output = MTLRenderPassDescriptor()
+        output.colorAttachments[0].texture = pass.colorAttachments[0].texture
+        output.colorAttachments[0].loadAction = .dontCare; output.colorAttachments[0].storeAction = .store
+        guard let e = command.makeRenderCommandEncoder(descriptor:output) else { throw ModelError.invalid("X-Ray display encoder unavailable.") }
+        u.size.x = Float(size.width); u.size.y = Float(size.height)
+        e.setRenderPipelineState(display); e.setFragmentTexture(opticalDepth,index:0)
+        e.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
+    }
+    static let source = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct V { float3 position; float3 normal; };
+    struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 settings; float4 effects; };
+    struct B { float4 position [[position]]; float3 world; };
+    struct S { float4 position [[position]]; };
+    vertex B boundaryVertex(uint id [[vertex_id]],const device V *v [[buffer(0)]],constant U &u [[buffer(1)]]) {
+        float4 world = u.model*float4(v[id].position,1);
+        return {u.vp*world,world.xyz};
+    }
+    vertex S screenVertex(uint id [[vertex_id]]) {
+        float2 p = float2((id<<1)&2,id&2);
+        return {float4(p*2-1,0,1)};
+    }
+    fragment float2 boundaryFragment(B in [[stage_in]],bool front [[front_facing]],constant U &u [[buffer(1)]]) {
+        float2 ndc = float2(in.position.x/u.size.x*2-1,1-in.position.y/u.size.y*2);
+        float4 a = u.inverse*float4(ndc,0,1), b = u.inverse*float4(ndc,1,1);
+        float3 origin = a.xyz/a.w, end = b.xyz/b.w;
+        float3 ray = normalize(end-origin);
+        float lo=0, hi=length(end-origin);
+        // Clip each signed endpoint to the retained ray interval, which also supplies
+        // the missing cap at a slicing plane. Do not merely discard triangles above Z.
+        if (u.effects.z>0) {
+            if (abs(ray.z)<1e-7) { if(origin.z>u.effects.w) discard_fragment(); }
+            else {
+                float t=(u.effects.w-origin.z)/ray.z;
+                if(ray.z>0) hi=min(hi,t); else lo=max(lo,t);
+            }
+        }
+        if(hi<=lo) discard_fragment();
+        float distance = clamp(dot(in.world-origin,ray),lo,hi)-lo;
+        if(u.size.w>0) {
+            float t=dot(in.world-origin,ray);
+            if(t<lo || t>hi) discard_fragment();
+            float3 n=normalize(cross(dfdx(in.world),dfdy(in.world)));
+            return float2(0,0.5/max(abs(dot(n,ray)),0.1));
+        }
+        return float2((front ? -1:1)*distance,0);
+    }
+    fragment float integrateFragment(S in [[stage_in]],texture2d<float> lengths [[texture(0)]],constant U &u [[buffer(1)]]) {
+        float2 v=lengths.read(uint2(in.position.xy)).rg;
+        // Absolute per-object sum also handles globally reversed mesh winding.
+        return (abs(v.x)+v.y)*u.size.z*u.settings.x;
+    }
+    fragment float4 displayFragment(S in [[stage_in]],texture2d<float> optical [[texture(0)]],constant U &u [[buffer(1)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 uv=in.position.xy/u.size.xy;
+        float tau=optical.sample(s,uv).r;
+        float transmission=exp(-max(tau,0.0));
+        if(u.effects.x>0) {
+            float2 px=1.0/float2(optical.get_width(),optical.get_height());
+            float total=transmission*4;
+            total+=exp(-max(optical.sample(s,uv+float2(px.x,0)).r,0.0));
+            total+=exp(-max(optical.sample(s,uv-float2(px.x,0)).r,0.0));
+            total+=exp(-max(optical.sample(s,uv+float2(0,px.y)).r,0.0));
+            total+=exp(-max(optical.sample(s,uv-float2(0,px.y)).r,0.0));
+            transmission=total/8;
+        }
+        float signal=pow(clamp((1-transmission)*exp2(u.settings.y),0.0,1.0),u.settings.z);
+        if(u.settings.w>0) signal=1-signal;
+        // Stable pixel-locked grain: no temporal shimmer while idle.
+        float noise=fract(52.9829189*fract(dot(floor(in.position.xy),float2(0.06711056,0.00583715))))-0.5;
+        signal=clamp(signal+noise*(u.effects.y>0 ? 0.012:0.001),0.0,1.0);
+        return float4(float3(signal),1);
+    }
+    """
 }

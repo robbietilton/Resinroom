@@ -11,7 +11,7 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
     }
 }
 public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiable {
-    case move, rotate, scale, cycleTool, frame, cameraFront, cameraRight, cameraTop, projection
+    case move, rotate, scale, cycleTool, frame, cameraFront, cameraRight, cameraTop, projection, xray
     case duplicate, deleteSelection, previousLayer, nextLayer
     case importModel, openProject, saveProject, saveAs, exportPrint, openPrint, undo, redo
     public var id: String { rawValue }
@@ -20,6 +20,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .move: "Move tool / instant move"; case .rotate: "Rotate tool / instant rotate"; case .scale: "Scale tool / instant scale"
         case .cycleTool: "Cycle transform tools"; case .frame: "Focus selected objects"
         case .cameraFront: "Front view"; case .cameraRight: "Right view"; case .cameraTop: "Top view"; case .projection: "Perspective / orthographic"
+        case .xray: "Toggle X-Ray"
         case .duplicate: "Duplicate selected"; case .deleteSelection: "Delete selected"; case .previousLayer: "Previous layer"; case .nextLayer: "Next layer"
         case .importModel: "Import model"; case .openProject: "Open project"; case .saveProject: "Save project"; case .saveAs: "Save project as"
         case .exportPrint: "Export print file"; case .openPrint: "Open print file"; case .undo: "Undo"; case .redo: "Redo"
@@ -27,7 +28,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
     }
     public var group: String {
         switch self {
-        case .move,.rotate,.scale,.cycleTool,.frame,.cameraFront,.cameraRight,.cameraTop,.projection: "Viewport"
+        case .move,.rotate,.scale,.cycleTool,.frame,.cameraFront,.cameraRight,.cameraTop,.projection,.xray: "Viewport"
         case .duplicate,.deleteSelection,.undo,.redo: "Editing"
         case .previousLayer,.nextLayer: "Preview"
         default: "Files"
@@ -37,6 +38,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         switch self {
         case .move: .init("g"); case .rotate: .init("r"); case .scale: .init("s"); case .cycleTool: .init("tab")
         case .frame: .init("."); case .cameraFront: .init("1"); case .cameraRight: .init("3"); case .cameraTop: .init("7"); case .projection: .init("5")
+        case .xray: .init("z",4)
         case .duplicate: .init("d",1); case .deleteSelection: .init("delete"); case .previousLayer: .init("left"); case .nextLayer: .init("right")
         case .importModel: .init("i",1); case .openProject: .init("o",1); case .saveProject: .init("s",1); case .saveAs: .init("s",9)
         case .exportPrint: .init("e",1); case .openPrint: .init("o",9); case .undo: .init("z",1); case .redo: .init("z",9)

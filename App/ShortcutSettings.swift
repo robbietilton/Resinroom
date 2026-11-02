@@ -28,7 +28,12 @@ final class ShortcutSettings: ObservableObject {
     static func captured(_ event: NSEvent) -> ShortcutBinding? {
         let keys: [UInt16:String] = [48:"tab",123:"left",124:"right",125:"down",126:"up",51:"delete",117:"forwarddelete",49:"space"]
         guard event.keyCode != 53,event.keyCode != 36,event.keyCode != 76 else { return nil }
-        guard let key = keys[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased(),!key.isEmpty else { return nil }
+        // Option-Z produces Ω on a US layout; bind the base key, not its alternate glyph.
+        // Preserve the existing Shift/punctuation behavior for other shortcuts.
+        let characters = event.modifierFlags.contains(.option)
+            ? event.characters(byApplyingModifiers:event.modifierFlags.subtracting(.option))
+            : event.charactersIgnoringModifiers
+        guard let key = keys[event.keyCode] ?? characters?.lowercased(),!key.isEmpty else { return nil }
         let flags = event.modifierFlags
         return ShortcutBinding(key,(flags.contains(.command) ? 1 : 0)|(flags.contains(.control) ? 2 : 0)|(flags.contains(.option) ? 4 : 0)|(flags.contains(.shift) ? 8 : 0))
     }
