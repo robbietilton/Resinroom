@@ -79,9 +79,9 @@ struct WorkspaceView: View {
                                     }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                                if let tool = workspace.transformPanel,
+                                if workspace.tool != .select,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
-                                    QuickTransformPanel(workspace:workspace,tool:tool)
+                                    QuickTransformPanel(workspace:workspace,tool:workspace.tool)
                                         .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool != .select, !workspace.selection.isEmpty, workspace.busyMessage == nil {
@@ -198,16 +198,7 @@ struct WorkspaceView: View {
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
             if !workspace.selection.isEmpty {
-                if workspace.tool != .scale {
-                Divider().frame(height: 20)
-                if let object = workspace.selected, workspace.transformPanel == nil {
-                    TransformBar(object: object, tool: workspace.tool, apply: workspace.apply).id(object.id)
-                } else {
-                    Text("\(workspace.selection.count) parts selected · drag the handles to transform them together")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                }
-                Divider().frame(height: 20)
+                Divider().frame(height:20)
                 Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
                 Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
             }
@@ -391,13 +382,13 @@ private struct TransformKeyGuide: View {
             hint("Z","Z axis")
             if tool != .rotate { hint("⇧ XYZ","Plane constraint") }
             if let binding = shortcuts.binding(tool.shortcutAction) {
-                hint(binding.display,!instant && !panelOpen ? "Open controls" : (tool == .scale ? "Uniform scale" : "Screen space"))
+                hint(binding.display,instant ? (tool == .scale ? "Uniform scale" : "Screen space") : (panelOpen ? "Start transform" : "Press twice to transform"))
             }
             if instant {
                 hint("0–9","Enter value")
                 hint("↵","Confirm")
             }
-            if instant || panelOpen { hint("Esc",instant ? "Cancel" : "Close controls") }
+            if instant { hint("Esc","Cancel") }
         }.font(.system(size:11)).foregroundStyle(.secondary)
     }
     private func hint(_ key: String,_ title: String) -> some View {
@@ -413,20 +404,9 @@ private struct TransformKeyGuide: View {
 private struct QuickTransformPanel: View {
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
-    @ObservedObject private var shortcuts = ShortcutSettings.shared
-    private var key: String { shortcuts.binding(tool.shortcutAction)?.display ?? "" }
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Text(tool.rawValue).font(.system(size:13,weight:.semibold))
-                Spacer()
-                Button {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
-                    workspace.transformPanel = nil
-                } label: { Image(systemName:"xmark").font(.system(size:10,weight:.semibold)) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Close transform panel (Esc)")
-                    .opacity(workspace.instantTransformActive ? 0 : 1).disabled(workspace.instantTransformActive)
-            }
+            Text(tool.rawValue).font(.system(size:13,weight:.semibold))
             if workspace.instantTransformActive {
                 Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
                     .font(.system(size:11)).foregroundStyle(.secondary)
@@ -458,24 +438,11 @@ private struct QuickTransformPanel: View {
                 TransformBar(object:object,tool:tool,apply:workspace.apply,insetAxisMarkers:true).id(object.id)
             } else {
                 Text("\(workspace.selection.count) parts selected").font(.system(size:12))
-                Text(key.isEmpty ? "Use the gizmo or X/Y/Z to transform the group." : "Use the gizmo to transform the group, or press \(key) again for free movement.")
-                    .font(.system(size:11)).foregroundStyle(.secondary)
-            }
-            Divider().overlay(AppTheme.propertySeparator)
-            HStack {
-                HStack(spacing:6) { keycap("Esc"); Text("Cancel") }
-                Spacer()
-                HStack(spacing:6) { Text("OK"); keycap("↵") }
-            }.font(.system(size:11)).foregroundStyle(.secondary)
 
+            }
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
-    }
-    private func keycap(_ text: String) -> some View {
-        Text(text).font(.system(size:10,weight:.medium,design:.monospaced))
-            .padding(.horizontal,5).padding(.vertical,3)
-            .background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
     }
     private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")

@@ -65,9 +65,10 @@ for (key,tool,operation) in [("g",TransformTool.move,KeyboardTransform.Operation
     precondition(h.key(key) && h.workspace!.transformPanel == tool && h.workspace!.tool == tool && h.starts.isEmpty)
     precondition(h.key(key,repeatKey:true) && h.starts.isEmpty,"Held key must not enter instant mode")
     precondition(h.key(key) && h.starts == [operation],"Second explicit press must enter instant mode")
-    precondition(h.key("escape") && h.workspace!.transformPanel == nil)
+    precondition(h.key("escape") && h.workspace!.transformPanel == nil && h.workspace!.tool == tool,"Escape must disarm the shortcut without changing the active tool")
+    precondition(h.key("escape") && h.workspace!.tool == tool,"Repeated idle Escape keeps the tool active")
     h.starts = []
-    precondition(h.key(key) && h.starts.isEmpty,"After close, first press must open only")
+    precondition(h.key(key) && h.starts.isEmpty,"After Escape, first press must arm only")
 }
 for key in ["g","r","s"] {
     for (axisKey,axis) in [("x",0),("y",1),("z",2)] {

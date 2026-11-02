@@ -305,7 +305,7 @@ final class ViewportView: MTKView {
         guard !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil else { return false }
-        if event.keyCode == 53, workspace.transformPanel != nil {
+        if event.keyCode == 53, workspace.tool != .select, !workspace.selection.isEmpty {
             if !event.isARepeat { workspace.transformPanel = nil }
             return true
         }

@@ -54,6 +54,7 @@ final class Workspace: ObservableObject {
     private var inspectionTask: Task<Void, Never>?
     private var inspectedIDs: Set<UUID> = []
 
+    /// Shortcut arming state only; the visible numeric panel follows the active tool and selection.
     @Published var transformPanel: TransformTool?
     @Published var instantTransformActive = false
     @Published var transformReadout: KeyboardTransform.Value?
