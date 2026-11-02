@@ -26,7 +26,7 @@ struct MetalViewport: NSViewRepresentable {
         view.isSlicePreview = clipHeight != nil
         view.contentInsets = contentInsets
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
-        view.renderer?.update(objects: workspace.objects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
+        view.renderer?.update(objects: workspace.visibleObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? previewSupports : (workspace.showSupports ? workspace.supportMesh : nil),
                               plateDrop: clipHeight != nil ? previewLift : (workspace.showSupports && workspace.supportMesh != nil ? Float(workspace.supportPlan?.lift ?? 0) : 0))
         view.updateCameraControls()
@@ -172,7 +172,7 @@ final class ViewportView: MTKView {
     }
     private func pickClick(at point: NSPoint, extend: Bool) {
         guard let renderer, let workspace else { return }
-        let ray = renderer.ray(point: point, size: bounds.size), objects = workspace.objects
+        let ray = renderer.ray(point: point, size: bounds.size), objects = workspace.visibleObjects
         picking?.cancel()
         picking = Task {
             let worker = Task.detached(priority: .userInitiated) { try pick(objects: objects, origin: ray.0, direction: ray.1) }
@@ -205,7 +205,7 @@ final class ViewportView: MTKView {
         guard let renderer, let workspace else { return }
         let rectangle = box.rectangle.intersection(interactionRect)
         guard !rectangle.isNull, !rectangle.isEmpty else { return }
-        let objects = workspace.objects, revision = workspace.plateRevision
+        let objects = workspace.visibleObjects, revision = workspace.plateRevision
         let matrix = renderer.viewProjection(size: bounds.size)
         let size = SIMD2(Float(bounds.width),Float(bounds.height))
         picking?.cancel()
@@ -309,7 +309,7 @@ final class ViewportView: MTKView {
             if !event.isARepeat { workspace.transformPanel = nil }
             return true
         }
-        guard !workspace.selection.isEmpty else { return false }
+        guard !workspace.selectedObjects.isEmpty else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool != .select,
            event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
@@ -333,7 +333,7 @@ final class ViewportView: MTKView {
     private func beginModal(_ operation: KeyboardTransform.Operation,axis: Int? = nil,excluding: Bool = false) -> Bool {
         guard modal == nil, drag == nil, boxDrag == nil, !cameraDrag.isActive, !isSlicePreview,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
-              workspace.busyMessage == nil, !workspace.selection.isEmpty, let renderer, let window else { return false }
+              workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty, let renderer, let window else { return false }
         picking?.cancel()
         let boxes = workspace.selectedObjects.map(\.worldBounds)
         let pivot = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] }).center
@@ -673,7 +673,7 @@ private final class CameraNavigationButton: NSButton {
         case .zoom: viewport.renderer?.camera.zoom(-0.15)
         case .pan: break // Pan is a continuous drag interaction.
         case .focus:
-            let bounds = workspace.selectionBounds ?? (workspace.objects.isEmpty ? nil : Bounds(points: workspace.objects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] }))
+            let bounds = workspace.selectionBounds ?? (workspace.visibleObjects.isEmpty ? nil : Bounds(points: workspace.visibleObjects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] }))
             if let bounds { workspace.cameraCommand = .init(action: .frame(bounds)) }
         case .projection: viewport.renderer?.camera.orthographic.toggle()
         }

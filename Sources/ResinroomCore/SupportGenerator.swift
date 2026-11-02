@@ -192,6 +192,7 @@ public enum SLASupports {
     /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
     public static func plan(_ objects: [SceneObject], settings: Settings, thickness: Double,
                             isCancelled: @Sendable () -> Bool = { false }) throws -> Plan {
+        let objects = objects.filter(\.isVisible)
         let world = SupportGeometry(objects)
         guard !world.triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
         let lift = settings.padThickness + settings.elevation, cover = settings.spacing * 0.75
@@ -413,7 +414,8 @@ extension PlateExport {
                                           settings: SLASupports.Settings = .init(), antialias: Bool = true,
                                           progress: @escaping @Sendable (Double) -> Void = { _ in },
                                           isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
-        guard !objects.isEmpty else { throw ModelError.invalid("There is nothing on the plate to export.") }
+        let objects = objects.filter(\.isVisible)
+        guard !objects.isEmpty else { throw ModelError.invalid("There are no visible objects to export.") }
         let lift = settings.padThickness + settings.elevation
         for object in objects {
             let b = object.worldBounds

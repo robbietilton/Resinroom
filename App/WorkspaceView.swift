@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
+    @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
 
@@ -111,7 +112,7 @@ struct WorkspaceView: View {
 
         .task(id: workspace.tab == .preview ? workspace.plateRevision.uuidString : "") {
             if workspace.tab == .preview && !workspace.showExternalPrint {
-                preview.slicePlate(objects: workspace.objects, material: workspace.material,
+                preview.slicePlate(objects: workspace.visibleObjects, material: workspace.material,
                                    settings: workspace.generateSupports ? workspace.supportSettings : nil,
                                    revision: workspace.plateRevision)
             }
@@ -170,10 +171,11 @@ struct WorkspaceView: View {
                         .frame(width: 72)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab ? Color.white : Color.secondary)
+                        .foregroundStyle(workspace.tab == tab || hoveredTab == tab ? Color.white : Color.secondary)
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:.black))
+                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator))
+                .onHover { hoveredTab = $0 ? tab : nil }
                 .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
             }
         }
@@ -205,10 +207,10 @@ struct WorkspaceView: View {
             Spacer(minLength: 0)
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
-                    .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
+                    .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
                 .help("Suggest orientations for all parts, arrange with space for support bases, and generate supports using your current settings. Undo restores the previous setup.")
-                .disabled(workspace.objects.isEmpty || workspace.busyMessage != nil)
+                .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             if !objectsPanelExpanded { objectsPanelToggle }
         }
         .disabled(workspace.busyMessage != nil)
@@ -226,12 +228,13 @@ struct WorkspaceView: View {
             List(selection: $workspace.selection) {
                 ForEach(workspace.objects) { object in
                     HStack(spacing: 10) {
-                        Image(systemName: "cube").foregroundStyle(workspace.selection.contains(object.id) ? accent : .secondary)
+                        ObjectVisibilityEye(workspace:workspace,object:object)
+                            .frame(width:22,height:24)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(object.name).lineLimit(1)
+                            Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
                             Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
                         }
-                        if !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
+                        if object.isVisible && !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
                     }.padding(.vertical, 5).tag(object.id)
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
@@ -328,7 +331,7 @@ struct PreviewModelChecks: View {
 
     var body: some View {
         PreviewDetailsSection("Model checks") {
-            ForEach(Array(workspace.objects.enumerated()), id: \.element.id) { index, object in
+            ForEach(Array(workspace.visibleObjects.enumerated()), id: \.element.id) { index, object in
                 if index > 0 { Divider().overlay(AppTheme.propertySeparator) }
                 VStack(alignment: .leading, spacing: 8) {
                     Button { workspace.select(object.id) } label: {
@@ -818,5 +821,70 @@ struct PrinterStatusBadge: View {
             .background(color.opacity(compact ? 0 : 0.1),in: Capsule())
             .help(printer.statusText)
             .accessibilityLabel("Printer status: \(title)")
+    }
+}
+
+
+/// Native tracking preserves single-click and drag-across-eyes behavior inside the list.
+private struct ObjectVisibilityEye: NSViewRepresentable {
+    @ObservedObject var workspace: Workspace
+    let object: SceneObject
+    func makeNSView(context: Context) -> VisibilityEyeButton { VisibilityEyeButton(frame:.zero) }
+    func updateNSView(_ button: VisibilityEyeButton,context: Context) {
+        button.workspace = workspace; button.objectID = object.id
+        button.image = NSImage(systemSymbolName:object.isVisible ? "eye" : "eye.slash",accessibilityDescription:nil)
+        button.contentTintColor = object.isVisible ? .labelColor : .secondaryLabelColor
+        button.isEnabled = workspace.busyMessage == nil && !workspace.instantTransformActive
+        button.setAccessibilityLabel("\(object.isVisible ? "Hide" : "Show") \(object.name)")
+    }
+}
+private final class VisibilityEyeButton: NSButton {
+    weak var workspace: Workspace?
+    var objectID: UUID?
+    private var painting = false
+    private var observers: [NSObjectProtocol] = []
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        title = ""; isBordered = false; imagePosition = .imageOnly
+        symbolConfiguration = NSImage.SymbolConfiguration(pointSize:13,weight:.regular)
+        target = self; action = #selector(toggleVisibility)
+    }
+    required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func toggleVisibility() {
+        guard isEnabled,let objectID,let workspace,workspace.beginVisibilityPaint(objectID) else { return }
+        workspace.endVisibilityPaint()
+    }
+    override func mouseDown(with event:NSEvent) {
+        guard isEnabled,let objectID,let workspace else { return }
+        window?.makeFirstResponder(self)
+        guard workspace.beginVisibilityPaint(objectID) else { return }
+        painting = true
+        for (name,object) in [(NSApplication.willResignActiveNotification,nil as AnyObject?),
+                              (NSWindow.didResignKeyNotification,window),(NSWindow.willCloseNotification,window)] {
+            observers.append(NotificationCenter.default.addObserver(forName:name,object:object,queue:.main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finishPainting() }
+            })
+        }
+    }
+    override func mouseDragged(with event:NSEvent) {
+        guard painting,let content = window?.contentView else { return }
+        _ = autoscroll(with:event)
+        var hit = content.hitTest(content.convert(event.locationInWindow,from:nil))
+        while let view = hit {
+            if let eye = view as? VisibilityEyeButton,eye.isEnabled,eye.workspace === workspace,let id = eye.objectID {
+                workspace?.paintVisibility(id); break
+            }
+            hit = view.superview
+        }
+    }
+    override func mouseUp(with event:NSEvent) { finishPainting() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { finishPainting() }
+    }
+    private func finishPainting() {
+        guard painting else { return }; painting = false
+        workspace?.endVisibilityPaint()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
     }
 }

@@ -13,6 +13,7 @@ public struct PlateSlice: Sendable {
     public init(objects: [SceneObject], thickness: Double, supports settings: SLASupports.Settings?,
                 width: Int = 1664, height: Int = 640,
                 isCancelled: @escaping @Sendable () -> Bool = { false }) throws {
+        let objects = objects.filter(\.isVisible)
         guard thickness.isFinite, (0.01...0.2).contains(thickness), width > 0, height > 0,
               width <= 4096, height <= 4096 else { throw ModelError.invalid("Invalid preview layer settings.") }
         for object in objects where !BuildPlate.contains(object.worldBounds) {

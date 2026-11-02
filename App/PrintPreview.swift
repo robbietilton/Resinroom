@@ -341,7 +341,7 @@ struct PrintPreviewView: View {
                     }
                     Text("Approximate: display-resolution volume, preset motion timing, excludes warmup and handling. Price is USD/litre.").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                if !workspace.objects.isEmpty {
+                if !workspace.visibleObjects.isEmpty {
                     PreviewModelChecks(workspace: workspace)
                 }
                 if preview.plate != nil {

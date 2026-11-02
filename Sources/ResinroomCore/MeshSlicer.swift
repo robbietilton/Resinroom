@@ -13,6 +13,7 @@ public struct MeshSlicer: Sendable {
     public let height: Double
 
     public init(objects: [SceneObject]) throws {
+        let objects = objects.filter(\.isVisible)
         var triangles: [Triangle] = []
         for object in objects {
             let m = object.transform.matrix, mesh = object.mesh
@@ -180,7 +181,8 @@ public enum PlateExport {
     public static func export(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil, antialias: Bool = false,
                               progress: @escaping @Sendable (Double) -> Void = { _ in },
                               isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
-        guard !objects.isEmpty else { throw ModelError.invalid("There is nothing on the plate to export.") }
+        let objects = objects.filter(\.isVisible)
+        guard !objects.isEmpty else { throw ModelError.invalid("There are no visible objects to export.") }
         for object in objects {
             let b = object.worldBounds
             guard BuildPlate.contains(b) else { throw ModelError.invalid("“\(object.name)” is outside the build volume.") }

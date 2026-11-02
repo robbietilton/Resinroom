@@ -177,8 +177,18 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public var name: String
     public let mesh: Mesh
     public var transform: Transform
+    public var isVisible = true
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
         self.name = name; self.mesh = mesh; self.transform = transform
+    }
+    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy:CodingKeys.self)
+        id = try values.decode(UUID.self,forKey:.id)
+        name = try values.decode(String.self,forKey:.name)
+        mesh = try values.decode(Mesh.self,forKey:.mesh)
+        transform = try values.decode(Transform.self,forKey:.transform)
+        isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
     }
     public var worldBounds: Bounds {
         let b = mesh.bounds; let m = transform.matrix

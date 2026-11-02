@@ -32,7 +32,7 @@ public enum SceneDuplicator {
         let minY = -Double(BuildPlate.size.y)/2+Double(margin)+halfHeight
         let maxY = Double(BuildPlate.size.y)/2-Double(margin)-halfHeight
         guard minX <= maxX, minY <= maxY else { throw noRoom }
-        let occupied = objects.map { Rect($0.worldBounds,padding: Double(padding)) }
+        let occupied = objects.filter(\.isVisible).map { Rect($0.worldBounds,padding: Double(padding)) }
         // Forbidden center rectangles; the extra micron avoids Float roundoff reducing the gap.
         let gap = Double(spacing)+0.001
         let forbidden = occupied.map { rect -> Rect in

@@ -37,6 +37,7 @@ final class Workspace {
     var tab: Tab = .prepare, busyMessage: String?
     var tool: TransformTool = .move, transformPanel: TransformTool?
     var selection: Set<Int> = [1]
+    var selectedObjects: [Int] { Array(selection) }
 }
 final class FakeWindow { func makeFirstResponder(_ responder: Any) {} }
 final class FakeRenderer { var highlightedAxis: Int? }

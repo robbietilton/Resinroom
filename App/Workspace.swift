@@ -93,8 +93,9 @@ final class Workspace: ObservableObject {
     private var recoveryWriting = false, recoveryPending = false
     private var generation = UUID()
     /// The single selected object, when exactly one is selected (numeric fields, mesh checks).
-    var selected: SceneObject? { selection.count == 1 ? objects.first { selection.contains($0.id) } : nil }
-    var selectedObjects: [SceneObject] { objects.filter { selection.contains($0.id) } }
+    var selected: SceneObject? { selection.count == 1 ? objects.first { $0.isVisible && selection.contains($0.id) } : nil }
+    var visibleObjects: [SceneObject] { objects.filter(\.isVisible) }
+    var selectedObjects: [SceneObject] { visibleObjects.filter { selection.contains($0.id) } }
     var selectionBounds: Bounds? {
         let boxes = selectedObjects.map(\.worldBounds)
         return boxes.isEmpty ? nil : Bounds(points: boxes.flatMap { [$0.minimum, $0.maximum] })
@@ -103,25 +104,57 @@ final class Workspace: ObservableObject {
         guard let id else { if !extend { selection = [] }; return }
         if extend { if selection.contains(id) { selection.remove(id) } else { selection.insert(id) } } else { selection = [id] }
     }
-    func selectAll() { selection = Set(objects.map(\.id)) }
+    func selectAll() { selection = Set(visibleObjects.map(\.id)) }
     private func pruneSelection() {
         selection = selection.intersection(objects.map(\.id))
-        if selection.isEmpty, let last = objects.last { selection = [last.id] }
+        if selection.isEmpty, let last = visibleObjects.last { selection = [last.id] }
+    }
+    private var visibilityStart: HistoryState?
+    private var visibilityStroke: VisibilityStroke?
+    func beginVisibilityPaint(_ id: UUID) -> Bool {
+        guard busyMessage == nil,interactionStart == nil,visibilityStart == nil,
+              let object = objects.first(where:{ $0.id == id }) else { return false }
+        visibilityStart = historyState; visibilityStroke = VisibilityStroke(startingVisible:object.isVisible)
+        paintVisibility(id)
+        return true
+    }
+    func paintVisibility(_ id: UUID) {
+        guard visibilityStroke?.visit(id) == true,let visible = visibilityStroke?.visible,
+              let index = objects.firstIndex(where:{ $0.id == id }),objects[index].isVisible != visible else { return }
+        supportWork?.cancel(); supportGeneration = UUID(); supportPlan = nil; supportMesh = nil; supportMessage = nil
+        objects[index].isVisible = visible
+        if !visible { selection.remove(id) }
+    }
+    func endVisibilityPaint() {
+        guard let start = visibilityStart else { return }
+        visibilityStart = nil; visibilityStroke = nil
+        guard zip(start.objects,objects).contains(where:{ $0.isVisible != $1.isVisible }) else { return }
+        undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
+        redoStates.removeAll(); isDirty = true; refreshUndo()
+    }
+    private func mergeVisible(_ prepared: [SceneObject]) {
+        let replacements = Dictionary(uniqueKeysWithValues:prepared.map { ($0.id,$0) })
+        change { objects in
+            for i in objects.indices { if let replacement = replacements[objects[i].id] { objects[i] = replacement } }
+        }
     }
     var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
 
     func change(_ edit: (inout [SceneObject]) -> Void) {
+        endVisibilityPaint()
         undoStates.append(historyState)
         if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); edit(&objects); isDirty = true; refreshUndo()
     }
     private func refreshUndo() { canUndo = !undoStates.isEmpty; canRedo = !redoStates.isEmpty }
     func undo() {
+        endVisibilityPaint()
         guard busyMessage == nil, let previous = undoStates.popLast() else { return }
         redoStates.append(historyState); objects = previous.objects; material = previous.material; generateSupports = previous.supportsEnabled; supportSettings = previous.settings; isDirty = true; refreshUndo()
         pruneSelection()
     }
     func redo() {
+        endVisibilityPaint()
         guard busyMessage == nil, let next = redoStates.popLast() else { return }
         undoStates.append(historyState); objects = next.objects; material = next.material; generateSupports = next.supportsEnabled; supportSettings = next.settings; isDirty = true; refreshUndo()
         pruneSelection()
@@ -155,13 +188,13 @@ final class Workspace: ObservableObject {
         }
     }
     private func scheduleInspections() {
-        let ids = Set(objects.map { $0.mesh.id })
+        let ids = Set(visibleObjects.map { $0.mesh.id })
         guard ids != inspectedIDs else { return }
         inspectedIDs = ids; inspectionTask?.cancel()
         inspections = inspections.filter { ids.contains($0.key) }
         inspectionMessages = inspectionMessages.filter { ids.contains($0.key) }
         var unique: [UUID: Mesh] = [:]
-        for object in objects where inspections[object.mesh.id] == nil { unique[object.mesh.id] = object.mesh }
+        for object in visibleObjects where inspections[object.mesh.id] == nil { unique[object.mesh.id] = object.mesh }
         let meshes = Array(unique.values)
         for mesh in meshes { inspectionMessages[mesh.id] = "Checking mesh…" }
         inspectionTask = Task {
@@ -204,7 +237,7 @@ final class Workspace: ObservableObject {
         guard let start = interactionStart else { return }; interactionStart = nil
         let changedIDs = Set(zip(start.objects, objects).filter { $0.transform != $1.transform }.map { $1.id })
         guard !changedIDs.isEmpty else { return }
-        BuildPlate.raiseToPlate(&objects, ids: selection.union(changedIDs))
+        BuildPlate.raiseToPlate(&objects, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
         guard zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) else { return }
         undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); isDirty = true; refreshUndo()
@@ -212,20 +245,20 @@ final class Workspace: ObservableObject {
     /// Centres the selection as a group, keeping the parts' relative positions, with its lowest point on the plate.
     func center() {
         guard let bounds = selectionBounds else { return }
-        let shift = SIMD3(bounds.center.x, bounds.center.y, bounds.minimum.z), ids = selection
+        let shift = SIMD3(bounds.center.x, bounds.center.y, bounds.minimum.z), ids = Set(selectedObjects.map(\.id))
         change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].transform.position -= shift } }
     }
     func arrange() {
-        guard busyMessage == nil, !objects.isEmpty else { return }
-        let snapshot = objects
+        guard busyMessage == nil, !visibleObjects.isEmpty else { return }
+        let snapshot = visibleObjects
         busyMessage = "Arranging parts…"
         job = Task {
             do {
                 let arranged = try await Task.detached(priority: .userInitiated) {
                     try PlateArranger.arrange(snapshot)
                 }.value
-                if zip(objects, arranged).contains(where: { $0.transform != $1.transform }) {
-                    change { $0 = arranged }
+                if zip(visibleObjects, arranged).contains(where: { $0.transform != $1.transform }) {
+                    mergeVisible(arranged)
                 }
                 busyMessage = nil
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
@@ -233,9 +266,9 @@ final class Workspace: ObservableObject {
     }
     /// Prepare a complete snapshot off the main thread and commit only after every stage succeeds.
     func autoPrepare() {
-        guard busyMessage == nil, !objects.isEmpty else { return }
+        guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         guard supportSettings.isValid else { errorMessage = "Fix the support settings before auto-preparing."; return }
-        let snapshot = objects, settings = supportSettings, revision = plateRevision
+        let snapshot = visibleObjects, settings = supportSettings, revision = plateRevision
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset: $0).thickness } ?? 0.05
         let request = UUID(); generation = request
         busyMessage = "Auto-preparing · Finding orientations…"
@@ -262,7 +295,7 @@ final class Workspace: ObservableObject {
                 }
                 installingAutoPrepare = true
                 supportWork?.cancel(); supportGeneration = UUID()
-                change { $0 = result.objects }
+                mergeVisible(result.objects)
                 generateSupports = true
                 installSupportPlan(result.supports,mesh: mesh)
                 installingAutoPrepare = false
@@ -275,8 +308,8 @@ final class Workspace: ObservableObject {
         }
     }
     func drop() {
-        guard !selection.isEmpty else { return }
-        let ids = selection
+        guard !selectedObjects.isEmpty else { return }
+        let ids = Set(selectedObjects.map(\.id))
         change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].dropToPlate() } }
     }
     func duplicateFromKeyboard() {
@@ -397,7 +430,7 @@ final class Workspace: ObservableObject {
     }
 
     func exportPrint() {
-        guard busyMessage == nil, !objects.isEmpty else { return }
+        guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         var withSupports = generateSupports
         var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
         if template == nil { template = chooseTemplate() }
@@ -417,7 +450,7 @@ final class Workspace: ObservableObject {
             }
             let alert = NSAlert(); alert.messageText = "Export a print file"
             alert.informativeText = """
-            \(objects.count == 1 ? "1 part" : "\(objects.count) parts"). With supports, Resinroom adds pillars with cone tips under every overhang and low point (flatter than 45°), on a 1 mm pad, with parts lifted 5 mm above it. These supports haven’t been proven in a print yet. Without supports, parts must rest flat on the plate.
+            \(visibleObjects.count == 1 ? "1 part" : "\(visibleObjects.count) parts"). With supports, Resinroom adds pillars with cone tips under every overhang and low point (flatter than 45°), on a 1 mm pad, with parts lifted 5 mm above it. These supports haven’t been proven in a print yet. Without supports, parts must rest flat on the plate.
 
             \(summary)
 
@@ -436,7 +469,7 @@ final class Workspace: ObservableObject {
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
         panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let snapshot = objects, cancel = CancelFlag(), revision = UUID(), file = template
+        let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = template
         let supported = withSupports, supportSettingsSnapshot = supportSettings, slicedRevision = plateRevision
         guard !supported || supportSettings.isValid else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
@@ -474,6 +507,7 @@ final class Workspace: ObservableObject {
     }
 
     func save(asNew: Bool = false) {
+        endVisibilityPaint()
         guard busyMessage == nil else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         guard supportSettings.isValid else { errorMessage = "Fix the support settings before saving the project."; return }
@@ -498,7 +532,7 @@ final class Workspace: ObservableObject {
         guard !installingAutoPrepare else { return }
         supportWork?.cancel()
         let revision = UUID(); supportGeneration = revision
-        guard showSupports, !objects.isEmpty else { supportPlan = nil; supportMesh = nil; supportMessage = nil; return }
+        guard showSupports, !visibleObjects.isEmpty else { supportPlan = nil; supportMesh = nil; supportMessage = nil; return }
         guard supportSettings.isValid else { supportMessage = "Some support values are out of range."; return }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.planSupports(revision) } }
         supportWork = work
@@ -506,7 +540,7 @@ final class Workspace: ObservableObject {
     }
 
     private func planSupports(_ revision: UUID) {
-        let snapshot = objects, settings = supportSettings
+        let snapshot = visibleObjects, settings = supportSettings
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset: $0).thickness } ?? 0.05
         supportMessage = "Planning supports…"
         Task {
