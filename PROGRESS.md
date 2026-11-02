@@ -1200,3 +1200,9 @@ Also applied the user's approved tab hover: inactive tabs use subtle #242424 and
 Validation: Release build; `bash Scripts/test.sh` (155 tests, 2 optional skips, 0 failures, 42 factory profiles); `swift Scripts/check-visibility-paint.swift` (actual workspace methods with inert adapters: fixed-state drag, one undo per gesture, single click, selection cleanup/busy guards); transform shortcut regression script; `git diff --check` passed. New core tests cover project visibility round-trip/legacy default, hidden-object exclusion from supports/layers, all-hidden rejection, and identical decoded PP1 layers with hidden objects present for both supported/unsupported exports. No UI automation/screenshots or live printer actions.
 
 Next manual check: eye single click, drag down/up across mixed visible/hidden rows, undo/redo a whole swipe, save/reopen hidden state, verify no hidden models/supports in Preview, and verify new inactive-tab hover. Prior physical/live-P1 validation remains pending.
+
+## Preview support color follows model hue — 2026-11-01
+
+In Preview's 3D/split model viewport, support geometry now uses the same blue-grey base color as its models, darkened by 20% in linear RGB (a subtle perceptual darkening). The model base constant is shared with support tint derivation to avoid mismatched hues. Prepare's existing ivory support color and slice/island overlays are unchanged. Current models share one global viewport color; no per-object material colors or support ownership scheme was added.
+
+Validation: Release build and `git diff --check` passed. No new tests for render-color-only change; no UI automation or printer actions. Next manual check: Preview 3D/split supports match model hue and read slightly darker while scrubbing; prior backlog unchanged.

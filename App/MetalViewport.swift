@@ -1073,15 +1073,18 @@ final class Renderer: NSObject, MTKViewDelegate {
             uniforms(lowered,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
             encoder.setVertexBuffer(axis,offset: 0,index: 0); encoder.drawPrimitives(type: .line,vertexStart: i*2,vertexCount: 2)
         }
+        let objectColor = SIMD4<Float>(0.52,0.62,0.74,1)
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
-            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : SIMD4(0.52,0.62,0.74,1)
+            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
             uniforms(object.transform.matrix,color)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }
         if let supports, let mesh = cache[supports.id] {
-            uniforms(matrix_identity_float4x4,SIMD4(0.80,0.78,0.70,1))
+            let supportColor = clipHeight == nil ? SIMD4<Float>(0.80,0.78,0.70,1)
+                : SIMD4<Float>(objectColor.x*0.8,objectColor.y*0.8,objectColor.z*0.8,1)
+            uniforms(matrix_identity_float4x4,supportColor)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }
