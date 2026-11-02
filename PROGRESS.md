@@ -1268,3 +1268,9 @@ Validation: Release build and git diff --check passed. UI-only visibility change
 ## Center-point reset icon — 2026-11-01
 
 User chose option D from the zeroing icon comparison. Replaced the transform Reset symbol with smallcircle.filled.circle (outlined circle with filled center dot). Default-value visibility, behavior, size, hover and accessibility remain unchanged. Validation: Release build and git diff --check passed; no tests needed for symbol-only change. Relaunched the new build. Prior Finder activation limitation and print-validation backlog remain.
+
+## Preserve camera on model import — 2026-11-01
+
+Removed frameSelection() from Workspace.importModel's successful completion. File-picker, window/Dock drops, Finder model opening and sequential multi-model batches share this path: imported parts are still selected and centered on the plate, but camera target/orientation/zoom/projection stay unchanged. Explicit Focus Selected remains available. Sample-block and saved-project opening behavior are outside this request and unchanged.
+
+Validation: Release build, shared-route inspection and git diff --check passed. No new tests for the single removed camera command; no UI automation. Relaunched for manual testing. Prior Finder preview activation limitation and physical validation backlog remain.

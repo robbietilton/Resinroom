@@ -410,7 +410,8 @@ final class Workspace: ObservableObject {
                 var object = SceneObject(name: url.deletingPathExtension().lastPathComponent, mesh: mesh)
                 object.centerOnPlate(); change { $0.append(object) }
                 importedIDs.insert(object.id); selection = importedIDs
-                busyMessage = nil; frameSelection()
+                // Import selects the new parts without changing the current camera.
+                busyMessage = nil
                 advanceImportQueue()
             } catch {
                 guard generation == revision else { return }
