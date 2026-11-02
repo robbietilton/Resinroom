@@ -1346,3 +1346,7 @@ X-Ray now runs after the existing gradient, lowered build plate/grid, FRONT labe
 ## Neutral matte build plate — 2026-11-02
 
 Removed blue tint from analytic grid and perimeter: equal RGB channels at similar brightness. Plate base was already neutral; shader explicitly keeps it neutral. Added a restrained broad neutral environment-light patch (maximum +0.003 linear intensity) for a subtle matte/diffuse surface appearance. This is soft illumination, not a screen-space reflection of models. Front marker/accent and axis identifiers retain their semantic colors. Shared plate shader covers normal and X-Ray environments. Release build, normal shader pixel regressions and diff check passed; relaunched. No extra render passes/textures or continuous rendering.
+
+## X-Ray Preview current-section overlay — 2026-11-02
+
+Restored the current sliced layer over the 3D X-Ray radiograph at alpha 0.5. Uses the existing section raster: empty pixels discarded, orange section and red island markings retain their colors at half opacity. Draws after radiography so the current layer remains visible while scrubbing. Regular shaded Preview keeps full-opacity section. Release build, existing shader regressions and diff check passed; relaunched for user verification.

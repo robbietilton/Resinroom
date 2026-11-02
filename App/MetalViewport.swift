@@ -1146,6 +1146,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                                  draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                  contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
                                  blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true)
+                encodeXRaySlice(command:command,pass:pass,vp:vp)
                 present(command,drawable:drawable,in:view); return
             } catch {
                 workspace.xrayEnabled = false; workspace.errorMessage = "X-Ray: \(error.localizedDescription)"
@@ -1191,6 +1192,29 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         encoder.endEncoding()
         present(command,drawable: drawable,in: view)
+    }
+
+    /// The current section stays legible over the radiograph without hiding its density detail.
+    private func encodeXRaySlice(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,vp:simd_float4x4) {
+        guard let height = clipHeight, let sectionTexture else { return }
+        let x = BuildPlate.size.x/2, y = BuildPlate.size.y/2, z = height+0.002
+        let points:[SIMD3<Float>] = [[-x,-y,z],[x,-y,z],[x,y,z],[-x,-y,z],[x,y,z],[-x,y,z]]
+        let vertices = points.map { Vertex(position:$0,normal:SIMD3(0,0,1)) }
+        guard let buffer = device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<Vertex>.stride) else { return }
+        let layer = MTLRenderPassDescriptor()
+        layer.colorAttachments[0].texture = pass.colorAttachments[0].texture
+        layer.colorAttachments[0].loadAction = .load; layer.colorAttachments[0].storeAction = .store
+        layer.depthAttachment.texture = pass.depthAttachment.texture
+        layer.depthAttachment.loadAction = .clear; layer.depthAttachment.storeAction = .dontCare
+        guard let e = command.makeRenderCommandEncoder(descriptor:layer) else { return }
+        var color = AppTheme.accentRGBA; color.w = 0.5
+        var u = Uniforms(viewProjection:vp,model:matrix_identity_float4x4,color:color,options:SIMD4(3,0,0,0))
+        e.setRenderPipelineState(pipeline); e.setDepthStencilState(overlay); e.setCullMode(.none)
+        e.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+        e.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+        e.setFragmentTexture(sectionTexture,index:0); e.setFragmentTexture(plateLabel,index:1)
+        e.setVertexBuffer(buffer,offset:0,index:0)
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6); e.endEncoding()
     }
 
     /// Native path rasterization and the Metal drawable must become visible together.
@@ -1511,7 +1535,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
             float4 pixel = section.sample(s,in.plateXY/float2(223,126)+0.5);
             if (pixel.a < 0.01) discard_fragment();
-            return pixel.r > pixel.g*1.5 ? float4(1,0.12,0.18,1) : float4(u.color.rgb,1);
+            return pixel.r > pixel.g*1.5 ? float4(1,0.12,0.18,u.color.a) : u.color;
         }
         if (u.options.x > 1.5) {
             // Grid and plate share one fragment/depth value: no competing line primitives.
