@@ -245,10 +245,15 @@ public struct Project: Codable, Sendable {
     public var material: MaterialProfile?
     public var supportSettings: SLASupports.Settings?
     public var supportsEnabled: Bool?
+    public var thumbnailPNG: Data?
+    enum CodingKeys: String, CodingKey {
+        case formatVersion, objects, material, supportSettings, supportsEnabled
+        case thumbnailPNG = "_thumbnailPNG"
+    }
     public init(objects: [SceneObject], material: MaterialProfile? = nil,
-                supportSettings: SLASupports.Settings? = nil,supportsEnabled: Bool? = nil) {
+                supportSettings: SLASupports.Settings? = nil,supportsEnabled: Bool? = nil, thumbnailPNG: Data? = nil) {
         formatVersion = 2; self.objects = objects; self.material = material
-        self.supportSettings = supportSettings; self.supportsEnabled = supportsEnabled
+        self.supportSettings = supportSettings; self.supportsEnabled = supportsEnabled; self.thumbnailPNG = thumbnailPNG
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
@@ -272,7 +277,13 @@ public struct Project: Codable, Sendable {
         return result
     }
     /// Always writes the current format, even for a project that was read from an older one.
-    public func data() throws -> Data { try JSONEncoder().encode(Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:supportsEnabled)) }
+    public func data() throws -> Data {
+        let encoder = JSONEncoder()
+        // A bounded reader in Finder can read the image without decoding large model arrays.
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(Project(objects: objects, material: material, supportSettings: supportSettings,
+                                          supportsEnabled: supportsEnabled, thumbnailPNG: thumbnailPNG))
+    }
 }
 
 extension SIMD3 where Scalar == Float {

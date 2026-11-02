@@ -530,10 +530,17 @@ final class Workspace: ObservableObject {
             guard panel.runModal() == .OK else { return }; destination = panel.url
         }
         guard let destination else { return }
-        let snapshot = Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:generateSupports); busyMessage = "Saving project…"
+        let snapshot = Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:generateSupports)
+        let thumbnailSupports = supportMeshes, thumbnailLift = supportPreviewLift
+        busyMessage = "Saving project…"
         job = Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try snapshot.data().write(to: destination, options: .atomic) }.value
+                try await Task.detached(priority: .userInitiated) {
+                    var project = snapshot
+                    // Thumbnail failure must never prevent saving the actual project.
+                    project.thumbnailPNG = try? ProjectThumbnailRenderer.render(objects: snapshot.objects,supports: thumbnailSupports,lift: thumbnailLift)
+                    try project.data().write(to: destination, options: .atomic)
+                }.value
                 projectURL = destination; isDirty = false; busyMessage = nil
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
         }

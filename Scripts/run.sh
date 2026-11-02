@@ -24,5 +24,7 @@ mkdir -p "$installed_path"
 registration=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 # Keep one stable runnable location; don't leave a temporary build as an Open With/Dock handler.
 "$registration" -u "$app_path" || true
+# Older Debug registrations otherwise compete with the stable installed app.
+"$registration" -u "$build_root/Build/Products/Debug/Resinroom.app" || true
 "$registration" -f "$installed_path"
 open "$installed_path"
