@@ -1206,3 +1206,9 @@ Next manual check: eye single click, drag down/up across mixed visible/hidden ro
 In Preview's 3D/split model viewport, support geometry now uses the same blue-grey base color as its models, darkened by 20% in linear RGB (a subtle perceptual darkening). The model base constant is shared with support tint derivation to avoid mismatched hues. Prepare's existing ivory support color and slice/island overlays are unchanged. Current models share one global viewport color; no per-object material colors or support ownership scheme was added.
 
 Validation: Release build and `git diff --check` passed. No new tests for render-color-only change; no UI automation or printer actions. Next manual check: Preview 3D/split supports match model hue and read slightly darker while scrubbing; prior backlog unchanged.
+
+## Consistent support hue in Prepare and Preview — 2026-11-01
+
+User still saw ivory/yellow supports after the previous Preview-only change. Removed the conditional Prepare fallback so all 3D viewport support geometry uses the model's blue-grey base hue darkened by 20% in linear RGB. This also avoids the old color while a Preview slice height is temporarily unavailable. Slice/island overlays unchanged.
+
+Validation: Release build and `git diff --check` passed. No tests for uniform-color-only change or UI automation. Next manual check: supports are blue-grey/darker in Prepare as well as split/3D Preview; prior backlog unchanged.
