@@ -246,6 +246,14 @@ final class Workspace: ObservableObject {
         redoStates.removeAll(); isDirty = true; refreshUndo()
     }
     /// Centres the selection as a group, keeping the parts' relative positions, with its lowest point on the plate.
+    func resetTransform(_ tool: TransformTool) {
+        guard busyMessage == nil,interactionStart == nil,!selectedObjects.isEmpty else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        let component: TransformReset.Component = tool == .rotate ? .rotate : (tool == .scale ? .scale : .move)
+        let next = TransformReset.applying(to:objects,selection:selection,component:component)
+        guard zip(objects,next).contains(where:{ $0.transform != $1.transform }) else { return }
+        change { $0 = next }
+    }
     func center() {
         guard let bounds = selectionBounds else { return }
         let shift = SIMD3(bounds.center.x, bounds.center.y, bounds.minimum.z), ids = Set(selectedObjects.map(\.id))

@@ -409,7 +409,18 @@ private struct QuickTransformPanel: View {
     let tool: TransformTool
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            Text(tool.rawValue).font(.system(size:13,weight:.semibold))
+            HStack {
+                Text(tool.rawValue).font(.system(size:13,weight:.semibold))
+                Spacer()
+                Button { workspace.resetTransform(tool) } label: {
+                    Image(systemName:"arrow.counterclockwise").font(.system(size:11,weight:.medium))
+                        .frame(width:22,height:22)
+                }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.secondary)
+                    .disabled(workspace.instantTransformActive || workspace.busyMessage != nil)
+                    .help(tool == .move ? "Center selection on the plate and drop to its surface" :
+                          (tool == .rotate ? "Reset selected rotations to 0°" : "Restore selected objects to their imported size (100%)"))
+                    .accessibilityLabel("Reset \(tool.rawValue)")
+            }
             if workspace.instantTransformActive {
                 Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
                     .font(.system(size:11)).foregroundStyle(.secondary)

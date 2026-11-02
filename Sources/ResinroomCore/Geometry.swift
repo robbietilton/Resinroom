@@ -140,6 +140,10 @@ public struct Transform: Codable, Sendable, Equatable {
         result.position = pivot + (position - pivot) * factor
         return result
     }
+    /// Restore imported size/shape, including nonuniform world-axis stretching.
+    public func resettingScale() -> Transform {
+        var result = self; result.scale = 1; result.deformation = nil; return result
+    }
     private var deformationIsValid: Bool {
         guard let m = deformation?.matrix else { return true }
         let columns = [m.columns.0,m.columns.1,m.columns.2]
