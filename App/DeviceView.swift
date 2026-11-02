@@ -97,7 +97,8 @@ struct DeviceView: View {
     }
     private var printerCard: some View {
         card("Printer") {
-            Image("PhotonP1").resizable().aspectRatio(contentMode:.fit).frame(maxWidth:.infinity).frame(height:180)
+            Image("PhotonP1").resizable().aspectRatio(contentMode:.fit).frame(maxWidth:.infinity)
+                .clipShape(RoundedRectangle(cornerRadius:4,style:.continuous))
                 .accessibilityLabel("Anycubic Photon P1 printer")
             HStack {
                 Text(store.selected?.name ?? "Photon P1").font(.system(size:14,weight:.semibold))

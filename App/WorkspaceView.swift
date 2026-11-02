@@ -173,7 +173,7 @@ struct WorkspaceView: View {
                         .foregroundStyle(workspace.tab == tab ? Color.white : Color.secondary)
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab))
+                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:.black))
                 .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
             }
         }

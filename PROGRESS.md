@@ -1182,3 +1182,9 @@ Lightened the shared Prepare/Preview/Monitor tab container from white 4.5% to 8%
 Removed the explicit Home camera command after Arrange and Auto-prepare. Both continue moving/preparing geometry and updating supports/history as before, but leave the current camera target, rotation, zoom and projection unchanged. Renderer already applies camera changes only when the command UUID changes, so no additional renderer behavior was needed.
 
 Validation: Release build and `git diff --check` passed. No new tests for removal of two presentation commands; no UI automation or printer actions. Next manual check: pan/orbit/zoom to a distinct view, run either action and verify view stays fixed while objects update. Prior backlog unchanged.
+
+## Inactive tab hover and Monitor image gutters — 2026-11-01
+
+Completed both interrupted requests. Inactive Prepare/Preview/Monitor tabs now hover black using a per-style hover color override; default button hover, active orange hover and pressed colors are unchanged. Monitor's printer photo now uses the full inner card width at its original aspect ratio instead of the fixed 180 pt fit height, with a subtle 4 pt continuous corner clip. Existing card gutters remain.
+
+Validation: Release build and `git diff --check` passed. No new tests for presentation-only changes; no UI automation/screenshots or printer actions. Next manual check: inactive tab hover black while other hovers remain as before; photo aligns with printer card content gutters and has rounded corners. Prior backlog unchanged.

@@ -31,6 +31,7 @@ private struct ButtonSurface: ViewModifier {
     let cornerRadius: CGFloat
     var selected = false
     var pressed = false
+    var hoverBackground: Color = AppTheme.controlPressed
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     private var fill: Color {
@@ -39,7 +40,7 @@ private struct ButtonSurface: ViewModifier {
             return pressed ? Color(red:0.82,green:0.19,blue:0.05) :
                 (hovered ? Color(red:1,green:0.30,blue:0.12) : AppTheme.accent)
         }
-        return pressed ? Color.white.opacity(0.24) : (hovered ? AppTheme.controlPressed : background)
+        return pressed ? Color.white.opacity(0.24) : (hovered ? hoverBackground : background)
     }
     func body(content: Content) -> some View {
         content
@@ -52,9 +53,10 @@ struct SurfaceButtonStyle: ButtonStyle {
     var background: Color = .clear
     var cornerRadius: CGFloat = 7
     var selected = false
+    var hoverBackground: Color = AppTheme.controlPressed
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.modifier(ButtonSurface(background:background,cornerRadius:cornerRadius,
-                                                    selected:selected,pressed:configuration.isPressed))
+                                                    selected:selected,pressed:configuration.isPressed,hoverBackground:hoverBackground))
     }
 }
 struct NeutralButtonStyle: ButtonStyle {
