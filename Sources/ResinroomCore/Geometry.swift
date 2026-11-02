@@ -176,12 +176,33 @@ public struct Transform: Codable, Sendable, Equatable {
     }
 }
 
+/// Shared by value copies, but keyed by the complete transform. Excluded from saved files.
+private final class SceneBoundsCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entry:(Transform,Bounds)?
+    func bounds(mesh:Mesh,transform:Transform) -> Bounds {
+        lock.lock(); defer { lock.unlock() }
+        if let (previous,bounds) = entry, previous == transform { return bounds }
+        let matrix = transform.matrix
+        var low = SIMD3<Float>(repeating:.infinity), high = SIMD3<Float>(repeating:-.infinity)
+        for point in mesh.positions {
+            let world = matrix*SIMD4(point,1)
+            let p = SIMD3(world.x,world.y,world.z)
+            low = simd_min(low,p); high = simd_max(high,p)
+        }
+        var result = mesh.bounds; result.minimum = low; result.maximum = high
+        entry = (transform,result)
+        return result
+    }
+}
+
 public struct SceneObject: Codable, Sendable, Identifiable {
     public var id = UUID()
     public var name: String
     public let mesh: Mesh
     public var transform: Transform
     public var isVisible = true
+    private var boundsCache = SceneBoundsCache()
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
         self.name = name; self.mesh = mesh; self.transform = transform
     }
@@ -195,14 +216,7 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
     }
     public var worldBounds: Bounds {
-        let b = mesh.bounds; let m = transform.matrix
-        return Bounds(points: [b.minimum.x,b.maximum.x].flatMap { x in
-            [b.minimum.y,b.maximum.y].flatMap { y in
-                [b.minimum.z,b.maximum.z].map { z in
-                    let p = m * SIMD4(x,y,z,1); return SIMD3(p.x,p.y,p.z)
-                }
-            }
-        })
+        boundsCache.bounds(mesh:mesh,transform:transform)
     }
     public mutating func centerOnPlate() {
         let b = worldBounds; transform.position -= SIMD3(b.center.x,b.center.y,b.minimum.z)

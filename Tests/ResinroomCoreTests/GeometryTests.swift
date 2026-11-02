@@ -177,6 +177,6 @@ final class GeometryTests: XCTestCase {
         let matrix = objects[0].transform.matrix
         let lowest = mesh.positions.map { (matrix * SIMD4($0, 1)).z }.min()!
         XCTAssertEqual(lowest, 0, accuracy: 0.0001)
-        XCTAssertLessThan(objects[0].worldBounds.minimum.z, -0.4, "The empty bounding-box corner must not make the real mesh float")
+        XCTAssertEqual(objects[0].worldBounds.minimum.z, lowest, accuracy:0.0001, "Bounds must follow the real surface, not empty rotated box corners")
     }
 }

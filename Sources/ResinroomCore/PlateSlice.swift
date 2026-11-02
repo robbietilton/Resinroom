@@ -22,8 +22,11 @@ public struct PlateSlice: Sendable {
         slicer = try MeshSlicer(objects: objects)
         if let settings {
             guard settings.isValid else { throw ModelError.invalid("Adjust the support settings in Prepare before slicing.") }
-            supports = try SLASupports.plan(objects, settings: settings, thickness: thickness, isCancelled: isCancelled)
             lift = settings.padThickness + settings.elevation
+            guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {
+                throw ModelError.invalid("Parts and supports exceed the build height.")
+            }
+            supports = try SLASupports.plan(objects, settings: settings, thickness: thickness, isCancelled: isCancelled)
         } else { supports = nil; lift = 0 }
         guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {
             throw ModelError.invalid("Parts and supports exceed the build height.")
