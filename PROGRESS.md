@@ -1350,3 +1350,7 @@ Removed blue tint from analytic grid and perimeter: equal RGB channels at simila
 ## X-Ray Preview current-section overlay — 2026-11-02
 
 Restored the current sliced layer over the 3D X-Ray radiograph at alpha 0.5. Uses the existing section raster: empty pixels discarded, orange section and red island markings retain their colors at half opacity. Draws after radiography so the current layer remains visible while scrubbing. Regular shaded Preview keeps full-opacity section. Release build, existing shader regressions and diff check passed; relaunched for user verification.
+
+## Dimmer plate grid — 2026-11-02
+
+Reduced neutral grid-line linear intensity by 50% (0.083 -> 0.0415). Plate fill, perimeter and FRONT marker remain as before. Shared shader applies in normal and X-Ray views. Release build and diff check passed; relaunched.
