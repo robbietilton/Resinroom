@@ -178,7 +178,7 @@ struct WorkspaceView: View {
             }
         }
         .padding(6)
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .animation(.easeInOut(duration: 0.15), value: workspace.tab)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace")

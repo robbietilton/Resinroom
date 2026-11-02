@@ -1172,3 +1172,7 @@ Added a 4 pt gap between Move/Rotate/Scale buttons in the top toolbar, preservin
 ## Transform button gap refinement — 2026-11-01
 
 Reduced Move/Rotate/Scale gaps from 4 to 2 pt per user request. Release build and `git diff --check` passed. No new tests for this spacing-only change; no UI automation or printer actions. Prior validation backlog unchanged.
+
+## Lighter workspace tabs background — 2026-11-01
+
+Lightened the shared Prepare/Preview/Monitor tab container from white 4.5% to 8% over black. Selected orange and individual hover/press styles unchanged. Validation: Release build and `git diff --check` passed. No new tests for color-only change, UI automation or printer actions. Prior backlog unchanged.
