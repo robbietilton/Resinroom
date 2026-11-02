@@ -936,6 +936,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let pipeline: MTLRenderPipelineState
     private let selectionPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
+    private let cavityPipeline: MTLRenderPipelineState
     private let backgroundPipeline: MTLRenderPipelineState
     private let selectionDepth: MTLDepthStencilState
     private var selectionTexture: MTLTexture?
@@ -999,6 +1000,16 @@ final class Renderer: NSObject, MTKViewDelegate {
         background.colorAttachments[0].pixelFormat = view.colorPixelFormat
         background.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         backgroundPipeline = try device.makeRenderPipelineState(descriptor: background)
+        let cavity = MTLRenderPipelineDescriptor()
+        cavity.vertexFunction = library.makeFunction(name:"outlineVertex")
+        cavity.fragmentFunction = library.makeFunction(name:"cavityFragment")
+        cavity.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        cavity.colorAttachments[0].isBlendingEnabled = true
+        cavity.colorAttachments[0].sourceRGBBlendFactor = .destinationColor
+        cavity.colorAttachments[0].destinationRGBBlendFactor = .zero
+        cavity.colorAttachments[0].sourceAlphaBlendFactor = .zero
+        cavity.colorAttachments[0].destinationAlphaBlendFactor = .one
+        cavityPipeline = try device.makeRenderPipelineState(descriptor:cavity)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -1100,7 +1111,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         let showOutline = !selection.isEmpty && clipHeight == nil
-        if showOutline { pass.depthAttachment.storeAction = .store }
+        pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder
         encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
@@ -1112,7 +1123,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let workspace = self.view?.workspace {
                 u.gridColor = workspace.viewportColor("grid")
                 u.edgeColor = workspace.viewportColor("outline")
-                u.backgroundTop = workspace.viewportColor("top")
+                u.backgroundTop = mode == 0 ? SIMD4(camera.back,0) : workspace.viewportColor("top")
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1161,7 +1172,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 present(command,drawable:drawable,in:view); return
             }
         }
-        let objectColor = SIMD4<Float>(0.52,0.62,0.74,1)
+        let objectColor = SIMD4<Float>(0.34,0.34,0.34,1)
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
             let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
@@ -1188,6 +1199,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
             }
         }
+        encoder.endEncoding()
+        encodeCavity(command:command,pass:pass,vp:vp,view:view)
+        pass.colorAttachments[0].loadAction = .load
+        pass.depthAttachment.loadAction = .load
+        guard let afterCavity = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+        encoder = afterCavity
         if showOutline {
             encoder.endEncoding()
             guard let resumed = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) else {
@@ -1200,6 +1217,49 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         encoder.endEncoding()
         present(command,drawable: drawable,in: view)
+    }
+
+    /// A depth-tested model mask keeps screen-space cavity shading off the plate/UI.
+    private func encodeCavity(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,vp:simd_float4x4,view:MTKView) {
+        guard let sceneDepth = pass.depthAttachment.texture else { return }
+        let w = sceneDepth.width, h = sceneDepth.height
+        if selectionTexture?.width != w || selectionTexture?.height != h {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.r8Unorm,width:w,height:h,mipmapped:false)
+            d.usage = [.renderTarget,.shaderRead]; d.storageMode = .private
+            selectionTexture = device.makeTexture(descriptor:d)
+        }
+        guard let mask = selectionTexture else { return }
+        let m = MTLRenderPassDescriptor()
+        m.colorAttachments[0].texture = mask; m.colorAttachments[0].loadAction = .clear; m.colorAttachments[0].storeAction = .store
+        m.depthAttachment.texture = sceneDepth; m.depthAttachment.loadAction = .load; m.depthAttachment.storeAction = .store
+        guard let e = command.makeRenderCommandEncoder(descriptor:m) else { return }
+        e.setRenderPipelineState(selectionPipeline); e.setDepthStencilState(selectionDepth); e.setCullMode(.none)
+        var draws = objects.compactMap { o -> (GPUMesh,simd_float4x4)? in cache[o.mesh.id].map { ($0,o.transform.matrix) } }
+        for support in supports {
+            if let mesh = cache[support.mesh.id] {
+                var model = matrix_identity_float4x4; model.columns.3 = SIMD4(support.translation,1)
+                draws.append((mesh,model))
+            }
+        }
+        for (mesh,model) in draws {
+            var u = Uniforms(viewProjection:vp,model:model,color:.zero,options:SIMD4(0,clipHeight == nil ? 0:1,clipHeight ?? 0,0))
+            e.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+            e.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+            e.setVertexBuffer(mesh.vertices,offset:0,index:0)
+            e.drawIndexedPrimitives(type:.triangle,indexCount:mesh.count,indexType:.uint32,indexBuffer:mesh.indices,indexBufferOffset:0)
+        }
+        e.endEncoding()
+        // Depth is sampled here, so do not attach it simultaneously for rendering.
+        let out = MTLRenderPassDescriptor()
+        out.colorAttachments[0].texture = pass.colorAttachments[0].texture
+        out.colorAttachments[0].loadAction = .load; out.colorAttachments[0].storeAction = .store
+        // Pipeline retains matching depth format, with a separate unused depth target omitted below.
+        guard let c = command.makeRenderCommandEncoder(descriptor:out) else { return }
+        c.setRenderPipelineState(cavityPipeline)
+        var u = Uniforms(viewProjection:vp,model:vp.inverse,color:SIMD4(0.32,0.14,0,0),options:SIMD4(Float(w),Float(h),0,Float(view.drawableSize.width/max(view.bounds.width,1))))
+        c.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+        c.setFragmentTexture(sceneDepth,index:0); c.setFragmentTexture(mask,index:1)
+        c.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); c.endEncoding()
     }
 
     /// The current section stays legible over the radiograph without hiding its density detail.
@@ -1262,6 +1322,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                     guard let mesh = cache[object.mesh.id] else { continue }
                     var u = Uniforms(viewProjection: vp, model: object.transform.matrix, color: AppTheme.accentRGBA, options: .zero)
                     encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                    encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
                     encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                     encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
                 }
@@ -1493,7 +1554,44 @@ final class Renderer: NSObject, MTKViewDelegate {
         float2 p = float2((id << 1) & 2, id & 2);
         return { float4(p*2.0-1.0,0,1) };
     }
-    fragment float selectionFragment() { return 1.0; }
+    fragment float selectionFragment(Out in [[stage_in]],constant Uniforms &u [[buffer(1)]]) {
+        if(u.options.y>0.5 && in.worldZ>u.options.z) discard_fragment();
+        return 1.0;
+    }
+    float3 cavityPosition(float2 pixel,float depth,constant Uniforms &u) {
+        float2 ndc=float2(pixel.x/u.options.x*2-1,1-pixel.y/u.options.y*2);
+        float4 p=u.model*float4(ndc,depth,1);
+        return p.xyz/p.w;
+    }
+    fragment float4 cavityFragment(OutlineOut in [[stage_in]],constant Uniforms &u [[buffer(1)]],
+                                   depth2d<float> depth [[texture(0)]],texture2d<float> mask [[texture(1)]]) {
+        uint2 pixel=uint2(in.position.xy);
+        float z=depth.read(pixel);
+        float3 p=cavityPosition(in.position.xy,z,u);
+        float3 n=normalize(cross(dfdx(p),dfdy(p)));
+        float3 eye=cavityPosition(in.position.xy,0,u);
+        n*=dot(n,eye-p)<0 ? -1.0:1.0;
+        if(mask.read(pixel).r<0.5 || z>=1) return float4(1);
+        float scale=max(length(dfdx(p)),length(dfdy(p)));
+        float dark=0,bright=0;
+        const float2 dirs[]={float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),
+                             float2(.707,.707),float2(-.707,.707),float2(.707,-.707),float2(-.707,-.707)};
+        for(int r=0;r<2;r++) for(int i=0;i<8;i++) {
+            float radius=(r==0 ? 1.5:4.0)*u.options.w;
+            float2 qPixel=in.position.xy+dirs[i]*radius;
+            if(any(qPixel<0) || qPixel.x>=u.options.x || qPixel.y>=u.options.y) continue;
+            uint2 q=uint2(qPixel);
+            if(mask.read(q).r<0.5) continue;
+            float3 delta=cavityPosition(float2(q)+0.5,depth.read(q),u)-p;
+            float distance=length(delta);
+            if(distance<1e-6 || distance>scale*radius*3) continue;
+            float curvature=dot(n,delta)/distance;
+            dark+=smoothstep(0.04,0.55,curvature);
+            bright+=smoothstep(0.04,0.55,-curvature);
+        }
+        float factor=clamp(1-u.color.x*dark/8+u.color.y*bright/8,0.55,1.18);
+        return float4(float3(factor),1);
+    }
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
         float t = clamp(in.position.y/max(u.options.w,1.0),0.0,1.0);
@@ -1570,9 +1668,14 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         if (u.options.x > 0.5) return u.color;
         float3 normal = normalize(faceNormal);
-        float diffuse = max(dot(normal,normalize(float3(-0.4,-0.6,1.0))),0.0);
-        float rim = max(dot(normal,normalize(float3(0.7,0.4,0.2))),0.0);
-        return float4(u.color.rgb*(0.30+0.62*diffuse+0.15*rim),1);
+        float3 viewDir=length(u.backgroundTop.xyz)>0.5 ? normalize(u.backgroundTop.xyz):normalize(float3(0,-1,1));
+        float3 key=normalize(float3(-0.45,-0.65,1));
+        float3 fill=normalize(float3(0.8,0.2,0.45));
+        float diffuse=max(dot(normal,key),0.0);
+        float secondary=max(dot(normal,fill),0.0);
+        float spec=pow(max(dot(normal,normalize(key+viewDir)),0.0),38.0)*0.24;
+        spec+=pow(max(dot(normal,normalize(fill+viewDir)),0.0),16.0)*0.055;
+        return float4(u.color.rgb*(0.20+0.65*diffuse+0.18*secondary)+spec,1);
     }
     """
 }

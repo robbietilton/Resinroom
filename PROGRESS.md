@@ -1366,3 +1366,11 @@ Added paint-palette button beside Arrange in Prepare toolbar. Popover exposes na
 ## Final plate greys / remove palette UI — 2026-11-02
 
 Fixed display-space neutral greys: plate base 6%, grid 20%, outline 30%, decoded to linear for Metal. Existing subtle matte illumination remains on plate base. Removed toolbar palette button, popover, picker view and editable palette state; prior saved plate/grid/outline overrides no longer apply. Retained previously chosen background gradient from preferences, with original black/#1D1D1D defaults. Release build, shader regression checks and diff check passed; relaunched.
+
+## Neutral studio material and cavity rendering — 2026-11-02
+
+Replaced blue-grey object material with equal-channel neutral grey (0.34 linear); generated supports remain darker versions of that neutral material. Stronger directional key/fill shading plus two broad white specular lobes make curved surfaces easier to read. Specular half-vector uses current camera back direction; geometric face normals remain independent of imported shading normals. Out-of-build-volume warning color stays semantic orange.
+
+Added screen-space cavity enhancement using existing scene depth and a depth-tested model/support mask. Reconstructs world positions from inverse view-projection, samples eight directions at two radii, darkens concave features and subtly lifts convex ridges. Radius scales with Retina drawable ratio; rejects distant/background samples to limit halos. Model mask keeps plate/gradient outside effect. One extra model mask pass and fullscreen pass; cached geometry reused. This is local depth-based cavity shading, not full ray-traced AO; hidden geometry contributes no occlusion and tiny subpixel details remain resolution dependent. X-Ray rendering path returns before cavity and retains its existing appearance.
+
+Release build and expanded offscreen check-shader.swift passed: existing source-normal independence/hard edges/gradient/selection tests plus actual cavity pipeline flat-plane neutrality, recess darkening, mask exclusion and grayscale output assertions. Updated selection mask fragment respects clipping and now receives its uniform buffer in both renderer and tests. git diff --check passed; relaunched for user visual confirmation. No UI automation or printer access.

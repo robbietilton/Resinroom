@@ -70,6 +70,7 @@ for (z, expected): (Float, UInt8) in [(0.8,0),(0.2,255)] {
     var u = CheckUniforms()
     let vertices = [CheckVertex(position: [-1,-1,z]),CheckVertex(position: [3,-1,z]),CheckVertex(position: [-1,3,z])]
     encoder.setVertexBytes(&u,length: MemoryLayout<CheckUniforms>.stride,index: 1)
+    encoder.setFragmentBytes(&u,length: MemoryLayout<CheckUniforms>.stride,index: 1)
     vertices.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!,length: $0.count,index: 0) }
     encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3); encoder.endEncoding(); finish(command)
     precondition(read(maskTexture,bytesPerPixel: 1).allSatisfy { $0 == expected }, "Selection depth occlusion failed at Z=\(z)")
@@ -151,3 +152,52 @@ func foldedPixel(_ x: Int,_ y: Int) -> [UInt8] { Array(foldedPixels[(y*16+x)*4..
 precondition(foldedPixel(3,8) == foldedPixel(5,8) && foldedPixel(10,8) == foldedPixel(12,8) && foldedPixel(3,8) != foldedPixel(12,8),
              "Angled faces must each shade uniformly with a hard geometric lighting edge")
 print("PASS: shader pipelines, selection/gradient pixels, flat faces, source-normal independence and hard edges (no UI automation).")
+
+// Actual depth-based cavity pass: flat surfaces stay unchanged, a valley darkens,
+// and pixels outside the model mask remain untouched.
+let cavityDescriptor = MTLRenderPipelineDescriptor()
+cavityDescriptor.vertexFunction = library.makeFunction(name:"outlineVertex")
+cavityDescriptor.fragmentFunction = library.makeFunction(name:"cavityFragment")
+let cavityColor = cavityDescriptor.colorAttachments[0]!
+cavityColor.pixelFormat = .bgra8Unorm_srgb; cavityColor.isBlendingEnabled = true
+cavityColor.sourceRGBBlendFactor = .destinationColor; cavityColor.destinationRGBBlendFactor = .zero
+cavityColor.sourceAlphaBlendFactor = .zero; cavityColor.destinationAlphaBlendFactor = .one
+let cavityPipeline = try device.makeRenderPipelineState(descriptor:cavityDescriptor)
+var modelMask = [UInt8](repeating:255,count:256)
+for y in 0..<16 { for x in 0..<3 { modelMask[y*16+x] = 0 } }
+modelMask.withUnsafeBytes { maskTexture.replace(region:MTLRegionMake2D(0,0,16,16),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:16) }
+func cavity(_ geometry:[SIMD3<Float>]) -> ([UInt8],[UInt8]) {
+    // Seed depth through the existing raster pipeline with depth writes enabled.
+    let p = MTLRenderPassDescriptor()
+    p.colorAttachments[0].texture = output; p.colorAttachments[0].loadAction = .clear; p.colorAttachments[0].storeAction = .store
+    p.depthAttachment.texture = depthTexture; p.depthAttachment.loadAction = .clear; p.depthAttachment.storeAction = .store
+    let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .always; d.isDepthWriteEnabled = true
+    let command = queue.makeCommandBuffer()!, e = command.makeRenderCommandEncoder(descriptor:p)!
+    e.setRenderPipelineState(basePipeline); e.setDepthStencilState(device.makeDepthStencilState(descriptor:d)); e.setCullMode(.none)
+    var u = CheckUniforms();u.color = SIMD4(0.34,0.34,0.34,1);u.options = .zero
+    e.setVertexBytes(&u,length:MemoryLayout<CheckUniforms>.stride,index:1)
+    e.setFragmentBytes(&u,length:MemoryLayout<CheckUniforms>.stride,index:1)
+    let vertices = geometry.map { CheckVertex(position:$0) }
+    e.setVertexBuffer(device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<CheckVertex>.stride),offset:0,index:0)
+    e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:vertices.count);e.endEncoding();finish(command)
+    let before = read(output,bytesPerPixel:4)
+    let out = MTLRenderPassDescriptor()
+    out.colorAttachments[0].texture = output;out.colorAttachments[0].loadAction = .load;out.colorAttachments[0].storeAction = .store
+    let c = queue.makeCommandBuffer()!, f = c.makeRenderCommandEncoder(descriptor:out)!
+    f.setRenderPipelineState(cavityPipeline)
+    u.color = SIMD4(0.32,0.14,0,0);u.options = SIMD4(16,16,0,1)
+    f.setFragmentBytes(&u,length:MemoryLayout<CheckUniforms>.stride,index:1)
+    f.setFragmentTexture(depthTexture,index:0);f.setFragmentTexture(maskTexture,index:1)
+    f.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);f.endEncoding();finish(c)
+    return (before,read(output,bytesPerPixel:4))
+}
+let (planeBefore,planeAfter) = cavity(flatPositions)
+precondition(zip(planeBefore,planeAfter).allSatisfy { abs(Int($0)-Int($1))<=1 },"Cavity changed a flat plane")
+let (valleyBefore,valleyAfter) = cavity(folded)
+precondition((4..<12).contains { valleyAfter[(8*16+$0)*4] < valleyBefore[(8*16+$0)*4] },"Cavity failed to darken a recess")
+for y in 0..<16 { for x in 0..<3 {
+    let i = (y*16+x)*4
+    precondition(Array(valleyBefore[i..<i+4]) == Array(valleyAfter[i..<i+4]),"Cavity leaked outside model mask")
+}}
+precondition(planeBefore.enumerated().allSatisfy { i,v in i%4==3 || abs(Int(v)-Int(planeBefore[(i/4)*4]))<=1 },"Neutral material acquired a color tint")
+print("PASS: cavity flat-plane neutrality, recess darkening, model-mask isolation and grayscale material.")
