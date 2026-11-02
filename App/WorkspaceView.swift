@@ -826,7 +826,8 @@ struct PrinterStatusBadge: View {
     @ObservedObject var printer: PrinterLink
     var compact = false
     private var color: Color {
-        switch printer.phase {
+        if printer.isOffline { return .secondary }
+        return switch printer.phase {
         case .off: .secondary
         case .connecting: .yellow
         case .failed: .orange
@@ -834,7 +835,8 @@ struct PrinterStatusBadge: View {
         }
     }
     private var title: String {
-        switch printer.phase {
+        if printer.isOffline { return "Offline" }
+        return switch printer.phase {
         case .off, .failed: "Offline"
         case .connecting: "Connecting"
         case .online: printer.workState == nil ? "Online" : printer.statusText

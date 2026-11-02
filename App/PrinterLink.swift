@@ -91,11 +91,13 @@ final class PrinterLink: ObservableObject {
     private var parser = MQTT.Parser()
     private var credentials: AnycubicLAN.Credentials?
     private var timer: Timer?
-    private var retryDelay: TimeInterval = 5
+    private var retryPolicy = ConnectionRetry()
+    private var connectionDeadline: DispatchWorkItem?
     private var generation = UUID()
 
     var statusText: String {
-        switch phase {
+        if isOffline { return "Offline" }
+        return switch phase {
         case .off: "Not connected"
         case .connecting: "Connecting…"
         case .failed(let message): message
@@ -108,8 +110,11 @@ final class PrinterLink: ObservableObject {
         }
     }
 
+    var isOffline: Bool { phase != .online && retryPolicy.isOffline && wantsConnection }
+
     var connectionMenuStatus: String {
-        switch phase {
+        if isOffline { return "Offline" }
+        return switch phase {
         case .off: "Offline"
         case .connecting: "Connecting…"
         case .failed: wantsConnection ? "Reconnecting…" : "Offline"
@@ -118,11 +123,21 @@ final class PrinterLink: ObservableObject {
     }
     var connectionMenuCanDisconnect: Bool { wantsConnection || phase == .connecting || phase == .online }
 
-    func connect() {
+    func connect() { retryPolicy.reset(); beginConnectionAttempt() }
+
+    private func beginConnectionAttempt() {
         let host = host.trimmingCharacters(in: .whitespaces)
         guard let address = IPv4Address(host) else { phase = .failed("Enter the printer’s IPv4 address."); return }
         stop(); wantsConnection = true; phase = .connecting
         let revision = UUID(); generation = revision
+        let deadline = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self,self.generation == revision,self.phase != .online else { return }
+                self.fail("Printer connection timed out.",revision:revision)
+            }
+        }
+        connectionDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline:.now()+ConnectionRetry.attemptTimeout,execute:deadline)
         handshake = Task {
             do {
                 let credentials = try await Self.requestCredentials(host: host)
@@ -136,9 +151,10 @@ final class PrinterLink: ObservableObject {
         }
     }
 
-    func disconnect() { wantsConnection = false; stop(); phase = .off }
+    func disconnect() { wantsConnection = false; retryPolicy.reset(); stop(); phase = .off }
 
     private func stop() {
+        connectionDeadline?.cancel(); connectionDeadline = nil
         generation = UUID(); handshake?.cancel(); handshake = nil
         timer?.invalidate(); timer = nil
         if let connection { connection.send(content: MQTT.disconnect, completion: .idempotent); connection.cancel() }
@@ -150,13 +166,14 @@ final class PrinterLink: ObservableObject {
 
     private func fail(_ message: String, revision: UUID) {
         guard generation == revision else { return }
-        stop(); phase = .failed(message)
+        stop()
+        let delay = retryPolicy.failed()
+        phase = .failed(message)
         guard wantsConnection else { return }
-        let delay = retryDelay; retryDelay = min(retryDelay * 2, 60)
         let retry = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.generation == retry, self.wantsConnection else { return }
-            self.connect()
+            self.beginConnectionAttempt()
         }
     }
 
@@ -251,7 +268,8 @@ final class PrinterLink: ObservableObject {
             send(MQTT.subscribe(packetId: 1, topics: AnycubicLAN.reportTopics(credentials)))
         case .subAck(_, let codes):
             guard codes.contains(where: { $0 != 0x80 }) else { fail("Printer refused status updates.", revision: revision); return }
-            phase = .online; retryDelay = 5; lastUpdate = Date(); queryStatus(); refreshPrint()
+            connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
+            phase = .online; lastUpdate = Date(); queryStatus(); refreshPrint()
             timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }

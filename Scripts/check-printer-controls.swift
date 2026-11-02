@@ -1,6 +1,7 @@
 // Exercise actual PrinterLink control/report handling with captured MQTT sends. No connection is opened.
 import Foundation
 let lan = try String(contentsOfFile:"Sources/ResinroomCore/AnycubicLAN.swift",encoding:.utf8)
+let retryPolicy = try String(contentsOfFile:"Sources/ResinroomCore/ConnectionRetry.swift",encoding:.utf8)
 let device = try String(contentsOfFile:"Sources/ResinroomCore/PrinterDevice.swift",encoding:.utf8)
 var link = try String(contentsOfFile:"App/PrinterLink.swift",encoding:.utf8)
 link = link.replacingOccurrences(of:"import ResinroomCore",with:"import Combine")
@@ -13,6 +14,14 @@ MainActor.assumeIsolated {
     precondition(retrying.connectionMenuStatus == "Reconnecting…" && retrying.connectionMenuCanDisconnect)
     retrying.phase = .connecting
     precondition(retrying.connectionMenuStatus == "Connecting…" && retrying.connectionMenuCanDisconnect)
+    precondition(retrying.retryPolicy.failed() == 5)
+    precondition(retrying.retryPolicy.failed() == 15)
+    precondition(retrying.retryPolicy.failed() == 60)
+    precondition(retrying.connectionMenuStatus == "Offline" && retrying.connectionMenuCanDisconnect)
+    retrying.phase = .connecting
+    precondition(retrying.connectionMenuStatus == "Offline" && retrying.isOffline,"Background probes must not flash Connecting")
+    retrying.retryPolicy.reset(); retrying.phase = .online
+    precondition(!retrying.isOffline && retrying.connectionMenuStatus == "Connected")
     retrying.disconnect()
     precondition(retrying.connectionMenuStatus == "Offline" && !retrying.connectionMenuCanDisconnect)
 
@@ -63,6 +72,6 @@ MainActor.assumeIsolated {
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-control-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }
 let stub = "enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }\n"
-try (lan+device+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
+try (lan+device+retryPolicy+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

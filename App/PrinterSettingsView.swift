@@ -67,7 +67,7 @@ struct PrinterSettingsView: View {
             Divider().overlay(AppTheme.propertySeparator)
             HStack(spacing:8) {
                 if config.id == store.selectedID {
-                    if printer.phase == .off || { if case .failed = printer.phase { return true }; return false }() {
+                    if !printer.connectionMenuCanDisconnect {
                         Button("Connect",action:store.connect)
                     } else { Button("Disconnect",action:store.disconnect) }
                 } else {
@@ -107,6 +107,7 @@ struct NativePrinterSelector: NSViewRepresentable {
         case .connecting: cell.dotColor = .systemYellow
         case .online: cell.dotColor = ["free","idle"].contains(printer.workState ?? "idle") ? .systemGreen : .systemYellow
         }
+        if printer.isOffline { cell.dotColor = .secondaryLabelColor }
         button.setAccessibilityLabel("\(cell.printerName), \(printer.statusText). Printer selector")
         button.needsDisplay = true
         let signature = store.printers.map { $0.id.uuidString+":"+$0.name } + [store.selectedID?.uuidString ?? "",printer.statusText,printer.connectionMenuStatus,String(printer.connectionMenuCanDisconnect)]

@@ -108,6 +108,9 @@ struct DeviceView: View {
                 LabeledContent("Resin temperature",value:"\(temperature.formatted(.number.precision(.fractionLength(1)))) °C").font(.system(size:12))
             }
             if let host = store.selected?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
+            if printer.isOffline {
+                Text("Checking automatically every minute").font(.caption).foregroundStyle(.secondary)
+            }
             Divider().overlay(AppTheme.propertySeparator)
             HStack {
                 Text(printer.lastUpdate.map { "Updated \($0.formatted(date:.omitted,time:.standard))" } ?? "No live update yet")
@@ -116,7 +119,8 @@ struct DeviceView: View {
                 if connected {
                     Button("Refresh",action:printer.refreshPrint)
                 } else if store.selected != nil {
-                    Button("Connect",action:store.connect).disabled(printer.phase == .connecting)
+                    if printer.connectionMenuCanDisconnect { Button("Disconnect",action:store.disconnect) }
+                    else { Button("Connect",action:store.connect) }
                 }
             }
             if store.selected == nil {
