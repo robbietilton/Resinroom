@@ -144,6 +144,8 @@ public enum SLASupports {
         public let lift: Double     // part z 0 is printed at this height
         public let pillars: [Pillar]
         public var braces: [Brace] = []
+        public var objectIDs: Set<UUID> = []
+        public var components: [Plan] = []
         var pad: SupportRaft.Layout?
 
         /// Pad, pillar and tip cross-sections at print height `z`.
@@ -192,7 +194,26 @@ public enum SLASupports {
     /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
     public static func plan(_ objects: [SceneObject], settings: Settings, thickness: Double,
                             isCancelled: @Sendable () -> Bool = { false }) throws -> Plan {
-        let objects = objects.filter(\.isVisible)
+        guard settings.isValid else { throw ModelError.invalid("Invalid support settings.") }
+        let groups = SupportPreviewCache.groups(objects,settings:settings)
+        guard !groups.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
+        let plans = try groups.map { group in
+            if isCancelled() { throw CancellationError() }
+            return try planGroup(group,settings:settings,thickness:thickness,isCancelled:isCancelled)
+        }
+        if plans.count == 1 {
+            var result = plans[0]; result.components = plans; return result
+        }
+        var result = Plan(settings:settings,lift:settings.padThickness+settings.elevation,pillars:plans.flatMap(\.pillars))
+        guard result.pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
+        result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
+        result.pad = try SupportRaft.layout(centers:result.pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
+            radius:max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75),height:settings.padThickness,
+            pillarRadius:settings.pillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
+        return result
+    }
+    private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,
+                                  isCancelled: @Sendable () -> Bool) throws -> Plan {
         let world = SupportGeometry(objects)
         guard !world.triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
         let lift = settings.padThickness + settings.elevation, cover = settings.spacing * 0.75
@@ -245,6 +266,7 @@ public enum SLASupports {
         }
         guard pillars.count <= 50_000 else { throw ModelError.invalid("This part would need more than 50,000 supports. Check its orientation and size.") }
         var plan = Plan(settings: settings, lift: lift, pillars: pillars)
+        plan.objectIDs = Set(objects.map(\.id))
         plan.pad = try SupportRaft.layout(centers: pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
                                          radius: max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75),
                                          height: settings.padThickness,pillarRadius: settings.pillarRadius,

@@ -70,8 +70,12 @@ final class Workspace: ObservableObject {
         return saved
     }() { didSet { if supportSettings != oldValue,busyMessage == nil,!objects.isEmpty { isDirty = true }; plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
     var showSupports: Bool { generateSupports }
-    @Published private(set) var supportPlan: SLASupports.Plan?
-    @Published private(set) var supportMesh: Mesh?
+    @Published private(set) var supportMeshes: [Mesh] = []
+    private var supportCache = SupportPreviewCache()
+    private var supportTask: Task<Void,Never>?
+    var supportPreviewLift: Float {
+        SupportPreviewCache.lift(objects:objects,enabled:showSupports,settings:supportSettings)
+    }
     @Published private(set) var supportMessage: String?
     private var supportWork: DispatchWorkItem?
     private var supportGeneration = UUID()
@@ -121,7 +125,6 @@ final class Workspace: ObservableObject {
     func paintVisibility(_ id: UUID) {
         guard visibilityStroke?.visit(id) == true,let visible = visibilityStroke?.visible,
               let index = objects.firstIndex(where:{ $0.id == id }),objects[index].isVisible != visible else { return }
-        supportWork?.cancel(); supportGeneration = UUID(); supportPlan = nil; supportMesh = nil; supportMessage = nil
         objects[index].isVisible = visible
         if !visible { selection.remove(id) }
     }
@@ -283,21 +286,22 @@ final class Workspace: ObservableObject {
                     }
                 })
                 try Task.checkCancellation()
-                let mesh = try result.supports.mesh()
+                let entries = try SupportPreviewCache.seed(objects:result.objects,plan:result.supports,thickness:thickness)
                 try Task.checkCancellation()
-                return (result,mesh)
+                return (result,entries)
             }
             do {
-                let (result,mesh) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                let (result,entries) = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled, generation == request else { return }
                 guard plateRevision == revision else {
                     busyMessage = nil; errorMessage = "The plate or settings changed while auto-preparing. Run it again to use those changes."; return
                 }
                 installingAutoPrepare = true
-                supportWork?.cancel(); supportGeneration = UUID()
+                supportWork?.cancel(); supportTask?.cancel(); supportGeneration = UUID()
                 mergeVisible(result.objects)
                 generateSupports = true
-                installSupportPlan(result.supports,mesh: mesh)
+                for entry in entries { supportCache.insert(entry) }
+                presentSupports(entries)
                 installingAutoPrepare = false
                 busyMessage = nil
             } catch {
@@ -530,38 +534,50 @@ final class Workspace: ObservableObject {
 
     private func scheduleSupportPlan() {
         guard !installingAutoPrepare else { return }
-        supportWork?.cancel()
+        supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
-        guard showSupports, !visibleObjects.isEmpty else { supportPlan = nil; supportMesh = nil; supportMessage = nil; return }
-        guard supportSettings.isValid else { supportMessage = "Some support values are out of range."; return }
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.planSupports(revision) } }
+        supportCache.retain(objects:objects)
+        guard showSupports,!visibleObjects.isEmpty else { supportMeshes = []; supportMessage = nil; return }
+        guard supportSettings.isValid else { supportMeshes = []; supportMessage = "Some support values are out of range."; return }
+        let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
+        let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:supportSettings,thickness:thickness)
+        // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
+        presentSupports(requests.compactMap { supportCache.entry(for:$0) })
+        let missing = requests.filter { supportCache.entry(for:$0) == nil }
+        guard !missing.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.planSupports(revision,requests:requests,missing:missing) }
+        }
         supportWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.25,execute:work)
     }
-
-    private func planSupports(_ revision: UUID) {
-        let snapshot = visibleObjects, settings = supportSettings
-        let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset: $0).thickness } ?? 0.05
+    private func planSupports(_ revision: UUID,requests:[SupportPreviewCache.Request],missing:[SupportPreviewCache.Request]) {
         supportMessage = "Planning supports…"
-        Task {
+        supportTask = Task {
             do {
-                let (plan, mesh) = try await Task.detached(priority: .userInitiated) { () -> (SLASupports.Plan, Mesh?) in
-                    let plan = try SLASupports.plan(snapshot, settings: settings, thickness: thickness)
-                    return (plan, try plan.mesh())
-                }.value
-                guard supportGeneration == revision else { return }
-                installSupportPlan(plan,mesh: mesh)
+                for request in missing {
+                    try Task.checkCancellation()
+                    let worker = Task.detached(priority:.userInitiated) {
+                        try SupportPreviewCache.build(request,isCancelled:{ Task.isCancelled })
+                    }
+                    let entry = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    guard supportGeneration == revision,!Task.isCancelled else { return }
+                    supportCache.insert(entry)
+                    presentSupports(requests.compactMap { supportCache.entry(for:$0) })
+                }
             } catch {
-                guard supportGeneration == revision else { return }
-                supportPlan = nil; supportMesh = nil; supportMessage = error.localizedDescription
+                guard supportGeneration == revision,!Task.isCancelled else { return }
+                // Keep unaffected cached groups on a failure rather than clearing the entire plate.
+                supportMessage = error.localizedDescription
             }
         }
     }
-
-    private func installSupportPlan(_ plan: SLASupports.Plan,mesh: Mesh?) {
-        supportPlan = plan; supportMesh = mesh
-        let braces = plan.braces.isEmpty ? "" : ", \(plan.braces.count) braces"
-        supportMessage = "\(plan.pillars.count) supports (\(plan.pillars.filter(\.onPart).count) on the part)\(braces) · about \(SLASupports.volume(plan).formatted(.number.precision(.fractionLength(1)))) ml"
+    private func presentSupports(_ entries:[SupportPreviewCache.Entry]) {
+        supportMeshes = entries.compactMap(\.mesh)
+        let plans = entries.map(\.plan), pillars = plans.flatMap(\.pillars), braceCount = plans.reduce(0) { $0+$1.braces.count }
+        let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
+        let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
+        supportMessage = "\(pillars.count) supports (\(pillars.filter(\.onPart).count) on the part)\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
     }
 
     // MARK: Crash recovery
