@@ -1398,3 +1398,7 @@ Inspected actual support mesh construction after user screenshot of bright end d
 New SupportClosureTests verifies on-part pillars plus angled braces have zero boundary/inconsistent/nonmanifold edges, and plate pillars have their own downward-facing entry cap. Full core suite: 176 tests, 2 optional skips, zero failures; 42 presets validated. Final Release build/relaunch recorded below; visual artifact confirmation remains with user. No personal model or printer access.
 
 Release build succeeded and app relaunched with regenerated support display meshes. Checkpoint committed/pushed.
+
+## 2D slice Preview front orientation — 2026-11-02
+
+Vertically flipped the SwiftUI 2D raster display in both Split and Slice modes so -Y/front is at the bottom, matching the 3D top view. Flip is display-only; island highlights travel with their image and layer data, export orientation and 3D section mapping are unchanged. Release build and diff check passed; relaunched for manual comparison using the user's asymmetric controller features.

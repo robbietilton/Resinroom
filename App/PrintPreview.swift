@@ -292,7 +292,9 @@ struct PrintPreviewView: View {
             Color.black
             if let image = preview.image {
                 Image(decorative: image,scale: 1).resizable().interpolation(.none)
-                    .aspectRatio(preview.aspect,contentMode: .fit).padding(12)
+                    // Raster row zero is -Y (front); SwiftUI images put row zero at the top.
+                    .aspectRatio(preview.aspect,contentMode: .fit)
+                    .scaleEffect(x:1,y:-1).padding(12)
             } else if preview.isOpening || preview.layerCount > 0 { ProgressView("Slicing plate…") }
             else { Text(preview.plateError ?? "Add models in Prepare to preview layers.").foregroundStyle(.secondary).padding() }
         }.frame(minWidth: 180,minHeight: 200)
