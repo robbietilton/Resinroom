@@ -1553,7 +1553,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             float2 lightOffset = (in.plateXY-float2(-45.0,25.0))/float2(145.0,100.0);
             float diffuse = 0.003 * exp(-dot(lightOffset,lightOffset)*1.5);
             float3 plateColor = float3(u.color.r+diffuse);
-            float3 color = mix(plateColor,float3(0.0415),grid);
+            float3 color = mix(plateColor,float3(0.0),grid);
             color = mix(color,float3(0.18),edge);
             // Front is -Y, consistent with the camera cube's Front view.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *

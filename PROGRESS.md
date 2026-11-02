@@ -1354,3 +1354,7 @@ Restored the current sliced layer over the 3D X-Ray radiograph at alpha 0.5. Use
 ## Dimmer plate grid — 2026-11-02
 
 Reduced neutral grid-line linear intensity by 50% (0.083 -> 0.0415). Plate fill, perimeter and FRONT marker remain as before. Shared shader applies in normal and X-Ray views. Release build and diff check passed; relaunched.
+
+## Black plate grid — 2026-11-02
+
+User preferred trying black grid lines over the dimmed grey. Analytic grid target is now neutral black (0 linear RGB); antialiasing still blends edges into the plate. Release build and diff check passed; relaunched.
