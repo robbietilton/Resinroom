@@ -1384,3 +1384,9 @@ worldBounds now computes exact extrema of transformed mesh vertices. A per-objec
 Added RotatedBoundsTests: rotated diamond footprint fits even though rotated box corners exceed Y limits; Preview accepts it with/without supports; cache works across copied values/translation/rotation/nonuniform scale; true XY overflow and supported-height overflow still fail. Updated prior raise-to-plate test to expect exact worldBounds (its old assertion explicitly described the previous conservative box extending below the actual mesh). Final fresh full test log /private/tmp/resinroom-bounds-final-tests.log: 174 tests, 2 optional skips, zero failures; 42 installed material presets. User's exact model was not located by read-only filename search; actual saved scene/orientation still needs manual confirmation. No personal geometry committed or printer commands used.
 
 Final Release build and relaunch succeeded; checkpoint committed/pushed for user retest.
+
+## Stronger X-Ray with subdued supports — 2026-11-02
+
+Fixed X-Ray density increased to 6.0 and contrast to 3.0. User's ghost mode interpreted as existing X-Ray toggle. Supports now get their own thickness-integrated radiograph composited at 50% opacity after model radiography, leaving the model's attenuation independent of the support-opacity styling. Full-resolution/4x MSAA, plate/background and half-opacity current slice remain. Separate support optical pass has extra cost when supports are present; it intentionally provides visual separation rather than treating supports/model as one physical exposure. Normal shaded support appearance unchanged.
+
+Release build, check-xray.swift regression suite plus new numerical half-opacity pixel assertion, and diff check passed. Relaunched. Fixed values remain without user-adjustment UI.

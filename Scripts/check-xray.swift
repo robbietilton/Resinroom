@@ -33,13 +33,13 @@ func sphere(_ center:SIMD3<Float>,_ radius:Float) -> XRayGPU.Draw {
     }}
     return draw(p,indices)
 }
-func render(_ draws:[XRayGPU.Draw],vp:simd_float4x4=matrix_identity_float4x4,clip:Float?=nil,invert:Bool=false,size:Int=128) throws -> ([Float],Double) {
+func render(_ draws:[XRayGPU.Draw],vp:simd_float4x4=matrix_identity_float4x4,clip:Float?=nil,invert:Bool=false,size:Int=128,opacity:Float=1) throws -> ([Float],Double) {
     let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba32Float,width:size,height:size,mipmapped:false)
     d.storageMode = .shared; d.usage = [.renderTarget,.shaderRead]
     let output=device.makeTexture(descriptor:d)!
     let pass=MTLRenderPassDescriptor();pass.colorAttachments[0].texture=output
     let command=queue.makeCommandBuffer()!
-    try renderer.encode(command:command,pass:pass,size:CGSize(width:size,height:size),vp:vp,draws:draws,density:1,exposure:0,contrast:1,invert:invert,blur:false,grain:false,clip:clip)
+    try renderer.encode(command:command,pass:pass,size:CGSize(width:size,height:size),vp:vp,draws:draws,density:1,exposure:0,contrast:1,invert:invert,blur:false,grain:false,clip:clip,opacity:opacity)
     let t=renderer.opticalDepth!,buffer=device.makeBuffer(length:t.width*t.height*4,options:.storageModeShared)!
     let b=command.makeBlitCommandEncoder()!
     b.copy(from:t,sourceSlice:0,sourceLevel:0,sourceOrigin:.init(x:0,y:0,z:0),sourceSize:.init(width:t.width,height:t.height,depth:1),to:buffer,destinationOffset:0,destinationBytesPerRow:t.width*4,destinationBytesPerImage:t.width*t.height*4)
@@ -108,6 +108,9 @@ print("PASS near/far clipping, reversed winding, true hollow cavity and perspect
 
 _ = try render([a])
 let normal=lastPixels[(64*128+64)*4]
+_ = try render([a],opacity:0.5)
+precondition(abs(lastPixels[(64*128+64)*4]-normal*0.5)<0.001,"Half opacity radiograph")
+
 precondition(abs(normal-(1-exp(-0.6*0.035)))<0.001,"Beer-Lambert display")
 _ = try render([a],invert:true)
 precondition(abs(normal+lastPixels[(64*128+64)*4]-1)<0.001,"Negative inversion")

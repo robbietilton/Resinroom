@@ -11,9 +11,9 @@ final class Workspace: ObservableObject {
     }
     // View-only settings; never change printable geometry or resin exposure.
     @Published var xrayEnabled = false
-    let xrayDensity: Double = 4
+    let xrayDensity: Double = 6
     @Published var xrayExposure: Double = 0
-    let xrayContrast: Double = 2.5
+    let xrayContrast: Double = 3
     @Published var xrayInvert = false
     @Published var xrayBlur = false
     @Published var xrayGrain = false
