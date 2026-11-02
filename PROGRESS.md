@@ -1362,3 +1362,7 @@ User preferred trying black grid lines over the dimmed grey. Analytic grid targe
 ## Live viewport color palette — 2026-11-02
 
 Added paint-palette button beside Arrange in Prepare toolbar. Popover exposes native macOS color pickers for plate fill, grid, perimeter, background gradient top/bottom and Reset. Updates live through workspace observation/explicit frame requests; saved in UserDefaults, shared with Preview and X-Ray environments. Default grid returns to neutral grey #515151 after user rejected black. Material/print settings and semantic FRONT/axis colors unchanged. Shader uniforms now include grid/edge/background-top colors; full RGB sRGB-aware dithering preserves gradient quality for colored backgrounds. Broad matte plate light follows selected fill color. Release build, updated actual shader pixel regression harness and diff check passed; relaunched.
+
+## Final plate greys / remove palette UI — 2026-11-02
+
+Fixed display-space neutral greys: plate base 6%, grid 20%, outline 30%, decoded to linear for Metal. Existing subtle matte illumination remains on plate base. Removed toolbar palette button, popover, picker view and editable palette state; prior saved plate/grid/outline overrides no longer apply. Retained previously chosen background gradient from preferences, with original black/#1D1D1D defaults. Release build, shader regression checks and diff check passed; relaunched.

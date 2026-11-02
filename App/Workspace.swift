@@ -18,13 +18,16 @@ final class Workspace: ObservableObject {
     @Published var xrayBlur = false
     @Published var xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]
-    static let defaultViewportColors = ["plate":"1D1D1D","grid":"515151","outline":"767676","top":"000000","bottom":"1D1D1D"]
-    @Published var viewportColors = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String] ?? Workspace.defaultViewportColors {
-        didSet { UserDefaults.standard.set(viewportColors,forKey:"viewportColors") }
-    }
+    /// Display-space greys, decoded to linear light for Metal's sRGB drawable.
     func viewportColor(_ key:String) -> SIMD4<Float> {
-        let hex = viewportColors[key] ?? Self.defaultViewportColors[key] ?? "000000"
-        let n = UInt32(hex,radix:16) ?? 0
+        let fixed:[String:Float] = ["plate":0.06,"grid":0.20,"outline":0.30]
+        if let x = fixed[key] {
+            let v = x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
+            return SIMD4(v,v,v,1)
+        }
+        // Keep the previously chosen background gradient when retiring the palette UI.
+        let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]
+        let n = UInt32(saved?[key] ?? (key == "bottom" ? "1D1D1D":"000000"),radix:16) ?? 0
         func linear(_ v:UInt32) -> Float {
             let x = Float(v)/255
             return x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
