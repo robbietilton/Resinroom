@@ -412,15 +412,17 @@ private struct QuickTransformPanel: View {
             HStack {
                 Text(tool.rawValue).font(.system(size:13,weight:.semibold))
                 Spacer()
-                Button { workspace.resetTransform(tool) } label: {
-                    Image(systemName:"arrow.counterclockwise").font(.system(size:11,weight:.medium))
-                        .frame(width:22,height:22)
-                }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.secondary)
-                    .disabled(workspace.instantTransformActive || workspace.busyMessage != nil)
-                    .help(tool == .move ? "Center selection on the plate and drop to its surface" :
-                          (tool == .rotate ? "Reset selected rotations to 0°" : "Restore selected objects to their imported size (100%)"))
-                    .accessibilityLabel("Reset \(tool.rawValue)")
-            }
+                if hasNonDefaultTransform {
+                    Button { workspace.resetTransform(tool) } label: {
+                        Image(systemName:"arrow.counterclockwise").font(.system(size:11,weight:.medium))
+                            .frame(width:22,height:22)
+                    }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.secondary)
+                        .disabled(workspace.instantTransformActive || workspace.busyMessage != nil)
+                        .help(tool == .move ? "Center selection on the plate and drop to its surface" :
+                              (tool == .rotate ? "Reset selected rotations to 0°" : "Restore selected objects to their imported size (100%)"))
+                        .accessibilityLabel("Reset \(tool.rawValue)")
+                }
+            }.frame(height:22)
             if workspace.instantTransformActive {
                 Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
                     .font(.system(size:11)).foregroundStyle(.secondary)
@@ -457,6 +459,15 @@ private struct QuickTransformPanel: View {
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
+    }
+    private var hasNonDefaultTransform: Bool {
+        workspace.selectedObjects.contains { object in
+            let values = tool == .scale ? object.transform.worldAxisScale :
+                (tool == .rotate ? object.transform.rotation : object.transform.position)
+            let baseline: Float = tool == .scale ? 1 : 0
+            // Ignore floating-point residue around the default values.
+            return (0..<3).contains { abs(values[$0]-baseline) > 0.00001 }
+        }
     }
     private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
