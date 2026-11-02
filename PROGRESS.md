@@ -1326,3 +1326,9 @@ Validation:
 Manual check: toggle the fifth round camera button or Option-Z, orbit/pan/zoom, adjust Density/Exposure, select individual objects for Selected density, switch Invert, then toggle back. In Preview, scrub clipping while in 3D X-Ray. Visual/user performance acceptance and real imported mechanical assemblies remain user checks. Prior saved-project Dock/Discard freeze repair still awaits user confirmation; printer actions were not used.
 
 Final checkpoint: Release build and signing/install succeeded; Scripts/relaunch.sh closed the old app and launched the new build. The existing stale Debug registration warning (-10814) remains harmless. Changes committed/pushed to private main; no printer activity.
+
+## Dock-import viewport stall and A4 icon — 2026-11-02
+
+User reproduced sample block -> Dock model import: outliner changes correctly, but Metal image freezes while native camera gizmo still orbits. Added bounded 2 MB render diagnostics in NSTemporaryDirectory()/resinroom-render.log (counts/events only, no model paths/data). Log shows successful GPU completion/presentation before failure, then scene updates without any draw callbacks. Added coalesced main-queue explicit MTKView.draw requests on scene updates and camera changes, outside the current SwiftUI/native event transaction; this avoids relying solely on paused MTKView needsDisplay delivery after Dock/native-sheet activity. Also uses this for stationary X-Ray refinement. No continuous rendering loop. Exact native user reproduction must still be retested; no UI automation performed.
+
+Approved A4 sphere icon implemented as native template vector: solid crescent highlight and continuous circumference normally, dashed circumference in X-Ray. No gradient. Release build, existing shader regression checks and diff check passed; relaunched. Diagnostics retained for the user's next reproduction.

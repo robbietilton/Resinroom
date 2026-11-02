@@ -30,12 +30,26 @@ struct MetalViewport: NSViewRepresentable {
                               supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
                               plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift)
         view.updateCameraControls()
-        view.needsDisplay = true
+        RenderTrace.write("scene update objects=\(workspace.visibleObjects.count)")
+        view.requestFrame()
     }
 }
 
 @MainActor
 final class ViewportView: MTKView {
+    private var frameQueued = false
+    // Dock-file delivery/native sheets can leave paused MTKView invalidation dormant.
+    // Coalesce explicit draws outside the current event/SwiftUI update transaction.
+    func requestFrame() {
+        guard !frameQueued else { return }
+        frameQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.frameQueued = false
+            guard self.window != nil, !self.isHidden else { return }
+            self.draw()
+        }
+    }
     var renderer: Renderer?
     var isSlicePreview = false
     var contentInsets = NSEdgeInsets() {
@@ -593,7 +607,7 @@ private final class CameraNavigationButton: NSButton {
         case .xray: symbol = "square.stack.3d.up"; label = "Toggle X-Ray (Option Z)"
         case .projection: symbol = "square.grid.3x3"; label = "Switch to orthographic view"
         }
-        image = action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        image = action == .xray ? Self.xrayIcon(active:false) : (action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label))
         symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
         if action == .pan, let source = image?.withSymbolConfiguration(symbolConfiguration!) {
             let flipped = NSImage(size: source.size, flipped: false) { rect in
@@ -643,8 +657,25 @@ private final class CameraNavigationButton: NSButton {
         needsDisplay = true
     }
 
+    private static func xrayIcon(active:Bool) -> NSImage {
+        let image = NSImage(size:NSSize(width:24,height:24),flipped:false) { _ in
+            let rim = NSBezierPath(ovalIn:NSRect(x:2,y:2,width:20,height:20))
+            NSColor.black.setStroke(); rim.lineWidth = 1.2
+            if active { rim.setLineDash([2,1.8],count:2,phase:0) }
+            rim.stroke()
+            let glint = NSBezierPath()
+            glint.move(to:NSPoint(x:5,y:12))
+            glint.curve(to:NSPoint(x:13.5,y:19),controlPoint1:NSPoint(x:5,y:17.5),controlPoint2:NSPoint(x:9,y:20))
+            glint.curve(to:NSPoint(x:5,y:12),controlPoint1:NSPoint(x:9,y:17.5),controlPoint2:NSPoint(x:6.5,y:15))
+            NSColor.black.setFill(); glint.fill()
+            return true
+        }
+        image.isTemplate = true; return image
+    }
+    private var xrayActive = false
     func updateXRay(enabled:Bool) {
         guard navigationAction == .xray else { return }
+        if xrayActive != enabled { xrayActive = enabled; image = Self.xrayIcon(active:enabled) }
         contentTintColor = enabled ? NSColor.systemOrange : NSColor.white.withAlphaComponent(hovered ? 1:0.7)
         setAccessibilityValue(enabled ? "On":"Off")
     }
@@ -894,10 +925,12 @@ final class Renderer: NSObject, MTKViewDelegate {
             if view?.workspace?.xrayEnabled == true {
                 xrayMovingUntil = CACurrentMediaTime()+0.18
                 xraySettle?.cancel()
-                let refresh = DispatchWorkItem { [weak self] in self?.view?.needsDisplay = true }
+                let refresh = DispatchWorkItem { [weak self] in self?.view?.requestFrame() }
                 xraySettle = refresh
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.2,execute:refresh)
             }
+            view?.requestFrame()
+            RenderTrace.write("camera changed")
             view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
             view?.updateCameraControls()
             view?.workspace?.cameraState = camera; view?.workspace?.cameraStateCommand = lastCommand
@@ -1061,8 +1094,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
     func draw(in view: MTKView) {
         (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
+        RenderTrace.write("draw requested")
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let command = queue.makeCommandBuffer() else { return }
+              let command = queue.makeCommandBuffer() else { RenderTrace.write("draw unavailable"); return }
+        RenderTrace.write("drawable acquired")
+        command.addCompletedHandler { buffer in
+            RenderTrace.write("GPU completed status=\(buffer.status.rawValue) error=\(String(describing:buffer.error))")
+        }
+        drawable.addPresentedHandler { _ in RenderTrace.write("drawable presented") }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -1817,4 +1856,17 @@ final class XRayGPU {
         return float4(float3(signal),1);
     }
     """
+}
+
+private enum RenderTrace {
+    static let lock = NSLock()
+    static func write(_ message:String) {
+        lock.lock(); defer { lock.unlock() }
+        let path = NSTemporaryDirectory()+"resinroom-render.log"
+        if !FileManager.default.fileExists(atPath:path) { FileManager.default.createFile(atPath:path,contents:nil) }
+        guard let file = FileHandle(forWritingAtPath:path) else { return }
+        defer { try? file.close() }
+        if (try? file.seekToEnd()) ?? 0 > 2_000_000 { try? file.truncate(atOffset:0) }
+        try? file.write(contentsOf:Data("\(Date().timeIntervalSince1970) \(message)\n".utf8))
+    }
 }
