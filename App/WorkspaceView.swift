@@ -436,8 +436,7 @@ private struct QuickTransformPanel: View {
                         HStack(spacing:8) {
                             ForEach(0..<3) { axis in
                                 VStack(alignment:.leading,spacing:4) {
-                                    Text(["X","Y","Z"][axis]).font(.system(size:10)).foregroundStyle(.secondary)
-                                    readout(delta[axis],unit:"mm")
+                                    readout(delta[axis],unit:"mm",axis:axis)
                                 }
                             }
                         }
@@ -447,8 +446,7 @@ private struct QuickTransformPanel: View {
                         HStack(spacing:8) {
                             ForEach(0..<3) { axis in
                                 VStack(alignment:.leading,spacing:4) {
-                                    Text(["X","Y","Z"][axis]).font(.system(size:10)).foregroundStyle(.secondary)
-                                    readout(factors[axis],unit:"×")
+                                    readout(factors[axis],unit:"×",axis:axis)
                                 }
                             }
                         }
@@ -457,32 +455,54 @@ private struct QuickTransformPanel: View {
             } else if let object = workspace.selected {
                 Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
                     .font(.system(size:11)).foregroundStyle(.secondary)
-                TransformBar(object:object,tool:tool,apply:workspace.apply).id(object.id)
+                TransformBar(object:object,tool:tool,apply:workspace.apply,insetAxisMarkers:true).id(object.id)
             } else {
                 Text("\(workspace.selection.count) parts selected").font(.system(size:12))
                 Text(key.isEmpty ? "Use the gizmo or X/Y/Z to transform the group." : "Use the gizmo to transform the group, or press \(key) again for free movement.")
                     .font(.system(size:11)).foregroundStyle(.secondary)
             }
             Divider().overlay(AppTheme.propertySeparator)
-            Text(workspace.instantTransformActive ? "Type a value · Enter to confirm · Esc to cancel" : (key.isEmpty ? "Press X / Y / Z for an axis" : "Press X / Y / Z for an axis, or \(key) for free \(tool.rawValue.lowercased())"))
-                .font(.system(size:11)).foregroundStyle(.secondary)
+            HStack {
+                HStack(spacing:6) { keycap("Esc"); Text("Cancel") }
+                Spacer()
+                HStack(spacing:6) { Text("OK"); keycap("↵") }
+            }.font(.system(size:11)).foregroundStyle(.secondary)
+
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
-    private func readout(_ number: Float,unit: String) -> some View {
+    private func keycap(_ text: String) -> some View {
+        Text(text).font(.system(size:10,weight:.medium,design:.monospaced))
+            .padding(.horizontal,5).padding(.vertical,3)
+            .background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
+    }
+    private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
             .font(.system(size:12,weight:.medium,design:.monospaced)).monospacedDigit()
             .frame(maxWidth:.infinity,alignment:.trailing).padding(.horizontal,8).padding(.vertical,7)
             .background(AppTheme.panelInputBackground,in:RoundedRectangle(cornerRadius:7))
+            .modifier(AxisInputMarker(axis:axis))
     }
 
 }
 
+private struct AxisInputMarker: ViewModifier {
+    let axis: Int?
+    func body(content: Content) -> some View {
+        content.overlay(alignment:.leading) {
+            if let axis {
+                RoundedRectangle(cornerRadius:1).fill([Color.red,.green,.blue][axis])
+                    .frame(width:2,height:12).padding(.leading,2).allowsHitTesting(false)
+            }
+        }
+    }
+}
 struct TransformBar: View {
     let object: SceneObject
     let tool: TransformTool
     let apply: (Transform) -> Void
+    var insetAxisMarkers = false
     var body: some View {
         HStack(spacing: 8) {
             switch tool {
@@ -492,8 +512,8 @@ struct TransformBar: View {
                 HStack(spacing:8) {
                     ForEach(0..<3) { axis in
                         HStack(spacing:6) {
-                            axisLabel(axis)
-                            field(object.transform.worldAxisScale[axis]*100) { value in
+                            if !insetAxisMarkers { axisLabel(axis) }
+                            field(object.transform.worldAxisScale[axis]*100,axis:axis,unit:insetAxisMarkers ? "%" : nil) { value in
                                 let current = object.transform.worldAxisScale[axis]
                                 var factors = SIMD3<Float>(repeating:1)
                                 factors[axis] = value/100/current
@@ -501,7 +521,7 @@ struct TransformBar: View {
                             }
                         }
                     }
-                    Text("%").font(.caption).foregroundStyle(.secondary)
+                    if !insetAxisMarkers { Text("%").font(.caption).foregroundStyle(.secondary) }
                 }
             }
         }
@@ -510,13 +530,13 @@ struct TransformBar: View {
         HStack(spacing: 8) {
             ForEach(0..<3) { axis in
                 HStack(spacing: 6) {
-                    axisLabel(axis)
-                    field(object.transform[keyPath: path][axis]) { value in
+                    if !insetAxisMarkers { axisLabel(axis) }
+                    field(object.transform[keyPath: path][axis],axis:axis,unit:insetAxisMarkers ? unit : nil) { value in
                         var next = object.transform; next[keyPath: path][axis] = value; apply(next)
                     }
                 }
             }
-            Text(unit).font(.caption).foregroundStyle(.secondary)
+            if !insetAxisMarkers { Text(unit).font(.caption).foregroundStyle(.secondary) }
         }
     }
     private func axisLabel(_ axis: Int) -> some View {
@@ -524,10 +544,15 @@ struct TransformBar: View {
             .foregroundStyle([Color.red,.green,.blue][axis])
             .fixedSize().frame(width:12).layoutPriority(1)
     }
-    private func field(_ value: Float, commit: @escaping (Float) -> Void) -> some View {
-        CommitTransformField(value: value,commit: commit)
-            .padding(.horizontal,6).frame(width:64,height:22)
-            .background(AppTheme.controlBackground,in: RoundedRectangle(cornerRadius:7))
+    private func field(_ value: Float,axis: Int,unit: String?,commit: @escaping (Float) -> Void) -> some View {
+        HStack(spacing:3) {
+            CommitTransformField(value:value,commit:commit)
+            if let unit { Text(unit).font(.system(size:10)).foregroundStyle(.secondary) }
+        }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
+            .frame(width:insetAxisMarkers ? nil : 64,height:insetAxisMarkers ? 26 : 22)
+            .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
+            .modifier(PanelInputSurface())
+            .modifier(AxisInputMarker(axis:insetAxisMarkers ? axis : nil))
     }
 }
 
@@ -549,7 +574,8 @@ private struct CommitTransformField: NSViewRepresentable {
     }
     func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSTextField,context: Context) -> CGSize? {
         // Honor SwiftUI's allocated width so the native field cannot overdraw its axis label.
-        CGSize(width:proposal.width ?? 52,height:proposal.height ?? 22)
+        let naturalHeight = ceil(nsView.cell?.cellSize.height ?? 16)
+        return CGSize(width:proposal.width ?? 52,height:min(proposal.height ?? naturalHeight,naturalHeight))
     }
     func updateNSView(_ field: NSTextField,context: Context) {
         context.coordinator.parent = self
