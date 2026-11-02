@@ -1082,7 +1082,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }
         if let supports, let mesh = cache[supports.id] {
-            let supportColor = SIMD4<Float>(objectColor.x*0.8,objectColor.y*0.8,objectColor.z*0.8,1)
+            let supportColor = SIMD4<Float>(objectColor.x*0.55,objectColor.y*0.55,objectColor.z*0.55,1)
             uniforms(matrix_identity_float4x4,supportColor)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)

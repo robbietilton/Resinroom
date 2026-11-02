@@ -1222,3 +1222,7 @@ Moved stroke lifetime/event routing into a retained, app-local VisibilityEyeDrag
 Validation: Release build; full core suite (156 tests, 2 optional skips, zero failures, 42 presets); `swift Scripts/check-visibility-paint.swift`; new `swift Scripts/check-eye-drag.swift`; `git diff --check` passed. New session harness runs actual drag/workspace methods against inert window/event/row adapters, verifying original-row replacement, skipped-row swipes, revisits, single clicks, one undo and release/focus-loss cleanup. Core segment tests cover both directions, outside-column misses and stationary clicks. Initial harness lacked CoreGraphics import; corrected before passing. No UI automation/screenshots or live printer operations.
 
 Next manual check: click eyes without blue focus/row selection; drag both directions across mixed hidden/visible rows, including quick swipes and scrolling, and undo once. Prior validation backlog remains.
+
+## Darker supports — 2026-11-01
+
+Darkened 3D support tint from 80% to 55% of the model's linear RGB, preserving hue in Prepare and Preview. Validation: Release build and `git diff --check` passed. No tests for uniform-color-only change, UI automation or printer actions. Prior backlog unchanged.
