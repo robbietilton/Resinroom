@@ -9,7 +9,7 @@ import simd
 /// Called on the save worker; Finder only reads the resulting small PNG.
 enum ProjectThumbnailRenderer {
     private struct Uniforms { var vp: simd_float4x4; var model: simd_float4x4; var color: SIMD4<Float>; var plate: SIMD4<Float> }
-    static func render(objects: [SceneObject], supports: [Mesh], lift: Float) throws -> Data? {
+    static func render(objects: [SceneObject], supports: [SupportPreviewCache.MeshInstance], lift: Float) throws -> Data? {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         let library = try device.makeLibrary(source: shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -71,7 +71,10 @@ enum ProjectThumbnailRenderer {
         }
         let modelColor = SIMD4<Float>(0.52,0.62,0.74,1)
         for object in visible { try draw(object.mesh,object.transform.matrix,modelColor) }
-        for mesh in supports { try draw(mesh,matrix_identity_float4x4,SIMD4(modelColor.x*0.55,modelColor.y*0.55,modelColor.z*0.55,1)) }
+        for instance in supports {
+            var placement = matrix_identity_float4x4; placement.columns.3 = SIMD4(instance.translation,1)
+            try draw(instance.mesh,placement,SIMD4(modelColor.x*0.55,modelColor.y*0.55,modelColor.z*0.55,1))
+        }
         encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
         if let error = command.error { throw error }
         var bytes = [UInt8](repeating: 0,count: size*size*4)

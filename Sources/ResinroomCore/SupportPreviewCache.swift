@@ -6,17 +6,43 @@ public struct SupportPreviewCache {
         public let objects: [SceneObject]
         public let settings: SLASupports.Settings
         public let thickness: Double
-        func matches(_ other: Request) -> Bool {
-            settings == other.settings && thickness == other.thickness && objects.count == other.objects.count &&
-            zip(objects,other.objects).allSatisfy { $0.id == $1.id && $0.mesh.id == $1.mesh.id && $0.transform == $1.transform }
+        /// A common XY shift is rigid placement, not a change to support geometry.
+        func xyTranslation(from other: Request) -> SIMD3<Float>? {
+            guard settings == other.settings, thickness == other.thickness,
+                  objects.count == other.objects.count,
+                  let first = objects.first, let previous = other.objects.first else { return nil }
+            let shift = first.transform.position-previous.transform.position
+            guard shift.z == 0 else { return nil }
+            for (object,old) in zip(objects,other.objects) {
+                guard object.id == old.id,object.mesh.id == old.mesh.id else { return nil }
+                var geometry = old.transform
+                geometry.position.x = object.transform.position.x; geometry.position.y = object.transform.position.y
+                // Includes exact Z, rotation, uniform scale and retained nonuniform deformation.
+                guard geometry == object.transform else { return nil }
+                let difference = object.transform.position-old.transform.position-shift
+                guard abs(difference.x) <= 0.00001,abs(difference.y) <= 0.00001 else { return nil }
+            }
+            return shift
         }
+    }
+    /// Immutable support mesh plus cheap placement; XY moves retain the GPU mesh identity.
+    public struct MeshInstance: Sendable {
+        public let mesh: Mesh
+        public let translation: SIMD3<Float>
+        public init(mesh: Mesh,translation: SIMD3<Float> = .zero) { self.mesh = mesh; self.translation = translation }
     }
     public struct Entry: Sendable {
         public let request: Request
+        /// Geometry remains in the original request's coordinates; apply translation when displaying it.
         public let plan: SLASupports.Plan
         public let mesh: Mesh?
+        public let translation: SIMD3<Float>
+        public var instance: MeshInstance? { mesh.map { MeshInstance(mesh:$0,translation:translation) } }
+        fileprivate init(original: Entry,translation: SIMD3<Float>) {
+            request = original.request; plan = original.plan; mesh = original.mesh; self.translation = translation
+        }
         public init(request: Request,plan: SLASupports.Plan) throws {
-            self.request = request; self.plan = plan; mesh = try plan.mesh()
+            self.request = request; self.plan = plan; mesh = try plan.mesh(); translation = .zero
         }
     }
     private var entries: [UUID:Entry] = [:]
@@ -26,8 +52,9 @@ public struct SupportPreviewCache {
         enabled && objects.contains(where:{ $0.isVisible }) && settings.isValid ? Float(settings.padThickness+settings.elevation) : 0
     }
     public func entry(for request: Request) -> Entry? {
-        guard let id = request.objects.first?.id,let entry = entries[id],entry.request.matches(request) else { return nil }
-        return entry
+        guard let id = request.objects.first?.id,let entry = entries[id],
+              let shift = request.xyTranslation(from:entry.request) else { return nil }
+        return Entry(original:entry,translation:shift)
     }
     public mutating func insert(_ entry: Entry) {
         if let id = entry.request.objects.first?.id { entries[id] = entry }

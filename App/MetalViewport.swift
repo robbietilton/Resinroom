@@ -27,7 +27,7 @@ struct MetalViewport: NSViewRepresentable {
         view.contentInsets = contentInsets
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
         view.renderer?.update(objects: workspace.visibleObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
-                              supports: clipHeight != nil ? (previewSupports.map { [$0] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
+                              supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
                               plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift)
         view.updateCameraControls()
         view.needsDisplay = true
@@ -996,7 +996,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         return texture
     }
     /// Support preview geometry (plate space) and how far the plate is drawn below the parts while it shows.
-    private var supports: [Mesh] = []
+    private var supports: [SupportPreviewCache.MeshInstance] = []
     private var plateDrop: Float = 0
     private var clipHeight: Float?
     private var sectionImage: CGImage?
@@ -1011,9 +1011,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand,
-                supports: [Mesh] = [], plateDrop: Float = 0) {
+                supports: [SupportPreviewCache.MeshInstance] = [], plateDrop: Float = 0) {
         self.objects = objects; self.selection = selection; self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
-        let meshes = objects.map(\.mesh) + supports
+        let meshes = objects.map(\.mesh) + supports.map(\.mesh)
         let ids = Set(meshes.map(\.id)); cache = cache.filter { ids.contains($0.key) }
         for mesh in meshes where cache[mesh.id] == nil {
             let vertices = zip(mesh.positions,mesh.normals).map { Vertex(position: $0,normal: $1) }
@@ -1082,9 +1082,11 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }
         for supports in supports {
-            guard let mesh = cache[supports.id] else { continue }
+            guard let mesh = cache[supports.mesh.id] else { continue }
             let supportColor = SIMD4<Float>(objectColor.x*0.55,objectColor.y*0.55,objectColor.z*0.55,1)
-            uniforms(matrix_identity_float4x4,supportColor)
+            var placement = matrix_identity_float4x4
+            placement.columns.3 = SIMD4(supports.translation,1)
+            uniforms(placement,supportColor)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }

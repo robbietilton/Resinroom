@@ -70,7 +70,7 @@ final class Workspace: ObservableObject {
         return saved
     }() { didSet { if supportSettings != oldValue,busyMessage == nil,!objects.isEmpty { isDirty = true }; plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
     var showSupports: Bool { generateSupports }
-    @Published private(set) var supportMeshes: [Mesh] = []
+    @Published private(set) var supportMeshes: [SupportPreviewCache.MeshInstance] = []
     private var supportCache = SupportPreviewCache()
     private var supportTask: Task<Void,Never>?
     var supportPreviewLift: Float {
@@ -589,7 +589,7 @@ final class Workspace: ObservableObject {
         }
     }
     private func presentSupports(_ entries:[SupportPreviewCache.Entry]) {
-        supportMeshes = entries.compactMap(\.mesh)
+        supportMeshes = entries.compactMap(\.instance)
         let plans = entries.map(\.plan), pillars = plans.flatMap(\.pillars), braceCount = plans.reduce(0) { $0+$1.braces.count }
         let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
         let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }

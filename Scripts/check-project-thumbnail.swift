@@ -27,6 +27,13 @@ try image.write(to:directory.appendingPathComponent("Thumbnail-test.png"))
 var hidden = a; hidden.isVisible = false
 let empty = try ProjectThumbnailRenderer.render(objects:[hidden],supports:[],lift:0)!
 precondition(image != empty,"Hidden object must not render")
+let supportMesh = try Mesh(positions:Mesh.calibrationBlock().positions.map { $0*0.1 },indices:Mesh.calibrationBlock().indices)
+let offset = SIMD3<Float>(12,-6,0)
+let placed = SupportPreviewCache.MeshInstance(mesh:supportMesh,translation:offset)
+let baked = try Mesh(positions:supportMesh.positions.map { $0+offset },indices:supportMesh.indices)
+let instanceImage = try ProjectThumbnailRenderer.render(objects:[a],supports:[placed],lift:6)!
+let bakedImage = try ProjectThumbnailRenderer.render(objects:[a],supports:[.init(mesh:baked)],lift:6)!
+precondition(instanceImage == bakedImage,"Saved preview must apply support placement without rebuilding vertices")
 let saved = try Project.read(with)
 precondition(saved.objects[0].transform == a.transform)
 print("PASS: offscreen flat-shaded 256px bed/model render, hidden-object exclusion, PNG decode and project round trip. PNG \(image.count) bytes; added to project: \(with.count-without.count) bytes; render/check \(String(format: "%.2f",Date().timeIntervalSince(start)))s.")
