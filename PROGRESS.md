@@ -1414,3 +1414,11 @@ User clarified duplication must succeed even when no collision-free spot fits: k
 Updated full-plate/tall-part regression to expect in-place copies and added oversized-group preservation test. Full suite: 177 tests, 2 optional skips, zero failures; 42 presets. Release build/relaunch and checkpoint follow.
 
 Release build completed successfully and latest app relaunched. Changes committed/pushed.
+
+## Visible overlapping duplicate offset — 2026-11-02
+
+User found exact in-place copies invisible. Retained free-space-first placement, but overlap fallback now moves the selected copy/group by up to 5 mm on each XY axis. Chooses positive direction when both offer equal room, otherwise direction with most room; clamps each shift to actual physical plate boundaries. Does not move Z, rotate, scale or move originals. If an axis is already outside/oversized or has zero physical clearance, that axis stays put; the other may still offset. Ignores automatic support/margin envelopes only for overlapping fallback, so a full-envelope plate still exposes copies within physical boundaries. Oversized groups preserve shared offsets/relative transforms. If neither axis has any room, exact overlap remains necessary.
+
+Updated fallback regressions and added corner test verifying inward offset and physical containment. Full suite: 178 tests, 2 optional skips, zero failures; 42 presets validated. Build/relaunch checkpoint follows.
+
+Release build succeeded, latest app relaunched; committed/pushed.

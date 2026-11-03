@@ -1,6 +1,6 @@
 import Foundation
 
-/// Nearby free placement when possible; otherwise duplicate in place for manual arrangement.
+/// Nearby free placement when possible; otherwise a small visible overlap for manual arrangement.
 /// Uses conservative XY bounding boxes, preserving the selection's relative transforms.
 public enum SceneDuplicator {
     private struct Rect {
@@ -27,10 +27,23 @@ public enum SceneDuplicator {
             }
         }
         let boxes = source.map(\.worldBounds)
-        guard boxes.allSatisfy({ $0.minimum.z >= -0.001 && $0.maximum.z+lift <= BuildPlate.size.z+0.001 }) else {
-            return duplicates()
-        }
         let group = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] })
+        func overlappingCopies() -> [SceneObject] {
+            // Fall back to overlap, but reveal the copy with up to 5 mm per XY axis.
+            // Use physical plate limits when support/margin envelopes cannot fit.
+            func shift(_ low:Float,_ high:Float,_ half:Float) -> Float {
+                let minimum = -half-low, maximum = half-high
+                guard minimum <= maximum, minimum <= 0, maximum >= 0 else { return 0 }
+                let positive = min(5,maximum), negative = max(-5,minimum)
+                return positive >= -negative ? positive:negative
+            }
+            return duplicates(offset:SIMD3(
+                shift(group.minimum.x,group.maximum.x,BuildPlate.size.x/2),
+                shift(group.minimum.y,group.maximum.y,BuildPlate.size.y/2),0))
+        }
+        guard boxes.allSatisfy({ $0.minimum.z >= -0.001 && $0.maximum.z+lift <= BuildPlate.size.z+0.001 }) else {
+            return overlappingCopies()
+        }
         let envelope = Rect(group,padding: Double(padding))
         let halfWidth = (envelope.x1-envelope.x0)/2, halfHeight = (envelope.y1-envelope.y0)/2
         let originalX = (envelope.x0+envelope.x1)/2, originalY = (envelope.y0+envelope.y1)/2
@@ -38,7 +51,7 @@ public enum SceneDuplicator {
         let maxX = Double(BuildPlate.size.x)/2-Double(margin)-halfWidth
         let minY = -Double(BuildPlate.size.y)/2+Double(margin)+halfHeight
         let maxY = Double(BuildPlate.size.y)/2-Double(margin)-halfHeight
-        guard minX <= maxX, minY <= maxY else { return duplicates() }
+        guard minX <= maxX, minY <= maxY else { return overlappingCopies() }
         let occupied = objects.filter(\.isVisible).map { Rect($0.worldBounds,padding: Double(padding)) }
         // Forbidden center rectangles; the extra micron avoids Float roundoff reducing the gap.
         let gap = Double(spacing)+0.001
@@ -82,7 +95,7 @@ public enum SceneDuplicator {
             }
             if cursor <= maxY { consider(x,cursor,maxY) }
         }
-        guard let best else { return duplicates() }
+        guard let best else { return overlappingCopies() }
         let delta = SIMD3(Float(best.dx),Float(best.dy),0)
         let copies = duplicates(offset:delta)
         // Verify the actual Float transforms, not only the Double search result.
@@ -93,7 +106,7 @@ public enum SceneDuplicator {
                   r.y0 >= -Double(BuildPlate.size.y)/2+Double(margin)-tolerance,
                   r.y1 <= Double(BuildPlate.size.y)/2-Double(margin)+tolerance,
                   occupied.allSatisfy({ r.x1+Double(spacing) <= $0.x0+tolerance || $0.x1+Double(spacing) <= r.x0+tolerance ||
-                                       r.y1+Double(spacing) <= $0.y0+tolerance || $0.y1+Double(spacing) <= r.y0+tolerance }) else { return duplicates() }
+                                       r.y1+Double(spacing) <= $0.y0+tolerance || $0.y1+Double(spacing) <= r.y0+tolerance }) else { return overlappingCopies() }
         }
         return copies
     }
