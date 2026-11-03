@@ -970,6 +970,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let selectionPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
     private let cavityPipeline: MTLRenderPipelineState
+    private let antialiasPipeline: MTLRenderPipelineState
+    private var shadedScene: MTLTexture?
+    private var frameScene: MTLTexture?
     private let backgroundPipeline: MTLRenderPipelineState
     private let selectionDepth: MTLDepthStencilState
     private var selectionTexture: MTLTexture?
@@ -1038,11 +1041,16 @@ final class Renderer: NSObject, MTKViewDelegate {
         cavity.fragmentFunction = library.makeFunction(name:"cavityFragment")
         cavity.colorAttachments[0].pixelFormat = view.colorPixelFormat
         cavity.colorAttachments[0].isBlendingEnabled = true
-        cavity.colorAttachments[0].sourceRGBBlendFactor = .destinationColor
-        cavity.colorAttachments[0].destinationRGBBlendFactor = .zero
+        cavity.colorAttachments[0].sourceRGBBlendFactor = .one
+        cavity.colorAttachments[0].destinationRGBBlendFactor = .sourceAlpha
         cavity.colorAttachments[0].sourceAlphaBlendFactor = .zero
         cavity.colorAttachments[0].destinationAlphaBlendFactor = .one
         cavityPipeline = try device.makeRenderPipelineState(descriptor:cavity)
+        let aa = MTLRenderPipelineDescriptor()
+        aa.vertexFunction = library.makeFunction(name:"outlineVertex")
+        aa.fragmentFunction = library.makeFunction(name:"antialiasFragment")
+        aa.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        antialiasPipeline = try device.makeRenderPipelineState(descriptor:aa)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -1135,6 +1143,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         RenderTrace.write("draw requested")
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer() else { RenderTrace.write("draw unavailable"); return }
+        frameScene = nil
+        if self.view?.workspace?.xrayEnabled != true {
+            let width = drawable.texture.width, height = drawable.texture.height
+            if shadedScene?.width != width || shadedScene?.height != height {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:view.colorPixelFormat,width:width,height:height,mipmapped:false)
+                d.storageMode = .private; d.usage = [.renderTarget,.shaderRead]
+                shadedScene = device.makeTexture(descriptor:d)
+            }
+            if let shadedScene {
+                pass.colorAttachments[0].texture = shadedScene
+                frameScene = shadedScene
+            }
+        }
         RenderTrace.write("drawable acquired")
         command.addCompletedHandler { buffer in
             RenderTrace.write("GPU completed status=\(buffer.status.rawValue) error=\(String(describing:buffer.error))")
@@ -1156,6 +1177,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let workspace = self.view?.workspace {
                 u.gridColor = workspace.viewportColor("grid")
                 u.edgeColor = workspace.viewportColor("outline")
+                if mode == 0 { u.gridColor = SIMD4(camera.right,0); u.edgeColor = SIMD4(camera.up,0) }
                 u.backgroundTop = mode == 0 ? SIMD4(camera.back,0) : workspace.viewportColor("top")
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1213,7 +1235,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 present(command,drawable:drawable,in:view); return
             }
         }
-        let objectColor = SIMD4<Float>(0.34,0.34,0.34,1)
+        let objectColor = SIMD4<Float>(0.38,0.38,0.38,1)
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
             let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
@@ -1297,7 +1319,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Pipeline retains matching depth format, with a separate unused depth target omitted below.
         guard let c = command.makeRenderCommandEncoder(descriptor:out) else { return }
         c.setRenderPipelineState(cavityPipeline)
-        var u = Uniforms(viewProjection:vp,model:vp.inverse,color:SIMD4(0.32,0.14,0,0),options:SIMD4(Float(w),Float(h),0,Float(view.drawableSize.width/max(view.bounds.width,1))))
+        var u = Uniforms(viewProjection:vp,model:vp.inverse,color:SIMD4(0.62,0.19,0,0),options:SIMD4(Float(w),Float(h),0,Float(view.drawableSize.width/max(view.bounds.width,1))))
         c.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
         c.setFragmentTexture(sceneDepth,index:0); c.setFragmentTexture(mask,index:1)
         c.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); c.endEncoding()
@@ -1329,6 +1351,15 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Native path rasterization and the Metal drawable must become visible together.
     /// Waiting for scheduling (not GPU completion) is required by transactional presentation.
     private func present(_ command: MTLCommandBuffer,drawable: CAMetalDrawable,in view: MTKView) {
+        if let scene = frameScene {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].loadAction = .dontCare; pass.colorAttachments[0].storeAction = .store
+            if let e = command.makeRenderCommandEncoder(descriptor:pass) {
+                e.setRenderPipelineState(antialiasPipeline); e.setFragmentTexture(scene,index:0)
+                e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
+            }
+        }
         if let viewport = self.view {
             viewport.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
             viewport.transformOverlay.displayIfNeeded()
@@ -1612,13 +1643,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         float3 n=normalize(cross(dfdx(p),dfdy(p)));
         float3 eye=cavityPosition(in.position.xy,0,u);
         n*=dot(n,eye-p)<0 ? -1.0:1.0;
-        if(mask.read(pixel).r<0.5 || z>=1) return float4(1);
+        if(mask.read(pixel).r<0.5 || z>=1) return float4(0,0,0,1);
         float scale=max(length(dfdx(p)),length(dfdy(p)));
         float dark=0,bright=0;
         const float2 dirs[]={float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),
                              float2(.707,.707),float2(-.707,.707),float2(.707,-.707),float2(-.707,-.707)};
-        for(int r=0;r<2;r++) for(int i=0;i<8;i++) {
-            float radius=(r==0 ? 1.5:4.0)*u.options.w;
+        const float radii[]={1.5,4.0,12.0,28.0};
+        const float weights[]={0.65,1.0,0.8,0.55};
+        for(int r=0;r<4;r++) for(int i=0;i<8;i++) {
+            float radius=radii[r]*u.options.w;
             float2 qPixel=in.position.xy+dirs[i]*radius;
             if(any(qPixel<0) || qPixel.x>=u.options.x || qPixel.y>=u.options.y) continue;
             uint2 q=uint2(qPixel);
@@ -1627,11 +1660,35 @@ final class Renderer: NSObject, MTKViewDelegate {
             float distance=length(delta);
             if(distance<1e-6 || distance>scale*radius*3) continue;
             float curvature=dot(n,delta)/distance;
-            dark+=smoothstep(0.04,0.55,curvature);
-            bright+=smoothstep(0.04,0.55,-curvature);
+            dark+=weights[r]*smoothstep(0.035,0.45,curvature);
+            bright+=weights[r]*smoothstep(0.035,0.45,-curvature);
         }
-        float factor=clamp(1-u.color.x*dark/8+u.color.y*bright/8,0.55,1.18);
-        return float4(float3(factor),1);
+        float factor=clamp(1-u.color.x*dark/12+u.color.y*bright/12,0.48,1.16);
+        // UNorm render targets clamp values above one before blending. Encode
+        // darkening in alpha and a restrained additive lift for convex ridges.
+        return float4(float3(max(factor-1,0.0)*0.35),min(factor,1.0));
+    }
+    fragment float4 antialiasFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 texel=1.0/float2(scene.get_width(),scene.get_height());
+        float2 uv=in.position.xy*texel;
+        float3 m=scene.sample(s,uv).rgb;
+        float3 nw=scene.sample(s,uv+float2(-1,-1)*texel).rgb;
+        float3 ne=scene.sample(s,uv+float2(1,-1)*texel).rgb;
+        float3 sw=scene.sample(s,uv+float2(-1,1)*texel).rgb;
+        float3 se=scene.sample(s,uv+float2(1,1)*texel).rgb;
+        const float3 luma=float3(0.299,0.587,0.114);
+        float lm=dot(m,luma),lnw=dot(nw,luma),lne=dot(ne,luma),lsw=dot(sw,luma),lse=dot(se,luma);
+        float low=min(lm,min(min(lnw,lne),min(lsw,lse)));
+        float high=max(lm,max(max(lnw,lne),max(lsw,lse)));
+        if(high-low<max(0.015,high*0.12)) return float4(m,1);
+        float2 dir=float2(-((lnw+lne)-(lsw+lse)),(lnw+lsw)-(lne+lse));
+        float reduce=max((lnw+lne+lsw+lse)*0.03125,0.0078125);
+        dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),float2(-6),float2(6))*texel;
+        float3 a=0.5*(scene.sample(s,uv+dir*(-1.0/6)).rgb+scene.sample(s,uv+dir*(1.0/6)).rgb);
+        float3 b=a*0.5+0.25*(scene.sample(s,uv-dir*0.5).rgb+scene.sample(s,uv+dir*0.5).rgb);
+        float lb=dot(b,luma);
+        return float4(lb<low || lb>high ? a:b,1);
     }
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
@@ -1710,13 +1767,17 @@ final class Renderer: NSObject, MTKViewDelegate {
         if (u.options.x > 0.5) return u.color;
         float3 normal = normalize(faceNormal);
         float3 viewDir=length(u.backgroundTop.xyz)>0.5 ? normalize(u.backgroundTop.xyz):normalize(float3(0,-1,1));
-        float3 key=normalize(float3(-0.45,-0.65,1));
-        float3 fill=normalize(float3(0.8,0.2,0.45));
+        float3 right=length(u.gridColor.xyz)>0.9 ? normalize(u.gridColor.xyz):
+            normalize(cross(abs(viewDir.z)>0.99 ? float3(0,1,0):float3(0,0,1),viewDir));
+        float3 up=length(u.edgeColor.xyz)>0.9 ? normalize(u.edgeColor.xyz):normalize(cross(viewDir,right));
+        // Broad neutral studio sources follow the view, so recess walls remain readable at any orbit.
+        float3 key=normalize(-right*0.65+up*0.85+viewDir*0.75);
+        float3 fill=normalize(right*0.9+up*0.15+viewDir*0.25);
         float diffuse=max(dot(normal,key),0.0);
         float secondary=max(dot(normal,fill),0.0);
-        float spec=pow(max(dot(normal,normalize(key+viewDir)),0.0),38.0)*0.24;
-        spec+=pow(max(dot(normal,normalize(fill+viewDir)),0.0),16.0)*0.055;
-        return float4(u.color.rgb*(0.20+0.65*diffuse+0.18*secondary)+spec,1);
+        float spec=pow(max(dot(normal,normalize(key+viewDir)),0.0),20.0)*0.19;
+        spec+=pow(max(dot(normal,normalize(fill+viewDir)),0.0),10.0)*0.04;
+        return float4(u.color.rgb*(0.11+0.72*diffuse+0.13*secondary)+spec,1);
     }
     """
 }

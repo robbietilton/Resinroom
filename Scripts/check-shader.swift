@@ -120,7 +120,7 @@ for i in 0..<(16*16) {
     precondition(backdrop[i*4] == backdrop[i*4+1] && backdrop[i*4+1] == backdrop[i*4+2], "Background dither introduced colored speckles")
 }
 // Flat mesh shading must be independent of imported/averaged vertex normals.
-func renderMesh(_ vertices: [CheckVertex]) -> [UInt8] {
+func renderMesh(_ vertices: [CheckVertex],cameraRotation:simd_float4x4 = matrix_identity_float4x4) -> [UInt8] {
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = output
     pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
@@ -129,6 +129,11 @@ func renderMesh(_ vertices: [CheckVertex]) -> [UInt8] {
     let command = queue.makeCommandBuffer()!, encoder = command.makeRenderCommandEncoder(descriptor: pass)!
     encoder.setRenderPipelineState(basePipeline); encoder.setDepthStencilState(overlayDepth); encoder.setCullMode(.none)
     var uniforms = CheckUniforms(); uniforms.color = SIMD4(0.52,0.62,0.74,1); uniforms.options = .zero
+    uniforms.model = cameraRotation; uniforms.vp = cameraRotation.inverse
+    let view = simd_normalize(SIMD3<Float>(0,-1,1))
+    uniforms.backgroundTop = cameraRotation*SIMD4(view,0)
+    uniforms.gridColor = cameraRotation*SIMD4<Float>(1,0,0,0)
+    uniforms.edgeColor = cameraRotation*SIMD4(simd_cross(view,SIMD3<Float>(1,0,0)),0)
     encoder.setVertexBytes(&uniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
     encoder.setFragmentBytes(&uniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
     let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<CheckVertex>.stride)!
@@ -160,7 +165,7 @@ cavityDescriptor.vertexFunction = library.makeFunction(name:"outlineVertex")
 cavityDescriptor.fragmentFunction = library.makeFunction(name:"cavityFragment")
 let cavityColor = cavityDescriptor.colorAttachments[0]!
 cavityColor.pixelFormat = .bgra8Unorm_srgb; cavityColor.isBlendingEnabled = true
-cavityColor.sourceRGBBlendFactor = .destinationColor; cavityColor.destinationRGBBlendFactor = .zero
+cavityColor.sourceRGBBlendFactor = .one; cavityColor.destinationRGBBlendFactor = .sourceAlpha
 cavityColor.sourceAlphaBlendFactor = .zero; cavityColor.destinationAlphaBlendFactor = .one
 let cavityPipeline = try device.makeRenderPipelineState(descriptor:cavityDescriptor)
 var modelMask = [UInt8](repeating:255,count:256)
@@ -201,3 +206,41 @@ for y in 0..<16 { for x in 0..<3 {
 }}
 precondition(planeBefore.enumerated().allSatisfy { i,v in i%4==3 || abs(Int(v)-Int(planeBefore[(i/4)*4]))<=1 },"Neutral material acquired a color tint")
 print("PASS: cavity flat-plane neutrality, recess darkening, model-mask isolation and grayscale material.")
+
+// Full-resolution edge filtering: smooth a diagonal without blurring a flat field.
+let aaDescriptor = MTLRenderPipelineDescriptor()
+aaDescriptor.vertexFunction = library.makeFunction(name:"outlineVertex")
+aaDescriptor.fragmentFunction = library.makeFunction(name:"antialiasFragment")
+aaDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
+let aaPipeline = try device.makeRenderPipelineState(descriptor:aaDescriptor)
+let aaSource = texture(.bgra8Unorm_srgb)
+func antialias(_ bytes:[UInt8]) -> [UInt8] {
+    bytes.withUnsafeBytes { aaSource.replace(region:MTLRegionMake2D(0,0,16,16),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:64) }
+    let p = MTLRenderPassDescriptor()
+    p.colorAttachments[0].texture = output;p.colorAttachments[0].loadAction = .dontCare;p.colorAttachments[0].storeAction = .store
+    let c = queue.makeCommandBuffer()!,e = c.makeRenderCommandEncoder(descriptor:p)!
+    e.setRenderPipelineState(aaPipeline);e.setFragmentTexture(aaSource,index:0)
+    e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);e.endEncoding();finish(c)
+    return read(output,bytesPerPixel:4)
+}
+var diagonal = [UInt8](repeating:255,count:16*16*4)
+for y in 0..<16 { for x in 0..<16 {
+    let value:UInt8 = x+y>=16 ? 255:0
+    for channel in 0..<3 { diagonal[(y*16+x)*4+channel]=value }
+}}
+let filtered = antialias(diagonal)
+precondition(stride(from:0,to:filtered.count,by:4).contains { filtered[$0]>0 && filtered[$0]<255 },"Diagonal edge did not gain partial coverage")
+precondition(filtered[0]==0 && filtered[(15*16+15)*4]==255,"Antialiasing changed distant flat pixels")
+let solid = [UInt8](repeating:128,count:16*16*4)
+let solidResult = antialias(solid)
+precondition(stride(from:0,to:solidResult.count,by:4).allSatisfy { abs(Int(solidResult[$0])-128)<=1 },"Antialiasing blurred/changed uniform fields")
+print("PASS: full-resolution diagonal antialiasing and flat-field preservation.")
+
+let rotatedStudio = simd_float4x4(simd_quatf(angle:0.9,axis:simd_normalize(SIMD3<Float>(1,2,0.5))))
+let studioRotatedPixels = renderMesh(flatPositions.map { CheckVertex(position:$0) },cameraRotation:rotatedStudio)
+precondition(zip(flatPixels,studioRotatedPixels).allSatisfy { abs(Int($0)-Int($1))<=1 },"Studio lighting must follow the camera consistently")
+print("PASS: studio lighting invariant under matched geometry/camera rotation.")
+let ridgeGeometry = folded.map {SIMD3<Float>($0.x,$0.y,0.7-$0.z)}
+let (ridgeBefore,ridgeAfter) = cavity(ridgeGeometry)
+precondition((4..<12).contains {ridgeAfter[(8*16+$0)*4]>ridgeBefore[(8*16+$0)*4]},"Cavity did not lift convex edges")
+print("PASS: subtle convex ridge enhancement.")
