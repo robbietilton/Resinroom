@@ -922,6 +922,30 @@ struct Camera {
     mutating func orbit(dx: Float, dy: Float) { yaw -= dx*0.007; pitch = min(.pi/2-0.001,max(-.pi/2+0.001,pitch+dy*0.007)) }
     mutating func zoom(_ delta: Float) { distance = min(30_000,max(1,distance*exp(delta))) }
     mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
+    /// Fit the selection in camera space, with 9% margin on each viewport edge.
+    mutating func frame(_ bounds: Bounds, aspect: Float) {
+        let aspect = max(aspect,0.01), fill: Float = 0.82
+        let r = right, u = up, b = back
+        let center = bounds.center
+        let corners = [bounds.minimum.x,bounds.maximum.x].flatMap { x in
+            [bounds.minimum.y,bounds.maximum.y].flatMap { y in
+                [bounds.minimum.z,bounds.maximum.z].map { SIMD3<Float>(x,y,$0)-center }
+            }
+        }
+        var fitted: Float = 1
+        let tangent: Float = tan(45 * .pi/360)
+        for point in corners {
+            let x = abs(simd_dot(point,r)), y = abs(simd_dot(point,u)), z = simd_dot(point,b)
+            if orthographic {
+                fitted = max(fitted,max(x/aspect,y)/(0.45*fill))
+                fitted = max(fitted,z+max(0.02,bounds.size.maxComponent*0.01))
+            } else {
+                fitted = max(fitted,z+max(x/aspect,y)/(tangent*fill))
+            }
+        }
+        target = center
+        distance = fitted
+    }
     func matrix(aspect: Float) -> simd_float4x4 {
         let r = right, u = up, b = back, e = eye
         let view = simd_float4x4(columns: (SIMD4(r.x,u.x,b.x,0), SIMD4(r.y,u.y,b.y,0), SIMD4(r.z,u.z,b.z,0), SIMD4(-simd_dot(r,e),-simd_dot(u,e),-simd_dot(b,e),1)))
@@ -1128,7 +1152,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard command.id != lastCommand else { return }; lastCommand = command.id
         switch command.action {
         case .home: camera = Camera()
-        case .frame(let bounds): camera.target = bounds.center; camera.distance = max(bounds.size.maxComponent*2.3,5)
+        case .frame(let bounds):
+            let region = view?.interactionRect ?? NSRect(x:0,y:0,width:1,height:1)
+            camera.frame(bounds,aspect:Float(region.width/max(region.height,1)))
         case .front: camera.yaw = 0; camera.pitch = 0
         case .right: camera.yaw = .pi/2; camera.pitch = 0
         case .top: camera.pitch = .pi/2-0.001

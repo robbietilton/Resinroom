@@ -1502,3 +1502,9 @@ Removed all yellow island bounding ellipses and their legend. Island pixels rema
 User disliked concentric/blobby shading on case recess floors after broad cavity expansion. Cause is the full-resolution screen-space cavity pass's discrete12/28pt neighborhoods, not a low-resolution shadow map. Tightened four sample radii to1/2/3.5/5pt with local weights, keeping occlusion/convex response at creases rather than painting broad floor contours. Camera-relative lighting/specular/AA and X-Ray unchanged.
 
 Release build and all check-shader.swift GPU assertions passed, including new stepped-floor regression: a raised wall7+px away must leave flat floor unchanged (old broad samples could reach it). Actual case check-studio-model.swift passed grayscale/render completion; inspected generated /private/tmp/resinroom-studio-case.png and confirmed broad floor bands removed without UI capture. GPU fixture~1.26ms768x576, not full-viewport FPS. Relaunched for user visual confirmation.
+
+## Tighter Focus Selected framing — 2026-11-02
+
+Replaced longest-world-dimension*2.3 camera distance with camera-space bounds fitting using the actual interaction rectangle aspect ratio. Orthographic fit uses projected horizontal/vertical extents; perspective includes each corner's depth and 45-degree FOV. Selection occupies up to82% of viewport span (9% margin per edge), with near-plane clearance; preserves yaw/pitch/projection and targets selection center. Selection bounds include selected model geometry, not whole build plate. No camera behavior changes to import/arrange/Auto-prepare.
+
+Release build and Scripts/check-camera-fit.swift passed. Harness extracts actual Camera without windows/input: landscape/portrait aspects, orthographic/perspective, varied angles, wide/tall/tiny bounds; verifies containment/depth and tight fit plus unchanged orientation. Relaunched latest app for user visual check. No UI automation or printer access.
