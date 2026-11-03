@@ -1439,3 +1439,13 @@ Validation: full core suite 179 tests, 2 optional skips, zero failures; 42 mater
 Read-only optimized benchmark against user's actual Downloads/case-board1.obj: 3.44s; Euler rotation (-42.105,16.529,7.382), approximately45-degree dominant-surface inclination, bounds147.745x73.034x84.314mm before6mm lift; 5,312 support contacts; spacing2.2mm, tip diameter0.6mm, pillar diameter1.4mm, bracing on. User geometry not copied/committed. Script and metrics in /private/tmp/check-auto-case.swift and /private/tmp/resinroom-case-autoprep.log. Dense result intentionally replaces very sparse input, but contact count/marks require user review.
 
 Release build succeeded, app relaunched. diff check passed. No printer/UI automation. Physical print success, suction/resin traps, cosmetic face selection, actual resin/load calibration and globally optimal orientation/support topology are not claimed. Next user check: run Auto-prepare on the case and inspect the inclination/support properties, then Undo to confirm restoration.
+
+## Wacom / middle-button Blender navigation — 2026-11-02
+
+Middle-button viewport gestures: plain orbit, Shift pan, Command OR Control zoom, Option direction-drag snap to axis view. Uses existing relative mouse capture/hide with configurable release button so the pen/mouse gesture ends on middle-up, Escape, focus loss or window close. Existing toolbar-camera drags retain left-button release. Event handling gates keyCode reads to keyboard events. Falls back to regular drag deltas if OS cursor disassociation fails. No tablet-specific SDK; Wacom must send standard middle button (buttonNumber2).
+
+Snap accumulates 12px relative movement before choosing a face, preventing jitter-triggered changes. Computes camera back/right/up from current yaw/pitch, combines the orbit direction with current facing, then picks the strongest axis. One snap per Option gesture (release Option or middle button to rearm). Uses orthographic axis views; camera target/distance unchanged. Modifier priority Shift > Command/Control > Option > orbit; changing modifiers mid-drag switches operation. Existing Option-left navigation retained and Command added alongside Control for its zoom path.
+
+New CameraSnapTests cover front-relative left/right/top/bottom, changed mapping from side/back/top views, jitter and invalid deltas. Full core suite181 tests,2 optional skips,zero failures;42 presets. check-relative-mouse.swift fake-driver lifecycle/click threshold/release/cancel/handoff/failure checks passed. Physical Wacom interaction remains user test; no input injection/UI automation. Final release/relaunch checkpoint follows.
+
+Final Release build succeeded; latest app relaunched and checkpoint committed/pushed for Wacom testing.

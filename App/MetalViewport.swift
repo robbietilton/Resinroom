@@ -104,6 +104,8 @@ final class ViewportView: MTKView {
     private var boxDrag: BoxDrag?
     private var backgroundNavigationActive = false
     private var middleNavigationActive = false
+    private var middleSnapDelta = SIMD2<Float>.zero
+    private var middleSnapped = false
     private struct ModalSession {
         var input: KeyboardTransform
         let starts: [UUID: Transform]
@@ -150,14 +152,45 @@ final class ViewportView: MTKView {
     }
     override func otherMouseDown(with event: NSEvent) {
         guard event.buttonNumber == 2, interactionRect.contains(convert(event.locationInWindow,from: nil)) else { super.otherMouseDown(with: event); return }
-        middleNavigationActive = true; window?.makeFirstResponder(self)
+        guard drag == nil, modal == nil else { return }
+        middleNavigationActive = true; middleSnapDelta = .zero; middleSnapped = false
+        window?.makeFirstResponder(self)
+        cameraDrag.begin(window:window,buttonNumber:2) { [weak self] _ in
+            self?.middleNavigationActive = false
+            self?.middleSnapDelta = .zero; self?.middleSnapped = false
+        }
     }
     override func otherMouseDragged(with event: NSEvent) {
         guard event.buttonNumber == 2, middleNavigationActive else { return }
-        navigate(event)
+        var dx = Float(event.deltaX), dy = Float(event.deltaY)
+        if cameraDrag.isActive {
+            guard let delta = cameraDrag.delta(dx:dx,dy:dy) else { return }
+            dx = delta.x; dy = delta.y
+        }
+        guard let renderer else { return }
+        let flags = event.modifierFlags
+        if flags.contains(.shift) {
+            middleSnapDelta = .zero; middleSnapped = false
+            renderer.camera.pan(dx:dx,dy:dy,height:Float(interactionRect.height))
+        } else if flags.contains(.command) || flags.contains(.control) {
+            middleSnapDelta = .zero; middleSnapped = false
+            renderer.camera.zoom(dy*0.025)
+        } else if flags.contains(.option) {
+            guard !middleSnapped else { return }
+            middleSnapDelta += SIMD2(dx,dy)
+            if let face = ViewCube.snapFace(yaw:renderer.camera.yaw,pitch:renderer.camera.pitch,drag:middleSnapDelta) {
+                var camera = renderer.camera
+                camera.yaw = face.angles.x; camera.pitch = face.angles.y; camera.orthographic = true
+                renderer.camera = camera; middleSnapped = true
+            }
+        } else {
+            middleSnapDelta = .zero; middleSnapped = false
+            renderer.camera.orbit(dx:dx,dy:dy)
+        }
+        requestFrame()
     }
     override func otherMouseUp(with event: NSEvent) {
-        if event.buttonNumber == 2 { middleNavigationActive = false }
+        if event.buttonNumber == 2 { middleNavigationActive = false; cameraDrag.finish(cancelled:false) }
         else { super.otherMouseUp(with: event) }
     }
     override func mouseDown(with event: NSEvent) {
@@ -456,7 +489,7 @@ final class ViewportView: MTKView {
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(interactionRect.height)) }
-        else if event.modifierFlags.contains(.control) { renderer.camera.zoom(Float(event.deltaY)*0.025) }
+        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(Float(event.deltaY)*0.025) }
         else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
         needsDisplay = true
     }
@@ -525,7 +558,7 @@ fileprivate final class RelativeMouseDrag {
         self.driver = driver ?? .system; self.observeLifecycle = observeLifecycle
     }
     @discardableResult
-    func begin(window: NSWindow?,completion: @escaping (Bool) -> Void) -> Bool {
+    func begin(window: NSWindow?,buttonNumber:Int = 0,completion: @escaping (Bool) -> Void) -> Bool {
         Self.active?.finish(cancelled: true)
         guard driver.associate(false) else { return false }
         driver.hide(); isActive = true; hasDragged = false; pending = .zero
@@ -540,11 +573,11 @@ fileprivate final class RelativeMouseDrag {
                     MainActor.assumeIsolated { self?.finish(cancelled: true) }
                 })
             }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp,.keyDown]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp,.otherMouseUp,.keyDown]) { [weak self] event in
                 let consumed = MainActor.assumeIsolated {
                     guard let self, self.isActive else { return false }
-                    if event.type == .leftMouseUp { self.finish(cancelled: false) }
-                    else if event.keyCode == 53 { self.finish(cancelled: true); return true }
+                    if (event.type == .leftMouseUp || event.type == .otherMouseUp), event.buttonNumber == buttonNumber { self.finish(cancelled: false) }
+                    else if event.type == .keyDown, event.keyCode == 53 { self.finish(cancelled: true); return true }
                     return false
                 }
                 return consumed ? nil : event

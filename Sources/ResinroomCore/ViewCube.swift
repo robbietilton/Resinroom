@@ -25,6 +25,16 @@ public enum ViewCube {
             }
         }
     }
+    /// Choose the axis view reached by a directional orbit from the current camera.
+    /// Event deltas match Camera.orbit: right drag moves toward camera-left; down drag toward top.
+    public static func snapFace(yaw:Float,pitch:Float,drag:SIMD2<Float>) -> Face? {
+        guard drag.x.isFinite,drag.y.isFinite,simd_length(drag)>=12 else { return nil }
+        let back = SIMD3(sin(yaw)*cos(pitch),-cos(yaw)*cos(pitch),sin(pitch))
+        let right = SIMD3(cos(yaw),sin(yaw),0)
+        let up = simd_cross(back,right)
+        let direction = back+1.5*simd_normalize(-right*drag.x+up*drag.y)
+        return Face.allCases.max { simd_dot($0.normal,direction)<simd_dot($1.normal,direction) }
+    }
     public struct Projection: Sendable {
         public let face: Face
         public let points: [SIMD2<Float>]
