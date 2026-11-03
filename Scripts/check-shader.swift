@@ -264,3 +264,37 @@ precondition(Int(lineOnlyAfter[rimIndex])<Int(lineOnlyBefore[rimIndex])-4,"Overl
 let (disabledBefore,disabledAfter)=cavity(stepped,parameters:.zero,radius:0)
 precondition(zip(disabledBefore,disabledAfter).allSatisfy { abs(Int($0)-Int($1))<=1 },"Disabled cavity/contour changed shading")
 print("PASS: convex enhancement off removes faux bevel; independent contact line survives zero cavity radius; all-off neutral.")
+
+// The underside plate must reveal geometry behind it, while its top stays opaque.
+descriptor.colorAttachments[0].isBlendingEnabled = true
+descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+let translucentPipeline = try device.makeRenderPipelineState(descriptor:descriptor)
+func plateOverModel(_ opacity:Float, modelZ:Float = 0.6) -> [UInt8] {
+    let p = MTLRenderPassDescriptor()
+    p.colorAttachments[0].texture=output;p.colorAttachments[0].loadAction = .clear;p.colorAttachments[0].storeAction = .store
+    p.depthAttachment.texture=depthTexture;p.depthAttachment.loadAction = .clear
+    let d=MTLDepthStencilDescriptor();d.depthCompareFunction = .lessEqual;d.isDepthWriteEnabled=true
+    let c=queue.makeCommandBuffer()!,e=c.makeRenderCommandEncoder(descriptor:p)!
+    e.setRenderPipelineState(translucentPipeline);e.setCullMode(.none)
+    func draw(_ z:Float,_ color:SIMD4<Float>,_ mode:Float) {
+        var u=CheckUniforms();u.color=color;u.options=SIMD4(mode,0,0,16)
+        let vertices=[CheckVertex(position:[-1,-1,z]),CheckVertex(position:[3,-1,z]),CheckVertex(position:[-1,3,z])]
+        e.setVertexBytes(&u,length:MemoryLayout<CheckUniforms>.stride,index:1)
+        e.setFragmentBytes(&u,length:MemoryLayout<CheckUniforms>.stride,index:1)
+        vertices.withUnsafeBytes {e.setVertexBytes($0.baseAddress!,length:$0.count,index:0)}
+        e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3)
+    }
+    e.setDepthStencilState(device.makeDepthStencilState(descriptor:d))
+    draw(modelZ,SIMD4(0.8,0.1,0.1,1),1)
+    e.setDepthStencilState(maskDepth)
+    draw(0.2,SIMD4(0.03,0.03,0.03,opacity),2)
+    e.endEncoding();finish(c)
+    return Array(read(output,bytesPerPixel:4)[(8*16+8)*4..<(8*16+8)*4+3])
+}
+let opaquePlate=plateOverModel(1),fadedPlate=plateOverModel(0.25)
+precondition(abs(Int(opaquePlate[2])-Int(opaquePlate[1]))<=1,"Top plate must remain opaque neutral gray")
+precondition(Int(fadedPlate[2])>Int(fadedPlate[1])+80,"Underside plate did not reveal the model behind it")
+let foreground=plateOverModel(0.25,modelZ:0.1)
+precondition(foreground[2]>fadedPlate[2],"Plate incorrectly overlays geometry in front of it")
+print("PASS: underside plate translucency, opaque top, and foreground depth occlusion.")

@@ -920,6 +920,7 @@ struct Camera {
     var right: SIMD3<Float> { simd_normalize(simd_cross(SIMD3(0,0,1),back)) }
     var up: SIMD3<Float> { simd_cross(back,right) }
     mutating func orbit(dx: Float, dy: Float) { yaw -= dx*0.007; pitch = min(.pi/2-0.001,max(-.pi/2+0.001,pitch+dy*0.007)) }
+    func plateOpacity(at plateZ:Float) -> Float { eye.z < plateZ ? 0.25:1 }
     mutating func zoom(_ delta: Float) { distance = min(30_000,max(1,distance*exp(delta))) }
     mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
     /// Fit the selection in camera space, with 9% margin on each viewport edge.
@@ -1217,15 +1218,29 @@ final class Renderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth)
         // With supports shown, the plate is drawn lower so the parts sit on their pillars as they will print.
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
-        let plateGray = AppTheme.plateBackgroundLinear
-        uniforms(lowered,self.view?.workspace?.viewportColor("plate") ?? SIMD4(plateGray,plateGray,plateGray,1),mode: 2)
-        encoder.setVertexBuffer(plate,offset: 0,index: 0); encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
-        uniforms(lowered,AppTheme.accentRGBA,mode: 4)
-        encoder.drawPrimitives(type: .triangle,vertexStart: 6,vertexCount: 6)
-        for i in 0..<3 {
-            uniforms(lowered,[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i],mode: 1)
-            encoder.setVertexBuffer(axis,offset: 0,index: 0); encoder.drawPrimitives(type: .line,vertexStart: i*2,vertexCount: 2)
+        let plateOpacity=camera.plateOpacity(at:-plateDrop-0.05)
+        func drawPlate(opacity:Float) {
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setDepthStencilState(opacity<1 ? selectionDepth:depth)
+            encoder.setFragmentTexture(plateLabel,index:1)
+            let plateGray=AppTheme.plateBackgroundLinear
+            var color=self.view?.workspace?.viewportColor("plate") ?? SIMD4(plateGray,plateGray,plateGray,1)
+            color.w=opacity
+            uniforms(lowered,color,mode:2)
+            encoder.setVertexBuffer(plate,offset:0,index:0);encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
+            var accent=AppTheme.accentRGBA;accent.w=opacity
+            uniforms(lowered,accent,mode:4)
+            encoder.drawPrimitives(type:.triangle,vertexStart:6,vertexCount:6)
+            for i in 0..<3 {
+                var axisColor=[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i]
+                axisColor.w=opacity
+                uniforms(lowered,axisColor,mode:1)
+                encoder.setVertexBuffer(axis,offset:0,index:0);encoder.drawPrimitives(type:.line,vertexStart:i*2,vertexCount:2)
+            }
         }
+        // Opaque from above. From below, draw after the model with read-only
+        // depth so the translucent sheet cannot hide the geometry behind it.
+        if plateOpacity==1 { drawPlate(opacity:1) }
         if let workspace = self.view?.workspace, workspace.xrayEnabled {
             encoder.endEncoding()
             do {
@@ -1255,6 +1270,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                                      preserveScene:true,opacity:0.5)
                 }
                 encodeXRaySlice(command:command,pass:pass,vp:vp)
+                if plateOpacity<1 {
+                    pass.colorAttachments[0].loadAction = .load;pass.depthAttachment.loadAction = .load
+                    if let e=command.makeRenderCommandEncoder(descriptor:pass) {
+                        encoder=e;drawPlate(opacity:plateOpacity);e.endEncoding()
+                    }
+                }
                 present(command,drawable:drawable,in:view); return
             } catch {
                 workspace.xrayEnabled = false; workspace.errorMessage = "X-Ray: \(error.localizedDescription)"
@@ -1294,6 +1315,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .load
         guard let afterCavity = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder = afterCavity
+        if plateOpacity<1 { drawPlate(opacity:plateOpacity) }
         if showOutline {
             encoder.endEncoding()
             guard let resumed = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) else {
@@ -1774,7 +1796,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             // Bitmap rows run opposite the plate's +Y direction.
             float alpha = plateLabel.sample(s,float2(uv.x,1.0-uv.y)).a;
             if (alpha < 0.01) discard_fragment();
-            return float4(u.accent.rgb,alpha);
+            return float4(u.accent.rgb,alpha*u.color.a);
         }
         if (u.options.x > 2.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
@@ -1803,7 +1825,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             // Front is -Y, consistent with the camera cube's Front view.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
                 (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
-            return float4(mix(color,u.accent.rgb,frontEdge),1);
+            return float4(mix(color,u.accent.rgb,frontEdge),u.color.a);
         }
         if (u.options.x > 0.5) return u.color;
         float3 normal = normalize(faceNormal);

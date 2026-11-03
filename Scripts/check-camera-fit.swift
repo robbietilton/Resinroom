@@ -31,6 +31,12 @@ for ortho in [true,false] {
   }
  }
 }
+var under=Camera();under.target=[0,0,20];under.distance=330;under.pitch = -0.6
+precondition(under.plateOpacity(at:-6.05)==0.25)
+under.pitch=0.6
+precondition(under.plateOpacity(at:-6.05)==1)
+under.target=[0,0,-400]
+precondition(under.plateOpacity(at:-6.05)==0.25,"Opacity must use actual camera position relative to the lowered plate")
 print("PASS selection framing: landscape/portrait, orthographic/perspective, varied angles/sizes, unchanged orientation")
 """#
 let dir=FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-camera-fit-"+UUID().uuidString)
