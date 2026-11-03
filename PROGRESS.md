@@ -1496,3 +1496,9 @@ Cost: normal view adds one4-byte/pixel scene color texture and one fullscreen AA
 ## Preview island color consistency / remove ovals — 2026-11-02
 
 Removed all yellow island bounding ellipses and their legend. Island pixels remain red; island count, current-layer warning, individual warning links and whole-plate summary now also red when islands are present. Analysis failures remain red; other unhighlighted general warnings remain yellow, with screen-edge warning/rectangle both yellow. Success remains green. Show issues label now has12pt horizontal/8pt vertical internal padding. Warning navigation and plain-mask toggle unchanged. Island region metadata retained for counts/tests, no longer drawn as ovals. Release build, actual Preview render/navigation/pixel check and diff check passed; relaunched. Updated harness wording to describe metadata rather than removed locators.
+
+## Remove painterly cavity bands — 2026-11-02
+
+User disliked concentric/blobby shading on case recess floors after broad cavity expansion. Cause is the full-resolution screen-space cavity pass's discrete12/28pt neighborhoods, not a low-resolution shadow map. Tightened four sample radii to1/2/3.5/5pt with local weights, keeping occlusion/convex response at creases rather than painting broad floor contours. Camera-relative lighting/specular/AA and X-Ray unchanged.
+
+Release build and all check-shader.swift GPU assertions passed, including new stepped-floor regression: a raised wall7+px away must leave flat floor unchanged (old broad samples could reach it). Actual case check-studio-model.swift passed grayscale/render completion; inspected generated /private/tmp/resinroom-studio-case.png and confirmed broad floor bands removed without UI capture. GPU fixture~1.26ms768x576, not full-viewport FPS. Relaunched for user visual confirmation.

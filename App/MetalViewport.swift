@@ -1648,8 +1648,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         float dark=0,bright=0;
         const float2 dirs[]={float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),
                              float2(.707,.707),float2(-.707,.707),float2(.707,-.707),float2(-.707,-.707)};
-        const float radii[]={1.5,4.0,12.0,28.0};
-        const float weights[]={0.65,1.0,0.8,0.55};
+        // Keep cavity shading local to edges. Wide discrete rings produced
+        // artificial contour bands across otherwise flat recess floors.
+        const float radii[]={1.0,2.0,3.5,5.0};
+        const float weights[]={0.65,0.85,0.6,0.3};
         for(int r=0;r<4;r++) for(int i=0;i<8;i++) {
             float radius=radii[r]*u.options.w;
             float2 qPixel=in.position.xy+dirs[i]*radius;

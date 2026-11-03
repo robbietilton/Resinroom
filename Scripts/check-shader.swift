@@ -244,3 +244,11 @@ let ridgeGeometry = folded.map {SIMD3<Float>($0.x,$0.y,0.7-$0.z)}
 let (ridgeBefore,ridgeAfter) = cavity(ridgeGeometry)
 precondition((4..<12).contains {ridgeAfter[(8*16+$0)*4]>ridgeBefore[(8*16+$0)*4]},"Cavity did not lift convex edges")
 print("PASS: subtle convex ridge enhancement.")
+
+// A distant raised wall must not paint a broad halo across a flat recess floor.
+let stepped:[SIMD3<Float>] = [[-1,-1,0.6],[0.25,-1,0.6],[0.25,1,0.6],[-1,-1,0.6],[0.25,1,0.6],[-1,1,0.6],
+                              [0.25,-1,0.3],[1,-1,0.3],[1,1,0.3],[0.25,-1,0.3],[1,1,0.3],[0.25,1,0.3]]
+let (stepBefore,stepAfter) = cavity(stepped)
+let floorIndex = (8*16+3)*4
+precondition(abs(Int(stepBefore[floorIndex])-Int(stepAfter[floorIndex]))<=1,"Cavity painted a wide halo over a flat floor")
+print("PASS: distant walls leave flat recess floors unchanged.")
