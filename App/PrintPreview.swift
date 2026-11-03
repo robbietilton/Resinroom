@@ -29,6 +29,10 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var thumbnail: NSImage?
     @Published var layerIndex = 0 { didSet { if layerIndex != oldValue { requestRender() } } }
     @Published private(set) var image: CGImage?
+    @Published private(set) var binaryImage: CGImage?
+    @Published private(set) var islandRegions:[IslandAnalysis.Region] = []
+    @Published var showIssues = true
+    private(set) var rasterSize = CGSize(width:1,height:1)
     @Published private(set) var renderedIndex: Int?
     @Published private(set) var litPixels: Int?
     @Published private(set) var isOpening = false
@@ -37,6 +41,7 @@ final class PrintPreview: ObservableObject {
         let layer: Int
         let message: String
         var id: String { "\(layer):\(message)" }
+        var isError:Bool { message.localizedCaseInsensitiveContains("cannot") }
     }
     @Published private(set) var issues: [Issue] = []
     @Published private(set) var issueCount = 0
@@ -50,9 +55,9 @@ final class PrintPreview: ObservableObject {
         guard plateRevision != revision || (plate == nil && !isOpening) else { return }
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
-        plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil
+        plate = nil; file = nil; image = nil; binaryImage = nil; islandRegions = []; sourceURL = nil; thumbnail = nil; plateError = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
-        renderedIndex = nil; currentIssues = []; issues = []; issueCount = 0; isChecking = false
+        renderedIndex = nil; currentIssues = []; issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
         guard !objects.isEmpty else { plateError = "Add models in Prepare to preview their layers."; return }
         let thickness = material?.layerHeight ?? 0.05
@@ -92,7 +97,7 @@ final class PrintPreview: ObservableObject {
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
-        isOpening = true; file = nil; image = nil; renderedIndex = nil; litPixels = nil; thumbnail = nil
+        isOpening = true; file = nil; image = nil; binaryImage = nil; islandRegions = []; renderedIndex = nil; litPixels = nil; thumbnail = nil
         name = url.lastPathComponent; sourceURL = url
         Task {
             do {
@@ -114,6 +119,12 @@ final class PrintPreview: ObservableObject {
         }
     }
 
+    func showIssue(_ issue:Issue) {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        showIssues = true
+        layerIndex = min(max(issue.layer,0),max(layerCount-1,0))
+        requestRender()
+    }
     func step(_ delta: Int) {
         guard layerCount > 0 else { return }
         layerIndex = min(max(layerIndex + delta, 0), layerCount - 1)
@@ -175,7 +186,7 @@ final class PrintPreview: ObservableObject {
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String]), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, CGImage?, Int, [String], [IslandAnalysis.Region], CGSize), Error> in
                 Result {
                     let raster: LayerRaster
                     if let plate { raster = try plate.layer(index) }
@@ -188,14 +199,21 @@ final class PrintPreview: ObservableObject {
                     else { previous = nil }
                     let islands = try IslandAnalysis.inspect(raster, previous: previous)
                     let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
-                    return (Self.image(raster, islands: islands.mask), raster.litPixels, warnings)
+                    return (Self.image(raster, islands:islands.mask),Self.image(raster,islands:[]),raster.litPixels,warnings,
+                            islands.regions,CGSize(width:raster.width,height:raster.height))
                 }
             }.value
             rendering = false
             guard generation == revision else { requestRender(); return }
             switch result {
-            case .success(let (image, lit, warnings)): self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
-            case .failure(let error): errorMessage = error.localizedDescription
+            case .success(let (image,binary,lit,warnings,regions,size)):
+                guard layerIndex == index else { requestRender(); return }
+                binaryImage = binary; islandRegions = regions; rasterSize = size
+                self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
+            case .failure(let error):
+                image = nil; binaryImage = nil; islandRegions = []; renderedIndex = index
+                currentIssues = ["Layer cannot be analyzed: "+error.localizedDescription]
+                errorMessage = error.localizedDescription
             }
             if layerIndex != index { requestRender() } // Catch up with the latest scrub position.
         }
@@ -205,7 +223,7 @@ final class PrintPreview: ObservableObject {
         var pixels = [UInt8](repeating: 0,count: raster.pixels.count*4)
         for i in raster.pixels.indices {
             let value = raster.pixels[i]
-            let red = islands[i] > 0 && value > 0
+            let red = !islands.isEmpty && islands[i] > 0 && value > 0
             pixels[i*4] = red ? 255 : value; pixels[i*4+1] = red ? 45 : value
             pixels[i*4+2] = red ? 55 : value; pixels[i*4+3] = value > 0 ? 255 : 0
         }
@@ -290,14 +308,60 @@ struct PrintPreviewView: View {
     private var sliceView: some View {
         ZStack {
             Color.black
-            if let image = preview.image {
-                Image(decorative: image,scale: 1).resizable().interpolation(.none)
-                    // Raster row zero is -Y (front); SwiftUI images put row zero at the top.
-                    .aspectRatio(preview.aspect,contentMode: .fit)
+            if let image = preview.showIssues ? preview.image : preview.binaryImage {
+                Image(decorative:image,scale:1).resizable().interpolation(.none)
+                    .aspectRatio(preview.aspect,contentMode:.fit)
                     .scaleEffect(x:1,y:-1).padding(12)
-            } else if preview.isOpening || preview.layerCount > 0 { ProgressView("Slicing plate…") }
-            else { Text(preview.plateError ?? "Add models in Prepare to preview layers.").foregroundStyle(.secondary).padding() }
-        }.frame(minWidth: 180,minHeight: 200)
+                if preview.showIssues,preview.renderedIndex == preview.layerIndex {
+                    GeometryReader { geometry in
+                        let aspect = preview.aspect.width/preview.aspect.height
+                        let w = min(max(1,geometry.size.width-24),max(1,geometry.size.height-24)*aspect)
+                        let h = w/aspect
+                        let left = (geometry.size.width-w)/2, top = (geometry.size.height-h)/2
+                        if preview.currentIssues.contains(where: { $0.contains("screen edge") }) {
+                            Rectangle().stroke(Color.yellow,lineWidth:1.5).frame(width:w,height:h)
+                                .position(x:geometry.size.width/2,y:geometry.size.height/2)
+                        }
+                        ForEach(Array(preview.islandRegions.enumerated()),id:\.offset) { _,region in
+                            let x = CGFloat(region.minX+region.maxX+1)/2/preview.rasterSize.width
+                            let y = CGFloat(region.minY+region.maxY+1)/2/preview.rasterSize.height
+                            Ellipse().stroke(Color.yellow,lineWidth:1.5)
+                                .frame(width:max(18,CGFloat(region.maxX-region.minX+1)/preview.rasterSize.width*w+10),
+                                       height:max(18,CGFloat(region.maxY-region.minY+1)/preview.rasterSize.height*h+10))
+                                .position(x:left+x*w,y:top+(1-y)*h)
+                        }
+                    }.allowsHitTesting(false)
+                }
+            } else if preview.isOpening || preview.layerCount>0 { ProgressView("Slicing plate…") }
+            else {
+                Text(preview.plateError ?? preview.currentIssues.first ?? "Add models in Prepare to preview layers.")
+                    .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:Color.secondary).padding()
+            }
+        }.frame(minWidth:180,minHeight:200)
+        .overlay(alignment:.topTrailing) {
+            VStack(alignment:.trailing,spacing:6) {
+                Button { preview.showIssues.toggle() } label: {
+                    Label("Show issues",systemImage:preview.showIssues ? "eye":"eye.slash")
+                }.buttonStyle(SurfaceButtonStyle(selected:preview.showIssues))
+                if preview.showIssues {
+                    Text("Red: islands · Yellow: location markers").font(.system(size:10)).foregroundStyle(.secondary)
+                    if preview.renderedIndex == preview.layerIndex,preview.currentIssues.contains(where: { $0.contains("cannot") }) {
+                        Label("Layer analysis failed",systemImage:"xmark.octagon").font(.system(size:11)).foregroundStyle(.red)
+                    } else if preview.renderedIndex == preview.layerIndex {
+                        Label(preview.islandRegions.isEmpty ? "No islands detected on this layer" : "\(preview.islandRegions.count) island region(s)",
+                              systemImage:preview.islandRegions.isEmpty ? "checkmark.circle":"exclamationmark.triangle")
+                            .font(.system(size:11))
+                            .foregroundStyle(preview.islandRegions.isEmpty ? Color.green:Color.yellow)
+                    }
+                }
+                Text(preview.renderedIndex == preview.layerIndex ? "Layer \(preview.layerIndex+1)" : "Loading layer \(preview.layerIndex+1)…")
+                    .font(.system(size:11)).foregroundStyle(.secondary)
+            }.padding(12)
+        }
+    }
+    private func jumpToIssue(_ issue:PrintPreview.Issue) {
+        if mode == .model { mode = preview.plate == nil ? .slice:.split }
+        preview.showIssue(issue)
     }
 
     private var scrubber: some View {
@@ -350,21 +414,21 @@ struct PrintPreviewView: View {
                     section("Current layer checks") {
                         if preview.renderedIndex == preview.layerIndex {
                             if preview.currentIssues.isEmpty { Label("No layer warnings",systemImage: "checkmark.circle").foregroundStyle(.green) }
-                            ForEach(preview.currentIssues, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(.primary) }
+                            ForEach(preview.currentIssues, id: \.self) { Label($0,systemImage:"exclamationmark.triangle").font(.system(size:11)).foregroundStyle($0.localizedCaseInsensitiveContains("cannot") ? Color.red:Color.yellow) }
                         } else { Text("Rendering layer…").font(.system(size: 11)) }
-                        Text("Islands highlighted red using adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Red islands and yellow location markers appear with Show issues enabled. Checks use adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 if preview.plate != nil {
                     section("Whole plate checks") {
                         if preview.isChecking { ProgressView(value: Double(preview.checkedLayers),total: Double(max(preview.layerCount,1))); Text("\(preview.checkedLayers) / \(preview.layerCount) layers checked").font(.system(size: 11)) }
                         else {
-                            Label(preview.issueCount == 0 ? "No layer warnings" : "\(preview.issueCount) layer warnings",
+                            Label(preview.issueCount == 0 ? "No layer warnings" : "\(preview.issueCount) layer issues",
                                   systemImage: preview.issueCount == 0 ? "checkmark.circle" : "exclamationmark.triangle")
-                                .foregroundStyle(preview.issueCount == 0 ? Color.green : Color.primary)
+                                .foregroundStyle(preview.issueCount == 0 ? Color.green : (preview.issues.contains(where: { $0.isError }) ? Color.red:Color.yellow))
                         }
                         ForEach(preview.issues) { issue in
-                            Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }.buttonStyle(.plain).font(.system(size: 11))
+                            Button("Go to layer \(issue.layer+1) · \(issue.message)") { jumpToIssue(issue) }.buttonStyle(.plain).font(.system(size:11)).foregroundStyle(issue.isError ? Color.red:Color.yellow)
                         }
                         Text("No detected islands is not a guarantee of print success; thin features and contacts need full-resolution validation.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
@@ -375,12 +439,12 @@ struct PrintPreviewView: View {
                             ProgressView(value: Double(preview.checkedLayers), total: Double(max(file.layers.count, 1)))
                             Text("Checking \(preview.checkedLayers) / \(file.layers.count) layers…").font(.system(size: 11))
                         } else {
-                            Text(preview.issueCount == 0 ? "No layer warnings" : "\(preview.issueCount) layer warnings")
-                                .font(.system(size: 11)).foregroundStyle(preview.issueCount == 0 ? Color.green : Color.primary)
+                            Text(preview.issueCount == 0 ? "No layer warnings" : "\(preview.issueCount) layer issues")
+                                .font(.system(size: 11)).foregroundStyle(preview.issueCount == 0 ? Color.green : (preview.issues.contains(where: { $0.isError }) ? Color.red:Color.yellow))
                         }
                         ForEach(preview.issues) { issue in
-                            Button("Layer \(issue.layer+1): \(issue.message)") { preview.layerIndex = issue.layer }
-                                .font(.system(size: 11)).buttonStyle(.plain)
+                            Button("Go to layer \(issue.layer+1) · \(issue.message)") { jumpToIssue(issue) }
+                                .font(.system(size:11)).buttonStyle(.plain).foregroundStyle(issue.isError ? Color.red:Color.yellow)
                         }
                         if preview.issueCount > preview.issues.count { Text("Showing the first 200 warnings.").font(.system(size: 11)) }
                         Text("Islands are checked at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)

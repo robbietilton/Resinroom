@@ -348,12 +348,12 @@ struct PreviewModelChecks: View {
                     Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     if !BuildPlate.contains(object.worldBounds) {
-                        Label("Outside build volume",systemImage: "exclamationmark.triangle")
+                        Label("Outside build volume",systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
                     if let report = workspace.inspections[object.mesh.id] {
                         Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
                               systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
-                            .foregroundStyle(report.hasEdgeIssues ? Color.primary : Color.green)
+                            .foregroundStyle(report.hasEdgeIssues ? Color.yellow : Color.green)
                         if workspace.selection.contains(object.id) {
                             Divider().overlay(AppTheme.propertySeparator)
                             LabeledContent("Open edges",value: report.boundaryEdges.formatted())

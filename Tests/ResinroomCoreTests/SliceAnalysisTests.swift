@@ -15,6 +15,10 @@ final class SliceAnalysisTests: XCTestCase {
         XCTAssertEqual(analysis.mask[23],255)
         XCTAssertEqual(analysis.mask[24],255)
         XCTAssertEqual(analysis.mask[8],0)
+        let region = try XCTUnwrap(analysis.regions.first)
+        XCTAssertEqual(region.minX,3); XCTAssertEqual(region.maxX,4)
+        XCTAssertEqual(region.minY,4); XCTAssertEqual(region.maxY,4)
+        XCTAssertEqual(region.pixels,2)
     }
     func testPlateAnchorsFirstLayerAndEmptyGapCreatesAnIsland() throws {
         XCTAssertEqual(try IslandAnalysis.inspect(raster([6,7]),previous: nil).count,0)
@@ -25,6 +29,8 @@ final class SliceAnalysisTests: XCTestCase {
         XCTAssertEqual(attached.count,0)
         let islands = try IslandAnalysis.inspect(raster([0,24]),previous: raster([]))
         XCTAssertEqual(islands.count,2)
+        XCTAssertEqual(islands.regions.count,2)
+        XCTAssertTrue(islands.regions.allSatisfy { $0.pixels == 1 })
     }
     func testDimensionsMustMatch() {
         XCTAssertThrowsError(try IslandAnalysis.inspect(raster([0]),previous: LayerRaster(width: 1,height: 1,pixels: [0])))

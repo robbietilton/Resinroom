@@ -3,6 +3,10 @@ import Foundation
 public struct IslandAnalysis: Sendable {
     public let count: Int
     public let mask: [UInt8]
+    public struct Region: Sendable {
+        public let minX:Int, minY:Int, maxX:Int, maxY:Int, pixels:Int
+    }
+    public private(set) var regions:[Region] = []
     /// An island is an 8-connected exposed region with no overlap on the preceding layer.
     /// This is a raster connectivity check, not a mechanical strength test.
     public static func inspect(_ layer: LayerRaster, previous: LayerRaster?) throws -> IslandAnalysis {
@@ -14,6 +18,7 @@ public struct IslandAnalysis: Sendable {
         var visited = [UInt8](repeating: 0,count: w*h), mask = visited
         guard let previous else { return IslandAnalysis(count: 0,mask: mask) } // First exposure attaches to the plate.
         var islands = 0
+        var regions:[Region] = []
         for seed in layer.pixels.indices where layer.pixels[seed] > 0 && visited[seed] == 0 {
             try Task.checkCancellation()
             var queue = [seed], head = 0, attached = false
@@ -30,9 +35,19 @@ public struct IslandAnalysis: Sendable {
                     }
                 }
             }
-            if !attached { islands += 1; for i in queue { mask[i] = 255 } }
+            if !attached {
+                islands += 1
+                var x0=w,y0=h,x1=0,y1=0
+                for i in queue {
+                    mask[i] = 255
+                    x0=min(x0,i%w);x1=max(x1,i%w);y0=min(y0,i/w);y1=max(y1,i/w)
+                }
+                regions.append(Region(minX:x0,minY:y0,maxX:x1,maxY:y1,pixels:queue.count))
+            }
         }
-        return IslandAnalysis(count: islands,mask: mask)
+        var result = IslandAnalysis(count:islands,mask:mask)
+        result.regions = regions
+        return result
     }
 }
 

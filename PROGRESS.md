@@ -1465,3 +1465,19 @@ Reviewed shader: Detector blur (not directional) averages transmission at center
 ## Retire X-Ray debug panel — 2026-11-02
 
 Removed XRayControls and its Prepare/3D Preview overlays at user's request after reviewing blur/grain. Fixed chosen appearance: density3.5, contrast2.2, exposure0.25; Invert/Detector blur/Grain off. X-Ray sphere button and editable Option-Z toggle remain, along with half-opacity supports/current slice and native-resolution MSAA. Release build and diff check passed; relaunched. No rendering algorithm changes or additional test suite needed for UI removal.
+
+## Clearer Preview issues and visible island locations — 2026-11-02
+
+User screenshot shows whole-plate warning at layer314 while current slider/view is135; current layer correctly has no island warning. Improved diagnostics to distinguish selected/rendered layer and make warning navigation explicit. Whole-plate/file issue rows now say Go to layer N; action commits field editing, enables Show issues, sets exact zero-based layer and rerenders even if already selected. If currently 3D-only, action opens Split (or Slice for file-only data). A loading/current layer label avoids interpreting the old slice as newly selected.
+
+Added Show issues toggle in 2D slice pane, on by default. Exposed raster remains white, unsupported island pixels red; yellow bounding ellipses with minimum18pt size locate even single-pixel islands. Screen-edge warnings mark the plate rectangle yellow. Legend explains red island pixels/yellow location markers; current-layer island count/status accompanies it. Off gives plain black/white (preserving original antialias values). No green raster fill, since overlap connectivity is not a mechanical safety certification. Image+markers share physical plate aspect and front-at-bottom Y mapping. Layer masks/export and 3D section data are not modified by display locators.
+
+Warnings in Preview/model checks now yellow; analysis/decode failures and out-of-volume errors red; confirmed no-issue messages green. Whole-plate summary says layer issues rather than treating analysis errors as warnings. Decode failures clear stale images and show red failure status. No-island status is suppressed for analysis failures. Model edge-connectivity issues remain warnings (not automated print-failure guarantees).
+
+Fixed render handoff: discard completed images/metadata if user selected another layer while that render was running; immediately render latest requested index. Reset diagnostic image/regions/progress on new plate/file so old geometry cannot linger. Maintain separate marked/plain images for cheap overlay toggling.
+
+IslandAnalysis now returns per-region inclusive pixel bounds and pixel count, computed during existing BFS. Updated core tests verify 1-pixel regions and detached region bounds. Final core suite183 tests,2 optional skips,zero failures;42 presets. New Scripts/check-preview-issues.swift compiles actual PrintPreview class with only native field-focus call replaced by inert adapter, then runs automatic plate checks, warning selection, asynchronous rendering and rapid scrub: verifies exact layer/metadata agreement, nonempty locators, red overlay pixels and plain white counterpart. PASS; no window/input automation or screen capture. Existing Swift concurrency weak-capture diagnostic appears in standalone harness, not a failure.
+
+Release build and relaunch checkpoint follow. User's exact saved orientation/layer314 not recreated; highlighted pixels are still adjacent-layer overlap at display resolution. Empty-layer and mesh-edge warnings may have no island region; the UI now explains/highlights their separate conditions. Physical strength, trapped resin and full-resolution validation remain separate.
+
+Final Release build succeeded; app relaunched with issues overlay/navigation and checkpoint committed/pushed.
