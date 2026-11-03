@@ -1449,3 +1449,9 @@ Snap accumulates 12px relative movement before choosing a face, preventing jitte
 New CameraSnapTests cover front-relative left/right/top/bottom, changed mapping from side/back/top views, jitter and invalid deltas. Full core suite181 tests,2 optional skips,zero failures;42 presets. check-relative-mouse.swift fake-driver lifecycle/click threshold/release/cancel/handoff/failure checks passed. Physical Wacom interaction remains user test; no input injection/UI automation. Final release/relaunch checkpoint follows.
 
 Final Release build succeeded; latest app relaunched and checkpoint committed/pushed for Wacom testing.
+
+## Repeated overlapping duplicates explore all directions — 2026-11-02
+
+Previous fallback independently chose one preferred XY shift and bounced between occupied positions. Replaced with a bounded 2D candidate search covering physical plate limits, both directions on each axis, diagonals, edges and small steps in tight clearances. Scores proximity to the source and nearest same-mesh copy centers; rejects coincident placements in favor of any noncoincident candidate, and penalizes crowding within 2mm. Maintains original Z/rotation/scale, group-relative offsets and original scene. Free-space-first packing remains unchanged. Existing copies now affect fallback position instead of being ignored. Hidden parts excluded. Finite candidate sampling is heuristic, not continuous polygon packing; zero-clearance models may still need exact overlap.
+
+Added 10-repeat case-sized and near-full-plate tests verifying physical containment and distinct copy centers; corner test accepts movement along either inward axis. Final core suite183 tests,2 optional skips,zero failures;42 presets. Release build and diff check passed; relaunched. No UI automation or printer access.

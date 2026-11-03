@@ -65,7 +65,7 @@ final class SceneDuplicatorTests: XCTestCase {
         let copy = try SceneDuplicator.copies(of: [part.id],in: [part])[0]
         XCTAssertTrue(BuildPlate.contains(copy.worldBounds))
         XCTAssertEqual(copy.transform.position.x,90,accuracy: 0.001)
-        XCTAssertLessThan(copy.transform.position.y,part.transform.position.y)
+        XCTAssertLessThanOrEqual(copy.transform.position.y,part.transform.position.y)
     }
     func testFullPlateFallsBackToOverlapAndInvalidSettingsFailWithoutChangingInput() throws {
         var part = SceneObject(name: "Full plate",mesh: .calibrationBlock())
@@ -107,10 +107,39 @@ final class SceneDuplicatorTests: XCTestCase {
         part.transform = part.transform.scaled(by:SIMD3<Float>(210/30,115/20,1),about:.zero)
         part.transform.position = [6.5,5.5,0]
         let copy = try XCTUnwrap(SceneDuplicator.copies(of:[part.id],in:[part],padding:5).first)
-        XCTAssertLessThan(copy.transform.position.x,part.transform.position.x)
-        XCTAssertLessThan(copy.transform.position.y,part.transform.position.y)
+        XCTAssertLessThanOrEqual(copy.transform.position.x,part.transform.position.x)
+        XCTAssertLessThanOrEqual(copy.transform.position.y,part.transform.position.y)
         XCTAssertTrue(BuildPlate.contains(copy.worldBounds))
         XCTAssertEqual(copy.transform.position.z,part.transform.position.z)
+    }
+
+    func testTenOverlappingDuplicatesUseOtherDirectionsWithoutCoincidentCopies() throws {
+        var original = SceneObject(name:"Case",mesh:.calibrationBlock())
+        original.transform = original.transform.scaled(by:SIMD3<Float>(150/30,74/20,1),about:.zero)
+        var objects = [original]
+        for _ in 0..<10 {
+            let before = objects.map(\.transform)
+            let copy = try XCTUnwrap(SceneDuplicator.copies(of:[objects.last!.id],in:objects,padding:3).first)
+            XCTAssertTrue(BuildPlate.contains(copy.worldBounds))
+            for existing in objects {
+                XCTAssertGreaterThan(simd_distance(copy.worldBounds.center,existing.worldBounds.center),0.05)
+            }
+            XCTAssertEqual(objects.map(\.transform),before)
+            objects.append(copy)
+        }
+        XCTAssertGreaterThan(Set(objects.map {Int(($0.transform.position.x*100).rounded())}).count,1)
+        XCTAssertGreaterThan(Set(objects.map {Int(($0.transform.position.y*100).rounded())}).count,1)
+    }
+    func testRepeatedCopiesUseTightClearanceInsteadOfReturningToSameSpot() throws {
+        var original = SceneObject(name:"Nearly full",mesh:.calibrationBlock())
+        original.transform = original.transform.scaled(by:SIMD3<Float>(217/30,120/20,1),about:.zero)
+        var objects = [original]
+        for _ in 0..<10 {
+            let copy = try XCTUnwrap(SceneDuplicator.copies(of:[objects.last!.id],in:objects).first)
+            XCTAssertTrue(BuildPlate.contains(copy.worldBounds))
+            XCTAssertTrue(objects.allSatisfy {simd_distance($0.worldBounds.center,copy.worldBounds.center)>0.05})
+            objects.append(copy)
+        }
     }
 
 }

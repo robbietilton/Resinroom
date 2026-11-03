@@ -29,17 +29,43 @@ public enum SceneDuplicator {
         let boxes = source.map(\.worldBounds)
         let group = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] })
         func overlappingCopies() -> [SceneObject] {
-            // Fall back to overlap, but reveal the copy with up to 5 mm per XY axis.
-            // Use physical plate limits when support/margin envelopes cannot fit.
-            func shift(_ low:Float,_ high:Float,_ half:Float) -> Float {
-                let minimum = -half-low, maximum = half-high
-                guard minimum <= maximum, minimum <= 0, maximum >= 0 else { return 0 }
-                let positive = min(5,maximum), negative = max(-5,minimum)
-                return positive >= -negative ? positive:negative
+            // Search the available physical XY range in every direction. Dense sampling
+            // in tight clearances keeps repeated copies from bouncing between two corners.
+            func offsets(_ low:Float,_ high:Float,_ half:Float) -> [Float] {
+                let lo = -half-low, hi = half-high
+                guard lo <= hi, lo <= 0, hi >= 0 else { return [0] }
+                let count = max(1,min(32,Int(ceil((hi-lo)/min(5,max((hi-lo)/16,0.1))))))
+                var values:[Float] = [0,lo,hi,max(lo,-5),min(hi,5)]
+                for i in 0...count { values.append(lo+(hi-lo)*Float(i)/Float(count)) }
+                return Set(values).sorted()
             }
-            return duplicates(offset:SIMD3(
-                shift(group.minimum.x,group.maximum.x,BuildPlate.size.x/2),
-                shift(group.minimum.y,group.maximum.y,BuildPlate.size.y/2),0))
+            let occupied = objects.filter(\.isVisible).map { object in
+                (object.mesh.id,object.worldBounds.center)
+            }
+            let centers = zip(source,boxes).map { ($0.mesh.id,$1.center) }
+            var best:(offset:SIMD3<Float>,coincident:Bool,score:Float)?
+            for x in offsets(group.minimum.x,group.maximum.x,BuildPlate.size.x/2) {
+                for y in offsets(group.minimum.y,group.maximum.y,BuildPlate.size.y/2) {
+                    let delta = SIMD3<Float>(x,y,0), distance = x*x+y*y
+                    guard distance>0.000001 else { continue }
+                    var nearest = Float.infinity
+                    for (mesh,center) in centers {
+                        let next = center+delta
+                        for (otherMesh,otherCenter) in occupied where mesh == otherMesh && abs(next.z-otherCenter.z)<0.01 {
+                            nearest = min(nearest,hypot(next.x-otherCenter.x,next.y-otherCenter.y))
+                        }
+                    }
+                    let coincident = nearest<0.05
+                    let crowding = max(0,2-nearest)
+                    let score = distance+40*crowding*crowding
+                    if let b = best {
+                        if coincident && !b.coincident { continue }
+                        if coincident == b.coincident && score>=b.score-0.00001 { continue }
+                    }
+                    best = (delta,coincident,score)
+                }
+            }
+            return duplicates(offset:best?.offset ?? .zero)
         }
         guard boxes.allSatisfy({ $0.minimum.z >= -0.001 && $0.maximum.z+lift <= BuildPlate.size.z+0.001 }) else {
             return overlappingCopies()
