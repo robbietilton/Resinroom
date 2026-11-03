@@ -1292,7 +1292,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         for supports in supports {
             guard let mesh = cache[supports.mesh.id] else { continue }
-            let supportColor = SIMD4<Float>(objectColor.x*0.55,objectColor.y*0.55,objectColor.z*0.55,1)
+            let supportColor = SIMD4<Float>(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)
             var placement = matrix_identity_float4x4
             placement.columns.3 = SIMD4(supports.translation,1)
             uniforms(placement,supportColor)

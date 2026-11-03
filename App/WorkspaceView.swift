@@ -986,7 +986,7 @@ struct StudioShadingControls: View {
                         workspace.studioShading.cavityDarkness=0
                         workspace.studioShading.edgeHighlight=0
                     }
-                    Button("Previous") { workspace.studioShading=StudioShadingSettings() }
+                    Button("Defaults") { workspace.studioShading=StudioShadingSettings() }
                     Spacer(minLength:0)
                     Button("Copy") {
                         let s=workspace.studioShading

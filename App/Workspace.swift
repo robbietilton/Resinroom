@@ -5,12 +5,12 @@ import UniformTypeIdentifiers
 
 /// Temporary view-only material tuning; kept out of project/print settings.
 struct StudioShadingSettings: Codable, Equatable {
-    var cavityDarkness: Double = 0.62
-    var edgeHighlight: Double = 0.19
-    var cavityRadius: Double = 1
-    var contactLine: Double = 0.20
-    var lineWidth: Double = 1
-    var specular: Double = 1
+    var cavityDarkness: Double = 0
+    var edgeHighlight: Double = 0
+    var cavityRadius: Double = 0
+    var contactLine: Double = 0.5
+    var lineWidth: Double = 1.2
+    var specular: Double = 2
     static func load() -> Self {
         guard let data=UserDefaults.standard.data(forKey:"studioShadingTuning"),
               let value=try? JSONDecoder().decode(Self.self,from:data),

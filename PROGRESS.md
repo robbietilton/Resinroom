@@ -1580,3 +1580,9 @@ Next concrete engineering task: explicit surface/unsupported-growth reach covera
 Plate is now 75% transparent (25% opacity) when the camera eye is below the actual lowered plate plane; its top appearance remains opaque. Grid, outline, FRONT label and plate axes fade together. Normal rendering draws the underside after models/cavity with read-only lessEqual depth, preserving foreground occlusion and selection outlines. X-Ray also overlays the faded plate after its radiograph. No mesh, supports or slicing changes.
 
 Release build succeeded. Offscreen check-shader.swift passed, including new GPU pixel checks for neutral opaque top, visible geometry behind the translucent underside, and occlusion by geometry in front. check-camera-fit.swift passed including below/above/lowered-plane camera opacity checks. No UI automation or printer interaction. Relaunching the built app for user visual testing.
+
+## User-chosen standard shading defaults / darker supports — 2026-11-03
+
+Set StudioShadingSettings defaults to cavity darkness0, edge highlight0, cavity radius0, contact line0.5, line width1.2pt (final user correction), specular2. Existing saved tuning remains respected; renamed Previous button to Defaults so it accurately restores the chosen values. Temporary tuning controls remain available. Discussed roughness/highlight width and key/fill lighting balance as possible next tuning controls; not implemented yet. Support material RGB multiplier reduced from0.55 to0.45 of the neutral model color for a slightly darker appearance, preserving object-related shading. Print geometry and X-Ray unchanged.
+
+Release build and swift Scripts/check-shader.swift passed, including independent contact-contour/no false bevel checks and underside plate transparency checks. Relaunching latest app for manual assessment. No UI automation or printer operations.
