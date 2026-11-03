@@ -26,7 +26,7 @@ let checks = #"""
             try await Task.sleep(nanoseconds:10_000_000)
         }
         precondition(p.renderedIndex == issue.layer && p.currentIssues.contains(where:{$0.contains("unsupported island")}))
-        precondition(!p.islandRegions.isEmpty,"Warning must expose visible region locators")
+        precondition(!p.islandRegions.isEmpty,"Warning must expose island region metadata")
         guard let marked = p.image,let binary = p.binaryImage else { fatalError("Both display modes needed") }
         let region = p.islandRegions[0]
         let index = (region.minY*marked.width+region.minX)*4
@@ -39,7 +39,7 @@ let checks = #"""
             try await Task.sleep(nanoseconds:10_000_000)
         }
         precondition(p.renderedIndex == issue.layer && !p.islandRegions.isEmpty,"Rapid scrubbing must not install stale slice metadata")
-        print("PASS: whole-plate island warning, exact-layer navigation, asynchronous render agreement, visible region locators and marked/plain pixel modes (actual PrintPreview; inert focus adapter).")
+        print("PASS: whole-plate island warning, exact-layer navigation, asynchronous render agreement, island region metadata and marked/plain pixel modes (actual PrintPreview; inert focus adapter).")
     }
 }
 """#

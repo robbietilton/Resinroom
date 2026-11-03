@@ -41,7 +41,7 @@ final class PrintPreview: ObservableObject {
         let layer: Int
         let message: String
         var id: String { "\(layer):\(message)" }
-        var isError:Bool { message.localizedCaseInsensitiveContains("cannot") }
+        var isError:Bool { message.localizedCaseInsensitiveContains("cannot") || message.localizedCaseInsensitiveContains("unsupported island") }
     }
     @Published private(set) var issues: [Issue] = []
     @Published private(set) var issueCount = 0
@@ -317,18 +317,9 @@ struct PrintPreviewView: View {
                         let aspect = preview.aspect.width/preview.aspect.height
                         let w = min(max(1,geometry.size.width-24),max(1,geometry.size.height-24)*aspect)
                         let h = w/aspect
-                        let left = (geometry.size.width-w)/2, top = (geometry.size.height-h)/2
                         if preview.currentIssues.contains(where: { $0.contains("screen edge") }) {
                             Rectangle().stroke(Color.yellow,lineWidth:1.5).frame(width:w,height:h)
                                 .position(x:geometry.size.width/2,y:geometry.size.height/2)
-                        }
-                        ForEach(Array(preview.islandRegions.enumerated()),id:\.offset) { _,region in
-                            let x = CGFloat(region.minX+region.maxX+1)/2/preview.rasterSize.width
-                            let y = CGFloat(region.minY+region.maxY+1)/2/preview.rasterSize.height
-                            Ellipse().stroke(Color.yellow,lineWidth:1.5)
-                                .frame(width:max(18,CGFloat(region.maxX-region.minX+1)/preview.rasterSize.width*w+10),
-                                       height:max(18,CGFloat(region.maxY-region.minY+1)/preview.rasterSize.height*h+10))
-                                .position(x:left+x*w,y:top+(1-y)*h)
                         }
                     }.allowsHitTesting(false)
                 }
@@ -342,16 +333,17 @@ struct PrintPreviewView: View {
             VStack(alignment:.trailing,spacing:6) {
                 Button { preview.showIssues.toggle() } label: {
                     Label("Show issues",systemImage:preview.showIssues ? "eye":"eye.slash")
+                        .padding(.horizontal,12).padding(.vertical,8)
                 }.buttonStyle(SurfaceButtonStyle(selected:preview.showIssues))
                 if preview.showIssues {
-                    Text("Red: islands · Yellow: location markers").font(.system(size:10)).foregroundStyle(.secondary)
+                    Text("Red: unsupported islands").font(.system(size:10)).foregroundStyle(.secondary)
                     if preview.renderedIndex == preview.layerIndex,preview.currentIssues.contains(where: { $0.contains("cannot") }) {
                         Label("Layer analysis failed",systemImage:"xmark.octagon").font(.system(size:11)).foregroundStyle(.red)
                     } else if preview.renderedIndex == preview.layerIndex {
                         Label(preview.islandRegions.isEmpty ? "No islands detected on this layer" : "\(preview.islandRegions.count) island region(s)",
                               systemImage:preview.islandRegions.isEmpty ? "checkmark.circle":"exclamationmark.triangle")
                             .font(.system(size:11))
-                            .foregroundStyle(preview.islandRegions.isEmpty ? Color.green:Color.yellow)
+                            .foregroundStyle(preview.islandRegions.isEmpty ? Color.green:Color.red)
                     }
                 }
                 Text(preview.renderedIndex == preview.layerIndex ? "Layer \(preview.layerIndex+1)" : "Loading layer \(preview.layerIndex+1)…")
@@ -414,9 +406,9 @@ struct PrintPreviewView: View {
                     section("Current layer checks") {
                         if preview.renderedIndex == preview.layerIndex {
                             if preview.currentIssues.isEmpty { Label("No layer warnings",systemImage: "checkmark.circle").foregroundStyle(.green) }
-                            ForEach(preview.currentIssues, id: \.self) { Label($0,systemImage:"exclamationmark.triangle").font(.system(size:11)).foregroundStyle($0.localizedCaseInsensitiveContains("cannot") ? Color.red:Color.yellow) }
+                            ForEach(preview.currentIssues, id: \.self) { Label($0,systemImage:"exclamationmark.triangle").font(.system(size:11)).foregroundStyle(($0.localizedCaseInsensitiveContains("cannot") || $0.localizedCaseInsensitiveContains("unsupported island")) ? Color.red:Color.yellow) }
                         } else { Text("Rendering layer…").font(.system(size: 11)) }
-                        Text("Red islands and yellow location markers appear with Show issues enabled. Checks use adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Unsupported islands are highlighted red with Show issues enabled. Checks use adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 if preview.plate != nil {
