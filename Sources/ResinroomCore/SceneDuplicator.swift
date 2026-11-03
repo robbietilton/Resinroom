@@ -1,6 +1,6 @@
 import Foundation
 
-/// Nearby free placement of a duplicated selection. Existing parts never move.
+/// Nearby free placement when possible; otherwise duplicate in place for manual arrangement.
 /// Uses conservative XY bounding boxes, preserving the selection's relative transforms.
 public enum SceneDuplicator {
     private struct Rect {
@@ -19,9 +19,16 @@ public enum SceneDuplicator {
               objects.allSatisfy({ $0.transform.isValid }) else {
             throw ModelError.invalid("Duplication needs valid transforms and nonnegative spacing, margins, support clearance and lift.")
         }
+        func duplicates(offset:SIMD3<Float> = .zero) -> [SceneObject] {
+            source.map { original in
+                var copy = original
+                copy.id = UUID(); copy.name += " copy"; copy.transform.position += offset
+                return copy
+            }
+        }
         let boxes = source.map(\.worldBounds)
         guard boxes.allSatisfy({ $0.minimum.z >= -0.001 && $0.maximum.z+lift <= BuildPlate.size.z+0.001 }) else {
-            throw ModelError.invalid("The selected parts exceed the build height. Adjust their placement before duplicating.")
+            return duplicates()
         }
         let group = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] })
         let envelope = Rect(group,padding: Double(padding))
@@ -31,7 +38,7 @@ public enum SceneDuplicator {
         let maxX = Double(BuildPlate.size.x)/2-Double(margin)-halfWidth
         let minY = -Double(BuildPlate.size.y)/2+Double(margin)+halfHeight
         let maxY = Double(BuildPlate.size.y)/2-Double(margin)-halfHeight
-        guard minX <= maxX, minY <= maxY else { throw noRoom }
+        guard minX <= maxX, minY <= maxY else { return duplicates() }
         let occupied = objects.filter(\.isVisible).map { Rect($0.worldBounds,padding: Double(padding)) }
         // Forbidden center rectangles; the extra micron avoids Float roundoff reducing the gap.
         let gap = Double(spacing)+0.001
@@ -75,12 +82,9 @@ public enum SceneDuplicator {
             }
             if cursor <= maxY { consider(x,cursor,maxY) }
         }
-        guard let best else { throw noRoom }
+        guard let best else { return duplicates() }
         let delta = SIMD3(Float(best.dx),Float(best.dy),0)
-        let copies = source.map { original -> SceneObject in
-            var copy = original; copy.id = UUID(); copy.name += " copy"; copy.transform.position += delta
-            return copy
-        }
+        let copies = duplicates(offset:delta)
         // Verify the actual Float transforms, not only the Double search result.
         for copy in copies {
             let r = Rect(copy.worldBounds,padding: Double(padding)), tolerance = 0.0001
@@ -89,11 +93,8 @@ public enum SceneDuplicator {
                   r.y0 >= -Double(BuildPlate.size.y)/2+Double(margin)-tolerance,
                   r.y1 <= Double(BuildPlate.size.y)/2-Double(margin)+tolerance,
                   occupied.allSatisfy({ r.x1+Double(spacing) <= $0.x0+tolerance || $0.x1+Double(spacing) <= r.x0+tolerance ||
-                                       r.y1+Double(spacing) <= $0.y0+tolerance || $0.y1+Double(spacing) <= r.y0+tolerance }) else { throw noRoom }
+                                       r.y1+Double(spacing) <= $0.y0+tolerance || $0.y1+Double(spacing) <= r.y0+tolerance }) else { return duplicates() }
         }
         return copies
-    }
-    private static var noRoom: ModelError {
-        .invalid("No free space for this duplicate with the current spacing and support clearance. Move or remove parts and try again. Your plate has not been changed.")
     }
 }

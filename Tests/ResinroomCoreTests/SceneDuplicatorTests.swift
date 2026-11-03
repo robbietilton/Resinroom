@@ -67,16 +67,31 @@ final class SceneDuplicatorTests: XCTestCase {
         XCTAssertEqual(copy.transform.position.x,90,accuracy: 0.001)
         XCTAssertLessThan(copy.transform.position.y,part.transform.position.y)
     }
-    func testFullPlateAndInvalidSettingsFailWithoutChangingInput() throws {
+    func testFullPlateFallsBackToOverlapAndInvalidSettingsFailWithoutChangingInput() throws {
         var part = SceneObject(name: "Full plate",mesh: .calibrationBlock())
         part.transform = part.transform.scaled(by: SIMD3<Float>(217/30,120/20,1),about: .zero)
         let before = part.transform
-        XCTAssertThrowsError(try SceneDuplicator.copies(of: [part.id],in: [part]))
+        let copy = try XCTUnwrap(SceneDuplicator.copies(of:[part.id],in:[part]).first)
+        XCTAssertEqual(copy.transform,before)
+        XCTAssertNotEqual(copy.id,part.id)
+        XCTAssertEqual(copy.mesh.id,part.mesh.id)
         XCTAssertEqual(part.transform,before)
         XCTAssertThrowsError(try SceneDuplicator.copies(of: [part.id],in: [part],spacing: .nan))
         var tall = SceneObject(name: "Tall",mesh: .calibrationBlock())
         tall.transform = tall.transform.scaled(by: SIMD3<Float>(1,1,230/40),about: .zero)
-        XCTAssertThrowsError(try SceneDuplicator.copies(of: [tall.id],in: [tall],lift: 6))
+        let tallCopy = try XCTUnwrap(SceneDuplicator.copies(of:[tall.id],in:[tall],lift:6).first)
+        XCTAssertEqual(tallCopy.transform,tall.transform)
         XCTAssertTrue(try SceneDuplicator.copies(of: [],in: [part]).isEmpty)
     }
+    func testOversizedGroupDuplicatesInPlacePreservingRelativeTransforms() throws {
+        var a = SceneObject(name:"A",mesh:.calibrationBlock())
+        var b = SceneObject(name:"B",mesh:.calibrationBlock())
+        a.transform.position.x = -100; b.transform.position = [100,0,10]
+        let copies = try SceneDuplicator.copies(of:[a.id,b.id],in:[a,b],padding:8)
+        XCTAssertEqual(copies.count,2)
+        XCTAssertEqual(copies.map(\.transform),[a.transform,b.transform])
+        XCTAssertTrue(Set(copies.map(\.id)).isDisjoint(with:[a.id,b.id]))
+        XCTAssertEqual(copies.map(\.mesh.id),[a.mesh.id,b.mesh.id])
+    }
+
 }

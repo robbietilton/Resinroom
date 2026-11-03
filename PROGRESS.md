@@ -1406,3 +1406,11 @@ Vertically flipped the SwiftUI 2D raster display in both Split and Slice modes s
 ## Restore unrestricted X-Ray tuning — 2026-11-02
 
 Restored top-left X-Ray panel in Prepare and 3D Preview. Density/Contrast start at 6/3; Exposure, Selected density, Invert, Detector blur and Grain available again. Numeric fields replace bounded sliders: no imposed upper limit; density/contrast reject negatives, exposure accepts signed values, finite-number validation uses existing numeric control. Enter and focus loss commit edits. Values are view/session state, not print calibration. Half-opacity supports retained. Release build and diff check passed; relaunched.
+
+## Duplicate when plate is full — 2026-11-02
+
+User clarified duplication must succeed even when no collision-free spot fits: keep the original placement, create an overlapping copy and allow manual rotation/Arrange/Auto-prepare afterward. SceneDuplicator still prefers nearby free placement. If the group cannot fit its support/margin envelope, the spatial search finds no free center, candidate verification fails, or current supported height cannot fit, it now returns copies at their original transforms rather than refusing creation. New object IDs/names, shared mesh geometry, group-relative transforms and original scene remain intact; workspace selects the new copies and records one undo step. Invalid transforms/spacing and the existing 512-part search limit remain errors. Print bounds validation remains at Preview/export.
+
+Updated full-plate/tall-part regression to expect in-place copies and added oversized-group preservation test. Full suite: 177 tests, 2 optional skips, zero failures; 42 presets. Release build/relaunch and checkpoint follow.
+
+Release build completed successfully and latest app relaunched. Changes committed/pushed.
