@@ -304,6 +304,9 @@ struct PrintPreviewView: View {
                       sectionImage: preview.image, previewSupports: preview.sliceSupportMesh,
                       previewLift: Float(preview.plate?.lift ?? 0))
             .frame(minWidth: 180,minHeight: 200)
+            .overlay(alignment:.topLeading) {
+                if !workspace.xrayEnabled { StudioShadingControls(workspace:workspace).padding(.leading,12).padding(.top,64) }
+            }
     }
     private var sliceView: some View {
         ZStack {

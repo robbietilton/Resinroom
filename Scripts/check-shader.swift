@@ -171,7 +171,7 @@ let cavityPipeline = try device.makeRenderPipelineState(descriptor:cavityDescrip
 var modelMask = [UInt8](repeating:255,count:256)
 for y in 0..<16 { for x in 0..<3 { modelMask[y*16+x] = 0 } }
 modelMask.withUnsafeBytes { maskTexture.replace(region:MTLRegionMake2D(0,0,16,16),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:16) }
-func cavity(_ geometry:[SIMD3<Float>]) -> ([UInt8],[UInt8]) {
+func cavity(_ geometry:[SIMD3<Float>],parameters:SIMD4<Float> = SIMD4(0.32,0.14,0.20,1),radius:Float = 1) -> ([UInt8],[UInt8]) {
     // Seed depth through the existing raster pipeline with depth writes enabled.
     let p = MTLRenderPassDescriptor()
     p.colorAttachments[0].texture = output; p.colorAttachments[0].loadAction = .clear; p.colorAttachments[0].storeAction = .store
@@ -190,7 +190,7 @@ func cavity(_ geometry:[SIMD3<Float>]) -> ([UInt8],[UInt8]) {
     out.colorAttachments[0].texture = output;out.colorAttachments[0].loadAction = .load;out.colorAttachments[0].storeAction = .store
     let c = queue.makeCommandBuffer()!, f = c.makeRenderCommandEncoder(descriptor:out)!
     f.setRenderPipelineState(cavityPipeline)
-    u.color = SIMD4(0.32,0.14,0,0);u.options = SIMD4(16,16,0,1)
+    u.color = parameters;u.options = SIMD4(16,16,radius,1)
     f.setFragmentBytes(&u,length:MemoryLayout<CheckUniforms>.stride,index:1)
     f.setFragmentTexture(depthTexture,index:0);f.setFragmentTexture(maskTexture,index:1)
     f.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);f.endEncoding();finish(c)
@@ -256,3 +256,11 @@ print("PASS: distant walls leave flat recess floors unchanged.")
 let rimIndex = (8*16+9)*4
 precondition(Int(stepAfter[rimIndex]) < Int(stepBefore[rimIndex])-4,"Contact rim contour is too faint")
 print("PASS: visible thin contact contour beside a depth discontinuity, without a broad floor halo.")
+
+let (noBevelBefore,noBevelAfter)=cavity(ridgeGeometry,parameters:SIMD4(0,0,0.20,1),radius:0)
+precondition(zip(noBevelBefore,noBevelAfter).allSatisfy { Int($1)<=Int($0)+1 },"Edge-only mode added a false convex bevel highlight")
+let (lineOnlyBefore,lineOnlyAfter)=cavity(stepped,parameters:SIMD4(0,0,0.20,1),radius:0)
+precondition(Int(lineOnlyAfter[rimIndex])<Int(lineOnlyBefore[rimIndex])-4,"Overlap contour disappeared when cavity was disabled")
+let (disabledBefore,disabledAfter)=cavity(stepped,parameters:.zero,radius:0)
+precondition(zip(disabledBefore,disabledAfter).allSatisfy { abs(Int($0)-Int($1))<=1 },"Disabled cavity/contour changed shading")
+print("PASS: convex enhancement off removes faux bevel; independent contact line survives zero cavity radius; all-off neutral.")

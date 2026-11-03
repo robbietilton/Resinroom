@@ -1203,7 +1203,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let workspace = self.view?.workspace {
                 u.gridColor = workspace.viewportColor("grid")
                 u.edgeColor = workspace.viewportColor("outline")
-                if mode == 0 { u.gridColor = SIMD4(camera.right,0); u.edgeColor = SIMD4(camera.up,0) }
+                if mode == 0 { u.gridColor = SIMD4(camera.right,Float(workspace.studioShading.specular)); u.edgeColor = SIMD4(camera.up,0) }
                 u.backgroundTop = mode == 0 ? SIMD4(camera.back,0) : workspace.viewportColor("top")
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1345,7 +1345,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Pipeline retains matching depth format, with a separate unused depth target omitted below.
         guard let c = command.makeRenderCommandEncoder(descriptor:out) else { return }
         c.setRenderPipelineState(cavityPipeline)
-        var u = Uniforms(viewProjection:vp,model:vp.inverse,color:SIMD4(0.62,0.19,0,0),options:SIMD4(Float(w),Float(h),0,Float(view.drawableSize.width/max(view.bounds.width,1))))
+        let tuning=self.view?.workspace?.studioShading ?? StudioShadingSettings()
+        var u = Uniforms(viewProjection:vp,model:vp.inverse,
+                         color:SIMD4(Float(tuning.cavityDarkness),Float(tuning.edgeHighlight),Float(tuning.contactLine),Float(tuning.lineWidth)),
+                         options:SIMD4(Float(w),Float(h),Float(tuning.cavityRadius),Float(view.drawableSize.width/max(view.bounds.width,1))))
         c.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
         c.setFragmentTexture(sceneDepth,index:0); c.setFragmentTexture(mask,index:1)
         c.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); c.endEncoding()
@@ -1679,25 +1682,29 @@ final class Renderer: NSObject, MTKViewDelegate {
         const float radii[]={1.0,2.0,3.5,5.0};
         const float weights[]={0.65,0.85,0.6,0.3};
         for(int r=0;r<4;r++) for(int i=0;i<8;i++) {
-            float radius=radii[r]*u.options.w;
+            float radius=radii[r]*u.options.w*u.options.z;
             float2 qPixel=in.position.xy+dirs[i]*radius;
             if(any(qPixel<0) || qPixel.x>=u.options.x || qPixel.y>=u.options.y) continue;
             uint2 q=uint2(qPixel);
             if(mask.read(q).r<0.5) continue;
             float3 delta=cavityPosition(float2(q)+0.5,depth.read(q),u)-p;
-            // A one-point contact contour survives even when the surface just
-            // behind the rim has nearly the same lit color. Measure departure
-            // from the local tangent plane, not depth slope (flat faces stay flat).
-            // Keep this separate from broad cavity accumulation and depth falloff.
-            if(r==0 && depth.read(q)<1)
-                contactEdge=max(contactEdge,smoothstep(0.2,1.0,dot(n,delta)/max(scale,1e-6)));
             float distance=length(delta);
             if(distance<1e-6 || distance>scale*radius*3) continue;
             float curvature=dot(n,delta)/distance;
             dark+=weights[r]*smoothstep(0.035,0.45,curvature);
             bright+=weights[r]*smoothstep(0.035,0.45,-curvature);
         }
-        float factor=clamp((1-u.color.x*dark/12+u.color.y*bright/12)*(1-0.20*contactEdge),0.48,1.16);
+        // Independent narrow contact contour: keep overlap rims legible with
+        // both concave cavity and convex-edge brightening switched off.
+        if(u.color.z>0 && u.color.w>0) for(int i=0;i<8;i++) {
+            float2 qPixel=in.position.xy+dirs[i]*u.color.w*u.options.w;
+            if(any(qPixel<0) || qPixel.x>=u.options.x || qPixel.y>=u.options.y) continue;
+            uint2 q=uint2(qPixel);
+            if(mask.read(q).r<0.5 || depth.read(q)>=1) continue;
+            float3 delta=cavityPosition(float2(q)+0.5,depth.read(q),u)-p;
+            contactEdge=max(contactEdge,smoothstep(0.2,1.0,dot(n,delta)/max(scale,1e-6)));
+        }
+        float factor=clamp((1-u.color.x*dark/12+u.color.y*bright/12)*(1-u.color.z*contactEdge),0.48,1.16);
         // UNorm render targets clamp values above one before blending. Encode
         // darkening in alpha and a restrained additive lift for convex ridges.
         return float4(float3(max(factor-1,0.0)*0.35),min(factor,1.0));
@@ -1811,7 +1818,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         float secondary=max(dot(normal,fill),0.0);
         float spec=pow(max(dot(normal,normalize(key+viewDir)),0.0),20.0)*0.19;
         spec+=pow(max(dot(normal,normalize(fill+viewDir)),0.0),10.0)*0.04;
-        return float4(u.color.rgb*(0.11+0.72*diffuse+0.13*secondary)+spec,1);
+        return float4(u.color.rgb*(0.11+0.72*diffuse+0.13*secondary)+spec*u.gridColor.w,1);
     }
     """
 }

@@ -42,7 +42,7 @@ let mesh=try MeshImporter.load(url:URL(fileURLWithPath:CommandLine.arguments[1])
 var object=SceneObject(name:"Case",mesh:mesh);object.centerOnPlate()
 var camera=Camera();camera.target=object.worldBounds.center;camera.distance=205;camera.yaw = -0.45;camera.pitch=0.8
 var u=U(vp:camera.matrix(aspect:Float(width)/Float(height)))
-u.model=object.transform.matrix;u.right=SIMD4(camera.right,0);u.up=SIMD4(camera.up,0);u.back=SIMD4(camera.back,0)
+u.model=object.transform.matrix;u.right=SIMD4(camera.right,1);u.up=SIMD4(camera.up,0);u.back=SIMD4(camera.back,0)
 let verts=mesh.positions.map {V(p:$0)}
 let vb=device.makeBuffer(bytes:verts,length:verts.count*MemoryLayout<V>.stride)!,ib=device.makeBuffer(bytes:mesh.indices,length:mesh.indices.count*4)!
 let command=queue.makeCommandBuffer()!
@@ -55,7 +55,7 @@ e.setVertexBytes(&u,length:MemoryLayout<U>.stride,index:1);e.setFragmentBytes(&u
 e.setVertexBuffer(vb,offset:0,index:0);e.drawIndexedPrimitives(type:.triangle,indexCount:mesh.indices.count,indexType:.uint32,indexBuffer:ib,indexBufferOffset:0);e.endEncoding()
 let c=MTLRenderPassDescriptor();c.colorAttachments[0].texture=scene;c.colorAttachments[0].loadAction = .load;c.colorAttachments[0].storeAction = .store
 let ce=command.makeRenderCommandEncoder(descriptor:c)!
-u.model=u.vp.inverse;u.color=[0.62,0.19,0,0];u.options=[Float(width),Float(height),0,1]
+u.model=u.vp.inverse;u.color=[0.62,0.19,0.20,1];u.options=[Float(width),Float(height),1,1]
 ce.setRenderPipelineState(cavity);ce.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
 ce.setFragmentTexture(depth,index:0);ce.setFragmentTexture(mask,index:1);ce.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3);ce.endEncoding()
 let a=MTLRenderPassDescriptor();a.colorAttachments[0].texture=out;a.colorAttachments[0].loadAction = .dontCare;a.colorAttachments[0].storeAction = .store
