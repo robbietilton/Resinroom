@@ -979,6 +979,8 @@ struct StudioShadingControls: View {
                 parameter("Contact line",\.contactLine,range:0...1)
                 parameter("Line width · pt",\.lineWidth,range:0...3)
                 parameter("Specular",\.specular,range:0...2)
+                parameter("Highlight width",\.highlightWidth,range:0.5...3,inputRange:0.5...3)
+                parameter("Fill light",\.fillLight,range:0...2,inputRange:0...2)
                 Text("Edge highlight creates the bright bevel effect. Contact line controls the dark overlap rim separately.")
                     .font(.system(size:10)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 HStack {
@@ -990,7 +992,7 @@ struct StudioShadingControls: View {
                     Spacer(minLength:0)
                     Button("Copy") {
                         let s=workspace.studioShading
-                        let text="Cavity darkness: \(s.cavityDarkness)\nEdge highlight: \(s.edgeHighlight)\nCavity radius: \(s.cavityRadius)\nContact line: \(s.contactLine)\nLine width (pt): \(s.lineWidth)\nSpecular: \(s.specular)"
+                        let text="Cavity darkness: \(s.cavityDarkness)\nEdge highlight: \(s.edgeHighlight)\nCavity radius: \(s.cavityRadius)\nContact line: \(s.contactLine)\nLine width (pt): \(s.lineWidth)\nSpecular: \(s.specular)\nHighlight width: \(s.highlightWidth)\nFill light: \(s.fillLight)"
                         NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string)
                     }
                 }.font(.system(size:10)).buttonStyle(.bordered).tint(.gray)
@@ -998,18 +1000,19 @@ struct StudioShadingControls: View {
         }.padding(12).frame(width:280)
             .background(Color(white:0.065),in:RoundedRectangle(cornerRadius:12))
     }
-    private func parameter(_ label:String,_ key:WritableKeyPath<StudioShadingSettings,Double>,range:ClosedRange<Double>) -> some View {
+    private func parameter(_ label:String,_ key:WritableKeyPath<StudioShadingSettings,Double>,range:ClosedRange<Double>,inputRange:ClosedRange<Double> = 0...100) -> some View {
         HStack(spacing:8) {
             Text(label).font(.system(size:11)).frame(width:108,alignment:.leading)
             Slider(value:Binding(get:{workspace.studioShading[keyPath:key]},set:{workspace.studioShading[keyPath:key]=$0}),in:range)
                 .controlSize(.mini).accessibilityLabel(label)
-            StudioShadingNumber(value:Binding(get:{workspace.studioShading[keyPath:key]},set:{workspace.studioShading[keyPath:key]=$0}),label:label)
+            StudioShadingNumber(value:Binding(get:{workspace.studioShading[keyPath:key]},set:{workspace.studioShading[keyPath:key]=$0}),label:label,range:inputRange)
         }
     }
 }
 private struct StudioShadingNumber: View {
     @Binding var value:Double
     let label:String
+    let range:ClosedRange<Double>
     @State private var text=""
     @FocusState private var focused:Bool
     private func sync() { text=value.formatted(.number.precision(.fractionLength(0...3))) }
@@ -1020,7 +1023,7 @@ private struct StudioShadingNumber: View {
             .modifier(PanelInputSurface(focused:focused)).accessibilityLabel(label)
             .onAppear { sync() }
             .onChange(of:text) { _,new in
-                if let number=Double(new),number.isFinite,number>=0,number<=100,value != number { value=number }
+                if let number=Double(new),number.isFinite,range.contains(number),value != number { value=number }
             }
             .onChange(of:value) { _,_ in if !focused { sync() } }
             .onChange(of:focused) { _,active in if !active { sync() } }

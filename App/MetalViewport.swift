@@ -1204,8 +1204,14 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let workspace = self.view?.workspace {
                 u.gridColor = workspace.viewportColor("grid")
                 u.edgeColor = workspace.viewportColor("outline")
-                if mode == 0 { u.gridColor = SIMD4(camera.right,Float(workspace.studioShading.specular)); u.edgeColor = SIMD4(camera.up,0) }
-                u.backgroundTop = mode == 0 ? SIMD4(camera.back,0) : workspace.viewportColor("top")
+                u.backgroundTop = workspace.viewportColor("top")
+            }
+            if mode == 0 {
+                let tuning = self.view?.workspace?.studioShading ?? StudioShadingSettings()
+                u.gridColor = SIMD4(camera.right, Float(tuning.specular))
+                // The lighting uniforms use zero offsets for the original width and fill.
+                u.edgeColor = SIMD4(camera.up, Float(tuning.highlightWidth - 1))
+                u.backgroundTop = SIMD4(camera.back, Float(tuning.fillLight - 1))
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1838,9 +1844,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         float3 fill=normalize(right*0.9+up*0.15+viewDir*0.25);
         float diffuse=max(dot(normal,key),0.0);
         float secondary=max(dot(normal,fill),0.0);
-        float spec=pow(max(dot(normal,normalize(key+viewDir)),0.0),20.0)*0.19;
+        float highlightWidth = 1.0 + u.edgeColor.w;
+        float fillStrength = 1.0 + u.backgroundTop.w;
+        float spec=pow(max(dot(normal,normalize(key+viewDir)),0.0),20.0/(highlightWidth*highlightWidth))*0.19;
         spec+=pow(max(dot(normal,normalize(fill+viewDir)),0.0),10.0)*0.04;
-        return float4(u.color.rgb*(0.11+0.72*diffuse+0.13*secondary)+spec*u.gridColor.w,1);
+        return float4(u.color.rgb*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w,1);
     }
     """
 }
