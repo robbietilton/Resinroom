@@ -91,7 +91,7 @@ public enum AutoPreparer {
             if candidates.count==8 { break }
         }
         var prepared:([SceneObject],SLASupports.Plan)?
-        var bestScore=Double.infinity,validLayouts=0
+        var bestScore=Double.infinity
         // Stable signed-volume proxy, computed in source-local coordinates to
         // avoid precision loss for CAD models far from their source origin.
         let modelVolume=max(1,objects.reduce(0.0) { total,object in
@@ -107,6 +107,7 @@ public enum AutoPreparer {
             return total+abs(sixVolume)/6000*Double(abs(simd_determinant(object.transform.matrix)))
         })
         var lastFailure="No fitting orientation produced complete support contacts."
+        var bestHasCoverage=false,completeLayouts=0
         // Joint orientation/support feasibility: a fitting rectangle alone is not
         // enough. Try the next scored layout if its starts cannot be supported.
         for (index,objects) in candidates.enumerated() {
@@ -122,10 +123,17 @@ public enum AutoPreparer {
                 }
                 if plan.pillars.isEmpty { lastFailure="No support contacts were found.";continue }
                 let quality=Double(rankedLayouts.first { $0.objects.map(\.transform)==objects.map(\.transform) }!.score)
-                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)
-                if score<bestScore { bestScore=score;prepared=(objects,plan) }
-                validLayouts += 1
-                if validLayouts==3 { break }
+                let gaps=plan.diagnostics?.unresolvedSurfaceRegions ?? 0
+                let complete=gaps==0
+                // Full sampled coverage wins. If straight-shaft routing cannot
+                // reach every region, retain the best explicitly flagged layout
+                // rather than silently claiming that it is print-ready.
+                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)+0.25*log1p(Double(gaps))
+                if (complete && !bestHasCoverage) || (complete==bestHasCoverage && score<bestScore) {
+                    bestHasCoverage=complete;bestScore=score;prepared=(objects,plan)
+                }
+                if complete {completeLayouts += 1}
+                if completeLayouts==3 { break }
             } catch is CancellationError { throw CancellationError() }
             catch { lastFailure=error.localizedDescription }
         }

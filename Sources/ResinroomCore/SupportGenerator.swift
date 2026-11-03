@@ -182,6 +182,9 @@ public enum SLASupports {
             public var unresolvedStarts: Int
             public var repairedStarts: Int = 0
             public var unresolvedPoints: [SIMD3<Double>] = []
+            public var unresolvedSurfaceRegions: Int = 0
+            public var unresolvedSurfacePoints: [SIMD3<Double>] = []
+            public var prunedContacts: Int = 0
         }
         public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
@@ -251,6 +254,9 @@ public enum SLASupports {
                     diagnostics.unresolvedStarts += d.unresolvedStarts
                     diagnostics.repairedStarts += d.repairedStarts
                     diagnostics.unresolvedPoints += d.unresolvedPoints
+                    diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
+                    diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints
+                    diagnostics.prunedContacts += d.prunedContacts
                 }
             }
             result.diagnostics=diagnostics

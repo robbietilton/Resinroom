@@ -122,6 +122,7 @@ final class Workspace: ObservableObject {
         SupportPreviewCache.lift(objects:objects,enabled:showSupports,settings:supportSettings)
     }
     @Published private(set) var supportMessage: String?
+    @Published private(set) var supportCoverageNeedsReview=false
     private var supportWork: DispatchWorkItem?
     private var supportGeneration = UUID()
     private struct HistoryState {
@@ -643,6 +644,7 @@ final class Workspace: ObservableObject {
     private func presentSupports(_ entries:[SupportPreviewCache.Entry]) {
         supportMeshes = entries.compactMap(\.instance)
         let plans = entries.map(\.plan), pillars = plans.flatMap(\.pillars), braceCount = plans.reduce(0) { $0+$1.braces.count }
+        supportCoverageNeedsReview=plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
         let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
         let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
         supportMessage = "\(pillars.count) supports (\(pillars.filter(\.onPart).count) on the part)\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
@@ -654,6 +656,8 @@ final class Workspace: ObservableObject {
             supportMessage = "Adaptive · \(anchors) anchors · \(reinforced) stabilizing/reinforcing · \(pillars.count) total\(range) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
             let unresolved = plans.compactMap { $0.diagnostics?.unresolvedStarts }.reduce(0,+)
             if unresolved > 0 { supportMessage! += " · \(unresolved) unresolved starts—check Preview" }
+            let gaps=plans.compactMap {$0.diagnostics?.unresolvedSurfaceRegions}.reduce(0,+)
+            if gaps>0 {supportMessage! += " · \(gaps) surface coverage gaps—reorient or adjust spacing"}
         }
     }
 

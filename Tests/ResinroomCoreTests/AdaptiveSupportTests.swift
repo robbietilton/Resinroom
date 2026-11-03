@@ -40,6 +40,7 @@ final class AdaptiveSupportTests: XCTestCase {
         XCTAssertTrue(plan.pillars.contains {$0.role == .overhang})
         XCTAssertGreaterThan(plan.pillars.map {$0.tipRadius!}.max()!,plan.pillars.map {$0.tipRadius!}.min()!)
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+        XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
         XCTAssertTrue(plan.pillars.allSatisfy { $0.top > $0.contactZ! && $0.shaftRadius!<=settings.maximumPillarRadius })
         XCTAssertNotNil(try plan.mesh())
     }
@@ -131,6 +132,58 @@ final class AdaptiveSupportTests: XCTestCase {
             let decoded=try PW0.decode(expected.image,width:raster.width,height:raster.height)
             XCTAssertEqual(try file.layer(index).pixels,decoded.pixels)
         }
+    }
+
+    func testCoverageFollowsSurfaceAroundOpeningInsteadOfCrossingIt() throws {
+        let points=(0...6).map {SIMD3<Double>(Double($0),0,0)} +
+                   (1...4).map {SIMD3<Double>(6,Double($0),0)} +
+                   (0...5).reversed().map {SIMD3<Double>(Double($0),4,0)}
+        var coverage=try AdaptiveSurfaceCoverage(samples:points.map {.init(point:$0,normal:[0,0,-1],patch:0,reach:5)},pitch:1,isCancelled:{false})
+        try coverage.register([0,0,0],isCancelled:{false})
+        XCTAssertEqual(coverage.counts.last,0,"Contact must not reach directly across the opening")
+        XCTAssertGreaterThan(coverage.counts[3],0)
+    }
+    func testCoverageDoesNotJumpToNearbyParallelSheet() throws {
+        let samples=(0...5).map {AdaptiveSurfaceCoverage.Sample(point:[Double($0),0,0],normal:[0,0,-1],patch:0,reach:3)} +
+                    (0...5).map {AdaptiveSurfaceCoverage.Sample(point:[Double($0),0,0.2],normal:[0,0,-1],patch:1,reach:3)}
+        var coverage=try AdaptiveSurfaceCoverage(samples:samples,pitch:1,isCancelled:{false})
+        try coverage.register([0,0,0],isCancelled:{false})
+        XCTAssertTrue(coverage.counts[6...].allSatisfy {$0==0})
+        try coverage.register([0,0,0.2],isCancelled:{false})
+        XCTAssertGreaterThan(coverage.counts[6],0)
+    }
+    func testPruningRetainsEveryWitnessAndEssentialContacts() throws {
+        let samples=(0...8).map {AdaptiveSurfaceCoverage.Sample(point:[Double($0),0,0],normal:[0,0,-1],patch:0,reach:3)}
+        var coverage=try AdaptiveSurfaceCoverage(samples:samples,pitch:1,isCancelled:{false})
+        var pillars:[SLASupports.Pillar]=[]
+        for i in 0...8 {
+            var p=SLASupports.Pillar(x:Double(i),y:0,top:6,bottom:1,onPart:false)
+            p.role=i==0 ? .anchor:.overhang;pillars.append(p)
+            try coverage.register([Double(i),0,0],isCancelled:{false})
+        }
+        let reduced=try coverage.prune(pillars,isCancelled:{false})
+        XCTAssertLessThan(reduced.count,pillars.count)
+        XCTAssertEqual(reduced.first?.role,.anchor)
+        XCTAssertTrue(coverage.counts.allSatisfy {$0>0})
+        XCTAssertTrue(try coverage.unresolvedRegions(isCancelled:{false}).isEmpty)
+    }
+    func testConnectedRoofNeedsCoverageEvenWhenLayerConnectivityPasses() throws {
+        let objects=[try box([2,2,4]),try box([18,10,1],at:[0,0,4])]
+        let noSupports=SLASupports.Plan(settings:settings,lift:0,pillars:[])
+        XCTAssertTrue(try AdaptiveSupportValidation.inspect(objects:objects,plan:noSupports,thickness:0.1,pitch:0.5,isCancelled:{false}).isEmpty)
+        let supported=try SLASupports.plan(objects,settings:settings,thickness:0.1)
+        XCTAssertEqual(supported.diagnostics?.unresolvedSurfaceRegions,0,"\(supported.diagnostics?.unresolvedSurfacePoints ?? [])")
+        XCTAssertEqual(supported.diagnostics?.unresolvedStarts,0)
+        XCTAssertTrue(supported.pillars.contains {$0.x < -5 && ($0.contactZ ?? 0)>9})
+        XCTAssertTrue(supported.pillars.contains {$0.x > 5 && ($0.contactZ ?? 0)>9})
+    }
+
+    func testUnroutableCoverageRemainsLocatedAndCancellationIsImmediate() throws {
+        let samples=(0...4).map {AdaptiveSurfaceCoverage.Sample(point:[Double($0),0,7],normal:[0,0,-1],patch:0,reach:2)}
+        var coverage=try AdaptiveSurfaceCoverage(samples:samples,pitch:1,isCancelled:{false})
+        try coverage.fill(isCancelled:{false},add:{_ in false})
+        XCTAssertEqual(try coverage.unresolvedRegions(isCancelled:{false}),[SIMD3<Double>(0,0,7)])
+        XCTAssertThrowsError(try coverage.register([0,0,7],isCancelled:{true})) {XCTAssertTrue($0 is CancellationError)}
     }
 
 }

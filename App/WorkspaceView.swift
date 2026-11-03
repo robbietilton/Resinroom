@@ -781,7 +781,7 @@ struct SupportSettingsView: View {
             if let message = workspace.supportMessage {
                 groupDivider
                 Text(message).font(.system(size: 11))
-                    .foregroundStyle(workspace.supportSettings.isValid ? Color.secondary : Color.orange)
+                    .foregroundStyle(workspace.supportCoverageNeedsReview ? Color.yellow : (workspace.supportSettings.isValid ? Color.secondary : Color.orange))
                     .fixedSize(horizontal: false, vertical: true)
             }
             }.font(.caption)

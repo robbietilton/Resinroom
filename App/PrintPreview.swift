@@ -405,6 +405,23 @@ struct PrintPreviewView: View {
                 if !workspace.visibleObjects.isEmpty {
                     PreviewModelChecks(workspace: workspace)
                 }
+                if let plate=preview.plate,let diagnostics=plate.supports?.diagnostics {
+                    section("Support coverage") {
+                        let good=diagnostics.unresolvedStarts==0 && diagnostics.unresolvedSurfaceRegions==0
+                        Label(good ? "No sampled coverage gaps":"Support coverage needs review",systemImage:good ? "checkmark.circle":"exclamationmark.triangle")
+                            .foregroundStyle(good ? Color.green:Color.yellow)
+                        if diagnostics.unresolvedStarts>0 {row("Unattached starts",diagnostics.unresolvedStarts.formatted())}
+                        if diagnostics.unresolvedSurfaceRegions>0 {row("Unreached surfaces",diagnostics.unresolvedSurfaceRegions.formatted())}
+                        ForEach(Array((diagnostics.unresolvedPoints+diagnostics.unresolvedSurfacePoints).prefix(12).enumerated()),id:\.offset) { _,point in
+                            let index=min(max(Int(floor((point.z+plate.lift)/plate.thickness)),0),plate.count-1)
+                            Button("Layer \(index+1) · X \(point.x.formatted(.number.precision(.fractionLength(1))))  Y \(point.y.formatted(.number.precision(.fractionLength(1)))) mm") {
+                                jumpToIssue(.init(layer:index,message:"Support coverage"))
+                            }.buttonStyle(.plain).font(.system(size:11)).foregroundStyle(.yellow)
+                        }
+                        Text("Checks sampled surface reach and layer attachment. Resin-specific strength and peel forces still need print calibration.")
+                            .font(.system(size:11)).foregroundStyle(.secondary)
+                    }
+                }
                 if preview.plate != nil {
                     section("Current layer checks") {
                         if preview.renderedIndex == preview.layerIndex {

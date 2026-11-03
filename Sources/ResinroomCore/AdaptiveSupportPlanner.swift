@@ -4,7 +4,7 @@ import simd
 /// Native adaptive V1: geometry/ancestry heuristics with explicit analysis resolution.
 /// No mechanical force margins or print-success certification are inferred from connectivity.
 enum AdaptiveSupportPlanner {
-    struct Candidate { var point: SIMD3<Double>; var downward: Double }
+    struct Candidate { var point: SIMD3<Double>; var downward: Double;var normal:SIMD3<Double>;var patch:Int }
     static func plan(_ objects:[SceneObject],settings s:SLASupports.Settings,thickness:Double,
                      isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
@@ -13,7 +13,7 @@ enum AdaptiveSupportPlanner {
         let analysis = try AdaptiveSupportAnalysis(objects:objects,thickness:thickness,isCancelled:isCancelled)
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         let lift=s.padThickness+s.elevation,cover=s.spacing*0.75
-        let origin=SIMD2(Double(bounds.minimum.x),Double(bounds.minimum.y))
+        let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
         var missingStarts=0
@@ -75,44 +75,88 @@ enum AdaptiveSupportPlanner {
             else if !points.all.contains(where:{simd_distance($0,contact)<s.spacing}) { missingStarts += 1 }
         }
 
-        // Physical XY sampling of downward surfaces, not one seed per triangle.
+        // Physical surface sampling, not one seed per triangle.
         // Same planar surface with a different triangulation gets the same samples.
         let samplePitch=min(0.75,cover/2),normalThreshold=cos(s.overhangAngle * .pi/180)
-        var samples:[SIMD3<Int64>:Candidate]=[:]
+        let patches=try downwardPatches(world,isCancelled:isCancelled)
+        struct SampleKey:Hashable {var point:SIMD3<Int64>;var patch:Int}
+        var samples:[SampleKey:Candidate]=[:],sampleWork=0
         for (index,t) in world.triangles.enumerated() {
             if index.isMultiple(of:1024) { try check() }
             let n=simd_cross(t.1-t.0,t.2-t.0),length=simd_length(n)
             guard length>1e-12 else { continue }
             let down = -n.z/length
             guard down>1e-4 else { continue }
-            let lo=simd_min(simd_min(t.0,t.1),t.2),hi=simd_max(simd_max(t.0,t.1),t.2)
-            let x0=Int(ceil((lo.x-origin.x)/samplePitch)),x1=Int(floor((hi.x-origin.x)/samplePitch))
-            let y0=Int(ceil((lo.y-origin.y)/samplePitch)),y1=Int(floor((hi.y-origin.y)/samplePitch))
-            guard x0<=x1,y0<=y1 else { continue }
-            for x in x0...x1 { for y in y0...y1 {
-                let xy=origin+SIMD2(Double(x),Double(y))*samplePitch
-                if let z=SupportGeometry.height(of:t,x:xy.x,y:xy.y) {
-                    let key=SIMD3(Int64(x),Int64(y),Int64((z*100_000).rounded()))
-                    if samples[key]?.downward ?? -1 < down { samples[key]=Candidate(point:SIMD3(xy.x,xy.y,z),downward:down) }
+            // Sample on the dominant plane so steep faces get the same physical
+            // sampling density as horizontal faces, independent of triangulation.
+            let axis=abs(n.x)>abs(n.y) ? (abs(n.x)>abs(n.z) ? 0:2):(abs(n.y)>abs(n.z) ? 1:2)
+            let u=(axis+1)%3,v=(axis+2)%3
+            func permute(_ p:SIMD3<Double>) -> SIMD3<Double> {SIMD3(p[u],p[v],p[axis])}
+            let triangle=(permute(t.0),permute(t.1),permute(t.2))
+            let lo=simd_min(simd_min(triangle.0,triangle.1),triangle.2),hi=simd_max(simd_max(triangle.0,triangle.1),triangle.2)
+            let x0=Int(ceil((lo.x-origin[u])/samplePitch)),x1=Int(floor((hi.x-origin[u])/samplePitch))
+            let y0=Int(ceil((lo.y-origin[v])/samplePitch)),y1=Int(floor((hi.y-origin[v])/samplePitch))
+            guard x0<=x1,y0<=y1 else {continue}
+            let work=Double(x1-x0+1)*Double(y1-y0+1)
+            guard work<=20_000_000-Double(sampleWork) else {throw ModelError.invalid("Adaptive surface sampling exceeds its work budget. Split the model or reduce its scale.")}
+            sampleWork += Int(work)
+            for x in x0...x1 {for y in y0...y1 {
+                if samples.count.isMultiple(of:1024) {try check()}
+                guard samples.count<=1_000_000 else {throw ModelError.invalid("Adaptive surface coverage exceeds its sample budget. Split the model.")}
+                let xy=SIMD2(origin[u]+Double(x)*samplePitch,origin[v]+Double(y)*samplePitch)
+                if let z=SupportGeometry.height(of:triangle,x:xy.x,y:xy.y) {
+                    var p=SIMD3<Double>.zero;p[u]=xy.x;p[v]=xy.y;p[axis]=z
+                    let key=SampleKey(point:SIMD3(Int64((p.x*100_000).rounded()),Int64((p.y*100_000).rounded()),Int64((p.z*100_000).rounded())),patch:patches[index])
+                    if samples[key]?.downward ?? -1 < down {samples[key]=Candidate(point:p,downward:down,normal:n/length,patch:patches[index])}
                 }
-            } }
+            }}
             guard samples.count<=1_000_000 else { throw ModelError.invalid("Adaptive surface coverage exceeds its work budget. Split the part or use a larger spacing.") }
         }
-        let ordered=samples.values.sorted { a,b in
-            (a.point.z,a.point.y,a.point.x)<(b.point.z,b.point.y,b.point.x)
+        var eligible:[Candidate]=[]
+        for (i,candidate) in samples.values.enumerated() {
+            if i.isMultiple(of:1024) {try check()}
+            let p=candidate.point
+            if let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
+            eligible.append(candidate)
         }
-        for (index,candidate) in ordered.enumerated() {
-            if index.isMultiple(of:1024) { try check() }
-            let p=candidate.point,demand=analysis.demand(at:p)
-            let nearStart=anchorPoints.contains { simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2) }
+        let ordered=eligible.sorted {a,b in
+            (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
+        }
+        var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
+            let slope=1+1.5*max(0,1-c.downward/normalThreshold)
+            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:cover*slope)
+        },pitch:samplePitch,isCancelled:isCancelled)
+        for p in pillars {try coverage.register(SIMD3(p.x,p.y,(p.contactZ ?? p.top)-lift),isCancelled:isCancelled)}
+        try coverage.fill(isCancelled:isCancelled) { index in
+            let p=ordered[index].point,demand=analysis.demand(at:p)
+            let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
             let role:SLASupports.ContactRole
-            if nearStart { role = .stabilization }
-            else if demand.early && demand.peakArea>100 && demand.growth>2 { role = .reinforcement }
-            else { role = .overhang }
-            let slope=1+1.5*max(0,1-candidate.downward/normalThreshold)
-            let separation=role == .stabilization ? min(cover,1.5) : (role == .reinforcement ? cover*0.8:cover*slope)
-            add(p,role:role,distance:separation)
+            if nearStart {role = .stabilization}
+            else if demand.early && demand.peakArea>100 && demand.growth>2 {role = .reinforcement}
+            else {role = .overhang}
+            return add(p,role:role,distance:0.02)
         }
+        // A witness beside a wall may reject a vertical shaft although a nearby
+        // point on the same surface can carry it. Try bounded alternative landings.
+        var routeAttempts=0
+        for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<20_000 {
+            try check()
+            for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
+                routeAttempts += 1
+                let p=ordered[j].point
+                if add(p,role:.overhang,distance:0.02) {
+                    try coverage.register(p,sample:j,isCancelled:isCancelled)
+                    if coverage.counts[i]>0 {break}
+                }
+                if routeAttempts>=20_000 {break}
+            }
+        }
+        let unprunedCount=pillars.count
+        pillars=try coverage.prune(pillars,isCancelled:isCancelled)
+        let prunedCount=unprunedCount-pillars.count
+        // Rebuild the contact grid after pruning before bounded island repairs.
+        points=PointGrid(cell:max(0.5,cover))
+        for p in pillars {points.insert(SIMD3(p.x,p.y,(p.contactZ ?? p.top)-lift),minimumDistance:0)}
         guard !pillars.isEmpty else { throw ModelError.invalid("Adaptive supports could not find printable contacts. Check mesh winding and orientation.") }
         guard pillars.count<=50_000 else { throw ModelError.invalid("This part would need more than 50,000 adaptive supports.") }
         // Re-slice the actual model together with its pillar profiles. Repair
@@ -124,18 +168,35 @@ enum AdaptiveSupportPlanner {
             try check()
             let p=issue.point
             guard let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z+1e-5,radius:0),hit.facesDown else { continue }
-            if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02) { repairs += 1 }
+            if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
         }
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:pillars)
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
+        let gaps=try coverage.unresolvedRegions(isCancelled:isCancelled)
         plan.objectIDs=Set(objects.map(\.id))
-        plan.diagnostics = .init(analysisPitch:analysis.pitch,analyzedLayers:analysis.layers.count,unresolvedStarts:missingStarts,repairedStarts:repairs,unresolvedPoints:remaining.map(\.point))
+        plan.diagnostics = .init(analysisPitch:analysis.pitch,analyzedLayers:analysis.layers.count,unresolvedStarts:missingStarts,repairedStarts:repairs,unresolvedPoints:remaining.map(\.point),unresolvedSurfaceRegions:gaps.count,unresolvedSurfacePoints:gaps,prunedContacts:prunedCount)
         plan.pad=try SupportRaft.layout(centers:pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
                                        height:s.padThickness,pillarRadius:s.maximumPillarRadius,beveled:s.padBevel,isCancelled:isCancelled)
         if s.bracing { plan.braces=SLASupports.braces(for:pillars,settings:s,lift:lift,world:world) }
         try check()
         return plan
+    }
+
+    /// Topology identity prevents contacts on adjacent disconnected sheets being
+    /// treated as interchangeable. Quantized vertices also support unwelded STL/OBJ and split edges.
+    private static func downwardPatches(_ world:SupportGeometry,isCancelled:() -> Bool) throws -> [Int] {
+        func key(_ p:SIMD3<Double>) -> SIMD3<Int64> {SIMD3(Int64((p.x*1e4).rounded()),Int64((p.y*1e4).rounded()),Int64((p.z*1e4).rounded()))}
+        var parent=Array(world.triangles.indices),vertices:[SIMD3<Int64>:Int]=[:]
+        func root(_ i:Int) -> Int {var i=i;while parent[i] != i {i=parent[i]};return i}
+        for (i,t) in world.triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
+            if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
+            for p in [t.0,t.1,t.2] {
+                let vertex=key(p)
+                if let j=vertices[vertex] {let x=root(i),y=root(j);parent[max(x,y)]=min(x,y)} else {vertices[vertex]=i}
+            }
+        }
+        return parent.indices.map {root($0)}
     }
 
     private static func minimumClusters(_ world:SupportGeometry) -> [[SIMD3<Double>]] {

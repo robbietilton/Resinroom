@@ -23,6 +23,7 @@ for input in [[first],[first,second]] {
  }
  for object in result.objects {precondition(BuildPlate.contains(object.worldBounds) && object.transform.scale==1)}
  print("PASS",input.count,"parts; generation seconds",Date().timeIntervalSince(started),"contacts",plan.pillars.count,"support ml",SLASupports.volume(plan))
+ print("Coverage gaps",plan.diagnostics?.unresolvedSurfaceRegions as Any,"pruned contacts",plan.diagnostics?.prunedContacts as Any)
  for role in [SLASupports.ContactRole.anchor,.stabilization,.reinforcement,.overhang] {
   let group=plan.pillars.filter {$0.role==role}
   print(role,group.count,"tip diameter range",group.compactMap(\.tipRadius).min().map {$0*2} as Any,group.compactMap(\.tipRadius).max().map {$0*2} as Any)
