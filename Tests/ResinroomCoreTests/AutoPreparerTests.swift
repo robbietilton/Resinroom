@@ -58,10 +58,10 @@ final class AutoPreparerTests: XCTestCase {
         XCTAssertEqual(large.transform,transform)
     }
     func testSupportLiftIsIncludedInFitCheck() throws {
-        // Bare 115×115×225 fits, but the 6 mm support lift makes it too tall.
+        // Bare 114×114×225 fits, but the 6 mm support lift makes it too tall.
         // Its nearly full-depth footprint also prevents our tilted alternatives from fitting.
         let block = Mesh.calibrationBlock()
-        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x*(115/30),$0.y*(115/20),$0.z*(225/40)) },indices: block.indices)
+        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x*(114/30),$0.y*(114/20),$0.z*(225/40)) },indices: block.indices)
         let object = SceneObject(name: "Tall block",mesh: mesh)
         XCTAssertTrue(BuildPlate.contains(object.worldBounds))
         var lowLift = settings; lowLift.elevation = 0.5; lowLift.padThickness = 0.3
@@ -95,4 +95,23 @@ final class AutoPreparerTests: XCTestCase {
         }
         XCTAssertEqual(objects[0].transform,Transform())
     }
+    func testCaseSizedPartGetsInclinedOrientationAndStrongerSupportsThanSparseInput() throws {
+        var object = SceneObject(name:"Case-sized plate",mesh:.calibrationBlock())
+        object.transform = object.transform.scaled(by:SIMD3<Float>(150/30,74/20,20/40),about:.zero)
+        var sparse = SLASupports.Settings(preset:.light)
+        sparse.spacing = 10; sparse.tipRadius = 0.05; sparse.pillarRadius = 0.2
+        sparse.braceRadius = 0.1; sparse.bracing = false
+        let result = try AutoPreparer.prepare([object],settings:sparse)
+        let settings = result.supports.settings
+        XCTAssertLessThanOrEqual(settings.spacing,2.2)
+        XCTAssertGreaterThanOrEqual(settings.tipRadius,0.3)
+        XCTAssertGreaterThanOrEqual(settings.pillarRadius,0.7)
+        XCTAssertTrue(settings.bracing)
+        let b = result.objects[0].worldBounds
+        XCTAssertLessThan(b.size.z,110,"Do not stand a shallow case nearly upright merely to minimize projected area")
+        XCTAssertGreaterThan(b.size.z,25,"Do not leave a broad case flat")
+        let comparison = try SLASupports.plan(result.objects,settings:sparse,thickness:0.05)
+        XCTAssertGreaterThan(result.supports.pillars.count,comparison.pillars.count)
+    }
+
 }

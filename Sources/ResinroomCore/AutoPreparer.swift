@@ -30,6 +30,14 @@ public enum AutoPreparer {
         guard settings.isValid, thickness.isFinite, thickness > 0 else {
             throw ModelError.invalid("Fix the support settings and layer thickness before auto-preparing.")
         }
+        var settings = settings
+        let largestSpan = objects.map { $0.worldBounds.size.maxComponent }.max() ?? 0
+        let baseline = SLASupports.Settings(preset:largestSpan >= 80 ? .heavy:.normal)
+        settings.spacing = min(settings.spacing,baseline.spacing)
+        settings.tipRadius = max(settings.tipRadius,baseline.tipRadius)
+        settings.pillarRadius = max(settings.pillarRadius,baseline.pillarRadius)
+        settings.bracing = true
+        settings.braceRadius = max(settings.braceRadius,min(baseline.braceRadius,settings.pillarRadius))
         let padRadius = Float(max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75))
         let margin = 3+padRadius, spacing = 5+2*padRadius
         let lift = Float(settings.padThickness+settings.elevation)
@@ -104,17 +112,13 @@ public enum AutoPreparer {
     private static func orientations(_ object: SceneObject,margin: Float,lift: Float,
                                      isCancelled: @Sendable () -> Bool) throws -> [Candidate] {
         guard object.transform.isValid else { throw ModelError.invalid("\(object.name) has an invalid transform.") }
-        let matrix = object.transform.matrix, mesh = object.mesh, bounds = mesh.bounds
+        var object = object
         let center = object.worldBounds.center
-        let corners = [bounds.minimum.x,bounds.maximum.x].flatMap { x in
-            [bounds.minimum.y,bounds.maximum.y].flatMap { y in
-                [bounds.minimum.z,bounds.maximum.z].map { z -> SIMD3<Float> in
-                    let p = matrix*SIMD4(x,y,z,1); return SIMD3(p.x,p.y,p.z)-center
-                }
-            }
-        }
+        // Search a repeatable model-relative frame, independent of its current manual rotation.
+        object.transform = object.transform.rotated(by:object.transform.orientation.inverse,about:center)
+        let matrix = object.transform.matrix, mesh = object.mesh
         // Sample across the complete index buffer; work per orientation stays bounded for CAD meshes.
-        let step = max(1,(mesh.triangleCount+2047)/2048)
+        let step = max(1,(mesh.triangleCount+65535)/65536)
         var samples: [Sample] = []
         for triangle in stride(from: 0,to: mesh.triangleCount,by: step) {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
@@ -132,39 +136,76 @@ public enum AutoPreparer {
         let area = samples.reduce(Float(0)) { $0+$1.area }
         guard area.isFinite, area > 0 else { throw ModelError.invalid("\(object.name) has an unsupported surface size.") }
         let diagonal = max(simd_length(object.worldBounds.size),1)
+        let dimensions = [object.worldBounds.size.x,object.worldBounds.size.y,object.worldBounds.size.z].sorted()
+        let thinShell = dimensions[0]/max(dimensions[1],0.001) < 0.4
+        // Dominant surface normal, area weighted: insensitive to CAD tessellation density.
+        var dominant = samples.max(by: { $0.area < $1.area })!.normal
+        for _ in 0..<16 {
+            var next = SIMD3<Float>.zero
+            for sample in samples { next += sample.normal*simd_dot(sample.normal,dominant)*sample.area }
+            if simd_length_squared(next)>1e-10 { dominant = simd_normalize(next) }
+        }
         let bases: [simd_quatf] = [simd_quatf(angle: 0,axis: [1,0,0]),
             simd_quatf(angle: .pi,axis: [1,0,0]),simd_quatf(angle: .pi/2,axis: [1,0,0]),
             simd_quatf(angle: -.pi/2,axis: [1,0,0]),simd_quatf(angle: .pi/2,axis: [0,1,0]),
             simd_quatf(angle: -.pi/2,axis: [0,1,0])]
         var candidates: [Candidate] = []
         for base in bases {
-            for tilt: Float in [0,25,40,55] {
+            for tilt: Float in [0,20,30,40,50,60] {
                 for yaw: Float in [0,90] {
                     if isCancelled() || Task.isCancelled { throw CancellationError() }
                     let q = simd_quatf(angle: yaw * .pi/180,axis: [0,0,1]) *
                             simd_quatf(angle: tilt * .pi/180,axis: simd_normalize(SIMD3<Float>(1,0.4,0))) * base
-                    let b = Bounds(points: corners.map { q.act($0) }), size = b.size
+                    var proposed = object
+                    proposed.transform = object.transform.rotated(by:q,about:center)
+                    let b = proposed.worldBounds, size = b.size
                     guard size.x <= BuildPlate.size.x-2*margin, size.y <= BuildPlate.size.y-2*margin,
                           size.z+lift <= BuildPlate.size.z else { continue }
                     var down: Float = 0, flat: Float = 0, supportHeight: Float = 0
                     for sample in samples {
-                        let n = q.act(sample.normal), d = max(0,-n.z), h = q.act(sample.center).z-b.minimum.z
+                        let n = q.act(sample.normal), d = max(0,-n.z), h = q.act(sample.center).z+center.z-b.minimum.z
                         down += sample.area*d
                         flat += sample.area*pow(abs(n.z),6)
                         supportHeight += sample.area*d*max(0,h)/diagonal
                     }
                     // Penalize broad horizontal faces, projected supported surface and long supports,
                     // balanced against build height and footprint. No surface is deemed cosmetic-safe.
-                    let score = 1.8*flat/area + 0.8*down/area + 0.35*supportHeight/area +
-                                0.18*size.z/diagonal + 0.1*size.x*size.y/(diagonal*diagonal)
-                    var proposed = object
-                    proposed.transform = object.transform.rotated(by: q,about: center)
+                    let inclination = abs(q.act(dominant).z)
+                    // Shallow enclosures benefit from a broad, stable inclined start rather
+                    // than standing a large cosmetic shell on a narrow edge.
+                    let shellPenalty:Float = thinShell ? 8*pow(inclination-cos(40*Float.pi/180),2):0
+                    let score = shellPenalty + (tilt == 0 ? 0.6:0) + 2.8*flat/area + 0.8*down/area + 1.1*supportHeight/area +
+                                3.0*pow(size.z/diagonal,2) + 0.1*size.x*size.y/(diagonal*diagonal)
                     candidates.append(Candidate(object: proposed,score: score,size: size))
                 }
             }
         }
-        return candidates.enumerated().sorted {
+        let ranked = candidates.enumerated().sorted {
             $0.element.score == $1.element.score ? $0.offset < $1.offset : $0.element.score < $1.element.score
+        }.map(\.element)
+        var refined:[Candidate] = []
+        // Refine the best dozen rather than slicing every candidate.
+        for var candidate in ranked.prefix(12) {
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
+            var grounded = candidate.object; grounded.dropToPlate()
+            let slicer = try MeshSlicer(objects:[grounded])
+            var areas:[Double] = []
+            for layer in 0..<24 {
+                if isCancelled() || Task.isCancelled { throw CancellationError() }
+                let z = (Double(layer)+0.5)*slicer.height/24
+                let segments = slicer.segments(at:z)
+                let twice = segments.reduce(0.0) { $0+$1.p.x*$1.q.y-$1.q.x*$1.p.y }
+                areas.append(abs(twice)*0.5)
+            }
+            let peak = areas.max() ?? 0
+            let mean = areas.reduce(0,+)/24
+            let footprint = max(Double(candidate.size.x*candidate.size.y),1)
+            let jumps = zip(areas,areas.dropFirst()).map { abs($0-$1) }.max() ?? 0
+            candidate.score += Float(0.65*peak/footprint+0.25*jumps/max(peak,1)+0.15*(peak-mean)/max(peak,1))
+            refined.append(candidate)
+        }
+        return refined.enumerated().sorted {
+            $0.element.score == $1.element.score ? $0.offset < $1.offset:$0.element.score < $1.element.score
         }.map(\.element)
     }
 }

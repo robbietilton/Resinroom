@@ -336,6 +336,7 @@ final class Workspace: ObservableObject {
                 installingAutoPrepare = true
                 supportWork?.cancel(); supportTask?.cancel(); supportGeneration = UUID()
                 mergeVisible(result.objects)
+                supportSettings = result.supports.settings
                 generateSupports = true
                 for entry in entries { supportCache.insert(entry) }
                 presentSupports(entries)

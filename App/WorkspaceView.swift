@@ -214,7 +214,7 @@ struct WorkspaceView: View {
                     .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
                     .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
-                .help("Suggest orientations for all parts, arrange with space for support bases, and generate supports using your current settings. Undo restores the previous setup.")
+                .help("Compare inclined orientations and layer cross-sections, arrange with support clearance, and strengthen sparse support settings automatically. Undo restores the previous setup.")
                 .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             if !objectsPanelExpanded { objectsPanelToggle }
         }

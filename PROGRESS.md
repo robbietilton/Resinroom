@@ -1422,3 +1422,20 @@ User found exact in-place copies invisible. Retained free-space-first placement,
 Updated fallback regressions and added corner test verifying inward offset and physical containment. Full suite: 178 tests, 2 optional skips, zero failures; 42 presets validated. Build/relaunch checkpoint follows.
 
 Release build succeeded, latest app relaunched; committed/pushed.
+
+## Auto-prepare orientation and automatic support strengthening — 2026-11-02
+
+User's case-board1.obj was stood nearly vertical, and a deliberately sparse support setup was retained. Old method scored 48 orientations using at most ~2048 sampled triangles and low height/shaft-length weights; it then generated supports using the incoming settings unchanged.
+
+Implemented:
+- Search a canonical model-relative frame instead of compounding current manual rotation. Preserve mesh IDs, scale and retained deformation. Evaluate six bases with 0/20/30/40/50/60-degree inclinations and two yaws (72 candidates), using exact transformed mesh bounds rather than empty local-box corners.
+- Increase geometric surface sample budget to ~65k (all 45,578 triangles of the case included). Stronger penalties for height, long supported distances and broad horizontal faces. Avoid axis-aligned defaults where inclined alternatives fit. For shallow enclosure-like parts, area-weighted dominant surface normal biases balanced ~40-degree inclination instead of standing on an edge. This is a shape heuristic, not cosmetic-surface identification.
+- Refine top 12 fitting candidates using 24 actual slicer cross-sections each. Signed segment area measures peak section size, biggest sampled area change and peak-vs-mean variation; no raster threshold or invented physics. Samples can miss thin inter-layer events; not a full peel simulation/island validation.
+- Auto-prepare establishes at least Normal support strength; parts with largest span >=80mm establish Heavy strength. Dense/stronger user settings are preserved. Sparse spacing is reduced, tip/pillar sizes increased as needed and bracing enabled. Existing pad/lift/overhang settings otherwise retained. Packing clearance uses strengthened settings. This preset/size rule is conservative rather than mechanically optimized.
+- Workspace installs result.supports.settings with the prepared objects and cached supports; properties now reflect actual automatic choices. Original snapshot captured before settings installation so one Undo restores previous plate/settings. No camera command changes. Tooltip describes changed behavior.
+
+Validation: full core suite 179 tests, 2 optional skips, zero failures; 42 material presets. Added case-sized regression requiring inclined (not flat or near-upright) output, stronger supports from spacing10/tipRadius0.05/pillarRadius0.2/bracingfalse, and more contacts than the sparse plan on the identical chosen geometry. Existing determinism, cancellation, shape preservation, group placement and support-lift tests pass. Near-full-plate height fixture narrowed 115 ->114mm to retain clearance with newly strengthened pad envelope.
+
+Read-only optimized benchmark against user's actual Downloads/case-board1.obj: 3.44s; Euler rotation (-42.105,16.529,7.382), approximately45-degree dominant-surface inclination, bounds147.745x73.034x84.314mm before6mm lift; 5,312 support contacts; spacing2.2mm, tip diameter0.6mm, pillar diameter1.4mm, bracing on. User geometry not copied/committed. Script and metrics in /private/tmp/check-auto-case.swift and /private/tmp/resinroom-case-autoprep.log. Dense result intentionally replaces very sparse input, but contact count/marks require user review.
+
+Release build succeeded, app relaunched. diff check passed. No printer/UI automation. Physical print success, suction/resin traps, cosmetic face selection, actual resin/load calibration and globally optimal orientation/support topology are not claimed. Next user check: run Auto-prepare on the case and inspect the inclination/support properties, then Undo to confirm restoration.
