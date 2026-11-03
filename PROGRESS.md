@@ -1606,3 +1606,7 @@ Next: manually inspect the located case gaps, separate genuine unreachable lips 
 Material tuning now offers Highlight width (0.5–3) and Fill light (0–2) in Prepare and solid 3D Preview. Both default to 1, matching the existing appearance and preserving older saved tuning values. Width changes the specular falloff and fill scales the secondary diffuse light. Defaults and Copy include both controls.
 
 Release build and `swift Scripts/check-shader.swift` passed. A temporary variant of the shader check also verified rendered pixel responses to both controls and that highlight width has no effect when specular is zero. Next is visual comparison on the user's models.
+
+## Final studio material — 2026-11-03
+
+Applied the user's final renderer values. Cavity darkness, edge highlight and cavity radius are zero. Contact line is 0.5 at 1.2 pt. Specular is 2.0, highlight width is 1.8 and fill light is 1.0. Removed the tuning overlays from Prepare and Preview and removed their preference bindings so the final material applies to existing installations. Release build and `swift Scripts/check-shader.swift` passed.

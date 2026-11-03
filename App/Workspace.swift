@@ -3,40 +3,6 @@ import Combine
 import ResinroomCore
 import UniformTypeIdentifiers
 
-/// Temporary view-only material tuning; kept out of project/print settings.
-struct StudioShadingSettings: Codable, Equatable {
-    var cavityDarkness: Double = 0
-    var edgeHighlight: Double = 0
-    var cavityRadius: Double = 0
-    var contactLine: Double = 0.5
-    var lineWidth: Double = 1.2
-    var specular: Double = 2
-    // Optional storage lets existing tuning preferences decode with the original lighting.
-    private var savedHighlightWidth: Double?
-    private var savedFillLight: Double?
-
-    var highlightWidth: Double {
-        get { savedHighlightWidth ?? 1 }
-        set { savedHighlightWidth = newValue }
-    }
-
-    var fillLight: Double {
-        get { savedFillLight ?? 1 }
-        set { savedFillLight = newValue }
-    }
-
-    static func load() -> Self {
-        guard let data=UserDefaults.standard.data(forKey:"studioShadingTuning"),
-              let value=try? JSONDecoder().decode(Self.self,from:data),
-              [value.cavityDarkness,value.edgeHighlight,value.cavityRadius,value.contactLine,value.lineWidth,value.specular].allSatisfy({$0.isFinite && $0>=0 && $0<=100}) else { return Self() }
-        guard (0.5...3).contains(value.highlightWidth), (0...2).contains(value.fillLight) else { return Self() }
-        return value
-    }
-    func save() {
-        if let data=try? JSONEncoder().encode(self) { UserDefaults.standard.set(data,forKey:"studioShadingTuning") }
-    }
-}
-
 @MainActor
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] { didSet { plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections() } }
@@ -44,7 +10,6 @@ final class Workspace: ObservableObject {
         didSet { if selection != oldValue { transformPanel = nil } }
     }
     // View-only settings; never change printable geometry or resin exposure.
-    @Published var studioShading = StudioShadingSettings.load() { didSet { studioShading.save() } }
     @Published var xrayEnabled = false
     let xrayDensity: Double = 3.5
     let xrayExposure: Double = 0.25

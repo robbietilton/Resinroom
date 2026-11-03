@@ -965,6 +965,17 @@ struct Camera {
 }
 
 private struct Vertex { var position: SIMD3<Float>; var normal: SIMD3<Float> }
+private enum StudioMaterial {
+    static let cavityDarkness: Float = 0
+    static let edgeHighlight: Float = 0
+    static let cavityRadius: Float = 0
+    static let contactLine: Float = 0.5
+    static let lineWidth: Float = 1.2
+    static let specular: Float = 2
+    static let highlightWidth: Float = 1.8
+    static let fillLight: Float = 1
+}
+
 private struct Uniforms {
     var viewProjection: simd_float4x4
     var model: simd_float4x4
@@ -1207,11 +1218,10 @@ final class Renderer: NSObject, MTKViewDelegate {
                 u.backgroundTop = workspace.viewportColor("top")
             }
             if mode == 0 {
-                let tuning = self.view?.workspace?.studioShading ?? StudioShadingSettings()
-                u.gridColor = SIMD4(camera.right, Float(tuning.specular))
+                u.gridColor = SIMD4(camera.right, StudioMaterial.specular)
                 // The lighting uniforms use zero offsets for the original width and fill.
-                u.edgeColor = SIMD4(camera.up, Float(tuning.highlightWidth - 1))
-                u.backgroundTop = SIMD4(camera.back, Float(tuning.fillLight - 1))
+                u.edgeColor = SIMD4(camera.up, StudioMaterial.highlightWidth - 1)
+                u.backgroundTop = SIMD4(camera.back, StudioMaterial.fillLight - 1)
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1373,10 +1383,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Pipeline retains matching depth format, with a separate unused depth target omitted below.
         guard let c = command.makeRenderCommandEncoder(descriptor:out) else { return }
         c.setRenderPipelineState(cavityPipeline)
-        let tuning=self.view?.workspace?.studioShading ?? StudioShadingSettings()
         var u = Uniforms(viewProjection:vp,model:vp.inverse,
-                         color:SIMD4(Float(tuning.cavityDarkness),Float(tuning.edgeHighlight),Float(tuning.contactLine),Float(tuning.lineWidth)),
-                         options:SIMD4(Float(w),Float(h),Float(tuning.cavityRadius),Float(view.drawableSize.width/max(view.bounds.width,1))))
+                         color:SIMD4(StudioMaterial.cavityDarkness,StudioMaterial.edgeHighlight,StudioMaterial.contactLine,StudioMaterial.lineWidth),
+                         options:SIMD4(Float(w),Float(h),StudioMaterial.cavityRadius,Float(view.drawableSize.width/max(view.bounds.width,1))))
         c.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
         c.setFragmentTexture(sceneDepth,index:0); c.setFragmentTexture(mask,index:1)
         c.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); c.endEncoding()
