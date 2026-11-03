@@ -1461,3 +1461,7 @@ Added 10-repeat case-sized and near-full-plate tests verifying physical containm
 User chose defaults density3.5, contrast2.2, exposure0.25. Applied; Release build and diff check passed, relaunched. Debug UI explicitly retained pending decision on effects. No blur/grain implementation changes made.
 
 Reviewed shader: Detector blur (not directional) averages transmission at center weight4 plus four neighbors weight1 each, one physical drawable pixel away, total8. At Retina this is very small; zero-tau pixels discard before blur, so no outside-silhouette spreading. Grain is deterministic pixel-locked hash noise +/-0.006 linear when enabled versus +/-0.0005 dithering when off, only where material has nonzero tau. These are deliberately subtle aesthetic approximations; blur is not a full detector PSF and grain is not physical quantum noise. Recommendation discussed: keep inspection crisp with effects off; remove aesthetic controls once user chooses. Preserve tiny dithering for smooth tonal gradients.
+
+## Retire X-Ray debug panel — 2026-11-02
+
+Removed XRayControls and its Prepare/3D Preview overlays at user's request after reviewing blur/grain. Fixed chosen appearance: density3.5, contrast2.2, exposure0.25; Invert/Detector blur/Grain off. X-Ray sphere button and editable Option-Z toggle remain, along with half-opacity supports/current slice and native-resolution MSAA. Release build and diff check passed; relaunched. No rendering algorithm changes or additional test suite needed for UI removal.

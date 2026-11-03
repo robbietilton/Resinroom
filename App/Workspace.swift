@@ -11,12 +11,12 @@ final class Workspace: ObservableObject {
     }
     // View-only settings; never change printable geometry or resin exposure.
     @Published var xrayEnabled = false
-    @Published var xrayDensity: Double = 3.5
-    @Published var xrayExposure: Double = 0.25
-    @Published var xrayContrast: Double = 2.2
-    @Published var xrayInvert = false
-    @Published var xrayBlur = false
-    @Published var xrayGrain = false
+    let xrayDensity: Double = 3.5
+    let xrayExposure: Double = 0.25
+    let xrayContrast: Double = 2.2
+    let xrayInvert = false
+    let xrayBlur = false
+    let xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]
     /// Display-space greys, decoded to linear light for Metal's sRGB drawable.
     func viewportColor(_ key:String) -> SIMD4<Float> {

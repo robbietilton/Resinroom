@@ -81,10 +81,6 @@ struct WorkspaceView: View {
                                     }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                                if workspace.xrayEnabled {
-                                    XRayControls(workspace:workspace).padding(16)
-                                        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-                                }
                                 if workspace.tool != .select,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     QuickTransformPanel(workspace:workspace,tool:workspace.tool)
@@ -956,35 +952,5 @@ private final class VisibilityEyeDrag {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
         workspace.endVisibilityPaint()
         if Self.active === self { Self.active = nil }
-    }
-}
-
-struct XRayControls: View {
-    @ObservedObject var workspace:Workspace
-    var body: some View {
-        VStack(alignment:.leading,spacing:10) {
-            Text("X-Ray").font(.system(size:13,weight:.semibold))
-            parameter("Density",value:$workspace.xrayDensity)
-            parameter("Contrast",value:$workspace.xrayContrast)
-            parameter("Exposure",value:$workspace.xrayExposure,allowNegative:true)
-            if workspace.selection.count == 1,let id = workspace.selection.first {
-                parameter("Selected density",value:Binding(get:{workspace.xrayObjectDensity[id] ?? 1},set:{workspace.xrayObjectDensity[id] = $0}))
-            }
-            Divider()
-            Toggle("Invert",isOn:$workspace.xrayInvert)
-            Toggle("Detector blur",isOn:$workspace.xrayBlur)
-            Toggle("Grain",isOn:$workspace.xrayGrain)
-        }.font(.system(size:11)).padding(14).frame(width:230)
-            .background(Color(white:0.075),in:RoundedRectangle(cornerRadius:12))
-    }
-    private func parameter(_ label:String,value:Binding<Double>,allowNegative:Bool = false) -> some View {
-        HStack {
-            Text(label); Spacer()
-            CommitTransformField(value:Float(value.wrappedValue)) { next in
-                guard allowNegative || next >= 0 else { return }
-                value.wrappedValue = Double(next)
-            }.frame(width:90,height:22).padding(.horizontal,8)
-                .modifier(PanelInputSurface()).accessibilityLabel(label)
-        }
     }
 }
