@@ -56,10 +56,11 @@ public enum AutoPreparer {
         // Try score-first and compact layouts, plus alternate in-plane orientations.
         // Failure is conservative: shelf packing cannot prove that no nesting solution exists.
         var layouts: [(objects: [SceneObject],score: Float)] = []
-        for strategy in 0..<6 {
+        for strategy in 0..<(6+(choices.map(\.count).max() ?? 0)) {
             try check()
             let selected = choices.map { candidates -> Candidate in
                 switch strategy {
+                case 6...: return candidates[min(strategy-6,candidates.count-1)]
                 case 0: return candidates[0]
                 case 1: return candidates.min { $0.size.x*$0.size.y < $1.size.x*$1.size.y }!
                 case 2: return candidates.min { $0.size.y < $1.size.y }!
@@ -183,7 +184,12 @@ public enum AutoPreparer {
         let ranked = candidates.enumerated().sorted {
             $0.element.score == $1.element.score ? $0.offset < $1.offset : $0.element.score < $1.element.score
         }.map(\.element)
-        var refined:[Candidate] = []
+        // Keep compact alternatives available for a crowded plate. The unrefined
+        // candidates receive the maximum refinement penalty, so cheap scoring
+        // cannot unfairly beat a carefully evaluated preferred orientation.
+        var refined:[Candidate] = ranked.dropFirst(12).map { candidate in
+            var candidate = candidate; candidate.score += 1.05; return candidate
+        }
         // Refine the best dozen rather than slicing every candidate.
         for var candidate in ranked.prefix(12) {
             if isCancelled() || Task.isCancelled { throw CancellationError() }

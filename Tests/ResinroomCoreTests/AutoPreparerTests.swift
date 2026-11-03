@@ -114,4 +114,18 @@ final class AutoPreparerTests: XCTestCase {
         XCTAssertGreaterThan(result.supports.pillars.count,comparison.pillars.count)
     }
 
+    func testTwoCaseSizedPartsRetainCompactOrientationAlternatives() throws {
+        let block=Mesh.calibrationBlock()
+        let mesh=try Mesh(positions:block.positions.map { SIMD3($0.x*5,$0.y*3.7,$0.z*0.5) },indices:block.indices)
+        let objects=[SceneObject(name:"Case",mesh:mesh),SceneObject(name:"Copy",mesh:mesh)]
+        let result=try AutoPreparer.prepare(objects,settings:settings)
+        XCTAssertEqual(result.objects.map(\.id),objects.map(\.id))
+        XCTAssertFalse(result.supports.pillars.isEmpty)
+        for o in result.objects {
+            XCTAssertTrue(BuildPlate.contains(o.worldBounds))
+            XCTAssertEqual(o.transform.scale,1)
+            XCTAssertLessThanOrEqual(o.worldBounds.maximum.z+Float(result.supports.lift),BuildPlate.size.z)
+        }
+    }
+
 }

@@ -291,11 +291,13 @@ final class Workspace: ObservableObject {
     func arrange() {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         let snapshot = visibleObjects
+        let radius = generateSupports ? Float(max(supportSettings.pillarRadius+supportSettings.padMargin,supportSettings.spacing*0.75)) : 0
+        let lift = generateSupports ? Float(supportSettings.padThickness+supportSettings.elevation) : 0
         busyMessage = "Arranging parts…"
         job = Task {
             do {
                 let arranged = try await Task.detached(priority: .userInitiated) {
-                    try PlateArranger.arrange(snapshot)
+                    try PlateArranger.arrangeWithRotations(snapshot,spacing:5+2*radius,margin:3+radius,lift:lift)
                 }.value
                 if zip(visibleObjects, arranged).contains(where: { $0.transform != $1.transform }) {
                     mergeVisible(arranged)

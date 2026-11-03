@@ -49,4 +49,26 @@ final class PlateArrangerTests: XCTestCase {
         }
         XCTAssertThrowsError(try PlateArranger.arrange([], margin: 64))
     }
+    func testRotationFallbackFitsTwoCaseSizedPartsWithoutResizing() throws {
+        let block = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions:block.positions.map { SIMD3($0.x*5,$0.y*3.7,$0.z*0.5) },indices:block.indices)
+        let original = [SceneObject(name:"A",mesh:mesh),SceneObject(name:"B",mesh:mesh)]
+        XCTAssertThrowsError(try PlateArranger.arrange(original))
+        let result = try PlateArranger.arrangeWithRotations(original,spacing:10.4,margin:5.7,lift:6)
+        XCTAssertEqual(result.map(\.id),original.map(\.id))
+        for o in result {
+            XCTAssertTrue(BuildPlate.contains(o.worldBounds))
+            XCTAssertLessThanOrEqual(o.worldBounds.maximum.z+6,BuildPlate.size.z)
+            XCTAssertEqual(o.transform.scale,1)
+        }
+        let a=result[0].worldBounds,b=result[1].worldBounds
+        XCTAssertTrue(a.maximum.x+10.399 <= b.minimum.x || b.maximum.x+10.399 <= a.minimum.x ||
+                      a.maximum.y+10.399 <= b.minimum.y || b.maximum.y+10.399 <= a.minimum.y)
+        XCTAssertEqual(try PlateArranger.arrangeWithRotations(original,spacing:10.4,margin:5.7,lift:6).map(\.transform),result.map(\.transform))
+    }
+    func testRotationFallbackKeepsAlreadyFittingTilt() throws {
+        var a=SceneObject(name:"A",mesh:.calibrationBlock());a.transform.rotation=[15,20,30]
+        XCTAssertEqual(try PlateArranger.arrangeWithRotations([a])[0].transform.rotation,a.transform.rotation)
+    }
+
 }
