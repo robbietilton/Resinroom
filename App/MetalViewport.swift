@@ -1671,7 +1671,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         n*=dot(n,eye-p)<0 ? -1.0:1.0;
         if(mask.read(pixel).r<0.5 || z>=1) return float4(0,0,0,1);
         float scale=max(length(dfdx(p)),length(dfdy(p)));
-        float dark=0,bright=0;
+        float dark=0,bright=0,contactEdge=0;
         const float2 dirs[]={float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),
                              float2(.707,.707),float2(-.707,.707),float2(.707,-.707),float2(-.707,-.707)};
         // Keep cavity shading local to edges. Wide discrete rings produced
@@ -1685,13 +1685,19 @@ final class Renderer: NSObject, MTKViewDelegate {
             uint2 q=uint2(qPixel);
             if(mask.read(q).r<0.5) continue;
             float3 delta=cavityPosition(float2(q)+0.5,depth.read(q),u)-p;
+            // A one-point contact contour survives even when the surface just
+            // behind the rim has nearly the same lit color. Measure departure
+            // from the local tangent plane, not depth slope (flat faces stay flat).
+            // Keep this separate from broad cavity accumulation and depth falloff.
+            if(r==0 && depth.read(q)<1)
+                contactEdge=max(contactEdge,smoothstep(0.2,1.0,dot(n,delta)/max(scale,1e-6)));
             float distance=length(delta);
             if(distance<1e-6 || distance>scale*radius*3) continue;
             float curvature=dot(n,delta)/distance;
             dark+=weights[r]*smoothstep(0.035,0.45,curvature);
             bright+=weights[r]*smoothstep(0.035,0.45,-curvature);
         }
-        float factor=clamp(1-u.color.x*dark/12+u.color.y*bright/12,0.48,1.16);
+        float factor=clamp((1-u.color.x*dark/12+u.color.y*bright/12)*(1-0.20*contactEdge),0.48,1.16);
         // UNorm render targets clamp values above one before blending. Encode
         // darkening in alpha and a restrained additive lift for convex ridges.
         return float4(float3(max(factor-1,0.0)*0.35),min(factor,1.0));

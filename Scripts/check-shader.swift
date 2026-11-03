@@ -252,3 +252,7 @@ let (stepBefore,stepAfter) = cavity(stepped)
 let floorIndex = (8*16+3)*4
 precondition(abs(Int(stepBefore[floorIndex])-Int(stepAfter[floorIndex]))<=1,"Cavity painted a wide halo over a flat floor")
 print("PASS: distant walls leave flat recess floors unchanged.")
+
+let rimIndex = (8*16+9)*4
+precondition(Int(stepAfter[rimIndex]) < Int(stepBefore[rimIndex])-4,"Contact rim contour is too faint")
+print("PASS: visible thin contact contour beside a depth discontinuity, without a broad floor halo.")
