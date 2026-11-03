@@ -90,9 +90,9 @@ Auto-arrange starts with expanded XY footprints, rotation candidates, locked obj
 
 Auto-orient offers a few scored candidates rather than one unexplained answer. Compare expected support contact on visible surfaces, unsupported areas, print height, layer cross-sectional changes, cavities, and plate fit. These are useful heuristics, not a physical simulation of peel forces.
 
-**6. Support generation: reuse a baseline and measure improvements**
+**6. Support generation: adaptive native planner with measured validation**
 
-Start with the existing PrusaSlicer SLA support pipeline as a benchmark and implementation foundation. Evaluate its contact generation and structures against representative P1 prints before adding our own rules. FDM overhang painting and FDM tree supports are not interchangeable with resin supports.
+Decision update2026-11-02: follow [the adaptive support research and implementation decision](SUPPORTS_RESEARCH.md). Use our native Swift generator/slicer and published external behavior as comparison benchmarks, without embedding another slicing engine. Replace the80mm→Heavy heuristic through per-contact geometry, island/component ancestry, stabilization and growth/load-path-aware coverage, then calibrate on P1 prints. This is planned work; the existing generator still has uniform dimensions. FDM overhang painting and FDM tree supports are not interchangeable with resin supports.
 
 The desired algorithm has six stages:
 
