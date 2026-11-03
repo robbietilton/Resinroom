@@ -1,0 +1,167 @@
+import Foundation
+import simd
+
+/// Streaming, bounded-resolution geometric analysis; this is not a calibrated force solver.
+/// Only the preceding label image survives. Component ancestry and growth summaries are compact.
+struct AdaptiveSupportAnalysis {
+    struct Region {
+        var z: Double
+        var lower, upper, center: SIMD2<Double>
+        var area: Double
+        var expansion: Double
+        var roots: [Int]
+    }
+    struct Root {
+        var birth: SIMD3<Double>
+        var initialArea, peakArea, maxSpan: Double
+    }
+    let pitch: Double
+    let thickness: Double
+    var roots: [Root] = []
+    var layers: [[Region]] = []
+
+    init(objects: [SceneObject], thickness: Double, isCancelled: @Sendable () -> Bool) throws {
+        self.thickness = thickness
+        pitch = 0.5
+        let slicer = try MeshSlicer(objects:objects)
+        let grid = try SupportAnalysisGrid(objects:objects,pitch:pitch)
+        guard thickness.isFinite,thickness>0,slicer.height/thickness<=20_000 else { throw ModelError.invalid("Adaptive analysis exceeds its layer budget. Check layer height and model size.") }
+        let count = slicer.layerCount(thickness:thickness)
+        guard count <= 20_000 else { throw ModelError.invalid("Adaptive analysis exceeds 20,000 layers. Check layer height and model size.") }
+        var previous = [Int32](repeating:0,count:grid.width*grid.height)
+        var previousRegions: [Region] = []
+        var events = 0, ancestryLinks = 0
+        for index in 0..<count {
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
+            let z = (Double(index)+0.5)*thickness
+            let mask = grid.mask(segments:slicer.segments(at:z))
+            let components = try grid.components(mask,isCancelled:isCancelled)
+            var current: [Region] = []
+            for component in components.regions {
+                var inherited = Set<Int>(), parents = Set<Int>()
+                for pixel in component.pixels {
+                    let label = Int(previous[pixel])
+                    if label>0 { inherited.formUnion(previousRegions[label-1].roots);parents.insert(label-1) }
+                }
+                let lower = grid.point(component.minX,component.minY)-SIMD2(repeating:pitch/2)
+                let upper = grid.point(component.maxX,component.maxY)+SIMD2(repeating:pitch/2)
+                let center = component.pixels.reduce(SIMD2<Double>.zero) { $0+grid.point($1%grid.width,$1/grid.width) }/Double(component.pixels.count)
+                let area = Double(component.pixels.count)*pitch*pitch
+                if inherited.isEmpty {
+                    // Representative must be an exposed pixel, never a centroid inside a hole.
+                    let pixel = component.pixels.min {
+                        simd_distance_squared(grid.point($0%grid.width,$0/grid.width),center) <
+                        simd_distance_squared(grid.point($1%grid.width,$1/grid.width),center)
+                    }!
+                    let p = grid.point(pixel%grid.width,pixel/grid.width)
+                    inherited.insert(roots.count)
+                    roots.append(Root(birth:SIMD3(p.x,p.y,z),initialArea:area,peakArea:area,maxSpan:max(upper.x-lower.x,upper.y-lower.y)))
+                }
+                let rootIDs = inherited.sorted()
+                for root in rootIDs {
+                    roots[root].peakArea = max(roots[root].peakArea,area)
+                    roots[root].maxSpan = max(roots[root].maxSpan,max(upper.x-lower.x,upper.y-lower.y))
+                }
+                let parentArea=parents.reduce(0.0) { $0+previousRegions[$1].area }
+                current.append(Region(z:z,lower:lower,upper:upper,center:center,area:area,
+                                      expansion:parentArea>0 ? area/parentArea:1,roots:rootIDs))
+            }
+            events += current.count
+            ancestryLinks += current.reduce(0) { $0+$1.roots.count }
+            guard events <= 1_000_000, ancestryLinks <= 2_000_000, roots.count <= 50_000 else { throw ModelError.invalid("Adaptive region analysis is too complex. Split or repair the model.") }
+            layers.append(current)
+            previous = components.labels; previousRegions = current
+        }
+    }
+    func demand(at p: SIMD3<Double>) -> (peakArea: Double, growth: Double, early: Bool) {
+        let index = min(layers.count-1,max(0,Int((p.z/thickness).rounded(.down))))
+        guard !layers.isEmpty else { return (0,1,false) }
+        // A surface contact may lie exactly on the beginning of a layer/region.
+        for layer in index...min(index+2,layers.count-1) {
+            if let region = layers[layer].filter({
+                p.x >= $0.lower.x-pitch && p.x <= $0.upper.x+pitch && p.y >= $0.lower.y-pitch && p.y <= $0.upper.y+pitch
+            }).min(by:{ simd_distance_squared($0.center,SIMD2(p.x,p.y)) < simd_distance_squared($1.center,SIMD2(p.x,p.y)) }) {
+                let peak = region.roots.map { roots[$0].peakArea }.max() ?? region.area
+                let early = region.roots.contains { p.z-roots[$0].birth.z < min(8,max(2,roots[$0].maxSpan*0.08)) }
+                return (peak,max(region.expansion,peak/max(region.area,pitch*pitch)),early || region.expansion>1.5)
+            }
+        }
+        return (0,1,false)
+    }
+}
+
+/// Cropped world-space raster used for analysis only; export always uses its actual printer raster.
+struct SupportAnalysisGrid {
+    struct Component { var pixels: [Int]; var minX, minY, maxX, maxY: Int }
+    let origin: SIMD2<Double>
+    let pitch: Double
+    let width, height: Int
+    init(objects:[SceneObject],pitch:Double,padding:Double=0) throws {
+        let b = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
+        self.pitch = pitch
+        let border=max(pitch,padding)
+        origin = SIMD2(Double(b.minimum.x)-border,Double(b.minimum.y)-border)
+        width = max(3,Int(((Double(b.size.x)+2*border)/pitch).rounded(.up))+1)
+        height = max(3,Int(((Double(b.size.y)+2*border)/pitch).rounded(.up))+1)
+        guard width<=4096,height<=4096,width*height<=1_000_000 else { throw ModelError.invalid("Adaptive support footprint is too large. Check the model units.") }
+    }
+    init(center:SIMD2<Double>,halfSize:Double,pitch:Double) {
+        self.pitch=pitch
+        origin=SIMD2(floor((center.x-halfSize)/pitch)*pitch,floor((center.y-halfSize)/pitch)*pitch)
+        width=Int(ceil(2*halfSize/pitch))+2;height=width
+    }
+    func point(_ x:Int,_ y:Int) -> SIMD2<Double> { origin+SIMD2(Double(x)+0.5,Double(y)+0.5)*pitch }
+    func mask(segments:[MeshSlicer.Segment],discs:[MeshSlicer.Disc] = []) -> [UInt8] {
+        var crossings = [[(x:Double,winding:Int)]](repeating:[],count:height)
+        var extra = [[(Double,Double)]](repeating:[],count:height)
+        func rows(_ lo:Double,_ hi:Double) -> Range<Int> {
+            let first = max(0,min(height,Int(ceil((lo-origin.y)/pitch-0.5))))
+            let last = max(first,min(height,Int(ceil((hi-origin.y)/pitch-0.5))))
+            return first..<last
+        }
+        for s in segments where abs(s.p.y-s.q.y)>1e-12 {
+            for row in rows(min(s.p.y,s.q.y),max(s.p.y,s.q.y)) {
+                let y = point(0,row).y
+                let x = s.p.x+(s.q.x-s.p.x)*(y-s.p.y)/(s.q.y-s.p.y)
+                crossings[row].append((x,s.q.y<s.p.y ? 1:-1))
+            }
+        }
+        for d in discs {
+            for row in rows(d.y-d.r,d.y+d.r) {
+                let dy = point(0,row).y-d.y, half = sqrt(max(0,d.r*d.r-dy*dy))
+                extra[row].append((d.x-half,d.x+half))
+            }
+        }
+        var result = [UInt8](repeating:0,count:width*height)
+        for row in 0..<height {
+            for (lo,hi) in MeshSlicer.union(MeshSlicer.spans(crossings[row])+extra[row]) {
+                let first = max(0,min(width,Int(ceil((lo-origin.x)/pitch-0.5))))
+                let last = max(first,min(width,Int(ceil((hi-origin.x)/pitch-0.5))))
+                for col in first..<last { result[row*width+col] = 1 }
+            }
+        }
+        return result
+    }
+    func components(_ mask:[UInt8],isCancelled:@Sendable () -> Bool) throws -> (labels:[Int32],regions:[Component]) {
+        var labels = [Int32](repeating:0,count:mask.count),regions:[Component] = []
+        for seed in mask.indices where mask[seed]>0 && labels[seed]==0 {
+            let label = Int32(regions.count+1)
+            var queue = [seed],head = 0,x0=width,y0=height,x1=0,y1=0
+            labels[seed] = label
+            while head<queue.count {
+                if head.isMultiple(of:4096), isCancelled() || Task.isCancelled { throw CancellationError() }
+                let p = queue[head]; head += 1
+                let x=p%width,y=p/width
+                x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y)
+                for yy in max(0,y-1)...min(height-1,y+1) {
+                    for xx in max(0,x-1)...min(width-1,x+1) {
+                        let q=yy*width+xx
+                        if mask[q]>0 && labels[q]==0 { labels[q]=label;queue.append(q) }
+                    }
+                }
+            }
+            regions.append(Component(pixels:queue,minX:x0,minY:y0,maxX:x1,maxY:y1))
+        }
+        return (labels,regions)
+    }
+}

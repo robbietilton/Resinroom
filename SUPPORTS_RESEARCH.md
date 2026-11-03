@@ -1,12 +1,12 @@
 # Adaptive resin supports: research and implementation decision
 
-Date: 2026-11-02. Status: research/design complete; replacement generator not implemented or physically validated.
+Date: 2026-11-02. Implementation checkpoint:2026-11-03. AdaptiveV1 is implemented; physical calibration and the later routing/constraint stages remain pending.
 
 ## Decision
 
 Build an original native Swift adaptive support planner using layer/component connectivity, essential minima, region growth and load-path proxies, with per-contact geometry. Keep the existing slicer, Metal renderer, background tasks and independent-group caching. Begin with collision-checked pillars and trusses; add shared trunks/branches after contact placement and sizing are reliable. No new slicing framework or external engine.
 
-The current rule in `AutoPreparer.swift` selects at least Heavy when any model span is80mm or more. Replace that rule as part of the adaptive planner, not with an equally arbitrary height-based taper or a blanket reduction to Normal. Existing Light/Normal/Heavy/manual recipes should remain explicit user controls. The automatic result should be described as Adaptive once it actually has variable local contacts.
+The former rule in `AutoPreparer.swift` selected at least Heavy when any model span was80mm or more. AdaptiveV1 replaces that rule with local contact roles and geometry, rather than a height-based taper or uniform Normal recipe. Existing Light/Normal/Heavy/manual recipes should remain explicit user controls. The automatic result should be described as Adaptive once it actually has variable local contacts.
 
 This is the best fit for this app's responsiveness, open-source/native implementation and engineering-case use. Research does not establish a universal best support generator or verified P1 settings.
 
@@ -62,4 +62,8 @@ For case-board1: expected behavior is concentrated anchors/stabilization near it
 3. **Adaptive demand/coverage:** stabilization, growth/area/load-path proxies and local sizes; remove the80mm Heavy switch when this path passes its gates. Test narrow-to-wide growth, broad shallow case, arch merging, tall/slender stems, rotated/transformed copies, cancellation and visibility/XY-cache isolation. Compare against current generator without making “fewer supports” the sole pass criterion.
 4. **Integration and measured printing:** feed orientation/packing from actual envelopes; combined native-resolution checks with located diagnostics; persist user contacts/protected-face paint as constraints. Benchmark single/two-case fixtures, minis and mechanical assemblies. Then run user-approved calibration and comparative P1 prints with the listed ABS-Like/16K resins. Add branching after this baseline, measuring contact count, resin, runtime, scarring, dimensional flatness and failure rate.
 
-No source engine or source-code license is adopted by this design. This document chooses a direction; the app still runs the existing uniform-radius generator until these checkpoints are implemented and verified.
+No source engine or source-code license is adopted by this design. AdaptiveV1 now runs from Auto-prepare or the Adaptive preset. Legacy saved recipes and Light/Normal/Heavy retain the uniform path. Implementation uses bounded0.5mm XY connectivity at the actual layer height, with0.05mm local refinement of suspicious combined-layer starts and one bounded repair pass. That is not whole-plate native-resolution certification. It has coplanar-minimum consolidation, physical-grid coverage, lineage growth, local role/radius assignment, shared slice/mesh/volume profiles, tapered contact engagement and sampled shaft/shoulder collision checks. Contact cones intentionally engage their selected surfaces; normal-oriented heads and continuous swept collision remain later work.
+
+Auto-prepare keeps support-clearance packing and scores orientation quality with estimated generated support volume across up to3 valid layouts from8 distinct candidates; failed contact validation advances to another layout. Source-local signed volume is only a normalization proxy, not a solid-repair/physical-load calculation. This remains a deterministic bounded search, not a global optimum.
+
+Still pending: calibrated release/green-strength mechanics, global native-resolution validation integrated into preparation, force-aware reduced structural solving, shared branching/trunks, protected-face/manual-contact constraint persistence, and physical comparative prints. The independently running Preview island checks and native-resolution export remain important. Tests and actual model results are recorded in PROGRESS.md.

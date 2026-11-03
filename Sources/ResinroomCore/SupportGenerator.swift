@@ -2,12 +2,15 @@ import Foundation
 
 import simd
 
-/// Resinroom's own SLA supports: straight pillars with cone tips on a pad. Contacts come from the mesh itself
-/// (downward faces sampled densely below the overhang angle and more sparsely above it, plus downward-pointing
-/// vertices); each pillar drops straight down to the pad or the first part surface below. Pillars, tips and
-/// pad are drawn into the print layers as discs. No external engine. Not yet validated in prints.
+/// Native SLA pillars, tapered contacts, rafts and braces. Uniform recipes use
+/// geometry sampling; AdaptiveV1 adds layer ancestry, local roles and variable
+/// dimensions. Preview/slicing share their profiles. Not physically calibrated.
 public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
+        public enum Algorithm: Int, Sendable, Codable { case uniform = 0, adaptiveV1 = 1 }
+        public var algorithm: Algorithm = .uniform // Missing key preserves saved legacy recipes.
+        public var maximumPillarRadius: Double { algorithm == .uniform ? pillarRadius : min(2,max(0.7,pillarRadius*1.4)) }
+        public var padRadius: Double { max(maximumPillarRadius+padMargin,spacing*0.75) }
         public var elevation = 5.0      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
         public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
@@ -25,7 +28,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, braceRadius, braceSpan, braceMinHeight
+            case bracing, braceRadius, braceSpan, braceMinHeight, algorithm
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -36,18 +39,20 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
+            algorithm = try c.decodeIfPresent(Algorithm.self,forKey:.algorithm) ?? .uniform
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
         }
 
         public enum Preset: String, CaseIterable, Identifiable, Sendable {
-            case light = "Light", normal = "Normal", heavy = "Heavy"
+            case adaptive = "Adaptive", light = "Light", normal = "Normal", heavy = "Heavy"
             public var id: String { rawValue }
         }
         /// Starting points only; none has been validated in a print yet.
         public init(preset: Preset) {
             self.init()
             switch preset {
+            case .adaptive: algorithm = .adaptiveV1
             case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4
             case .normal: break
             case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7
@@ -65,11 +70,36 @@ public enum SLASupports {
         }
     }
 
+    public enum ContactRole: String, Sendable, Codable { case anchor, stabilization, reinforcement, overhang }
     public struct Pillar: Sendable, Equatable {
         public var x, y: Double     // plate mm
         public var top: Double      // print z of the tip contact
         public var bottom: Double   // print z where the pillar starts (pad top or a part surface)
         public var onPart: Bool     // lands on the part instead of the pad (tip at both ends)
+        public var tipRadius: Double? = nil
+        public var shaftRadius: Double? = nil
+        public var role: ContactRole = .overhang
+        public var contactZ: Double? = nil // Actual surface, before small adaptive engagement extension.
+
+        public struct Section: Sendable { public let z: Double; public let radius: Double }
+        /// The same piecewise-linear profile drives preview, slices and volume.
+        public func sections(settings s: Settings) -> [Section] {
+            let tip = tipRadius ?? s.tipRadius, shaft = shaftRadius ?? s.pillarRadius
+            let length = max(0,top-bottom), cone = min(s.tipLength,length/(onPart ? 2:1))
+            var result = [Section(z:bottom,radius:onPart ? tip:shaft)]
+            if onPart && cone > 0 { result.append(Section(z:bottom+cone,radius:shaft)) }
+            if top-cone > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top-cone,radius:shaft)) }
+            if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:tip)) }
+            return result
+        }
+        public func radius(at z: Double, settings s: Settings) -> Double? {
+            guard z >= bottom, z <= top else { return nil }
+            let profile = sections(settings:s)
+            for (a,b) in zip(profile,profile.dropFirst()) where z <= b.z {
+                return a.radius+(b.radius-a.radius)*(z-a.z)/max(b.z-a.z,1e-12)
+            }
+            return profile.last?.radius
+        }
     }
 
     /// A straight rod between two pillars, `low` below `high`, in print coordinates.
@@ -106,22 +136,17 @@ public enum SLASupports {
                 }
             }
             for p in pillars {
-                // Bottom (pad top or a tip on the part), shaft, top tip.
-                let base = p.onPart ? ring(p.x, p.y, p.bottom, s.tipRadius) : ring(p.x, p.y, p.bottom, s.pillarRadius)
-                // Each display primitive must be closed for signed X-Ray thickness.
-                // The raft is a separate solid, so it cannot supply a pillar's entry face.
-                cap(base, p.x, p.y, p.bottom, up: false)
-                var low = base
-                if p.onPart, p.top - p.bottom > 2 * s.tipLength {
-                    let shaftStart = ring(p.x, p.y, p.bottom + s.tipLength, s.pillarRadius); band(low, shaftStart); low = shaftStart
+                let sections = p.sections(settings:s)
+                guard let first = sections.first, let last = sections.last else { continue }
+                var low = ring(p.x,p.y,first.z,first.radius)
+                cap(low,p.x,p.y,first.z,up:false)
+                for section in sections.dropFirst() {
+                    let high = ring(p.x,p.y,section.z,section.radius); band(low,high); low = high
                 }
-                // Short pillars are all tip: rings at the same height would make zero-area faces.
-                let shaftTop = p.top - s.tipLength, lowZ = Double(positions[Int(low)].z) + lift
-                if shaftTop > lowZ + 1e-3 { let shaftEnd = ring(p.x, p.y, shaftTop, s.pillarRadius); band(low, shaftEnd); low = shaftEnd }
-                let tip = ring(p.x, p.y, p.top, s.tipRadius); band(low, tip); cap(tip, p.x, p.y, p.top, up: true)
+                cap(low,p.x,p.y,last.z,up:true)
             }
             let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
-            let raft = try pad?.mesh(bottom: -lift) ?? SupportRaft.mesh(centers: centers,radius: max(s.pillarRadius+s.padMargin,s.spacing*0.75),bottom: -lift,top: s.padThickness-lift,sides: sides)
+            let raft = try pad?.mesh(bottom: -lift) ?? SupportRaft.mesh(centers: centers,radius: s.padRadius,bottom: -lift,top: s.padThickness-lift,sides: sides)
             if let raft {
                 let offset = UInt32(positions.count)
                 positions += raft.positions; indices += raft.indices.map { $0+offset }
@@ -151,6 +176,14 @@ public enum SLASupports {
         public var braces: [Brace] = []
         public var objectIDs: Set<UUID> = []
         public var components: [Plan] = []
+        public struct Diagnostics: Sendable {
+            public var analysisPitch: Double
+            public var analyzedLayers: Int
+            public var unresolvedStarts: Int
+            public var repairedStarts: Int = 0
+            public var unresolvedPoints: [SIMD3<Double>] = []
+        }
+        public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
 
         /// Pad, pillar and tip cross-sections at print height `z`.
@@ -160,7 +193,7 @@ public enum SLASupports {
                 guard z >= 0 else { return [] }
                 if let pad { return pad.discs(at: z) }
                 // At least 0.75 × spacing so lattice neighbours (diagonals included) overlap into one continuous slab.
-                let r = max(s.pillarRadius + s.padMargin, s.spacing * 0.75)
+                let r = s.padRadius
                 return pillars.filter { !$0.onPart }.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
             }
             // A rod cut by a horizontal plane is an ellipse; three overlapping discs along the rod match it closely.
@@ -173,11 +206,8 @@ public enum SLASupports {
                 for k in [-1.0, 0, 1] { rods.append(MeshSlicer.Disc(x: c.x + d.x * k, y: c.y + d.y * k, r: s.braceRadius)) }
             }
             return rods + pillars.compactMap { p in
-                guard z >= p.bottom, z <= p.top else { return nil }
-                var r = s.pillarRadius
-                if z > p.top - s.tipLength { r = s.tipRadius + (s.pillarRadius - s.tipRadius) * (p.top - z) / s.tipLength }
-                if p.onPart, z < p.bottom + s.tipLength { r = min(r, s.tipRadius + (s.pillarRadius - s.tipRadius) * (z - p.bottom) / s.tipLength) }
-                return MeshSlicer.Disc(x: p.x, y: p.y, r: max(r, s.tipRadius))
+                guard let radius = p.radius(at:z,settings:s) else { return nil }
+                return MeshSlicer.Disc(x:p.x,y:p.y,r:radius)
             }
         }
     }
@@ -185,11 +215,12 @@ public enum SLASupports {
     /// Approximate resin in pillars/tips/braces and the merged pad, in ml. Rod overlaps are approximate.
     public static func volume(_ plan: Plan) -> Double {
         let s = plan.settings
-        let tip = Double.pi * s.tipLength / 3 * (s.pillarRadius * s.pillarRadius + s.pillarRadius * s.tipRadius + s.tipRadius * s.tipRadius)
         var total = 0.0
         for p in plan.pillars {
-            let tips = p.onPart ? 2.0 : 1.0, shaft = max(p.top - p.bottom - tips * s.tipLength, 0)
-            total += Double.pi * s.pillarRadius * s.pillarRadius * shaft + tips * tip
+            let sections = p.sections(settings:s)
+            for (a,b) in zip(sections,sections.dropFirst()) {
+                total += Double.pi*(b.z-a.z)/3*(a.radius*a.radius+a.radius*b.radius+b.radius*b.radius)
+            }
         }
         total += plan.pad?.volume ?? 0
         for brace in plan.braces { total += Double.pi*s.braceRadius*s.braceRadius*simd_distance(brace.low,brace.high) }
@@ -199,7 +230,7 @@ public enum SLASupports {
     /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
     public static func plan(_ objects: [SceneObject], settings: Settings, thickness: Double,
                             isCancelled: @Sendable () -> Bool = { false }) throws -> Plan {
-        guard settings.isValid else { throw ModelError.invalid("Invalid support settings.") }
+        guard settings.isValid,thickness.isFinite,thickness>0 else { throw ModelError.invalid("Invalid support settings or layer height.") }
         let groups = SupportPreviewCache.groups(objects,settings:settings)
         guard !groups.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
         let plans = try groups.map { group in
@@ -211,14 +242,30 @@ public enum SLASupports {
         }
         var result = Plan(settings:settings,lift:settings.padThickness+settings.elevation,pillars:plans.flatMap(\.pillars))
         guard result.pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
+        if settings.algorithm == .adaptiveV1 {
+            var diagnostics=Plan.Diagnostics(analysisPitch:0.5,analyzedLayers:0,unresolvedStarts:0)
+            for plan in plans {
+                if let d=plan.diagnostics {
+                    diagnostics.analysisPitch=max(diagnostics.analysisPitch,d.analysisPitch)
+                    diagnostics.analyzedLayers += d.analyzedLayers
+                    diagnostics.unresolvedStarts += d.unresolvedStarts
+                    diagnostics.repairedStarts += d.repairedStarts
+                    diagnostics.unresolvedPoints += d.unresolvedPoints
+                }
+            }
+            result.diagnostics=diagnostics
+        }
         result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
         result.pad = try SupportRaft.layout(centers:result.pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
-            radius:max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75),height:settings.padThickness,
-            pillarRadius:settings.pillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
+            radius:settings.padRadius,height:settings.padThickness,
+            pillarRadius:settings.maximumPillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
         return result
     }
     private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,
                                   isCancelled: @Sendable () -> Bool) throws -> Plan {
+        if settings.algorithm == .adaptiveV1 {
+            return try AdaptiveSupportPlanner.plan(objects,settings:settings,thickness:thickness,isCancelled:isCancelled)
+        }
         let world = SupportGeometry(objects)
         guard !world.triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
         let lift = settings.padThickness + settings.elevation, cover = settings.spacing * 0.75
@@ -273,8 +320,8 @@ public enum SLASupports {
         var plan = Plan(settings: settings, lift: lift, pillars: pillars)
         plan.objectIDs = Set(objects.map(\.id))
         plan.pad = try SupportRaft.layout(centers: pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
-                                         radius: max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75),
-                                         height: settings.padThickness,pillarRadius: settings.pillarRadius,
+                                         radius: settings.padRadius,
+                                         height: settings.padThickness,pillarRadius: settings.maximumPillarRadius,
                                          beveled: settings.padBevel,isCancelled: isCancelled)
         if settings.bracing { plan.braces = braces(for: pillars, settings: settings, lift: lift, world: world) }
         return plan
@@ -294,7 +341,7 @@ extension SLASupports {
             var near: [(Int, Double)] = []
             for dx in -1...1 { for dy in -1...1 { for j in grid[c &+ SIMD2(dx, dy)] ?? [] where j != i {
                 let d = hypot(pillars[j].x - p.x, pillars[j].y - p.y)
-                if d <= s.braceSpan, d > 2 * s.pillarRadius { near.append((j, d)) }
+                if d <= s.braceSpan, d > (p.shaftRadius ?? s.pillarRadius)+(pillars[j].shaftRadius ?? s.pillarRadius) { near.append((j, d)) }
             } } }
             for (j, _) in near.sorted(by: { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }).prefix(2) { pairs.insert(SIMD2(min(i, j), max(i, j))) }
         }
@@ -347,7 +394,8 @@ struct SupportGeometry {
     /// upward-facing surfaces, so a sloped contact face doesn't count as an obstacle for its own pillar.
     func highestSurface(belowX x: Double, y: Double, z: Double, radius: Double) -> (z: Double, facesDown: Bool)? {
         var best: (z: Double, facesDown: Bool)?
-        for (k, (sx, sy)) in [(x, y), (x + radius, y), (x - radius, y), (x, y + radius), (x, y - radius)].enumerated() {
+        let probes=radius>0 ? [(x,y),(x+radius,y),(x-radius,y),(x,y+radius),(x,y-radius)]:[(x,y)]
+        for (k, (sx, sy)) in probes.enumerated() {
             for i in buckets[SIMD2(Int((sx / cell).rounded(.down)), Int((sy / cell).rounded(.down)))] ?? [] {
                 let t = triangles[i], down = simd_cross(t.1 - t.0, t.2 - t.0).z < 0
                 guard k == 0 || !down, let hz = Self.height(of: t, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
@@ -379,6 +427,41 @@ struct SupportGeometry {
                 if let above = lowestSurface(aboveX: x, y: y, z: z), above.facesUp { return false } // Inside a part.
                 if let above = lowestSurface(aboveX: x, y: y, z: z - margin), above.z < z + margin { return false }
                 if let below = highestSurface(belowX: x, y: y, z: z + margin, radius: 0), below.z > z - margin { return false }
+            }
+        }
+        return true
+    }
+
+    /// Nonzero vertical winding, matching the slicer's overlapping-solid rule.
+    /// A tiny XY perturbation avoids counting both triangles on a shared edge.
+    func contains(_ point: SIMD3<Double>) -> Bool {
+        let x=point.x+1.234e-7,y=point.y+2.345e-7
+        var winding=0
+        for i in buckets[SIMD2(Int(floor(x/cell)),Int(floor(y/cell)))] ?? [] {
+            let t=triangles[i]
+            if let z=Self.height(of:t,x:x,y:y),z<point.z-1e-6 {
+                winding += simd_cross(t.1-t.0,t.2-t.0).z<0 ? 1:-1
+            }
+        }
+        return winding != 0
+    }
+    func isClear(_ p:SLASupports.Pillar,settings:SLASupports.Settings,lift:Double,
+                 lowerContact:Double,upperContact:Double) -> Bool {
+        // The cone at each selected contact intentionally intersects that
+        // surface. Test the shaft/shoulders between those engagement zones.
+        let cone=min(settings.tipLength,(upperContact-lowerContact)/(p.onPart ? 2:1))
+        let low=p.onPart ? lowerContact+cone:p.bottom-lift+0.01
+        let high=upperContact-cone
+        guard high>low else { return true }
+        var heights=[low,high]
+        heights += p.sections(settings:settings).map { $0.z-lift }.filter { $0>low && $0<high }
+        let steps=max(1,Int(ceil((high-low)/2)))
+        for i in 1..<steps { heights.append(low+(high-low)*Double(i)/Double(steps)) }
+        for z in heights {
+            guard let radius=p.radius(at:z+lift,settings:settings) else { continue }
+            for k in 0..<8 {
+                let angle=Double(k)*Double.pi/4
+                if contains(SIMD3(p.x+radius*cos(angle),p.y+radius*sin(angle),z)) { return false }
             }
         }
         return true
@@ -426,12 +509,12 @@ struct PointGrid {
     private(set) var all: [SIMD3<Double>] = []
     private var cells: [SIMD2<Int>: [Int]] = [:]
     init(cell: Double) { self.cell = max(cell, 0.01) }
-    mutating func insert(_ p: SIMD3<Double>, minimumDistance: Double) {
+    @discardableResult mutating func insert(_ p: SIMD3<Double>, minimumDistance: Double) -> Bool {
         let cx = Int((p.x / cell).rounded(.down)), cy = Int((p.y / cell).rounded(.down)), reach = Int((minimumDistance / cell).rounded(.up))
         for dx in -reach...reach { for dy in -reach...reach {
-            for i in cells[SIMD2(cx + dx, cy + dy)] ?? [] where simd_distance(all[i], p) < minimumDistance { return }
+            for i in cells[SIMD2(cx + dx, cy + dy)] ?? [] where simd_distance(all[i], p) < minimumDistance { return false }
         } }
-        cells[SIMD2(cx, cy), default: []].append(all.count); all.append(p)
+        cells[SIMD2(cx, cy), default: []].append(all.count); all.append(p); return true
     }
 }
 

@@ -291,7 +291,7 @@ final class Workspace: ObservableObject {
     func arrange() {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         let snapshot = visibleObjects
-        let radius = generateSupports ? Float(max(supportSettings.pillarRadius+supportSettings.padMargin,supportSettings.spacing*0.75)) : 0
+        let radius = generateSupports ? Float(supportSettings.padRadius) : 0
         let lift = generateSupports ? Float(supportSettings.padThickness+supportSettings.elevation) : 0
         busyMessage = "Arranging parts…"
         job = Task {
@@ -365,7 +365,7 @@ final class Workspace: ObservableObject {
         guard !generateSupports || supportSettings.isValid else {
             errorMessage = "Fix the support settings before duplicating with support clearance."; return
         }
-        let padding = generateSupports ? Float(max(supportSettings.pillarRadius+supportSettings.padMargin,supportSettings.spacing*0.75)) : 0
+        let padding = generateSupports ? Float(supportSettings.padRadius) : 0
         let lift = generateSupports ? Float(supportSettings.padThickness+supportSettings.elevation) : 0
         do {
             let copies = try SceneDuplicator.copies(of: selection,in: objects,padding: padding,lift: lift)
@@ -626,6 +626,15 @@ final class Workspace: ObservableObject {
         let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
         let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
         supportMessage = "\(pillars.count) supports (\(pillars.filter(\.onPart).count) on the part)\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
+        if supportSettings.algorithm == .adaptiveV1 {
+            let anchors = pillars.filter { $0.role == .anchor }.count
+            let reinforced = pillars.filter { $0.role == .reinforcement || $0.role == .stabilization }.count
+            let tips = pillars.compactMap(\.tipRadius)
+            let range = tips.isEmpty ? "" : " · tips \((2*tips.min()!).formatted(.number.precision(.fractionLength(2))))–\((2*tips.max()!).formatted(.number.precision(.fractionLength(2)))) mm"
+            supportMessage = "Adaptive · \(anchors) anchors · \(reinforced) stabilizing/reinforcing · \(pillars.count) total\(range) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
+            let unresolved = plans.compactMap { $0.diagnostics?.unresolvedStarts }.reduce(0,+)
+            if unresolved > 0 { supportMessage! += " · \(unresolved) unresolved starts—check Preview" }
+        }
     }
 
     // MARK: Crash recovery

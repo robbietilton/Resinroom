@@ -207,10 +207,10 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 0)
                 Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-                    .help("Arrange all parts with 5 mm spacing and a 3 mm edge margin; preserve orientations and drop to plate.")
+                    .help("Arrange parts with support clearance. Keep current orientations when they fit; try rotations if needed.")
                     .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
-                .help("Compare inclined orientations and layer cross-sections, arrange with support clearance, and strengthen sparse support settings automatically. Undo restores the previous setup.")
+                .help("Compare inclined orientations and layer cross-sections, arrange with support clearance, and generate adaptive anchors and lighter local coverage. Undo restores the previous setup.")
                 .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             if !objectsPanelExpanded { objectsPanelToggle }
         }
@@ -738,19 +738,20 @@ struct SupportSettingsView: View {
             HStack {
                 Text("Preset")
                 Spacer(minLength: 12)
-                NeutralDropdown(selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? "Custom" },
+                NeutralDropdown(selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? (workspace.supportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom") },
                                                    set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) {
                                                        var settings = SLASupports.Settings(preset: preset)
                                                        settings.padBevel = workspace.supportSettings.padBevel
                                                        workspace.supportSettings = settings
                                                    } }),
                                 options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
-                                    + (workspace.supportSettings.preset == nil ? [DropdownOption("Custom")] : []),
+                                    + (workspace.supportSettings.preset == nil ? [DropdownOption(workspace.supportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom")] : []),
                                 label: "Support preset",fontSize:11).frame(width: 104)
             }
             groupDivider
             VStack(spacing: 8) {
                 field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+                    .help(workspace.supportSettings.algorithm == .adaptiveV1 ? "Baseline contact diameter. Adaptive supports strengthen anchors and reinforcement and use smaller tips for ordinary coverage.":"Diameter where each support touches the model.")
                 field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
                 field("Spacing", \.spacing, unit: "mm")
                 field("Lift above pad", \.elevation, unit: "mm")

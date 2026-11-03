@@ -86,8 +86,8 @@ public struct SupportPreviewCache {
     /// Separated groups have disjoint pads, so their meshes remain independently stable.
     public static func groups(_ input: [SceneObject],settings: SLASupports.Settings) -> [[SceneObject]] {
         let objects = input.filter(\.isVisible).sorted { $0.id.uuidString < $1.id.uuidString }
-        let padRadius = max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75)
-        let reach = max(2*padRadius,settings.braceSpan,settings.spacing*0.75,2*settings.pillarRadius)+0.01
+        let padRadius = settings.padRadius
+        let reach = max(2*padRadius,settings.braceSpan,settings.spacing*0.75,2*settings.maximumPillarRadius)+0.01
         let bounds = objects.map(\.worldBounds)
         var remaining = Set(objects.indices), result: [[SceneObject]] = []
         while let first = remaining.min() {

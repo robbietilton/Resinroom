@@ -31,14 +31,14 @@ public enum AutoPreparer {
             throw ModelError.invalid("Fix the support settings and layer thickness before auto-preparing.")
         }
         var settings = settings
-        let largestSpan = objects.map { $0.worldBounds.size.maxComponent }.max() ?? 0
-        let baseline = SLASupports.Settings(preset:largestSpan >= 80 ? .heavy:.normal)
+        settings.algorithm = .adaptiveV1
+        let baseline = SLASupports.Settings(preset:.normal)
         settings.spacing = min(settings.spacing,baseline.spacing)
         settings.tipRadius = max(settings.tipRadius,baseline.tipRadius)
         settings.pillarRadius = max(settings.pillarRadius,baseline.pillarRadius)
         settings.bracing = true
         settings.braceRadius = max(settings.braceRadius,min(baseline.braceRadius,settings.pillarRadius))
-        let padRadius = Float(max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75))
+        let padRadius = Float(settings.padRadius)
         let margin = 3+padRadius, spacing = 5+2*padRadius
         let lift = Float(settings.padThickness+settings.elevation)
         var choices: [[Candidate]] = []
@@ -79,21 +79,63 @@ public enum AutoPreparer {
             } catch is CancellationError { throw CancellationError() }
             catch { /* Try the next deterministic set of fitting orientations. */ }
         }
-        guard let arranged = layouts.min(by: { $0.score < $1.score })?.objects else {
+        let rankedLayouts = layouts.enumerated().sorted {
+            $0.element.score == $1.element.score ? $0.offset<$1.offset:$0.element.score<$1.element.score
+        }.map(\.element)
+        guard !rankedLayouts.isEmpty else {
             throw ModelError.invalid("Auto-prepare could not fit all parts and support bases. Try fewer parts or a manual orientation. Your plate has not been changed.")
         }
-        try check()
-        progress("Generating supports…")
-        let plan = try SLASupports.plan(arranged,settings: settings,thickness: thickness,
-                                        isCancelled: { isCancelled() || Task.isCancelled })
-        try check()
-        guard !plan.pillars.isEmpty else {
-            throw ModelError.invalid("Auto-prepare could not create support contacts. Check mesh normals and orientation. Your plate has not been changed.")
+        var candidates:[[SceneObject]] = []
+        for layout in rankedLayouts {
+            if !candidates.contains(where:{ $0.map(\.transform)==layout.objects.map(\.transform) }) { candidates.append(layout.objects) }
+            if candidates.count==8 { break }
+        }
+        var prepared:([SceneObject],SLASupports.Plan)?
+        var bestScore=Double.infinity,validLayouts=0
+        // Stable signed-volume proxy, computed in source-local coordinates to
+        // avoid precision loss for CAD models far from their source origin.
+        let modelVolume=max(1,objects.reduce(0.0) { total,object in
+            let mesh=object.mesh,center=mesh.bounds.center
+            var sixVolume=0.0
+            for i in stride(from:0,to:mesh.indices.count,by:3) {
+                let p=(0..<3).map { k -> SIMD3<Double> in
+                    let v=mesh.positions[Int(mesh.indices[i+k])]-center
+                    return SIMD3(Double(v.x),Double(v.y),Double(v.z))
+                }
+                sixVolume += simd_dot(p[0],simd_cross(p[1],p[2]))
+            }
+            return total+abs(sixVolume)/6000*Double(abs(simd_determinant(object.transform.matrix)))
+        })
+        var lastFailure="No fitting orientation produced complete support contacts."
+        // Joint orientation/support feasibility: a fitting rectangle alone is not
+        // enough. Try the next scored layout if its starts cannot be supported.
+        for (index,objects) in candidates.enumerated() {
+            try check()
+            progress("Generating adaptive supports · layout \(index+1)/\(candidates.count)…")
+            do {
+                let plan=try SLASupports.plan(objects,settings:settings,thickness:thickness,
+                                             isCancelled:{ isCancelled() || Task.isCancelled })
+                try check()
+                if (plan.diagnostics?.unresolvedStarts ?? 0)>0 {
+                    lastFailure="\(plan.diagnostics!.unresolvedStarts) starts could not be supported in a candidate layout."
+                    continue
+                }
+                if plan.pillars.isEmpty { lastFailure="No support contacts were found.";continue }
+                let quality=Double(rankedLayouts.first { $0.objects.map(\.transform)==objects.map(\.transform) }!.score)
+                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)
+                if score<bestScore { bestScore=score;prepared=(objects,plan) }
+                validLayouts += 1
+                if validLayouts==3 { break }
+            } catch is CancellationError { throw CancellationError() }
+            catch { lastFailure=error.localizedDescription }
+        }
+        guard let (arranged,plan)=prepared else {
+            throw ModelError.invalid("Adaptive preparation could not find a supportable layout. \(lastFailure) Inspect the model or try a manual orientation. Your plate has not been changed.")
         }
         // Recheck actual pad/contact extents, not just the packing envelopes.
         let halfX = Double(BuildPlate.size.x/2), halfY = Double(BuildPlate.size.y/2)
         for p in plan.pillars {
-            let radius = p.onPart ? settings.pillarRadius : Double(padRadius)
+            let radius = p.onPart ? (p.shaftRadius ?? settings.pillarRadius) : Double(padRadius)
             guard abs(p.x)+radius <= halfX+0.001, abs(p.y)+radius <= halfY+0.001,
                   p.top <= Double(BuildPlate.size.z)+0.001 else {
                 throw ModelError.invalid("A support exceeds the build volume. Your plate has not been changed.")

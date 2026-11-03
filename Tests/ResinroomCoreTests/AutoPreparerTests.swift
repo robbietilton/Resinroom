@@ -15,7 +15,7 @@ final class AutoPreparerTests: XCTestCase {
         XCTAssertEqual(result.objects.map(\.id),original.map(\.id))
         XCTAssertEqual(result.objects.map { $0.mesh.id },original.map { $0.mesh.id })
         XCTAssertFalse(result.supports.pillars.isEmpty)
-        let radius = Float(max(settings.pillarRadius+settings.padMargin,settings.spacing*0.75))
+        let radius = Float(result.supports.settings.padRadius)
         for (i,object) in result.objects.enumerated() {
             let b = object.worldBounds
             XCTAssertTrue(BuildPlate.contains(b))
@@ -103,9 +103,12 @@ final class AutoPreparerTests: XCTestCase {
         sparse.braceRadius = 0.1; sparse.bracing = false
         let result = try AutoPreparer.prepare([object],settings:sparse)
         let settings = result.supports.settings
-        XCTAssertLessThanOrEqual(settings.spacing,2.2)
-        XCTAssertGreaterThanOrEqual(settings.tipRadius,0.3)
-        XCTAssertGreaterThanOrEqual(settings.pillarRadius,0.7)
+        XCTAssertEqual(settings.algorithm,.adaptiveV1)
+        XCTAssertLessThanOrEqual(settings.spacing,3)
+        XCTAssertEqual(settings.tipRadius,0.2)
+        XCTAssertEqual(settings.pillarRadius,0.5)
+        XCTAssertTrue(result.supports.pillars.contains { $0.role == .anchor && ($0.tipRadius ?? 0)>=0.3 })
+        XCTAssertTrue(result.supports.pillars.contains { ($0.tipRadius ?? 1)<settings.tipRadius })
         XCTAssertTrue(settings.bracing)
         let b = result.objects[0].worldBounds
         XCTAssertLessThan(b.size.z,110,"Do not stand a shallow case nearly upright merely to minimize projected area")
