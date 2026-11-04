@@ -5,6 +5,7 @@ public struct IslandAnalysis: Sendable {
     public let mask: [UInt8]
     public struct Region: Sendable {
         public let minX:Int, minY:Int, maxX:Int, maxY:Int, pixels:Int
+        public let sampleX:Int, sampleY:Int
     }
     public private(set) var regions:[Region] = []
     /// An island is an 8-connected exposed region with no overlap on the preceding layer.
@@ -42,7 +43,15 @@ public struct IslandAnalysis: Sendable {
                     mask[i] = 255
                     x0=min(x0,i%w);x1=max(x1,i%w);y0=min(y0,i/w);y1=max(y1,i/w)
                 }
-                regions.append(Region(minX:x0,minY:y0,maxX:x1,maxY:y1,pixels:queue.count))
+                let centerX = Double(x0 + x1) / 2
+                let centerY = Double(y0 + y1) / 2
+                let representative = queue.min { a, b in
+                    let da = pow(Double(a % w) - centerX, 2) + pow(Double(a / w) - centerY, 2)
+                    let db = pow(Double(b % w) - centerX, 2) + pow(Double(b / w) - centerY, 2)
+                    return da < db
+                } ?? seed
+                regions.append(Region(minX:x0,minY:y0,maxX:x1,maxY:y1,pixels:queue.count,
+                                      sampleX:representative % w,sampleY:representative / w))
             }
         }
         var result = IslandAnalysis(count:islands,mask:mask)

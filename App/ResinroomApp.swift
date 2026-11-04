@@ -43,6 +43,10 @@ enum AppTheme {
     static let panelInputHover = surface(light: 223, dark: 42)
     static let controlPressed = surface(light: 210, dark: 51)
     static let propertySeparator = surface(light: 214, dark: 36)
+    static let warning = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? .systemYellow : NSColor(calibratedRed: 0.55, green: 0.33, blue: 0, alpha: 1)
+    })
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -409,4 +413,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateNow
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+/// A docked divider keeps sidebar resizing separate from viewport navigation.
+struct SidebarResizeHandle: View {
+    @Binding var width: Double
+    let range: ClosedRange<Double>
+    let trailing: Bool
+    let label: String
+    @State private var startingWidth: Double?
+    @State private var hovered = false
+
+    var body: some View {
+        Rectangle()
+            .fill(hovered ? AppTheme.accent : AppTheme.propertySeparator)
+            .frame(width: hovered ? 3 : 1)
+            .frame(width: 5, height: nil)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+                if startingWidth == nil { startingWidth = width }
+                let delta = Double(value.translation.width) * (trailing ? -1 : 1)
+                width = min(range.upperBound, max(range.lowerBound, (startingWidth ?? width) + delta))
+            }.onEnded { _ in startingWidth = nil })
+            .onHover { active in
+                guard active != hovered else { return }
+                hovered = active
+                if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if hovered { NSCursor.pop(); hovered = false }
+                startingWidth = nil
+            }
+            .accessibilityLabel(label)
+            .accessibilityValue("\(Int(width)) points")
+            .accessibilityAdjustableAction { direction in
+                let delta: Double
+                switch direction {
+                case .increment: delta = 10
+                case .decrement: delta = -10
+                @unknown default: return
+                }
+                width = min(range.upperBound, max(range.lowerBound, width + delta))
+            }
+    }
 }

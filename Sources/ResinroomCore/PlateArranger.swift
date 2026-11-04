@@ -3,49 +3,47 @@ import simd
 
 /// Conservative shelf packing of transformed bounding boxes. Does not change part orientation.
 public enum PlateArranger {
-    /// Preserve current orientations whenever possible; otherwise try modest, shared
-    /// rigid rotations before declaring failure. Never resize or overlap parts.
+    /// Keep print tilt, trying bounded in-plane quarter-turns when placement needs them.
     public static func arrangeWithRotations(_ objects: [SceneObject], spacing: Float = 5,
                                             margin: Float = 3, lift: Float = 0) throws -> [SceneObject] {
         guard lift.isFinite, lift >= 0 else { throw ModelError.invalid("Invalid support lift.") }
         func fit(_ objects: [SceneObject]) throws -> [SceneObject] {
-            let result = try arrange(objects,spacing:spacing,margin:margin)
-            guard result.allSatisfy({ $0.worldBounds.maximum.z+lift <= BuildPlate.size.z+0.001 }) else {
+            let result = try arrange(objects, spacing: spacing, margin: margin)
+            guard result.allSatisfy({ $0.worldBounds.maximum.z + lift <= BuildPlate.size.z + 0.001 }) else {
                 throw ModelError.invalid("The arranged parts exceed the build height including supports.")
             }
             return result
         }
         do { return try fit(objects) }
         catch is CancellationError { throw CancellationError() }
-        catch { /* Try rotation alternatives without changing the source scene. */ }
-        // Preserve the existing part-count limit before doing the bounded search.
+        catch { /* Try in-plane placements before reporting that tilting is required. */ }
         guard objects.count <= 512 else { return try fit(objects) }
-        for tilt: Float in [0,15,30,45,60,75,90] {
-            var fitting: [[SceneObject]] = []
-            for axis: SIMD3<Float> in [SIMD3(1,0,0),SIMD3(0,1,0)] {
-                for yaw: Float in [0,90] {
-                    try Task.checkCancellation()
-                    if tilt == 0 && yaw == 0 { continue }
-                    let q = simd_quatf(angle:yaw * .pi/180,axis:SIMD3(0,0,1)) *
-                            simd_quatf(angle:tilt * .pi/180,axis:axis)
-                    let rotated = objects.map { object in
-                        var copy = object
-                        copy.transform = copy.transform.rotated(by:q,about:object.worldBounds.center)
-                        return copy
-                    }
-                    do { fitting.append(try fit(rotated)) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { /* Continue deterministic rotation search. */ }
+        let quarterTurn = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
+        for strategy in 0..<5 {
+            try Task.checkCancellation()
+            let rotated = objects.enumerated().map { index, object in
+                let size = object.worldBounds.size
+                let turn: Bool
+                switch strategy {
+                case 0: turn = true
+                case 1: turn = size.x > size.y
+                case 2: turn = size.y > size.x
+                case 3: turn = index.isMultiple(of: 2)
+                default: turn = !index.isMultiple(of: 2)
                 }
+                var copy = object
+                if turn {
+                    copy.transform = copy.transform.rotated(by: quarterTurn, about: object.worldBounds.center)
+                }
+                return copy
             }
-            // Prefer the least additional tilt, then the shorter print at that tilt.
-            if let best = fitting.min(by: {
-                ($0.map { $0.worldBounds.size.z }.max() ?? 0) <
-                ($1.map { $0.worldBounds.size.z }.max() ?? 0)
-            }) { return best }
+            do { return try fit(rotated) }
+            catch is CancellationError { throw CancellationError() }
+            catch { /* Continue the bounded placement search. */ }
         }
-        throw ModelError.invalid("Could not arrange all parts with this spacing and rotation search. Try Auto-prepare or adjust the orientation manually. Your layout has not been changed.")
+        throw ModelError.invalid("Parts do not fit while preserving their print tilt. Try Auto-prepare or adjust the orientation manually. Your layout has not been changed.")
     }
+
     public static func arrange(_ objects: [SceneObject], spacing: Float = 5, margin: Float = 3) throws -> [SceneObject] {
         guard spacing.isFinite, spacing >= 0, margin.isFinite, margin >= 0,
               margin * 2 < min(BuildPlate.size.x, BuildPlate.size.y) else {

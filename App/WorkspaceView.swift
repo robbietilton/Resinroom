@@ -8,6 +8,11 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
+    @AppStorage("propertiesPanelWidth") private var propertiesWidth = 280.0
+    @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
+    @AppStorage("objectsPanelWidth") private var objectsWidth = 220.0
+    private var leftWidth: Double { min(360, max(240, propertiesWidth)) }
+    private var rightWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
@@ -59,11 +64,13 @@ struct WorkspaceView: View {
                     // The scene and docked controls share a stable canvas layout.
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
-                                  contentInsets: NSEdgeInsets(top: 41,left: 281,bottom: 0,right: objectsPanelExpanded ? 221 : 0))
+                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + 5 : 0, bottom: 0, right: objectsPanelExpanded ? rightWidth + 5 : 0))
                         .id(workspace.documentRevision)
                     HStack(spacing: 0) {
-                        inspector.frame(width: 280).background(AppTheme.background)
-                        Divider().frame(width: 1)
+                        if propertiesVisible {
+                            inspector.frame(width: leftWidth).background(AppTheme.background)
+                            SidebarResizeHandle(width: $propertiesWidth, range: 240...360, trailing: false, label: "Resize print settings")
+                        }
                         VStack(spacing: 0) {
                             toolStrip.background(AppTheme.background)
                             Divider().frame(height: 1)
@@ -92,6 +99,23 @@ struct WorkspaceView: View {
                                         .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
                                         .allowsHitTesting(false)
                                 }
+                                if let summary = workspace.preparationSummary,
+                                   summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
+                                    preparationResult(summary)
+                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                }
+                                if let notice = workspace.operationNotice {
+                                    Text(notice.text).font(.system(size: 12))
+                                        .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
+                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                                        .onDisappear {
+                                            if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
+                                        }
+                                        .task(id: notice.id) {
+                                            try? await Task.sleep(for: .seconds(2.5))
+                                            if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
+                                        }
+                                }
                                 if let message = workspace.busyMessage {
                                     HStack(spacing: 12) {
                                         ProgressView().controlSize(.small)
@@ -103,8 +127,8 @@ struct WorkspaceView: View {
                             }.frame(maxWidth: .infinity,maxHeight: .infinity)
                         }
                         if objectsPanelExpanded {
-                            Divider().frame(width: 1)
-                            sidebar.frame(width: 220).background(AppTheme.background)
+                            SidebarResizeHandle(width: $objectsWidth, range: 180...300, trailing: true, label: "Resize objects")
+                            sidebar.frame(width: rightWidth).background(AppTheme.background)
                         }
                     }
                 }
@@ -187,8 +211,38 @@ struct WorkspaceView: View {
         .accessibilityLabel("Workspace")
     }
 
+    private func preparationResult(_ summary: Workspace.PreparationSummary) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Auto-prepare complete", systemImage: summary.reviewCount > 0 ? "exclamationmark.triangle" : "checkmark.circle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(summary.reviewCount > 0 ? AppTheme.warning : Color.green)
+                Spacer()
+                Button(action: workspace.dismissPreparationSummary) { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss preparation result")
+            }
+            Text("\(summary.reorientedParts) parts reoriented · \(summary.supportCount) supports")
+                .font(.system(size: 12))
+            Text(summary.reviewCount > 0 ? "\(summary.reviewCount) checks need review" : "Review layer checks in Preview")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack {
+                Button("Review issues") {
+                    propertiesVisible = true
+                    workspace.tab = .preview
+                }
+                Button("Undo", action: workspace.undoPreparation).disabled(!workspace.canUndo)
+            }
+        }
+        .padding(12).frame(width: 300)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.propertySeparator) }
+    }
+
     private var toolStrip: some View {
         HStack(spacing: 12) {
+            Button { propertiesVisible.toggle() } label: {
+                Image(systemName: "sidebar.left").frame(width: 24, height: 24)
+            }.help(propertiesVisible ? "Hide print settings" : "Show print settings")
             HStack(spacing:2) {
                 ForEach(TransformTool.allCases) { tool in
                     Button { workspace.tool = tool } label: {
@@ -206,16 +260,29 @@ struct WorkspaceView: View {
                 Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
             }
             Spacer(minLength: 0)
-                Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-                    .help("Arrange parts with support clearance. Keep current orientations when they fit; try rotations if needed.")
-                    .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
-            Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
-                .help("Compare inclined orientations and layer cross-sections, arrange with support clearance, and generate adaptive anchors and lighter local coverage. Undo restores the previous setup.")
-                .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { arrangeButton; autoPrepareButton }.fixedSize()
+                HStack(spacing: 8) {
+                    arrangeButton.labelStyle(.iconOnly)
+                    autoPrepareButton.labelStyle(.iconOnly)
+                }
+            }
             if !objectsPanelExpanded { objectsPanelToggle }
         }
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, 12).frame(height: 40)
+    }
+
+    private var arrangeButton: some View {
+        Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
+            .help("Arrange parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.")
+            .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
+    }
+
+    private var autoPrepareButton: some View {
+        Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
+            .help("Compare inclined orientations and layer cross-sections, arrange with support clearance, and generate adaptive anchors and lighter local coverage. Undo restores the previous setup.")
+            .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
     }
 
     private var sidebar: some View {
@@ -270,6 +337,9 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                Text("PLATE SETTINGS · ALL VISIBLE OBJECTS")
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+
                 if workspace.tab == .prepare {
                 PrintSettingsCard {
                     Text("Material")
@@ -323,58 +393,6 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
         }
         .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-}
-
-/// Geometry diagnostics share Preview’s right-hand details panel.
-struct PreviewModelChecks: View {
-    @ObservedObject var workspace: Workspace
-
-    var body: some View {
-        PreviewDetailsSection("Model checks") {
-            ForEach(Array(workspace.visibleObjects.enumerated()), id: \.element.id) { index, object in
-                if index > 0 { Divider().overlay(AppTheme.propertySeparator) }
-                Button { workspace.select(object.id) } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Image(systemName: "cube")
-                            Text(object.name).font(.system(size: 12,weight: .semibold)).lineLimit(2)
-                            Spacer(minLength: 0)
-                            if workspace.selection.contains(object.id) {
-                                Image(systemName: "checkmark").foregroundStyle(.secondary)
-                            }
-                        }.foregroundStyle(.primary).contentShape(Rectangle())
-                        Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                        if !BuildPlate.contains(object.worldBounds) {
-                            Label("Outside build volume",systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                        }
-                        if let report = workspace.inspections[object.mesh.id] {
-                            Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
-                                  systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
-                                .foregroundStyle(report.hasEdgeIssues ? Color.yellow : Color.green)
-                            if workspace.selection.contains(object.id) {
-                                Divider().overlay(AppTheme.propertySeparator)
-                                LabeledContent("Open edges",value: report.boundaryEdges.formatted())
-                                LabeledContent("Non-manifold edges",value: report.nonManifoldEdges.formatted())
-                                LabeledContent("Winding conflicts",value: report.inconsistentEdges.formatted())
-                                LabeledContent("Connected shells",value: report.shells.formatted())
-                            }
-                        } else {
-                            Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius: 8))
-                .accessibilityHint("Select this model and show its mesh details")
-            }
-            Divider().overlay(AppTheme.propertySeparator)
-            Text("Checks exact-coordinate edge connectivity. Self-intersections and resin traps are not checked. Layer island checks are separate.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -731,7 +749,10 @@ struct SupportSettingsView: View {
     var body: some View {
         PrintSettingsCard {
             HStack {
-                Text("Supports")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Supports")
+                    Text("All visible objects").font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Toggle("Supports", isOn: $workspace.generateSupports)
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
@@ -782,7 +803,7 @@ struct SupportSettingsView: View {
             if let message = workspace.supportMessage {
                 groupDivider
                 Text(message).font(.system(size: 11))
-                    .foregroundStyle(workspace.supportCoverageNeedsReview ? Color.yellow : (workspace.supportSettings.isValid ? Color.secondary : Color.orange))
+                    .foregroundStyle(workspace.supportCoverageNeedsReview ? AppTheme.warning : (workspace.supportSettings.isValid ? Color.secondary : Color.orange))
                     .fixedSize(horizontal: false, vertical: true)
             }
             }.font(.caption)

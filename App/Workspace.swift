@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import simd
 import ResinroomCore
 import UniformTypeIdentifiers
 
@@ -40,6 +41,28 @@ final class Workspace: ObservableObject {
         }
         return SIMD4(linear((n>>16)&255),linear((n>>8)&255),linear(n&255),1)
     }
+    struct PreparationSummary: Identifiable {
+        let id = UUID()
+        let revision: UUID
+        let reorientedParts: Int
+        let supportCount: Int
+        let reviewCount: Int
+    }
+    struct Notice: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+    @Published private(set) var preparationSummary: PreparationSummary?
+    @Published var operationNotice: Notice?
+
+    func dismissPreparationSummary() { preparationSummary = nil }
+
+    func undoPreparation() {
+        guard preparationSummary?.revision == plateRevision, canUndo else { return }
+        undo()
+        preparationSummary = nil
+    }
+
     @Published var pendingImport: URL?
     @Published var errorMessage: String? {
         didSet { if errorMessage == nil { DispatchQueue.main.async { [weak self] in self?.advanceImportQueue() } } }
@@ -298,19 +321,38 @@ final class Workspace: ObservableObject {
     func arrange() {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         let snapshot = visibleObjects
+        let revision = plateRevision
+        let request = UUID()
+        generation = request
         let radius = generateSupports ? Float(supportSettings.padRadius) : 0
-        let lift = generateSupports ? Float(supportSettings.padThickness+supportSettings.elevation) : 0
+        let lift = generateSupports ? Float(supportSettings.padThickness + supportSettings.elevation) : 0
         busyMessage = "Arranging parts…"
         job = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                try PlateArranger.arrangeWithRotations(snapshot, spacing: 5 + 2 * radius, margin: 3 + radius, lift: lift)
+            }
             do {
-                let arranged = try await Task.detached(priority: .userInitiated) {
-                    try PlateArranger.arrangeWithRotations(snapshot,spacing:5+2*radius,margin:3+radius,lift:lift)
-                }.value
-                if zip(visibleObjects, arranged).contains(where: { $0.transform != $1.transform }) {
-                    mergeVisible(arranged)
+                let arranged = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, generation == request else { return }
+                guard plateRevision == revision else {
+                    busyMessage = nil
+                    errorMessage = "The plate changed while arranging. Run Arrange again."
+                    return
                 }
+                let changed = zip(visibleObjects, arranged).contains {
+                    simd_distance($0.transform.position, $1.transform.position) > 0.001 ||
+                    abs(simd_dot($0.transform.orientation.vector, $1.transform.orientation.vector)) < 0.99999
+                }
+                if changed { mergeVisible(arranged) }
                 busyMessage = nil
-            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+                operationNotice = Notice(text: changed ? "Arranged \(arranged.count) parts" : "Already arranged")
+            } catch {
+                guard generation == request else { return }
+                busyMessage = nil
+                if !(error is CancellationError) { errorMessage = error.localizedDescription }
+            }
         }
     }
     /// Prepare a complete snapshot off the main thread and commit only after every stage succeeds.
@@ -351,6 +393,16 @@ final class Workspace: ObservableObject {
                 presentSupports(entries)
                 installingAutoPrepare = false
                 busyMessage = nil
+                let adjusted = zip(snapshot, result.objects).filter {
+                    abs(simd_dot($0.transform.orientation.vector, $1.transform.orientation.vector)) < 0.99999
+                }.count
+                let diagnostics = result.supports.diagnostics
+                let meshIssues = result.objects.filter { inspections[$0.mesh.id]?.hasEdgeIssues == true }.count
+                preparationSummary = PreparationSummary(
+                    revision: plateRevision, reorientedParts: adjusted,
+                    supportCount: result.supports.pillars.count,
+                    reviewCount: (diagnostics?.unresolvedStarts ?? 0) + (diagnostics?.unresolvedSurfaceRegions ?? 0) + meshIssues
+                )
             } catch {
                 guard generation == request else { return }
                 busyMessage = nil

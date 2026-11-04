@@ -6,18 +6,22 @@ struct DeviceView: View {
     @ObservedObject var printer: PrinterLink
     @StateObject private var camera = PrinterCamera()
     @State private var confirmingStop = false
+    @AppStorage("propertiesPanelWidth") private var sidebarWidth = 280.0
+    @AppStorage("monitorSidebarVisible") private var sidebarVisible = true
     @State private var stopJobIdentity: String?
     private var connected: Bool { printer.phase == .online }
     private var job: PrinterJob { printer.job }
     var body: some View {
         HStack(alignment:.top,spacing:0) {
+            if sidebarVisible {
             ScrollView {
                 VStack(spacing:16) {
                     printerCard
                     alertsCard
                 }.padding(12)
-            }.frame(width:280).frame(maxHeight:.infinity)
-            Divider().frame(width:1).overlay(AppTheme.propertySeparator)
+            }.frame(width: min(360, max(240, sidebarWidth))).frame(maxHeight:.infinity)
+            SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize printer details")
+            }
             VStack(spacing:0) {
                 cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity)
                     .padding(.horizontal,16).padding(.top,12).padding(.bottom,16)
@@ -42,6 +46,8 @@ struct DeviceView: View {
     private var cameraCard: some View {
         VStack(spacing:0) {
             HStack {
+                Button { sidebarVisible.toggle() } label: { Image(systemName: "sidebar.left") }
+                    .buttonStyle(SurfaceButtonStyle()).help(sidebarVisible ? "Hide printer details" : "Show printer details")
                 Label("Camera",systemImage:"video").font(.system(size:13,weight:.semibold))
                 Spacer()
             }.padding(14)
@@ -138,7 +144,7 @@ struct DeviceView: View {
                 ForEach(Array(printer.notices.prefix(12))) { notice in
                     HStack(alignment:.top,spacing:8) {
                         Image(systemName:notice.warning ? "exclamationmark.triangle" : "info.circle")
-                            .foregroundStyle(notice.warning ? Color.orange : Color.secondary)
+                            .foregroundStyle(notice.warning ? AppTheme.warning : Color.secondary)
                         VStack(alignment:.leading,spacing:4) {
                             Text(notice.message).font(.system(size:12)).fixedSize(horizontal:false,vertical:true)
                             Text(notice.date.formatted(date:.omitted,time:.shortened)).font(.system(size:10)).foregroundStyle(.secondary)

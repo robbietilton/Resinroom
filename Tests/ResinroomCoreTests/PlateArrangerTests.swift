@@ -49,9 +49,9 @@ final class PlateArrangerTests: XCTestCase {
         }
         XCTAssertThrowsError(try PlateArranger.arrange([], margin: 64))
     }
-    func testRotationFallbackFitsTwoCaseSizedPartsWithoutResizing() throws {
+    func testInPlaneRotationFitsWithoutChangingPrintHeight() throws {
         let block = Mesh.calibrationBlock()
-        let mesh = try Mesh(positions:block.positions.map { SIMD3($0.x*5,$0.y*3.7,$0.z*0.5) },indices:block.indices)
+        let mesh = try Mesh(positions:block.positions.map { SIMD3($0.x*(110.0/30),$0.y*3.5,$0.z*0.5) },indices:block.indices)
         let original = [SceneObject(name:"A",mesh:mesh),SceneObject(name:"B",mesh:mesh)]
         XCTAssertThrowsError(try PlateArranger.arrange(original))
         let result = try PlateArranger.arrangeWithRotations(original,spacing:10.4,margin:5.7,lift:6)
@@ -60,6 +60,7 @@ final class PlateArrangerTests: XCTestCase {
             XCTAssertTrue(BuildPlate.contains(o.worldBounds))
             XCTAssertLessThanOrEqual(o.worldBounds.maximum.z+6,BuildPlate.size.z)
             XCTAssertEqual(o.transform.scale,1)
+            XCTAssertEqual(o.worldBounds.size.z, original[0].worldBounds.size.z, accuracy: 0.001)
         }
         let a=result[0].worldBounds,b=result[1].worldBounds
         XCTAssertTrue(a.maximum.x+10.399 <= b.minimum.x || b.maximum.x+10.399 <= a.minimum.x ||
@@ -69,6 +70,16 @@ final class PlateArrangerTests: XCTestCase {
     func testRotationFallbackKeepsAlreadyFittingTilt() throws {
         var a=SceneObject(name:"A",mesh:.calibrationBlock());a.transform.rotation=[15,20,30]
         XCTAssertEqual(try PlateArranger.arrangeWithRotations([a])[0].transform.rotation,a.transform.rotation)
+    }
+
+    func testArrangeRefusesToTiltPartsToMakeThemFit() throws {
+        let block = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions: block.positions.map {
+            SIMD3($0.x * 5, $0.y * 3.7, $0.z * 0.5)
+        }, indices: block.indices)
+        let parts = [SceneObject(name: "A", mesh: mesh), SceneObject(name: "B", mesh: mesh)]
+        XCTAssertThrowsError(try PlateArranger.arrangeWithRotations(parts))
+        XCTAssertTrue(parts.allSatisfy { $0.transform.rotation == .zero })
     }
 
 }
