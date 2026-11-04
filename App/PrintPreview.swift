@@ -284,7 +284,9 @@ struct PrintPreviewView: View {
         HStack(spacing: 0) {
             if sidebarVisible {
                 details.frame(width: min(360, max(240, sidebarWidth)))
-                SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize preview details")
+                SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize preview details") { sidebarVisible = false }
+            } else {
+                CollapsedSidebarRail(trailing: false, title: "preview details") { sidebarVisible = true }
             }
             VStack(spacing: 0) {
                 Group {
@@ -295,9 +297,6 @@ struct PrintPreviewView: View {
                 }
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 8) {
-                        Button { sidebarVisible.toggle() } label: { Image(systemName: "sidebar.left").frame(width: 30, height: 30) }
-                            .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground))
-                            .help(sidebarVisible ? "Hide preview details" : "Show preview details")
                         viewModes
                     }.padding(12)
                 }

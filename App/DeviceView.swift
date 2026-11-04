@@ -20,7 +20,9 @@ struct DeviceView: View {
                     alertsCard
                 }.padding(12)
             }.frame(width: min(360, max(240, sidebarWidth))).frame(maxHeight:.infinity)
-            SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize printer details")
+            SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize printer details") { sidebarVisible = false }
+            } else {
+                CollapsedSidebarRail(trailing: false, title: "printer details") { sidebarVisible = true }
             }
             VStack(spacing:0) {
                 cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -46,8 +48,6 @@ struct DeviceView: View {
     private var cameraCard: some View {
         VStack(spacing:0) {
             HStack {
-                Button { sidebarVisible.toggle() } label: { Image(systemName: "sidebar.left") }
-                    .buttonStyle(SurfaceButtonStyle()).help(sidebarVisible ? "Hide printer details" : "Show printer details")
                 Label("Camera",systemImage:"video").font(.system(size:13,weight:.semibold))
                 Spacer()
             }.padding(14)

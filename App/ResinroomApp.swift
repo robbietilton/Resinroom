@@ -424,10 +424,13 @@ struct SidebarResizeDrag {
     let trailing: Bool
     let displayScale: Double
 
+    var restoredWidth: Double { min(range.upperBound, max(range.lowerBound, initialWidth)) }
+    func proposedWidth(at pointerX: Double) -> Double {
+        restoredWidth + (pointerX - initialPointerX) * (trailing ? -1 : 1)
+    }
+    func shouldCollapse(at pointerX: Double) -> Bool { proposedWidth(at: pointerX) < range.lowerBound - 48 }
     func width(at pointerX: Double) -> Double {
-        let delta = (pointerX - initialPointerX) * (trailing ? -1 : 1)
-        let initial = min(range.upperBound, max(range.lowerBound, initialWidth))
-        let value = min(range.upperBound, max(range.lowerBound, initial + delta))
+        let value = min(range.upperBound, max(range.lowerBound, proposedWidth(at: pointerX)))
         let scale = max(1, displayScale)
         return min(range.upperBound, max(range.lowerBound, (value * scale).rounded() / scale))
     }
@@ -438,6 +441,7 @@ struct SidebarResizeHandle: View {
     let range: ClosedRange<Double>
     let trailing: Bool
     let label: String
+    let collapse: () -> Void
     @Environment(\.displayScale) private var displayScale
     @GestureState private var pressed = false
     @State private var drag: SidebarResizeDrag?
@@ -466,7 +470,13 @@ struct SidebarResizeHandle: View {
                     var transaction = Transaction(); transaction.disablesAnimations = true
                     withTransaction(transaction) { width = next }
                 }
-                .onEnded { _ in drag = nil })
+                .onEnded { value in
+                    if let drag, drag.shouldCollapse(at: value.location.x) {
+                        var transaction = Transaction(); transaction.disablesAnimations = true
+                        withTransaction(transaction) { width = drag.restoredWidth; collapse() }
+                    }
+                    drag = nil
+                })
             .onHover { hovered = $0 }
             .onChange(of: pressed) { _, active in
                 if !active { drag = nil } // Also resets on cancellation, not only mouse-up.
@@ -482,6 +492,7 @@ struct SidebarResizeHandle: View {
             }
             .accessibilityLabel(label)
             .accessibilityValue("\(Int(width)) points")
+            .accessibilityAction(named: "Collapse sidebar", collapse)
             .accessibilityAdjustableAction { direction in
                 let delta: Double
                 switch direction {
@@ -492,5 +503,34 @@ struct SidebarResizeHandle: View {
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) { width = min(range.upperBound, max(range.lowerBound, width + delta)) }
             }
+    }
+}
+
+
+/// The reopen affordance occupies the same docked edge as its collapsed panel.
+struct CollapsedSidebarRail: View {
+    static let width: CGFloat = 32
+    let trailing: Bool
+    let title: String
+    let expand: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: expand) {
+                Image(systemName: trailing ? "sidebar.right" : "sidebar.left")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .frame(width: 28, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: 6))
+            .accessibilityLabel("Show " + title)
+            .help("Show " + title)
+            .padding(.top, 6)
+            Spacer(minLength: 0)
+        }
+        .frame(width: Self.width).frame(maxHeight: .infinity)
+        .background(AppTheme.background)
+        .overlay(alignment: trailing ? .leading : .trailing) {
+            Rectangle().fill(AppTheme.propertySeparator).frame(width: 1).allowsHitTesting(false)
+        }
     }
 }

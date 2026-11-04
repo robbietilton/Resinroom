@@ -1694,3 +1694,14 @@ Replaced the old divider-local cumulative translation with an immutable initial 
 Validation: native Release `bash Scripts/build.sh` passed. New `swift Scripts/check-sidebar-resize.swift` extracts and exercises the actual SidebarResizeDrag model without opening windows or injecting input. Passed stationary-pointer repeat stability, both divider directions, min/max bounds and reversal, 1x/2x pixel alignment and an out-of-range saved preference. `git diff --check` passed. No computer use or screenshot capture. Reopening the verified build for the user's manual drag check.
 
 Next manual check: hover/drag both left and right dividers, including moving outside the handle/window and returning before release. Confirm constant line weight, held neutral highlight and stable right-aligned controls.
+
+
+## Contextual collapsed-sidebar rails — 2026-11-04
+
+Removed open-sidebar collapse buttons from the Prepare toolbar, Objects heading, Preview mode controls and Monitor Camera heading. Each collapsed sidebar instead reserves a docked 32pt full-height rail on its own edge, with a small reopen icon at the top. The icon has no persistent button background, just the shared quiet hover/press treatment. Expanded panels have no collapse icon. This covers Prepare settings, Objects, Preview details and Monitor printer details. Prepare viewport content insets include the rails so they do not cover viewport interactions/camera controls. The existing shared Prepare/Preview visibility and width preferences are retained.
+
+The stable global-coordinate resize model now detects deliberate inward overshoot: proposed width below minimum minus48pt. On mouse release past that threshold it restores the width from the start of the drag and collapses the sidebar. Clicking the rail restores that remembered width. Crossing back over the threshold before releasing cancels collapse intent. Collapse waits until release to preserve gesture ownership and avoid destroying the dragged divider mid-gesture. Accessibility exposes a named Collapse sidebar action and labeled reopen buttons. Existing one-point neutral divider and pressed highlight/cursor latching remain.
+
+Validation: `bash Scripts/build.sh` passed (native Release). `swift Scripts/check-sidebar-resize.swift` passed existing stable-coordinate/direction/bounds/pixel tests plus collapse thresholds for left and right panels, reversal before release and restored width. `git diff --check` passed. No UI automation, screen capture or printer commands. Reopening for manual evaluation of the interaction/design trial.
+
+Next manual check: drag each open sidebar inward to its minimum, continue about48pt and release. Confirm its rail appears in place, the rail icon reopens at its previous width, and Monitor no longer has competing sidebar/camera icons.

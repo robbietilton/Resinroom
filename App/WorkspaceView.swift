@@ -64,12 +64,14 @@ struct WorkspaceView: View {
                     // The scene and docked controls share a stable canvas layout.
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
-                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + 5 : 0, bottom: 0, right: objectsPanelExpanded ? rightWidth + 5 : 0))
+                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + 5 : CollapsedSidebarRail.width, bottom: 0, right: objectsPanelExpanded ? rightWidth + 5 : CollapsedSidebarRail.width))
                         .id(workspace.documentRevision)
                     HStack(spacing: 0) {
                         if propertiesVisible {
                             inspector.frame(width: leftWidth).background(AppTheme.background)
-                            SidebarResizeHandle(width: $propertiesWidth, range: 240...360, trailing: false, label: "Resize print settings")
+                            SidebarResizeHandle(width: $propertiesWidth, range: 240...360, trailing: false, label: "Resize print settings") { propertiesVisible = false }
+                        } else {
+                            CollapsedSidebarRail(trailing: false, title: "print settings") { propertiesVisible = true }
                         }
                         VStack(spacing: 0) {
                             toolStrip.background(AppTheme.background)
@@ -127,8 +129,10 @@ struct WorkspaceView: View {
                             }.frame(maxWidth: .infinity,maxHeight: .infinity)
                         }
                         if objectsPanelExpanded {
-                            SidebarResizeHandle(width: $objectsWidth, range: 180...300, trailing: true, label: "Resize objects")
+                            SidebarResizeHandle(width: $objectsWidth, range: 180...300, trailing: true, label: "Resize objects") { objectsPanelExpanded = false }
                             sidebar.frame(width: rightWidth).background(AppTheme.background)
+                        } else {
+                            CollapsedSidebarRail(trailing: true, title: "objects") { objectsPanelExpanded = true }
                         }
                     }
                 }
@@ -240,9 +244,6 @@ struct WorkspaceView: View {
 
     private var toolStrip: some View {
         HStack(spacing: 12) {
-            Button { propertiesVisible.toggle() } label: {
-                Image(systemName: "sidebar.left").frame(width: 24, height: 24)
-            }.help(propertiesVisible ? "Hide print settings" : "Show print settings")
             HStack(spacing:2) {
                 ForEach(TransformTool.allCases) { tool in
                     Button { workspace.tool = tool } label: {
@@ -267,7 +268,6 @@ struct WorkspaceView: View {
                     autoPrepareButton.labelStyle(.iconOnly)
                 }
             }
-            if !objectsPanelExpanded { objectsPanelToggle }
         }
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, 12).frame(height: 40)
@@ -290,7 +290,6 @@ struct WorkspaceView: View {
             HStack {
                 Text("OBJECTS").font(.caption.bold()).tracking(1.5)
                 Spacer()
-                objectsPanelToggle
             }.padding(.horizontal, 12).frame(height: 40)
             Divider()
             List(selection: $workspace.selection) {
@@ -313,16 +312,6 @@ struct WorkspaceView: View {
                 Spacer()
             }.disabled(workspace.selection.isEmpty || workspace.busyMessage != nil).padding(12)
         }
-    }
-
-    private var objectsPanelToggle: some View {
-        Button { objectsPanelExpanded.toggle() } label: {
-            Image(systemName: "sidebar.right").font(.system(size: 16))
-                .frame(width: 28, height: 28).contentShape(Rectangle())
-        }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.primary)
-            .help(objectsPanelExpanded ? "Hide objects" : "Show objects")
-            .accessibilityLabel("Objects panel")
-            .accessibilityValue(objectsPanelExpanded ? "Expanded" : "Collapsed")
     }
 
     private var materialOptions: [DropdownOption] {

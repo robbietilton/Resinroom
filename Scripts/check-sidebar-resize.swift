@@ -30,7 +30,18 @@ for scale in [1.0, 2.0] {
 let invalidPreference = SidebarResizeDrag(initialWidth: 500, initialPointerX: 100, range: 240...360, trailing: false, displayScale: 2)
 close(invalidPreference.width(at: 100), 360)
 close(invalidPreference.width(at: 90), 350)
-print("PASS sidebar resizing: stationary-pointer stability, left/right directions, bounds, reversal and pixel alignment")
+let leftCollapse = SidebarResizeDrag(initialWidth: 280, initialPointerX: 700, range: 240...360, trailing: false, displayScale: 2)
+precondition(!leftCollapse.shouldCollapse(at: 660)) // At minimum is still resizing.
+precondition(!leftCollapse.shouldCollapse(at: 612)) // Threshold is deliberate, not a rounding accident.
+precondition(leftCollapse.shouldCollapse(at: 611))
+precondition(!leftCollapse.shouldCollapse(at: 680)) // Returning before release cancels the collapse intent.
+close(leftCollapse.restoredWidth, 280)
+let rightCollapse = SidebarResizeDrag(initialWidth: 220, initialPointerX: 900, range: 180...300, trailing: true, displayScale: 2)
+precondition(!rightCollapse.shouldCollapse(at: 940))
+precondition(rightCollapse.shouldCollapse(at: 989))
+precondition(!rightCollapse.shouldCollapse(at: 930))
+close(rightCollapse.restoredWidth, 220)
+print("PASS sidebar resizing: stable coordinates, directions, bounds, pixels, collapse thresholds, reversal and restored width")
 """#
 let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-sidebar-check-" + UUID().uuidString)
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
