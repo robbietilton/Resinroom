@@ -13,7 +13,7 @@ final class TransformResetTests: XCTestCase {
         for enabled in [true, false] {
             for elevation in [5.0, 10.0] {
                 var settings = SLASupports.Settings(); settings.elevation = elevation
-                object.supportOverride = .init(enabled: enabled, settings: settings)
+                object.supports = .init(enabled: enabled, settings: settings)
                 XCTAssertFalse(TransformReset.canApply(to: [object], selection: [object.id], component: .move))
             }
         }

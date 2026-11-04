@@ -202,14 +202,14 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public let mesh: Mesh
     public var transform: Transform
     public var isVisible = true
-    /// This object's own support settings. The app gives every object a value; nil only occurs in projects
-    /// saved with a plate default, and in core callers that pass shared settings instead.
-    public var supportOverride: ObjectSupports?
+    /// This object's own support settings. The app gives every object a value; nil is for core callers
+    /// that pass shared settings instead.
+    public var supports: ObjectSupports?
     private var boundsCache = SceneBoundsCache()
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
         self.name = name; self.mesh = mesh; self.transform = transform
     }
-    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supportOverride }
+    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supports }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy:CodingKeys.self)
         id = try values.decode(UUID.self,forKey:.id)
@@ -217,7 +217,7 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         mesh = try values.decode(Mesh.self,forKey:.mesh)
         transform = try values.decode(Transform.self,forKey:.transform)
         isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
-        supportOverride = try values.decodeIfPresent(ObjectSupports.self,forKey:.supportOverride)
+        supports = try values.decodeIfPresent(ObjectSupports.self,forKey:.supports)
     }
     public var worldBounds: Bounds {
         boundsCache.bounds(mesh:mesh,transform:transform)
@@ -261,17 +261,14 @@ public struct Project: Codable, Sendable {
     public let formatVersion: Int
     public var objects: [SceneObject]
     public var material: MaterialProfile?
-    public var supportSettings: SLASupports.Settings?
-    public var supportsEnabled: Bool?
     public var thumbnailPNG: Data?
     enum CodingKeys: String, CodingKey {
-        case formatVersion, objects, material, supportSettings, supportsEnabled
+        case formatVersion, objects, material
         case thumbnailPNG = "_thumbnailPNG"
     }
-    public init(objects: [SceneObject], material: MaterialProfile? = nil,
-                supportSettings: SLASupports.Settings? = nil,supportsEnabled: Bool? = nil, thumbnailPNG: Data? = nil) {
-        formatVersion = objects.contains { $0.supportOverride != nil } ? 3 : 2; self.objects = objects; self.material = material
-        self.supportSettings = supportSettings; self.supportsEnabled = supportsEnabled; self.thumbnailPNG = thumbnailPNG
+    public init(objects: [SceneObject], material: MaterialProfile? = nil, thumbnailPNG: Data? = nil) {
+        formatVersion = objects.contains { $0.supports != nil } ? 3 : 2; self.objects = objects; self.material = material
+        self.thumbnailPNG = thumbnailPNG
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
@@ -279,10 +276,9 @@ public struct Project: Codable, Sendable {
             throw ModelError.invalid("This project uses an unsupported format version.")
         }
         let result = try JSONDecoder().decode(Project.self, from: data)
-        guard result.supportSettings?.isValid != false else { throw ModelError.invalid("The saved support settings have invalid values.") }
         guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
-              result.objects.allSatisfy({ $0.transform.isValid && $0.supportOverride?.settings.isValid != false }) else {
+              result.objects.allSatisfy({ $0.transform.isValid && $0.supports?.settings.isValid != false }) else {
             throw ModelError.invalid("The project contains invalid transforms or duplicate object IDs.")
         }
         var meshes: [UUID: Mesh] = [:]
@@ -299,8 +295,7 @@ public struct Project: Codable, Sendable {
         let encoder = JSONEncoder()
         // A bounded reader in Finder can read the image without decoding large model arrays.
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(Project(objects: objects, material: material, supportSettings: supportSettings,
-                                          supportsEnabled: supportsEnabled, thumbnailPNG: thumbnailPNG))
+        return try encoder.encode(Project(objects: objects, material: material, thumbnailPNG: thumbnailPNG))
     }
 }
 

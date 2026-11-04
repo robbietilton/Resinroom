@@ -16,17 +16,19 @@ Use Import model, drop one or more model files anywhere in the app window, or dr
 
 Imports run sequentially; multiple STL/OBJ files receive individual unit prompts. Cancelling an active import cancels the remaining queue. Files are limited to 256 MB and converted geometry to five million triangles. The FBX/STEP worker has a 65-second wall timeout and can be cancelled. Arrange can lay out separately imported parts after import.
 
-## Per-object supports
+## Supports
 
-The Supports scope dropdown switches between **Plate default** and **Selected objects**. Select one or more objects, choose Selected objects, then change their support switch, preset or parameters. Edits create stored overrides; **Use plate default** removes them. Changing one parameter across a mixed selection preserves each object's other parameters. Overrides follow duplication, Undo/Redo, project save/load, Preview and print export. Support statistics are labeled as plate totals.
+Every object has its own supports, which update live. New objects start with supports on, at the level last used; duplicates copy their source. The Supports panel edits the selection. With several selected, values that differ show Mixed and a change applies to that value on each of them. **Apply to all objects** copies the selection's settings to the whole plate.
 
-Supported objects can have different lift heights; objects with supports disabled remain on the physical plate. Nearby objects with different recipes are treated as collision blockers. If their supports collide, separate the parts or use a shared recipe; automatic routing around those blockers is not implemented. Projects with object overrides use format version 3 so older builds reject them instead of silently dropping the overrides. Existing version 1/2 projects still open.
+Choose **Light**, **Medium** or **Heavy** to set contact density and size. Individual values are under **Advanced**; editing them shows Custom. Levels are starting points that have not been validated in physical prints.
 
-**Auto-prepare** remains a whole-plate operation: it replaces visible objects' overrides with its newly chosen adaptive plate recipe. Undo restores the previous settings.
+Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
+
+**Auto-prepare** remains a whole-plate operation: it gives all visible objects one newly chosen set of support settings. Undo restores the previous settings.
 
 ## Auto-prepare
 
-In Prepare, **Auto-prepare** sits immediately to the right of Arrange. It searches orientations, packs with support clearance and generates **Adaptive** supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.
+In Prepare, **Auto-prepare** sits immediately to the right of Arrange. It searches orientations, packs with support clearance and generates supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.
 
 Orientation search evaluates72 candidates, refines the best12 using cross-sections, keeps compact alternatives and checks up to8 distinct layouts for support feasibility. It compares up to3 valid layouts using geometric orientation scores plus estimated generated support volume. Arrange first preserves orientations; when placement fails it tries rotations, with configured support-pad clearance.
 

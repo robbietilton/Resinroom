@@ -9,16 +9,15 @@ public struct ObjectSupports: Codable, Equatable, Sendable {
 /// One common display origin, with independent physical lift and recipe per object.
 /// A disabled object stays on the physical plate, even beside a lifted supported part.
 public enum SupportScene {
-    /// Gives objects without their own settings a copy of `template`. Projects saved with a plate default
-    /// convert this way, and print the same as before.
+    /// Gives objects without their own settings a copy of `template`.
     public static func materialized(_ objects: [SceneObject], template: ObjectSupports) -> [SceneObject] {
         objects.map { object in
-            guard object.supportOverride == nil else { return object }
-            var copy = object; copy.supportOverride = template; return copy
+            guard object.supports == nil else { return object }
+            var copy = object; copy.supports = template; return copy
         }
     }
     public static func settings(for object: SceneObject, defaults: SLASupports.Settings?) -> SLASupports.Settings? {
-        if let override = object.supportOverride { return override.enabled ? override.settings : nil }
+        if let override = object.supports { return override.enabled ? override.settings : nil }
         return defaults
     }
     public static func lift(for object: SceneObject, defaults: SLASupports.Settings?) -> Double {

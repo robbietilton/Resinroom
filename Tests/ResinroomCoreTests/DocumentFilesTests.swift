@@ -23,7 +23,8 @@ final class DocumentFilesTests: XCTestCase {
         var object = SceneObject(name:"Saved block",mesh:.calibrationBlock())
         object.transform.position = [12,8,6]; object.transform.scale = 1.7
         var settings = SLASupports.Settings(); settings.spacing = 2.2; settings.padBevel = false
-        let saved = Project(objects:[object],supportSettings:settings,supportsEnabled:false)
+        object.supports = ObjectSupports(enabled:false,settings:settings)
+        let saved = Project(objects:[object])
         for ext in DocumentFiles.projectExtensions {
             let url = directory.appendingPathComponent("test").appendingPathExtension(ext)
             try saved.data().write(to:url,options:.atomic)
@@ -33,14 +34,12 @@ final class DocumentFilesTests: XCTestCase {
             XCTAssertEqual(reopened.objects[0].mesh.positions,object.mesh.positions)
             XCTAssertEqual(reopened.objects[0].mesh.indices,object.mesh.indices)
             XCTAssertEqual(reopened.objects[0].transform,object.transform)
-            XCTAssertEqual(reopened.supportSettings,settings)
-            XCTAssertEqual(reopened.supportsEnabled,false)
+            XCTAssertEqual(reopened.objects[0].supports,object.supports)
         }
     }
-    func testLegacySettingsMissingAndInvalidSettingsRejected() throws {
-        let legacy = try Project.read(Data("{\"formatVersion\":2,\"objects\":[]}".utf8))
-        XCTAssertNil(legacy.supportSettings); XCTAssertNil(legacy.supportsEnabled)
+    func testInvalidObjectSupportSettingsRejected() throws {
         var invalid = SLASupports.Settings(); invalid.spacing = -1
-        XCTAssertThrowsError(try Project.read(Project(objects:[],supportSettings:invalid).data()))
+        var object = SceneObject(name:"Bad",mesh:.calibrationBlock()); object.supports = ObjectSupports(enabled:true,settings:invalid)
+        XCTAssertThrowsError(try Project.read(Project(objects:[object]).data()))
     }
 }

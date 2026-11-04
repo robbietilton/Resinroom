@@ -9,7 +9,7 @@ final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] {
         didSet {
             // Every object owns its supports. New ones start from the last-used settings.
-            if objects.contains(where: { $0.supportOverride == nil }) { objects = SupportScene.materialized(objects, template: lastUsedSupports) }
+            if objects.contains(where: { $0.supports == nil }) { objects = SupportScene.materialized(objects, template: newObjectSupports) }
             plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections()
         }
     }
@@ -101,14 +101,6 @@ final class Workspace: ObservableObject {
         }
     }
     @Published var showExternalPrint = false
-    @Published var generateSupports = UserDefaults.standard.object(forKey: "exportWithSupports") as? Bool ?? true {
-        didSet {
-            if generateSupports != oldValue,busyMessage == nil,!objects.isEmpty { isDirty = true }
-            UserDefaults.standard.set(generateSupports, forKey: "exportWithSupports")
-            plateRevision = UUID()
-            scheduleSupportPlan()
-        }
-    }
     @Published private(set) var lastExportURL: URL?
     @Published private(set) var exportRevision = UUID()
     @Published private(set) var plateRevision = UUID()
@@ -127,56 +119,51 @@ final class Workspace: ObservableObject {
         didSet { if transformPanel != tool { transformPanel = nil } }
     }
     // Supports preview: settings are saved; the plan follows the plate a moment after each change.
-    @Published var supportSettings: SLASupports.Settings = {
+    /// The preset and values new objects start from. New objects always start with supports on.
+    @Published var lastUsedSupportSettings: SLASupports.Settings = {
         guard let data = UserDefaults.standard.data(forKey: "supportSettings"),
               let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
         return saved
-    }() { didSet { if supportSettings != oldValue,busyMessage == nil,!objects.isEmpty { isDirty = true }; plateRevision = UUID(); UserDefaults.standard.set(try? JSONEncoder().encode(supportSettings), forKey: "supportSettings"); scheduleSupportPlan() } }
-    /// `supportSettings` and `generateSupports` hold the last-used values that new objects start from.
-    private var lastUsedSupports: ObjectSupports { ObjectSupports(enabled: generateSupports, settings: supportSettings.isValid ? supportSettings : .init()) }
+    }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: "supportSettings") } }
+    private var newObjectSupports: ObjectSupports { ObjectSupports(enabled: true, settings: lastUsedSupportSettings) }
     var displayObjects: [SceneObject] { SupportScene.displayObjects(visibleObjects, defaults: nil) }
     var displaySelectedObjects: [SceneObject] { displayObjects.filter { selection.contains($0.id) } }
     /// The support panel edits the selection. With several selected it shows the first and flags what differs.
-    var editedSupportSettings: SLASupports.Settings { selectedObjects.first?.supportOverride?.settings ?? supportSettings }
-    var editedSupportsEnabled: Bool { selectedObjects.first?.supportOverride?.enabled ?? generateSupports }
+    var editedSupportSettings: SLASupports.Settings { selectedObjects.first?.supports?.settings ?? lastUsedSupportSettings }
+    var editedSupportsEnabled: Bool { selectedObjects.first?.supports?.enabled ?? true }
     var selectedSupportsMixed: Bool {
-        let values = selectedObjects.map(\.supportOverride)
+        let values = selectedObjects.map(\.supports)
         return values.dropFirst().contains { $0 != values.first }
     }
     func supportValueIsMixed<T: Equatable>(_ path: KeyPath<SLASupports.Settings, T>) -> Bool {
-        let values = selectedObjects.compactMap { $0.supportOverride?.settings[keyPath: path] }
+        let values = selectedObjects.compactMap { $0.supports?.settings[keyPath: path] }
         return values.dropFirst().contains { $0 != values.first }
-    }
-    private func rememberSupports(_ value: ObjectSupports) {
-        if value.settings.isValid, supportSettings != value.settings { supportSettings = value.settings }
-        if generateSupports != value.enabled { generateSupports = value.enabled }
     }
     func editSupportSettings(_ edit: (inout SLASupports.Settings) -> Void) {
         guard busyMessage == nil, interactionStart == nil, !selection.isEmpty else { return }
         var next = objects, edited: ObjectSupports?
         for i in next.indices where selection.contains(next[i].id) {
-            guard var value = next[i].supportOverride else { continue }
-            edit(&value.settings); next[i].supportOverride = value
+            guard var value = next[i].supports else { continue }
+            edit(&value.settings); next[i].supports = value
             if edited == nil { edited = value }
         }
-        guard let edited, zip(next, objects).contains(where: { $0.supportOverride != $1.supportOverride }) else { return }
+        guard let edited, zip(next, objects).contains(where: { $0.supports != $1.supports }) else { return }
         change { $0 = next }
-        rememberSupports(edited)
+        if edited.settings.isValid { lastUsedSupportSettings = edited.settings }
     }
     func setEditedSupportsEnabled(_ enabled: Bool) {
         guard busyMessage == nil, interactionStart == nil, !selection.isEmpty else { return }
         let ids = selection
-        change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].supportOverride?.enabled = enabled } }
-        if let value = selectedObjects.first?.supportOverride { rememberSupports(value) }
+        change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].supports?.enabled = enabled } }
     }
     /// Offered when the selection has one set of values and some other object differs.
     var canApplySupportsToAll: Bool {
-        guard !selection.isEmpty, !selectedSupportsMixed, let value = selectedObjects.first?.supportOverride else { return false }
-        return objects.contains { $0.supportOverride != value }
+        guard !selection.isEmpty, !selectedSupportsMixed, let value = selectedObjects.first?.supports else { return false }
+        return objects.contains { $0.supports != value }
     }
     func applySupportsToAll() {
-        guard busyMessage == nil, interactionStart == nil, canApplySupportsToAll, let value = selectedObjects.first?.supportOverride else { return }
-        change { objects in for i in objects.indices { objects[i].supportOverride = value } }
+        guard busyMessage == nil, interactionStart == nil, canApplySupportsToAll, let value = selectedObjects.first?.supports else { return }
+        change { objects in for i in objects.indices { objects[i].supports = value } }
     }
     var showSupports: Bool { visibleObjects.contains { SupportScene.settings(for: $0, defaults: nil) != nil } }
     /// Transform gestures operate in displayed coordinates; persistence retains each object's own base plane.
@@ -192,7 +179,7 @@ final class Workspace: ObservableObject {
     private var supportCache = SupportPreviewCache()
     private var supportTask: Task<Void,Never>?
     var supportPreviewLift: Float {
-        SupportPreviewCache.lift(objects:objects,enabled:generateSupports,settings:supportSettings)
+        Float(SupportScene.lift(objects:objects,defaults:nil))
     }
     @Published private(set) var supportMessage: String?
     @Published private(set) var supportCoverageNeedsReview=false
@@ -201,11 +188,9 @@ final class Workspace: ObservableObject {
     private struct HistoryState {
         let objects: [SceneObject]
         let material: MaterialProfile?
-        let supportsEnabled: Bool
-        let settings: SLASupports.Settings
     }
     private var historyState: HistoryState {
-        HistoryState(objects: objects,material: material,supportsEnabled: generateSupports,settings: supportSettings)
+        HistoryState(objects: objects,material: material)
     }
     private var interactionStart: HistoryState?
     private var undoStates: [HistoryState] = []
@@ -275,13 +260,13 @@ final class Workspace: ObservableObject {
     func undo() {
         endVisibilityPaint()
         guard busyMessage == nil, let previous = undoStates.popLast() else { return }
-        redoStates.append(historyState); objects = previous.objects; material = previous.material; generateSupports = previous.supportsEnabled; supportSettings = previous.settings; isDirty = true; refreshUndo()
+        redoStates.append(historyState); objects = previous.objects; material = previous.material; isDirty = true; refreshUndo()
         pruneSelection()
     }
     func redo() {
         endVisibilityPaint()
         guard busyMessage == nil, let next = redoStates.popLast() else { return }
-        undoStates.append(historyState); objects = next.objects; material = next.material; generateSupports = next.supportsEnabled; supportSettings = next.settings; isDirty = true; refreshUndo()
+        undoStates.append(historyState); objects = next.objects; material = next.material; isDirty = true; refreshUndo()
         pruneSelection()
     }
     func selectMaterial(_ id: String) {
@@ -424,10 +409,9 @@ final class Workspace: ObservableObject {
     /// Prepare a complete snapshot off the main thread and commit only after every stage succeeds.
     func autoPrepare() {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
-        guard supportSettings.isValid else { errorMessage = "Fix the support settings before auto-preparing."; return }
         // Auto-prepare deliberately replaces every visible object's settings with one new adaptive recipe.
-        let snapshot = visibleObjects.map { object in var copy = object; copy.supportOverride = nil; return copy }
-        let settings = supportSettings, revision = plateRevision
+        let snapshot = visibleObjects.map { object in var copy = object; copy.supports = nil; return copy }
+        let settings = lastUsedSupportSettings, revision = plateRevision
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset: $0).thickness } ?? 0.05
         let request = UUID(); generation = request
         busyMessage = "Auto-preparing · Finding orientations…"
@@ -444,7 +428,7 @@ final class Workspace: ObservableObject {
                 try Task.checkCancellation()
                 // Each prepared object owns the chosen recipe, so its cached preview stays valid after installing.
                 let prepared = result.objects.map { object in
-                    var copy = object; copy.supportOverride = ObjectSupports(enabled: true, settings: result.supports.settings); return copy
+                    var copy = object; copy.supports = ObjectSupports(enabled: true, settings: result.supports.settings); return copy
                 }
                 let entries = try SupportPreviewCache.seed(objects:prepared,plan:result.supports,thickness:thickness)
                 try Task.checkCancellation()
@@ -459,8 +443,7 @@ final class Workspace: ObservableObject {
                 installingAutoPrepare = true
                 supportWork?.cancel(); supportTask?.cancel(); supportGeneration = UUID()
                 mergeVisible(prepared)
-                supportSettings = result.supports.settings
-                generateSupports = true
+                lastUsedSupportSettings = result.supports.settings
                 for entry in entries { supportCache.insert(entry) }
                 presentSupports(entries)
                 installingAutoPrepare = false
@@ -684,7 +667,7 @@ final class Workspace: ObservableObject {
         endVisibilityPaint()
         guard busyMessage == nil else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
-        guard supportSettings.isValid, objects.allSatisfy({ $0.supportOverride?.settings.isValid != false }) else { errorMessage = "Fix the support settings before saving the project."; return }
+        guard objects.allSatisfy({ $0.supports?.settings.isValid != false }) else { errorMessage = "Fix the support settings before saving the project."; return }
         var destination = asNew || projectURL?.pathExtension.lowercased() != "resin" ? nil : projectURL
         if destination == nil {
             let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
@@ -692,7 +675,7 @@ final class Workspace: ObservableObject {
             guard panel.runModal() == .OK else { return }; destination = panel.url
         }
         guard let destination else { return }
-        let snapshot = Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:generateSupports)
+        let snapshot = Project(objects: objects, material: material)
         let thumbnailSupports = supportMeshes, thumbnailLift = supportPreviewLift, thumbnailObjects = SupportScene.displayObjects(snapshot.objects, defaults: nil)
         busyMessage = "Saving project…"
         job = Task {
@@ -717,7 +700,7 @@ final class Workspace: ObservableObject {
         guard showSupports,!visibleObjects.isEmpty else { supportMeshes = []; supportMessage = nil; return }
         guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportMeshes = []; supportMessage = "Some support values are out of range."; return }
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
-        let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:supportSettings,thickness:thickness,enabled:generateSupports)
+        let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:lastUsedSupportSettings,thickness:thickness)
         // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
         presentSupports(requests.compactMap { supportCache.entry(for:$0) })
         let missing = requests.filter { supportCache.entry(for:$0) == nil }
@@ -758,18 +741,11 @@ final class Workspace: ObservableObject {
         supportCoverageNeedsReview=plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
         let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
         let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
-        supportMessage = "\(pillars.count) supports (\(pillars.filter(\.onPart).count) on the part)\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
-        if plans.contains(where: { $0.settings.algorithm == .adaptiveV1 }) {
-            let anchors = pillars.filter { $0.role == .anchor }.count
-            let reinforced = pillars.filter { $0.role == .reinforcement || $0.role == .stabilization }.count
-            let tips = pillars.compactMap(\.tipRadius)
-            let range = tips.isEmpty ? "" : " · tips \((2*tips.min()!).formatted(.number.precision(.fractionLength(2))))–\((2*tips.max()!).formatted(.number.precision(.fractionLength(2)))) mm"
-            supportMessage = "Adaptive · \(anchors) anchors · \(reinforced) stabilizing/reinforcing · \(pillars.count) total\(range) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
-            let unresolved = plans.compactMap { $0.diagnostics?.unresolvedStarts }.reduce(0,+)
-            if unresolved > 0 { supportMessage! += " · \(unresolved) unresolved starts—check Preview" }
-            let gaps=plans.compactMap {$0.diagnostics?.unresolvedSurfaceRegions}.reduce(0,+)
-            if gaps>0 {supportMessage! += " · \(gaps) surface coverage gaps—reorient or adjust spacing"}
-        }
+        supportMessage = "\(pillars.count) supports\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
+        let unresolved = plans.compactMap { $0.diagnostics?.unresolvedStarts }.reduce(0,+)
+        if unresolved > 0 { supportMessage! += " · \(unresolved) unsupported starts—check Preview" }
+        let gaps=plans.compactMap {$0.diagnostics?.unresolvedSurfaceRegions}.reduce(0,+)
+        if gaps>0 {supportMessage! += " · \(gaps) surface coverage gaps—reorient or adjust spacing"}
     }
 
     // MARK: Crash recovery
@@ -791,10 +767,10 @@ final class Workspace: ObservableObject {
     }
 
     private func writeRecovery() {
-        guard isDirty, !objects.isEmpty,supportSettings.isValid, objects.allSatisfy({ $0.supportOverride?.settings.isValid != false }) else { return }
+        guard isDirty, !objects.isEmpty, objects.allSatisfy({ $0.supports?.settings.isValid != false }) else { return }
         guard !recoveryWriting else { recoveryPending = true; return }
         recoveryWriting = true
-        let snapshot = Project(objects: objects, material: material,supportSettings:supportSettings,supportsEnabled:generateSupports), url = Self.recoveryURL
+        let snapshot = Project(objects: objects, material: material), url = Self.recoveryURL
         Task {
             try? await Task.detached(priority: .utility) {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -825,8 +801,7 @@ final class Workspace: ObservableObject {
         job = Task {
             do {
                 let project = try await Task.detached(priority: .userInitiated) { try Project.read(Data(contentsOf: url)) }.value
-                supportSettings = project.supportSettings ?? .init(); generateSupports = project.supportsEnabled ?? true
-                objects = SupportScene.materialized(project.objects, template: lastUsedSupports); material = project.material
+                objects = project.objects; material = project.material
                 selection = objects.first.map { [$0.id] } ?? []; projectURL = nil
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil; isDirty = true
                 cameraCommand = .init(action: .home)
@@ -906,8 +881,7 @@ final class Workspace: ObservableObject {
         installingProject = true
         supportCache = SupportPreviewCache(); supportMeshes = []; supportMessage = nil
         inspections = [:]; inspectionMessages = [:]; inspectedIDs = []
-        supportSettings = project.supportSettings ?? .init(); generateSupports = project.supportsEnabled ?? true
-        objects = SupportScene.materialized(project.objects, template: lastUsedSupports); material = project.material
+        objects = project.objects; material = project.material
         tab = .prepare; showExternalPrint = false; transformPanel = nil
         selection = objects.first(where: \.isVisible).map { [$0.id] } ?? []
         projectURL = url; isDirty = false

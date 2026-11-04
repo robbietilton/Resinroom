@@ -31,8 +31,7 @@ public enum AutoPreparer {
             throw ModelError.invalid("Fix the support settings and layer thickness before auto-preparing.")
         }
         var settings = settings
-        settings.algorithm = .adaptiveV1
-        let baseline = SLASupports.Settings(preset:.normal)
+        let baseline = SLASupports.Settings(preset:.medium)
         settings.spacing = min(settings.spacing,baseline.spacing)
         settings.tipRadius = max(settings.tipRadius,baseline.tipRadius)
         settings.pillarRadius = max(settings.pillarRadius,baseline.pillarRadius)

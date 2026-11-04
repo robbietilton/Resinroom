@@ -10,28 +10,28 @@ final class ObjectSupportsTests: XCTestCase {
     }
     func testOverridesRoundTripAndDuplicate() throws {
         var object = part(-20)
-        object.supportOverride = ObjectSupports(enabled: false, settings: .init(preset: .heavy))
-        let data = try Project(objects: [object], supportSettings: .init()).data()
+        object.supports = ObjectSupports(enabled: false, settings: .init(preset: .heavy))
+        let data = try Project(objects: [object]).data()
         let loaded = try Project.read(data)
         XCTAssertEqual(loaded.formatVersion, 3)
-        XCTAssertEqual(loaded.objects[0].supportOverride, object.supportOverride)
+        XCTAssertEqual(loaded.objects[0].supports, object.supports)
         let copies = try SceneDuplicator.copies(of: [object.id], in: [object])
-        XCTAssertEqual(copies.first?.supportOverride, object.supportOverride)
+        XCTAssertEqual(copies.first?.supports, object.supports)
         XCTAssertNotEqual(copies.first?.id, object.id)
         var legacy = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         legacy["formatVersion"] = 2
-        var rows = legacy["objects"] as! [[String: Any]]; rows[0].removeValue(forKey: "supportOverride"); legacy["objects"] = rows
-        XCTAssertNil(try Project.read(JSONSerialization.data(withJSONObject: legacy)).objects[0].supportOverride)
+        var rows = legacy["objects"] as! [[String: Any]]; rows[0].removeValue(forKey: "supports"); legacy["objects"] = rows
+        XCTAssertNil(try Project.read(JSONSerialization.data(withJSONObject: legacy)).objects[0].supports)
     }
     func testInvalidTransientInputDoesNotCreateNonfiniteViewportOffsets() {
         var object = part(0), settings = SLASupports.Settings(); settings.elevation = .nan
-        object.supportOverride = .init(enabled: true, settings: settings)
+        object.supports = .init(enabled: true, settings: settings)
         XCTAssertEqual(SupportScene.lift(for: object, defaults: .init()), 0)
         XCTAssertTrue(SupportScene.displayObjects([object], defaults: .init())[0].transform.isValid)
     }
     func testInvalidOverrideIsRejected() throws {
         var object = part(0), settings = SLASupports.Settings(); settings.spacing = -1
-        object.supportOverride = .init(enabled: false, settings: settings)
+        object.supports = .init(enabled: false, settings: settings)
         XCTAssertThrowsError(try Project.read(Project(objects: [object]).data()))
     }
     func testIndependentHeightsAndDisabledObjectStayOnPhysicalPlate() throws {
@@ -39,8 +39,8 @@ final class ObjectSupportsTests: XCTestCase {
         let a = part(-25)
         var b = part(0), c = part(25)
         var taller = defaults; taller.elevation = 10
-        b.supportOverride = .init(enabled: true, settings: taller)
-        c.supportOverride = .init(enabled: false, settings: defaults)
+        b.supports = .init(enabled: true, settings: taller)
+        c.supports = .init(enabled: false, settings: defaults)
         let objects = [a, b, c], lift = SupportScene.lift(objects: objects, defaults: defaults)
         let display = SupportScene.displayObjects(objects, defaults: defaults)
         XCTAssertEqual(lift, 11)
@@ -57,8 +57,8 @@ final class ObjectSupportsTests: XCTestCase {
     }
     func testExplicitOnSurvivesDefaultOffAndOffExcludesPillars() throws {
         var a = part(-20), b = part(20)
-        a.supportOverride = .init(enabled: true, settings: .init(preset: .light))
-        b.supportOverride = .init(enabled: false, settings: .init())
+        a.supports = .init(enabled: true, settings: .init(preset: .light))
+        b.supports = .init(enabled: false, settings: .init())
         let requests = SupportPreviewCache.requests(objects: [a,b], settings: .init(), thickness: 0.1, enabled: false)
         XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(requests[0].objects.map(\.id), [a.id])
@@ -67,7 +67,7 @@ final class ObjectSupportsTests: XCTestCase {
     }
     func testCompositeUsesEachRecipeForSectionsAndMesh() throws {
         let a = part(-25); var b = part(25)
-        b.supportOverride = .init(enabled: true, settings: .init(preset: .heavy))
+        b.supports = .init(enabled: true, settings: .init(preset: .heavy))
         let settings = SLASupports.Settings(preset: .light)
         let plan = try XCTUnwrap(SupportScene.plan([a,b], defaults: settings, thickness: 0.1))
         XCTAssertEqual(plan.components.count, 2)
@@ -87,7 +87,7 @@ final class ObjectSupportsTests: XCTestCase {
         let original = try XCTUnwrap(requests.first { $0.objects[0].id == a.id })
         let entry = try SupportPreviewCache.build(original)
         var cache = SupportPreviewCache(); cache.insert(entry)
-        b.supportOverride = .init(enabled: false, settings: .init(preset: .heavy))
+        b.supports = .init(enabled: false, settings: .init(preset: .heavy))
         let updated = try XCTUnwrap(SupportPreviewCache.requests(objects: [a,b], settings: settings, thickness: 0.1).first)
         XCTAssertEqual(cache.entry(for: updated)?.mesh?.id, entry.mesh?.id)
     }
@@ -96,9 +96,9 @@ final class ObjectSupportsTests: XCTestCase {
         var a = part(-25), b = part(0), c = part(25)
         var tall = SLASupports.Settings(preset: .heavy); tall.elevation = 10
         let light = SLASupports.Settings(preset: .light)
-        a.supportOverride = .init(enabled: true, settings: light)
-        b.supportOverride = .init(enabled: true, settings: tall)
-        c.supportOverride = .init(enabled: false, settings: .init())
+        a.supports = .init(enabled: true, settings: light)
+        b.supports = .init(enabled: true, settings: tall)
+        c.supports = .init(enabled: false, settings: .init())
         let objects = [a,b,c]
         let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports(objects, template: template, settings: nil, antialias: false)))
         XCTAssertEqual(file.layers.count, 38)
@@ -121,29 +121,29 @@ final class ObjectSupportsTests: XCTestCase {
     func testDifferentRecipeTreatsNeighborAsBlocker() throws {
         var roof = part(0), blocker = part(0)
         roof.transform.position.z = 15
-        blocker.supportOverride = .init(enabled: false, settings: .init())
+        blocker.supports = .init(enabled: false, settings: .init())
         let request = try XCTUnwrap(SupportPreviewCache.requests(objects: [roof, blocker], settings: .init(), thickness: 0.1).first)
         XCTAssertFalse(request.obstacles.isEmpty)
         XCTAssertThrowsError(try SupportPreviewCache.build(request))
         XCTAssertThrowsError(try SupportScene.plan([roof,blocker], defaults: .init(), thickness: 0.1))
     }
 
-    func testOlderProjectsConvertToOwnSettingsAndKeepTheirOutput() throws {
+    func testMaterializedFillsOnlyObjectsWithoutSettings() throws {
         let plateRecipe = SLASupports.Settings(preset: .light)
-        var own = SceneObject(name: "own", mesh: .calibrationBlock()); own.supportOverride = .init(enabled: false, settings: .init(preset: .heavy))
+        var own = SceneObject(name: "own", mesh: .calibrationBlock()); own.supports = .init(enabled: false, settings: .init(preset: .heavy))
         let inherited = SceneObject(name: "inherited", mesh: .calibrationBlock())
         let converted = SupportScene.materialized([own, inherited], template: .init(enabled: true, settings: plateRecipe))
-        XCTAssertEqual(converted[0].supportOverride, own.supportOverride) // Existing settings are untouched.
-        XCTAssertEqual(converted[1].supportOverride, .init(enabled: true, settings: plateRecipe))
+        XCTAssertEqual(converted[0].supports, own.supports) // Existing settings are untouched.
+        XCTAssertEqual(converted[1].supports, .init(enabled: true, settings: plateRecipe))
         XCTAssertEqual(SupportScene.settings(for: converted[1], defaults: nil), SupportScene.settings(for: inherited, defaults: plateRecipe))
     }
 
     func testPlateSliceAndExportUseEachObjectsOwnSettingsWithNoSharedRecipe() throws {
         var part = SceneObject(name: "part", mesh: .calibrationBlock()); part.transform.scale = 0.2
-        part.supportOverride = .init(enabled: true, settings: .init(preset: .normal))
+        part.supports = .init(enabled: true, settings: .init(preset: .medium))
         let slice = try PlateSlice(objects: [part], thickness: 0.05, supports: nil, isCancelled: { false })
         XCTAssertNotNil(slice.supports)
-        var off = part; off.supportOverride?.enabled = false
+        var off = part; off.supports?.enabled = false
         XCTAssertNil(try PlateSlice(objects: [off], thickness: 0.05, supports: nil, isCancelled: { false }).supports)
         let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
         let supported = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([part], template: template, settings: nil, antialias: false)))

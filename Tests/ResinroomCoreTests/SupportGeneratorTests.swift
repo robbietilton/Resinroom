@@ -52,7 +52,7 @@ final class SupportGeneratorTests: XCTestCase {
         let plan = try SLASupports.plan([try box([30, 20, 4])], settings: s, thickness: 0.05)
         XCTAssertEqual(plan.lift, 6) // 1 mm pad + 5 mm elevation.
         XCTAssertTrue((40...120).contains(plan.pillars.count), "\(plan.pillars.count) pillars")
-        XCTAssertTrue(plan.pillars.allSatisfy { !$0.onPart && $0.bottom == s.padThickness && abs($0.top - plan.lift) < 1e-9 })
+        XCTAssertTrue(plan.pillars.allSatisfy { !$0.onPart && $0.bottom == s.padThickness && abs(($0.contactZ ?? $0.top) - plan.lift) < 1e-9 })
         XCTAssertTrue(plan.pillars.allSatisfy { abs($0.x) <= 15.01 && abs($0.y) <= 10.01 })
         // Every point of the underside is within the cover distance (0.75 × spacing) of a tip, plus grid rounding.
         var worst = 0.0
@@ -79,9 +79,11 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertTrue(capPillars.allSatisfy { $0.onPart && abs($0.bottom - (2 + plan.lift)) < 0.15 })
         // Discs: pad below the pad top, tips taper to the contact radius at both ends, nothing above the contact.
         let p = try XCTUnwrap(capPillars.first)
-        XCTAssertEqual(plan.discs(at: p.top - 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, s.tipRadius, accuracy: 0.01)
-        XCTAssertEqual(plan.discs(at: p.bottom + 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, s.tipRadius, accuracy: 0.01)
-        XCTAssertEqual(plan.discs(at: (p.top + p.bottom) / 2).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, s.pillarRadius)
+        let tip = try XCTUnwrap(p.tipRadius), shaft = try XCTUnwrap(p.shaftRadius) // Each contact has its own sizes.
+        XCTAssertLessThan(tip, shaft)
+        XCTAssertEqual(plan.discs(at: p.top - 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, tip, accuracy: 0.01)
+        XCTAssertEqual(plan.discs(at: p.bottom + 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, tip, accuracy: 0.01)
+        XCTAssertEqual(plan.discs(at: (p.top + p.bottom) / 2).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, shaft)
         XCTAssertNil(plan.discs(at: p.top + 0.5).first { $0.x == p.x && $0.y == p.y })
         XCTAssertEqual(plan.discs(at: 0.5).count, plan.pillars.filter { !$0.onPart }.count) // Pad only under pad-landing pillars.
     }
@@ -106,7 +108,7 @@ final class SupportGeneratorTests: XCTestCase {
         // Tilted 60°: the bottom gets sparser attachment while its lowest edge retains a row of tips along X.
         var steep = try box([30, 20, 4]); steep.transform.rotation.x = 60; steep.dropToPlate()
         let b = try SLASupports.plan([steep], settings: s, thickness: 0.05)
-        let low = b.pillars.filter { $0.top < b.lift + 0.1 }
+        let low = b.pillars.filter { ($0.contactZ ?? $0.top) < b.lift + 0.1 }
         XCTAssertGreaterThanOrEqual(low.count, 10)
         XCTAssertLessThan(b.pillars.count, a.pillars.count)
         XCTAssertTrue(b.pillars.contains { $0.top > b.lift+5 }, "Steep undersides still need distributed attachment")
@@ -116,7 +118,7 @@ final class SupportGeneratorTests: XCTestCase {
 
 final class SupportPreviewTests: XCTestCase {
     func testPresetsAndValidation() {
-        XCTAssertEqual(SLASupports.Settings(preset: .normal), SLASupports.Settings())
+        XCTAssertEqual(SLASupports.Settings(preset: .medium), SLASupports.Settings())
         XCTAssertEqual(SLASupports.Settings(preset: .heavy).preset, .heavy)
         var custom = SLASupports.Settings(); custom.spacing = 3.3
         XCTAssertNil(custom.preset); XCTAssertTrue(custom.isValid)
@@ -130,7 +132,7 @@ final class SupportPreviewTests: XCTestCase {
         let plan = try SLASupports.plan([cap], settings: .init(), thickness: 0.05)
         let mesh = try XCTUnwrap(try plan.mesh())
         XCTAssertEqual(mesh.bounds.minimum.z, Float(-plan.lift), accuracy: 1e-4) // Pad bottom at the lowered plate.
-        XCTAssertEqual(mesh.bounds.maximum.z, 0, accuracy: 1e-4)                  // Tips touch the part's underside.
+        XCTAssertEqual(mesh.bounds.maximum.z, 0, accuracy: 0.1)                   // Tips embed slightly into the underside.
         XCTAssertGreaterThan(SLASupports.volume(plan), 0)
         XCTAssertNil(try SLASupports.Plan(settings: .init(), lift: 6, pillars: []).mesh())
     }

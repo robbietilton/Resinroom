@@ -292,7 +292,7 @@ struct WorkspaceView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
                             Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
-                            Text("Supports: \(object.supportOverride.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
+                            Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         if object.isVisible && !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
@@ -729,6 +729,7 @@ struct PrinterSheet: View {
 /// One support switch controls both the viewport and print output. Diameters are shown; radii are stored.
 struct SupportSettingsView: View {
     @ObservedObject var workspace: Workspace
+    @AppStorage("supportAdvancedExpanded") private var advancedExpanded = false
     var body: some View {
         PrintSettingsCard {
             HStack {
@@ -750,45 +751,31 @@ struct SupportSettingsView: View {
                 Text("Mixed settings · A change applies to that value on every selected object.")
                     .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            VStack(spacing: 14) {
-            HStack {
-                Text("Preset")
-                Spacer(minLength: 12)
-                NeutralDropdown(selection: Binding(get: { presetLabel },
-                                                   set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) {
-                                                       var settings = SLASupports.Settings(preset: preset)
-                                                       settings.padBevel = workspace.editedSupportSettings.padBevel
-                                                       workspace.editSupportSettings { $0 = settings }
-                                                   } }),
-                                options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
-                                    + (SLASupports.Settings.Preset(rawValue: presetLabel) == nil ? [DropdownOption(presetLabel)] : []),
-                                label: "Support preset",fontSize:11).frame(width: 104)
-            }
-            groupDivider
-            VStack(spacing: 8) {
-                field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
-                    .help(workspace.editedSupportSettings.algorithm == .adaptiveV1 ? "Baseline contact diameter. Adaptive supports strengthen anchors and reinforcement and use smaller tips for ordinary coverage.":"Diameter where each support touches the model.")
-                field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-                field("Spacing", \.spacing, unit: "mm")
-                field("Lift above pad", \.elevation, unit: "mm")
-                field("Overhang angle", \.overhangAngle, unit: "°")
-                    .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
-            }
-            groupDivider
-            VStack(spacing: 12) {
-            HStack {
-                Text("Brace tall pillars")
-                Spacer()
-                Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))
-                    .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
-            }
-            HStack {
-                Text("Scraper edge")
-                Spacer()
-                Toggle("Scraper edge",isOn: supportBinding(\.padBevel))
-                    .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
-            }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
-            }
+            VStack(alignment: .leading, spacing: 12) {
+                presetPicker
+                DisclosureGroup("Advanced", isExpanded: $advancedExpanded) {
+                    VStack(spacing: 8) {
+                        field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+                            .help("Baseline contact diameter. Contacts that carry more load get larger tips; ordinary coverage gets smaller ones.")
+                        field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
+                        field("Spacing", \.spacing, unit: "mm")
+                        field("Lift above pad", \.elevation, unit: "mm")
+                        field("Overhang angle", \.overhangAngle, unit: "°")
+                            .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
+                        HStack {
+                            Text("Brace tall pillars")
+                            Spacer()
+                            Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))
+                                .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                        }
+                        HStack {
+                            Text("Scraper edge")
+                            Spacer()
+                            Toggle("Scraper edge",isOn: supportBinding(\.padBevel))
+                                .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                        }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
+                    }.padding(.top, 8)
+                }
             }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil || workspace.selectedObjects.isEmpty)
             if workspace.canApplySupportsToAll {
                 Button("Apply to all objects", action: workspace.applySupportsToAll).buttonStyle(SurfaceButtonStyle())
@@ -807,8 +794,30 @@ struct SupportSettingsView: View {
         let selected = workspace.selectedObjects
         return selected.isEmpty ? "No object selected" : selected.count == 1 ? selected[0].name : "\(selected.count) objects selected"
     }
+    /// Light, Medium and Heavy change contact density and sizing. Edited values appear as Custom.
+    private var presetPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 2) {
+                ForEach(SLASupports.Settings.Preset.allCases) { preset in
+                    Button {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        var settings = SLASupports.Settings(preset: preset)
+                        settings.padBevel = workspace.editedSupportSettings.padBevel
+                        workspace.editSupportSettings { $0 = settings }
+                    } label: {
+                        Text(preset.rawValue).font(.system(size: 11)).frame(maxWidth: .infinity).frame(height: 24).contentShape(Rectangle())
+                    }
+                    .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, selected: presetLabel == preset.rawValue))
+                    .accessibilityAddTraits(presetLabel == preset.rawValue ? .isSelected : [])
+                }
+            }.padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
+            if SLASupports.Settings.Preset(rawValue: presetLabel) == nil, !workspace.selectedObjects.isEmpty {
+                Text(presetLabel == "Mixed" ? "Mixed levels" : "Custom values").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+    }
     private var presetLabel: String {
-        let names = Set(workspace.selectedObjects.compactMap { $0.supportOverride?.settings.displayName })
+        let names = Set(workspace.selectedObjects.compactMap { $0.supports?.settings.displayName })
         return names.count > 1 ? "Mixed" : workspace.editedSupportSettings.displayName
     }
     private func supportBinding<T>(_ path: WritableKeyPath<SLASupports.Settings, T>) -> Binding<T> {

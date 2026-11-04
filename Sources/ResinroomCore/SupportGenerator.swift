@@ -7,9 +7,8 @@ import simd
 /// dimensions. Preview/slicing share their profiles. Not physically calibrated.
 public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
-        public enum Algorithm: Int, Sendable, Codable { case uniform = 0, adaptiveV1 = 1 }
-        public var algorithm: Algorithm = .uniform // Missing key preserves saved legacy recipes.
-        public var maximumPillarRadius: Double { algorithm == .uniform ? pillarRadius : min(2,max(0.7,pillarRadius*1.4)) }
+        /// Anchors and reinforcement use thicker pillars than the baseline `pillarRadius`.
+        public var maximumPillarRadius: Double { min(2,max(0.7,pillarRadius*1.4)) }
         public var padRadius: Double { max(maximumPillarRadius+padMargin,spacing*0.75) }
         public var elevation = 5.0      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
@@ -28,7 +27,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, braceRadius, braceSpan, braceMinHeight, algorithm
+            case bracing, braceRadius, braceSpan, braceMinHeight
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -39,27 +38,25 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            algorithm = try c.decodeIfPresent(Algorithm.self,forKey:.algorithm) ?? .uniform
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
         }
 
         public enum Preset: String, CaseIterable, Identifiable, Sendable {
-            case adaptive = "Adaptive", light = "Light", normal = "Normal", heavy = "Heavy"
+            case light = "Light", medium = "Medium", heavy = "Heavy"
             public var id: String { rawValue }
         }
         /// Starting points only; none has been validated in a print yet.
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .adaptive: algorithm = .adaptiveV1
             case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4
-            case .normal: break
+            case .medium: break
             case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
-        public var displayName: String { preset?.rawValue ?? (algorithm == .adaptiveV1 ? "Adaptive (Custom)" : "Custom") }
+        public var displayName: String { preset?.rawValue ?? "Custom" }
         public var preset: Preset? {
             Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; return candidate == self }
         }
@@ -285,22 +282,20 @@ public enum SLASupports {
         }
         var result = Plan(settings:settings,lift:settings.padThickness+settings.elevation,pillars:plans.flatMap(\.pillars))
         guard result.pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
-        if settings.algorithm == .adaptiveV1 {
-            var diagnostics=Plan.Diagnostics(analysisPitch:0.5,analyzedLayers:0,unresolvedStarts:0)
-            for plan in plans {
-                if let d=plan.diagnostics {
-                    diagnostics.analysisPitch=max(diagnostics.analysisPitch,d.analysisPitch)
-                    diagnostics.analyzedLayers += d.analyzedLayers
-                    diagnostics.unresolvedStarts += d.unresolvedStarts
-                    diagnostics.repairedStarts += d.repairedStarts
-                    diagnostics.unresolvedPoints += d.unresolvedPoints
-                    diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
-                    diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints
-                    diagnostics.prunedContacts += d.prunedContacts
-                }
+        var diagnostics=Plan.Diagnostics(analysisPitch:0.5,analyzedLayers:0,unresolvedStarts:0)
+        for plan in plans {
+            if let d=plan.diagnostics {
+                diagnostics.analysisPitch=max(diagnostics.analysisPitch,d.analysisPitch)
+                diagnostics.analyzedLayers += d.analyzedLayers
+                diagnostics.unresolvedStarts += d.unresolvedStarts
+                diagnostics.repairedStarts += d.repairedStarts
+                diagnostics.unresolvedPoints += d.unresolvedPoints
+                diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
+                diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints
+                diagnostics.prunedContacts += d.prunedContacts
             }
-            result.diagnostics=diagnostics
         }
+        result.diagnostics=diagnostics
         result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
         result.pad = try SupportRaft.layout(centers:result.pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
             radius:settings.padRadius,height:settings.padThickness,
@@ -309,68 +304,7 @@ public enum SLASupports {
     }
     private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,
                                   isCancelled: @Sendable () -> Bool) throws -> Plan {
-        if settings.algorithm == .adaptiveV1 {
-            return try AdaptiveSupportPlanner.plan(objects,settings:settings,thickness:thickness,isCancelled:isCancelled)
-        }
-        let world = SupportGeometry(objects)
-        guard !world.triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
-        let lift = settings.padThickness + settings.elevation, cover = settings.spacing * 0.75
-        let denseNormal = cos(settings.overhangAngle * .pi / 180)
-        var points = PointGrid(cell: cover)
-
-        // 1. Lowest points and edges (no lower neighbour) need tips even when their faces are steep enough to
-        //    hold themselves: a downward point, or the bottom edge of a tilted part. Placed first so faces
-        //    fill in around these exact contacts rather than crowding them out.
-        let minima = world.localMinima()
-        for vertex in minima.points { points.insert(vertex, minimumDistance: cover) }
-        for (a, b) in minima.edges {
-            let steps = max(Int((simd_distance(a, b) / (settings.spacing / 2)).rounded(.up)), 1)
-            for i in 0...steps { points.insert(a + (b - a) * (Double(i) / Double(steps)), minimumDistance: cover) }
-        }
-
-        // 2. All downward faces need distributed attachment, even when individually steep enough to grow
-        //    between layers. A hard angle cutoff leaves a corner-balanced solid on one tip. Increase spacing
-        //    continuously beyond the dense-support angle instead; exactly vertical/upward faces are excluded.
-        for (index, t) in world.triangles.enumerated() {
-            if index.isMultiple(of: 4096), isCancelled() { throw CancellationError() }
-            let n = simd_cross(t.1 - t.0, t.2 - t.0), length = simd_length(n)
-            guard length > 1e-12 else { continue }
-            let downward = -n.z / length
-            guard downward > 1e-4 else { continue }
-            let spacingScale = 1 + 3 * max(0, 1 - downward / denseNormal)
-            let faceCover = cover * spacingScale
-            let longest = max(simd_distance(t.0, t.1), simd_distance(t.1, t.2), simd_distance(t.2, t.0))
-            let steps = max(Int((longest / (settings.spacing * spacingScale / 2)).rounded(.up)), 1)
-            // Centroid first so small faces still get a candidate.
-            points.insert((t.0 + t.1 + t.2) / 3, minimumDistance: faceCover)
-            for i in 0...steps { for j in 0...(steps - i) {
-                if j == 0, i.isMultiple(of: 64), isCancelled() { throw CancellationError() }
-                let u = Double(i) / Double(steps), v = Double(j) / Double(steps)
-                points.insert(t.0 + (t.1 - t.0) * u + (t.2 - t.0) * v, minimumDistance: faceCover)
-            } }
-        }
-        // 3. Drop each contact straight down to the first part surface, or to the pad.
-        var pillars: [Pillar] = []
-        for (index, p) in points.all.enumerated() {
-            if index.isMultiple(of: 1024), isCancelled() { throw CancellationError() }
-            let hit = world.highestSurface(belowX: p.x, y: p.y, z: p.z - 0.05, radius: settings.pillarRadius)
-            // The first surface below facing down means the contact is inside a part (touching/overlapping parts).
-            if hit?.facesDown == true { continue }
-            let below = hit?.z
-            let top = p.z + lift, bottom = below.map { $0 + lift } ?? settings.padThickness
-            // A part surface within one tip length below already holds this point up.
-            guard below == nil || top - bottom >= settings.tipLength else { continue }
-            pillars.append(Pillar(x: p.x, y: p.y, top: top, bottom: bottom, onPart: below != nil))
-        }
-        guard pillars.count <= 50_000 else { throw ModelError.invalid("This part would need more than 50,000 supports. Check its orientation and size.") }
-        var plan = Plan(settings: settings, lift: lift, pillars: pillars)
-        plan.objectIDs = Set(objects.map(\.id))
-        plan.pad = try SupportRaft.layout(centers: pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
-                                         radius: settings.padRadius,
-                                         height: settings.padThickness,pillarRadius: settings.maximumPillarRadius,
-                                         beveled: settings.padBevel,isCancelled: isCancelled)
-        if settings.bracing { plan.braces = braces(for: pillars, settings: settings, lift: lift, world: world) }
-        return plan
+        try AdaptiveSupportPlanner.plan(objects,settings:settings,thickness:thickness,isCancelled:isCancelled)
     }
 }
 

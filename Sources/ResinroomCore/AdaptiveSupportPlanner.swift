@@ -75,6 +75,21 @@ enum AdaptiveSupportPlanner {
             else if !points.all.contains(where:{simd_distance($0,contact)<s.spacing}) { missingStarts += 1 }
         }
 
+        // A long lowest edge prints first as a thin strip, and one anchor would hold it only at its centre.
+        // Give it a protected row of contacts. Edges of flat bottoms are left to surface coverage below.
+        let flatFaces=world.triangles.filter { t in
+            let n=simd_cross(t.1-t.0,t.2-t.0),length=simd_length(n)
+            return length>1e-12 && -n.z/length>cos(5.0 * .pi/180)
+        }
+        for (a,b) in world.localMinima().edges {
+            try check()
+            // Geometric, so a flat bottom gets the same supports however it is triangulated.
+            let middle=(a+b)/2
+            if flatFaces.contains(where:{ SupportGeometry.height(of:$0,x:middle.x,y:middle.y).map { abs($0-middle.z)<1e-4 } ?? false }) { continue }
+            let steps=max(Int((simd_distance(a,b)/s.spacing).rounded(.up)),1)
+            for i in 0...steps { add(a+(b-a)*(Double(i)/Double(steps)),role:.stabilization,distance:s.spacing/2) }
+        }
+
         // Physical surface sampling, not one seed per triangle.
         // Same planar surface with a different triangulation gets the same samples.
         let samplePitch=min(0.75,cover/2),normalThreshold=cos(s.overhangAngle * .pi/180)

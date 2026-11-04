@@ -14,7 +14,7 @@ for input in [[first],[first,second]] {
  let result=try AutoPreparer.prepare(input,settings:.init(preset:.light),progress:{print($0)})
  let plan=result.supports,s=plan.settings
  precondition(result.objects.map(\.id)==input.map(\.id))
- precondition(s.algorithm == .adaptiveV1 && plan.diagnostics?.unresolvedStarts == 0)
+ precondition(plan.diagnostics?.unresolvedStarts == 0)
  precondition(plan.pillars.contains {$0.role == .anchor} && plan.pillars.contains {$0.role == .overhang})
  for p in plan.pillars {
   let radius=p.onPart ? (p.shaftRadius ?? s.pillarRadius):s.padRadius

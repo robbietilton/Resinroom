@@ -29,8 +29,6 @@ struct CameraCommand { enum Action { case home }; let action:Action }
 @MainActor final class Workspace {
     var objects:[SceneObject] = [] { didSet { scheduleSupportPlan(); scheduleInspections() } }
     var material:MaterialProfile? { didSet { scheduleSupportPlan() } }
-    var supportSettings = SLASupports.Settings() { didSet { scheduleSupportPlan() } }
-    var generateSupports = true { didSet { scheduleSupportPlan() } }
     var selection:Set<UUID> = []
     var busyMessage:String?,pendingImport:URL?,errorMessage:String?,transformPanel:Int? = 1
     var importUnitDialogActive = false,importQueue:[URL] = [],interactionStart:Int?
@@ -61,9 +59,10 @@ let checks = #"""
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:directory) }
         var hidden = SceneObject(name:"Hidden",mesh:.calibrationBlock()); hidden.isVisible = false
-        let visible = SceneObject(name:"Visible",mesh:.calibrationBlock())
+        var visible = SceneObject(name:"Visible",mesh:.calibrationBlock())
         var settings = SLASupports.Settings(); settings.spacing = 4.2
-        let project = Project(objects:[hidden,visible],supportSettings:settings,supportsEnabled:false)
+        visible.supports = ObjectSupports(enabled:false,settings:settings)
+        let project = Project(objects:[hidden,visible])
         let url = directory.appendingPathComponent("test.resin"); try project.data().write(to:url)
         let workspace = Workspace(),old = SceneObject(name:"Unsaved",mesh:.calibrationBlock())
         workspace.objects = [old]; workspace.supportStarts = 0; workspace.inspectionStarts = 0
@@ -86,7 +85,7 @@ let checks = #"""
         precondition(workspace.errorMessage == nil && workspace.openingProjectURL == nil)
         precondition(workspace.objects.map(\.id) == project.objects.map(\.id))
         precondition(!workspace.isDirty && workspace.projectURL == url && workspace.tab == .prepare)
-        precondition(workspace.supportSettings == settings && !workspace.generateSupports)
+        precondition(workspace.objects.map(\.supports) == project.objects.map(\.supports))
         precondition(workspace.selection == [visible.id])
         precondition(workspace.documentRevision != identity && !workspace.canUndo && !workspace.canRedo)
         precondition(workspace.supportStarts == 1 && workspace.inspectionStarts == 1,"Start derived work once after all settings are installed")

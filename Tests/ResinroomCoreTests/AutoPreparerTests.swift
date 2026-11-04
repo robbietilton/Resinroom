@@ -3,7 +3,7 @@ import simd
 @testable import ResinroomCore
 
 final class AutoPreparerTests: XCTestCase {
-    private let settings = SLASupports.Settings(preset: .normal)
+    private let settings = SLASupports.Settings(preset: .medium)
     func testPreparesWholePlateWithSupportClearanceAndPreservesModels() throws {
         let original = (0..<3).map { i -> SceneObject in
             var object = SceneObject(name: "Part \(i)",mesh: .calibrationBlock())
@@ -103,7 +103,6 @@ final class AutoPreparerTests: XCTestCase {
         sparse.braceRadius = 0.1; sparse.bracing = false
         let result = try AutoPreparer.prepare([object],settings:sparse)
         let settings = result.supports.settings
-        XCTAssertEqual(settings.algorithm,.adaptiveV1)
         XCTAssertLessThanOrEqual(settings.spacing,3)
         XCTAssertEqual(settings.tipRadius,0.2)
         XCTAssertEqual(settings.pillarRadius,0.5)

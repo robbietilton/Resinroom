@@ -1781,3 +1781,16 @@ User test: select one object, change preset; select another and confirm it's ind
 Note: run tests via `bash Scripts/test.sh` or export `RESINROOM_IMPORT_HELPER` first, or 6 native import tests fail. The debug suite now exceeds 10 minutes; prefer `-c release`.
 
 Sidebar edge timing (2026-11-04, user's choice): cursor and line now share one 60 ms hover delay (`SidebarEdge.hoverDelay`), replacing 75 ms and 200 ms; the line still fades in over 0.1 s and a press shows both at once. Build and resize check pass; relaunched; feel not exercised by the agent.
+
+
+## One support engine: Light / Medium / Heavy — 2026-11-04
+
+User decision after a preset review on airpod-case and v1-right, flat and tilted 35°: the uniform method dropped blocked contacts and left 16.5 mm unsupported overhang gaps on the tilted AirPods case at Light/Normal; the adaptive planner kept gaps ≤ 5 mm at all three densities with similar or less resin on the tilted keyboard. No level has been validated in a physical print.
+- Adaptive planner is the only engine. Uniform planner, `Algorithm`, and the Adaptive/Normal presets removed. Presets: Light (spacing 4, tip Ø 0.3, pillar Ø 0.8), Medium (3, 0.4, 1.0), Heavy (2.2, 0.6, 1.4); baselines, with per-contact sizes derived from them.
+- **New planner rule (found in this review):** a long lowest edge had one anchor at its centre, with the next contacts 1–2 mm up the slope. Lowest edges not on a near-flat (within 5°) downward face now get protected stabilization contacts at the support spacing. The flat check is geometric, so the result doesn't depend on triangulation (covered by the retessellation test). A 30 mm edge on a 60°-tilted block: 11 contacts spanning it, max gap 3 mm.
+- Panel: on/off switch, Light/Medium/Heavy segmented control, collapsed Advanced section (remembered) with the individual values; edits show "Custom values". Summary reads "N supports · about X ml".
+- New objects always start on, at the last-used level (`lastUsedSupportSettings`, in UserDefaults). `generateSupports`, project-level support settings and the export preference are gone. `SceneObject.supportOverride` renamed `supports`.
+- Standing rule from the user: the app is unreleased with no saved files, so no backward compatibility; delete replaced code.
+Final preset results (supports / resin ml / worst gap mm / plan s), AirPods flat: L 142/2.4/5.0/0.27, M 237/3.0/5.0/0.26, H 471/6.5/4.4/0.31. AirPods 35°: L 161/3.4/5.0/0.33, M 246/5.1/4.9/0.34, H 446/12.0/3.2/0.44. Keyboard flat: L 987/16.8/4.8/0.64, M 1677/19.1/4.3/0.57, H 2962/28.7/3.2/0.58. Keyboard 35°: L 1218/61.6/4.7/1.19, M 1706/87.4/4.0/1.34, H 3182/227.8/3.1/2.17. All: 0 unsupported layer starts at 0.5 mm analysis.
+Validation: helper-enabled `swift test -c release` 222 tests, 2 optional skips, 0 failures; `check-project-loading` and `check-sidebar-resize` updated and run; Release build ok; relaunched. Panel not exercised by the agent.
+Known: tilted wide parts use far more resin than the part itself (keyboard 21 ml part, 87 ml supports at Medium, 35°). Next: small test part at all three levels on one plate when the printer is free; tune tip sizes from that.
