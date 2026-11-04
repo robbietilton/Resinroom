@@ -1626,3 +1626,7 @@ Removed the Show issues toggle and complete top-right status/legend/layer text o
 Current-layer, whole-plate, opened-print-file and support-coverage issue entries now use a shared full-width button row with 10pt padding, quiet input-surface fill, hover/pressed feedback, severity icon, layer/location subtitle and trailing chevron. Entire row including padding/issue text activates the existing layer navigation. Model checks similarly make the whole model entry clickable with hover feedback to select it and expand mesh details. Success summaries remain informational.
 
 Release build passed. No UI automation. Relaunching for manual validation of row hover/clicks and clean slice canvas in both appearances.
+
+## Support toggle accent match — 2026-11-03
+
+All three Supports switches now use AccentSwitchStyle with an enabled on-track filled directly by AppTheme.accent, matching the active main tab in Light and Dark appearances. A white thumb, disabled opacity and brief state animation are provided. Native switch accessibility representation preserves toggle labeling/state/actions. This avoids the native switch tint's appearance-dependent color adjustment. Release build succeeded. Relaunching for manual color comparison.

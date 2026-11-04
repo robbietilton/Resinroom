@@ -734,7 +734,7 @@ struct SupportSettingsView: View {
                 Text("Supports")
                 Spacer()
                 Toggle("Supports", isOn: $workspace.generateSupports)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
                     .tint(AppTheme.accent)
             }
         } content: {
@@ -769,13 +769,13 @@ struct SupportSettingsView: View {
                 Text("Brace tall pillars")
                 Spacer()
                 Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
             }
             HStack {
                 Text("Scraper edge")
                 Spacer()
                 Toggle("Scraper edge",isOn: $workspace.supportSettings.padBevel)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
+                    .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
             }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
             }
             }.disabled(!workspace.generateSupports)

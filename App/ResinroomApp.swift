@@ -113,6 +113,39 @@ struct NeutralButtonStyle: ButtonStyle {
     }
 }
 
+/// Uses the exact app accent instead of the native switch's appearance-dependent tint.
+struct AccentSwitchStyle: ToggleStyle {
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let width: CGFloat = controlSize == .mini ? 32 : 42
+        let height: CGFloat = controlSize == .mini ? 18 : 24
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            Capsule()
+                .fill(configuration.isOn ? AppTheme.accent : AppTheme.controlPressed)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
+                        .frame(width: height - 4, height: height - 4)
+                        .padding(2)
+                }
+                .frame(width: width, height: height)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .animation(.easeInOut(duration: 0.12), value: configuration.isOn)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+        }
+    }
+}
+
 struct DropdownOption: Equatable {
     let value: String
     let title: String
