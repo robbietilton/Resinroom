@@ -482,16 +482,12 @@ private struct SidebarEdge: View {
     @State private var moved = false
     @State private var hovered = false
     @State private var overEdgeLine = false
-    @State private var cursorReady = false
-    @State private var dwelled = false
+    @State private var settled = false
     @State private var cursorPushed = false
     /// A pointer passing over the edge changes nothing; a press shows both the cursor and the line at once.
-    private static let cursorDelay: Duration = .milliseconds(75)
-    private static let highlightDelay: Duration = .milliseconds(200)
+    private static let hoverDelay: Duration = .milliseconds(60)
     private var grabbing: Bool { pressed && (moved || visible) }
-    /// The cursor responds sooner than the line, so the edge feels grabbable as soon as the pointer settles.
-    private var showsResizeCursor: Bool { cursorReady || grabbing }
-    private var lineLit: Bool { dwelled || grabbing }
+    private var active: Bool { settled || grabbing }
 
     private func apply(_ change: () -> Void) {
         var transaction = Transaction(); transaction.disablesAnimations = true
@@ -510,7 +506,7 @@ private struct SidebarEdge: View {
                 }
             }
             Rectangle()
-                .fill(lineLit ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
+                .fill(active ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
                 .frame(width: 1)
                 .frame(maxWidth: .infinity, alignment: visible ? .center : (trailing ? .leading : .trailing))
         }
@@ -553,22 +549,19 @@ private struct SidebarEdge: View {
             if !active { drag = nil; moved = false } // Also resets on cancellation, not only mouse-up.
         }
         .task(id: overEdgeLine) {
-            guard overEdgeLine else { cursorReady = false; dwelled = false; return }
-            try? await Task.sleep(for: Self.cursorDelay)
+            guard overEdgeLine else { settled = false; return }
+            try? await Task.sleep(for: Self.hoverDelay)
             guard !Task.isCancelled else { return }
-            cursorReady = true
-            try? await Task.sleep(for: Self.highlightDelay - Self.cursorDelay)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.1)) { dwelled = true }
+            withAnimation(.easeOut(duration: 0.1)) { settled = true }
         }
-        .onChange(of: showsResizeCursor) { _, active in
+        .onChange(of: active) { _, active in
             guard active != cursorPushed else { return }
             cursorPushed = active
             if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
         }
         .onDisappear {
             if cursorPushed { NSCursor.pop(); cursorPushed = false }
-            hovered = false; overEdgeLine = false; cursorReady = false; dwelled = false; drag = nil; moved = false
+            hovered = false; overEdgeLine = false; settled = false; drag = nil; moved = false
         }
         .help(visible ? "" : "Show " + title)
         .accessibilityElement()
