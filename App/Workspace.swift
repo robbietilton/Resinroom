@@ -14,7 +14,7 @@ final class Workspace: ObservableObject {
     let xrayDensity: Double = 3.5
     let xrayExposure: Double = 0.25
     let xrayContrast: Double = 2.2
-    var xrayInvert: Bool { AppTheme.isLight }
+    let xrayInvert = false
     let xrayBlur = false
     let xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]

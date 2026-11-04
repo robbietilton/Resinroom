@@ -33,13 +33,13 @@ func sphere(_ center:SIMD3<Float>,_ radius:Float) -> XRayGPU.Draw {
     }}
     return draw(p,indices)
 }
-func render(_ draws:[XRayGPU.Draw],vp:simd_float4x4=matrix_identity_float4x4,clip:Float?=nil,invert:Bool=false,size:Int=128,opacity:Float=1) throws -> ([Float],Double) {
+func render(_ draws:[XRayGPU.Draw],vp:simd_float4x4=matrix_identity_float4x4,clip:Float?=nil,invert:Bool=false,size:Int=128,opacity:Float=1,ink:Float=1) throws -> ([Float],Double) {
     let d=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba32Float,width:size,height:size,mipmapped:false)
     d.storageMode = .shared; d.usage = [.renderTarget,.shaderRead]
     let output=device.makeTexture(descriptor:d)!
     let pass=MTLRenderPassDescriptor();pass.colorAttachments[0].texture=output
     let command=queue.makeCommandBuffer()!
-    try renderer.encode(command:command,pass:pass,size:CGSize(width:size,height:size),vp:vp,draws:draws,density:1,exposure:0,contrast:1,invert:invert,blur:false,grain:false,clip:clip,opacity:opacity)
+    try renderer.encode(command:command,pass:pass,size:CGSize(width:size,height:size),vp:vp,draws:draws,density:1,exposure:0,contrast:1,invert:invert,blur:false,grain:false,clip:clip,opacity:opacity,ink:ink)
     let t=renderer.opticalDepth!,buffer=device.makeBuffer(length:t.width*t.height*4,options:.storageModeShared)!
     let b=command.makeBlitCommandEncoder()!
     b.copy(from:t,sourceSlice:0,sourceLevel:0,sourceOrigin:.init(x:0,y:0,z:0),sourceSize:.init(width:t.width,height:t.height,depth:1),to:buffer,destinationOffset:0,destinationBytesPerRow:t.width*4,destinationBytesPerImage:t.width*t.height*4)
@@ -55,6 +55,22 @@ func center(_ a:[Float]) -> Float { let n=Int(sqrt(Double(a.count)));return a[(n
 func close(_ a:Float,_ b:Float,_ message:String) { precondition(abs(a-b)<0.0001,"\(message): \(a) != \(b)") }
 let a=cube([-0.5,-0.5,0.2],[0.5,0.5,0.8])
 let (single,_)=try render([a]);close(center(single),0.6*0.035,"Closed cube thickness")
+_ = try render([a],ink:1)
+let whitePixels = lastPixels
+let (blackDepth,_) = try render([a],ink:0)
+let blackPixels = lastPixels
+precondition(single == blackDepth, "Ink color changed attenuation")
+for i in 0..<(128*128) {
+    close(blackPixels[i*4+3],whitePixels[i*4+3],"Black and white ghost opacity")
+    close(blackPixels[i*4],0,"Black ghost ink")
+    close(whitePixels[i*4],whitePixels[i*4+3],"White premultiplied ghost ink")
+}
+_ = try render([a],opacity:0.5,ink:0)
+let pixel = (64*128+64)*4
+close(lastPixels[pixel+3],blackPixels[pixel+3]*0.5,"Black support opacity")
+_ = try render([a,a],ink:0)
+precondition(lastPixels[pixel+3] > blackPixels[pixel+3],"Overlaps must darken the light background more")
+print("PASS black/white ghost ink preserves attenuation and opacity, half-opacity supports, and overlap response")
 let b=cube([-0.3,-0.3,0.3],[0.3,0.3,0.7],mu:2)
 let (nested,_)=try render([a,b]);close(center(nested),(0.6+0.4*2)*0.035,"Nested densities")
 let (reversed,_)=try render([b,a]);close(center(reversed),center(nested),"Order independence")

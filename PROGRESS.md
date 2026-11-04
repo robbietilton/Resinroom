@@ -1630,3 +1630,9 @@ Release build passed. No UI automation. Relaunching for manual validation of row
 ## Support toggle accent match — 2026-11-03
 
 All three Supports switches now use AccentSwitchStyle with an enabled on-track filled directly by AppTheme.accent, matching the active main tab in Light and Dark appearances. A white thumb, disabled opacity and brief state animation are provided. Native switch accessibility representation preserves toggle labeling/state/actions. This avoids the native switch tint's appearance-dependent color adjustment. Release build succeeded. Relaunching for manual color comparison.
+
+## Light ghost ink correction — 2026-11-03
+
+Removed appearance-based X-Ray signal inversion. Both appearances now use the same attenuation/contrast/exposure signal and alpha. The display pass uses premultiplied black ink in Light mode and white ink in Dark mode. Model and 50%-opacity support passes both receive the chosen ink color. Independent experimental invert support remains in the GPU API, with application inversion disabled.
+
+Release build and Scripts/check-xray.swift passed. Added GPU checks for equal black/white attenuation and per-pixel alpha, zero RGB for black ink, premultiplied white RGB, half-opacity black supports and stronger overlap response. Existing nested/overlapping geometry, clipping, open mesh, orientation and assembly checks passed. Relaunching for user visual comparison.

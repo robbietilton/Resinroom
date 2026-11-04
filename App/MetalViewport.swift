@@ -1285,13 +1285,13 @@ final class Renderer: NSObject, MTKViewDelegate {
                 try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
                                  draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                  contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
-                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true)
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:AppTheme.isLight ? 0 : 1)
                 if !supportDraws.isEmpty {
                     try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:vp,
                                      draws:supportDraws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                      contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
                                      blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,
-                                     preserveScene:true,opacity:0.5)
+                                     preserveScene:true,opacity:0.5,ink:AppTheme.isLight ? 0 : 1)
                 }
                 encodeXRaySlice(command:command,pass:pass,vp:vp)
                 if plateOpacity<1 {
@@ -2068,7 +2068,7 @@ final class XRayGPU {
     }
     func encode(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,size:CGSize,vp:simd_float4x4,
                 draws:[Draw],density:Float,exposure:Float,contrast:Float,invert:Bool,
-                blur:Bool,grain:Bool,clip:Float?,preserveScene:Bool = false,opacity:Float = 1) throws {
+                blur:Bool,grain:Bool,clip:Float?,preserveScene:Bool = false,opacity:Float = 1,ink:Float = 1) throws {
         // Native drawable resolution at rest AND in motion; four coverage samples per surface.
         let w = max(1,Int(size.width)), h = max(1,Int(size.height))
         if lengths?.width != w || lengths?.height != h {
@@ -2120,7 +2120,7 @@ final class XRayGPU {
         output.colorAttachments[0].loadAction = preserveScene ? .load : .clear;
         output.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0); output.colorAttachments[0].storeAction = .store
         guard let e = command.makeRenderCommandEncoder(descriptor:output) else { throw ModelError.invalid("X-Ray display encoder unavailable.") }
-        u.size.x = Float(size.width); u.size.y = Float(size.height); u.size.w = opacity
+        u.size.x = Float(size.width); u.size.y = Float(size.height); u.size.z = ink; u.size.w = opacity
         e.setRenderPipelineState(display); e.setFragmentTexture(opticalDepth,index:0)
         e.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
@@ -2190,7 +2190,8 @@ final class XRayGPU {
         // Stable pixel-locked grain: no temporal shimmer while idle.
         float noise=fract(52.9829189*fract(dot(floor(in.position.xy),float2(0.06711056,0.00583715))))-0.5;
         signal=clamp(signal+noise*(u.effects.y>0 ? 0.012:0.001),0.0,1.0);
-        return float4(float3(signal)*u.size.w,signal*u.size.w);
+        // Ink changes the premultiplied color while density still controls opacity.
+        return float4(float3(u.size.z)*signal*u.size.w,signal*u.size.w);
     }
     """
 }
