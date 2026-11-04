@@ -299,10 +299,15 @@ struct WorkspaceView: View {
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
                     Divider()
             HStack {
+                Button(action: workspace.chooseImport) { Image(systemName: "square.and.arrow.down") }
+                    .help("Import a model (\(shortcuts.title(.importModel)))").accessibilityLabel("Import model")
+                    .disabled(workspace.busyMessage != nil)
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
-                Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected (Delete / Backspace)")
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
                 Spacer()
-            }.disabled(workspace.selection.isEmpty || workspace.busyMessage != nil).padding(12)
+                Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected (Delete / Backspace)")
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
+            }.padding(12)
         }
     }
 

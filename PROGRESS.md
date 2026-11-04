@@ -1763,3 +1763,7 @@ Validation: `swift Scripts/check-sidebar-resize.swift` passes (extended with rai
 User test: in Prepare, Preview and Monitor, drag a divider inward past the minimum (rail appears while still holding), back out (panel returns), release each way; click anywhere on a rail; drag a rail outward; hover the rail and divider.
 
 Sidebar edge hover delay (2026-11-04): the highlight now waits 200 ms on the edge, then fades in over 0.1 s, so a pointer passing over it doesn't flash the line (same approach as VS Code's sash hover delay; no speed check). The resize cursor stays instant, a press lights the line at once, and leaving clears it immediately. `swift Scripts/check-sidebar-resize.swift` and the Release build pass; relaunched. Timing and feel not exercised by the agent.
+
+Objects panel actions (2026-11-04): action row is now Import (`square.and.arrow.down`, always enabled unless busy), Duplicate, then Trash at the far right. Duplicate and Trash still need a selection. Tooltip uses the configured import shortcut. Release build ok; relaunched; not exercised by the agent.
+
+Sidebar edge cursor delay (2026-11-04, user's choice): the resize cursor now waits 75 ms on the edge and the line 200 ms, so fast passes change nothing; a press still shows both at once. Timing not exercised by the agent.

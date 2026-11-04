@@ -482,13 +482,15 @@ private struct SidebarEdge: View {
     @State private var moved = false
     @State private var hovered = false
     @State private var overEdgeLine = false
+    @State private var cursorReady = false
     @State private var dwelled = false
     @State private var cursorPushed = false
-    /// Long enough that a pointer passing over the edge never lights it; a press lights it at once.
+    /// A pointer passing over the edge changes nothing; a press shows both the cursor and the line at once.
+    private static let cursorDelay: Duration = .milliseconds(75)
     private static let highlightDelay: Duration = .milliseconds(200)
     private var grabbing: Bool { pressed && (moved || visible) }
-    /// The cursor responds instantly, so the edge still feels grabbable while the line waits.
-    private var showsResizeCursor: Bool { overEdgeLine || grabbing }
+    /// The cursor responds sooner than the line, so the edge feels grabbable as soon as the pointer settles.
+    private var showsResizeCursor: Bool { cursorReady || grabbing }
     private var lineLit: Bool { dwelled || grabbing }
 
     private func apply(_ change: () -> Void) {
@@ -551,8 +553,11 @@ private struct SidebarEdge: View {
             if !active { drag = nil; moved = false } // Also resets on cancellation, not only mouse-up.
         }
         .task(id: overEdgeLine) {
-            guard overEdgeLine else { dwelled = false; return }
-            try? await Task.sleep(for: Self.highlightDelay)
+            guard overEdgeLine else { cursorReady = false; dwelled = false; return }
+            try? await Task.sleep(for: Self.cursorDelay)
+            guard !Task.isCancelled else { return }
+            cursorReady = true
+            try? await Task.sleep(for: Self.highlightDelay - Self.cursorDelay)
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.1)) { dwelled = true }
         }
@@ -563,7 +568,7 @@ private struct SidebarEdge: View {
         }
         .onDisappear {
             if cursorPushed { NSCursor.pop(); cursorPushed = false }
-            hovered = false; overEdgeLine = false; dwelled = false; drag = nil; moved = false
+            hovered = false; overEdgeLine = false; cursorReady = false; dwelled = false; drag = nil; moved = false
         }
         .help(visible ? "" : "Show " + title)
         .accessibilityElement()
