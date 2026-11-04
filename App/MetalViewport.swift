@@ -12,6 +12,7 @@ struct MetalViewport: NSViewRepresentable {
     var sectionImage: CGImage? = nil
     var previewSupports: Mesh? = nil
     var previewLift: Float = 0
+    var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
@@ -30,7 +31,7 @@ struct MetalViewport: NSViewRepresentable {
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
         view.renderer?.update(objects: workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
-                              plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift)
+                              plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.updateCameraControls()
         RenderTrace.write("scene update objects=\(workspace.visibleObjects.count)")
         view.requestFrame()
@@ -1024,6 +1025,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var cache: [UUID: GPUMesh] = [:]
     private var objects: [SceneObject] = []
     private var selection: Set<UUID> = []
+    private var reviewedObjects: Set<UUID> = []
     private var tool: TransformTool = .move
     var highlightedAxis: Int?
     var activeConstraint: Int?
@@ -1157,8 +1159,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand,
-                supports: [SupportPreviewCache.MeshInstance] = [], plateDrop: Float = 0) {
-        self.objects = objects; self.selection = selection; self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
+                supports: [SupportPreviewCache.MeshInstance] = [], plateDrop: Float = 0, reviewedObjects: Set<UUID> = []) {
+        self.objects = objects; self.selection = selection; self.reviewedObjects = reviewedObjects
+        self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
         let meshes = objects.map(\.mesh) + supports.map(\.mesh)
         let ids = Set(meshes.map(\.id)); cache = cache.filter { ids.contains($0.key) }
         for mesh in meshes where cache[mesh.id] == nil {
@@ -1210,7 +1213,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let showOutline = !selection.isEmpty && clipHeight == nil
+        let showOutline = !reviewedObjects.isEmpty || (!selection.isEmpty && clipHeight == nil)
         pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder
@@ -1299,6 +1302,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                     if let e=command.makeRenderCommandEncoder(descriptor:pass) {
                         encoder=e;drawPlate(opacity:plateOpacity);e.endEncoding()
                     }
+                }
+                if !reviewedObjects.isEmpty, let e = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) {
+                    e.endEncoding()
                 }
                 present(command,drawable:drawable,in:view); return
             } catch {
@@ -1450,6 +1456,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     private func encodeSelectionOutline(command: MTLCommandBuffer, pass: MTLRenderPassDescriptor,
                                         vp: simd_float4x4, view: MTKView) -> MTLRenderCommandEncoder? {
         let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
+        let outlined = reviewedObjects.isEmpty ? selection : reviewedObjects
+        let color = reviewedObjects.isEmpty ? AppTheme.accentLinearRGBA : SIMD4<Float>(1, 0.603827, 0, 1)
         if selectionTexture?.width != width || selectionTexture?.height != height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: max(1,width), height: max(1,height), mipmapped: false)
             descriptor.usage = [.renderTarget,.shaderRead]; descriptor.storageMode = .private
@@ -1461,13 +1469,15 @@ final class Renderer: NSObject, MTKViewDelegate {
             mask.colorAttachments[0].texture = texture
             mask.colorAttachments[0].loadAction = .clear; mask.colorAttachments[0].storeAction = .store
             mask.depthAttachment.texture = sceneDepth
-            mask.depthAttachment.loadAction = .load; mask.depthAttachment.storeAction = .store
+            // Ghost surfaces do not write scene depth; start the review mask with defined depth.
+            mask.depthAttachment.loadAction = self.view?.workspace?.xrayEnabled == true ? .clear : .load
+            mask.depthAttachment.clearDepth = 1; mask.depthAttachment.storeAction = .store
             if let encoder = command.makeRenderCommandEncoder(descriptor: mask) {
                 encoder.setRenderPipelineState(selectionPipeline); encoder.setDepthStencilState(selectionDepth)
                 encoder.setCullMode(.none)
-                for object in objects where selection.contains(object.id) {
+                for object in objects where outlined.contains(object.id) {
                     guard let mesh = cache[object.mesh.id] else { continue }
-                    var u = Uniforms(viewProjection: vp, model: object.transform.matrix, color: AppTheme.accentRGBA, options: .zero)
+                    var u = Uniforms(viewProjection: vp, model: object.transform.matrix, color: color, options: SIMD4(0, clipHeight == nil ? 0 : 1, clipHeight ?? 0, 0))
                     encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
                     encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
                     encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
@@ -1483,7 +1493,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setRenderPipelineState(outlinePipeline); encoder.setDepthStencilState(overlay)
             encoder.setCullMode(.none)
             let radius = Float(1.5*view.drawableSize.width/max(view.bounds.width,1))
-            var u = Uniforms(viewProjection: vp, model: matrix_identity_float4x4, color: AppTheme.accentRGBA, options: SIMD4(0,0,0,radius))
+            var u = Uniforms(viewProjection: vp, model: matrix_identity_float4x4, color: color, options: SIMD4(0,0,0,radius))
+            u.accent = color
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentTexture(texture,index: 0)
             encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)

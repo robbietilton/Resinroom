@@ -315,10 +315,14 @@ struct PrintPreviewView: View {
         }
         .background(AppTheme.background)
         .onChange(of: preview.layerIndex) { _, layer in
+            if reviewedModelID != nil { return }
             if let focusedIssueID, focusedIssueID != "layer-\(layer)",
                reviewIssues.first(where: { $0.id == focusedIssueID })?.layer != layer {
                 self.focusedIssueID = nil
             }
+        }
+        .onChange(of: workspace.selection) { _, selected in
+            if let reviewedModelID, !selected.contains(reviewedModelID) { focusedIssueID = nil }
         }
         .onChange(of: preview.isOpening) { _, opening in
             if opening { focusedIssueID = nil }
@@ -343,10 +347,14 @@ struct PrintPreviewView: View {
         }.padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private var reviewedModelID: UUID? {
+        reviewIssues.first { $0.id == focusedIssueID }?.model
+    }
     private var modelView: some View {
         MetalViewport(workspace: workspace, clipHeight: preview.cutHeight,
                       sectionImage: preview.image, previewSupports: preview.sliceSupportMesh,
-                      previewLift: Float(preview.plate?.lift ?? 0))
+                      previewLift: Float(preview.plate?.lift ?? 0),
+                      reviewedObjects: reviewedModelID.map { Set([$0]) } ?? [])
             .frame(minWidth: 180,minHeight: 200)
 
     }
@@ -667,7 +675,10 @@ struct PrintPreviewView: View {
         if let model = issue.model, let object = workspace.objects.first(where: { $0.id == model }) {
             workspace.select(model)
             if preview.plate == nil { workspace.tab = .prepare }
-            else { mode = .model }
+            else {
+                mode = .model
+                preview.layerIndex = max(preview.layerCount - 1, 0)
+            }
             workspace.cameraCommand = .init(action: .frame(workspace.displayObjects.first(where: { $0.id == model })?.worldBounds ?? object.worldBounds))
             return
         }
