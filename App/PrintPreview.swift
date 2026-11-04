@@ -42,7 +42,7 @@ final class PrintPreview: ObservableObject {
     }
     @Published private(set) var issues: [Issue] = []
     @Published private(set) var warningLayers: [Int: Bool] = [:]
-    private(set) var currentIslandLocation: SIMD2<Double>?
+    private(set) var currentIslandLocations: [SIMD2<Double>] = []
     @Published private(set) var issueCount = 0
     @Published private(set) var checkedLayers = 0
     @Published private(set) var isChecking = false
@@ -56,7 +56,7 @@ final class PrintPreview: ObservableObject {
         generation = UUID(); let token = generation
         plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
-        renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocation = nil; issueCount = 0; checkedLayers = 0; isChecking = false
+        renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
         guard !objects.isEmpty else { plateError = "Add models in Prepare to preview their layers."; return }
         let thickness = material?.layerHeight ?? 0.05
@@ -94,7 +94,7 @@ final class PrintPreview: ObservableObject {
     func open(_ url: URL) {
         plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
-        checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocation = nil; issueCount = 0; checkedLayers = 0; isChecking = false
+        checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
         isOpening = true; file = nil; image = nil; renderedIndex = nil; litPixels = nil; thumbnail = nil
         name = url.lastPathComponent; sourceURL = url
@@ -197,7 +197,7 @@ final class PrintPreview: ObservableObject {
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], SIMD2<Double>?), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], [SIMD2<Double>]), Error> in
                 Result {
                     let raster: LayerRaster
                     if let plate { raster = try plate.layer(index) }
@@ -210,10 +210,9 @@ final class PrintPreview: ObservableObject {
                     else { previous = nil }
                     let islands = try IslandAnalysis.inspect(raster, previous: previous)
                     let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
-                    let region = islands.regions.max { $0.pixels < $1.pixels }
-                    let location = region.map { SIMD2((Double($0.sampleX) + 0.5) / Double(raster.width),
-                                                      (Double($0.sampleY) + 0.5) / Double(raster.height)) }
-                    return (Self.image(raster, islands:islands.mask),raster.litPixels,warnings,location)
+                    let locations = islands.regions.map { SIMD2((Double($0.sampleX) + 0.5) / Double(raster.width),
+                                                               (Double($0.sampleY) + 0.5) / Double(raster.height)) }
+                    return (Self.image(raster, islands:islands.mask),raster.litPixels,warnings,locations)
                 }
             }.value
             rendering = false
@@ -221,10 +220,10 @@ final class PrintPreview: ObservableObject {
             switch result {
             case .success(let (image,lit,warnings,location)):
                 guard layerIndex == index else { requestRender(); return }
-                currentIslandLocation = location
+                currentIslandLocations = location
                 self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
             case .failure(let error):
-                image = nil; currentIslandLocation = nil; renderedIndex = index
+                image = nil; currentIslandLocations = []; renderedIndex = index
                 currentIssues = ["Layer cannot be analyzed: "+error.localizedDescription]
                 errorMessage = error.localizedDescription
             }
@@ -266,13 +265,7 @@ struct PrintPreviewView: View {
     @AppStorage("propertiesPanelVisible") private var sidebarVisible = true
     @State private var passedChecksExpanded = false
     @State private var focusedIssueID: String?
-    @State private var marker: IssueMarker?
-    private struct IssueMarker: Identifiable {
-        let id = UUID()
-        let layer: Int
-        let location: SIMD2<Double>
-        let isError: Bool
-    }
+    @State private var showIssueLocations = true
     private struct ReviewIssue: Identifiable {
         let id: String
         let group: String
@@ -323,22 +316,13 @@ struct PrintPreviewView: View {
         }
         .background(AppTheme.background)
         .onChange(of: preview.layerIndex) { _, layer in
-            if marker?.layer != layer { marker = nil }
             if let focusedIssueID, focusedIssueID != "layer-\(layer)",
                reviewIssues.first(where: { $0.id == focusedIssueID })?.layer != layer {
                 self.focusedIssueID = nil
             }
         }
-        .onChange(of: preview.renderedIndex) { _, index in
-            guard let index, marker == nil, let focusedIssueID,
-                  let location = preview.currentIslandLocation else { return }
-            let targetLayer = reviewIssues.first(where: { $0.id == focusedIssueID })?.layer
-            if targetLayer == index || focusedIssueID == "layer-\(index)" {
-                marker = IssueMarker(layer: index, location: location, isError: true)
-            }
-        }
         .onChange(of: preview.isOpening) { _, opening in
-            if opening { marker = nil; focusedIssueID = nil }
+            if opening { focusedIssueID = nil }
         }
         .alert("Print preview", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") { preview.errorMessage = nil }
@@ -385,35 +369,23 @@ struct PrintPreviewView: View {
                         }
                     }.allowsHitTesting(false)
                 }
-                if let marker, marker.layer == preview.renderedIndex {
-                    GeometryReader { geometry in
+                if showIssueLocations, preview.renderedIndex == preview.layerIndex {
+                    Canvas { context, size in
                         let aspect = preview.aspect.width / preview.aspect.height
-                        let width = min(max(1, geometry.size.width - 24), max(1, geometry.size.height - 24) * aspect)
+                        let width = min(max(1, size.width - 24), max(1, size.height - 24) * aspect)
                         let height = width / aspect
-                        let point = CGPoint(x: (geometry.size.width - width) / 2 + marker.location.x * width,
-                                            y: (geometry.size.height - height) / 2 + (1 - marker.location.y) * height)
-                        Path { path in
-                            for sign in [-1.0, 1.0] {
-                                path.move(to: CGPoint(x: point.x + 4 * sign, y: point.y))
-                                path.addLine(to: CGPoint(x: point.x + 13 * sign, y: point.y))
-                                path.move(to: CGPoint(x: point.x, y: point.y + 4 * sign))
-                                path.addLine(to: CGPoint(x: point.x, y: point.y + 13 * sign))
-                            }
+                        var crosses = Path()
+                        for location in currentLayerLocations {
+                            let x = (size.width - width) / 2 + location.x * width
+                            let y = (size.height - height) / 2 + (1 - location.y) * height
+                            crosses.move(to: CGPoint(x: x - 4, y: y - 4))
+                            crosses.addLine(to: CGPoint(x: x + 4, y: y + 4))
+                            crosses.move(to: CGPoint(x: x - 4, y: y + 4))
+                            crosses.addLine(to: CGPoint(x: x + 4, y: y - 4))
                         }
-                        .stroke(Color.black, lineWidth: 4)
-                        .overlay {
-                            Path { path in
-                                path.move(to: CGPoint(x: point.x - 12, y: point.y))
-                                path.addLine(to: CGPoint(x: point.x + 12, y: point.y))
-                                path.move(to: CGPoint(x: point.x, y: point.y - 12))
-                                path.addLine(to: CGPoint(x: point.x, y: point.y + 12))
-                            }.stroke(marker.isError ? Color.red : AppTheme.warning, lineWidth: 2)
-                        }
+                        context.stroke(crosses, with: .color(.black), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                        context.stroke(crosses, with: .color(.yellow), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     }.allowsHitTesting(false).accessibilityHidden(true)
-                    .task(id: marker.id) {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        if !Task.isCancelled, self.marker?.id == marker.id { self.marker = nil }
-                    }
                 }
             } else if preview.isOpening || preview.layerCount>0 { ProgressView("Slicing plate…") }
             else {
@@ -421,6 +393,18 @@ struct PrintPreviewView: View {
                     .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:Color.secondary).padding()
             }
         }.frame(minWidth:180,minHeight:200)
+        .overlay(alignment: .bottom) {
+            if preview.image != nil, currentLayerHasIssues {
+                Button { showIssueLocations.toggle() } label: {
+                    Image(systemName: showIssueLocations ? "eye" : "eye.slash")
+                        .font(.system(size: 14)).frame(width: 34, height: 30)
+                }
+                .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 10))
+                .accessibilityLabel(showIssueLocations ? "Hide issue locations" : "Show issue locations")
+                .accessibilityValue(showIssueLocations ? "Shown" : "Hidden")
+                .padding(12)
+            }
+        }
         .environment(\.colorScheme, .dark)
     }
     private func jumpToIssue(_ issue:PrintPreview.Issue) {
@@ -547,32 +531,48 @@ struct PrintPreviewView: View {
                 }
             }
         }
+        result += layerIssueGroups.map { group in
+            ReviewIssue(id: group.id, group: "Layers", title: "Layer \(group.layer + 1)",
+                        detail: group.summary, isError: group.isError, layer: group.layer)
+        }
+        return result
+    }
+
+    private var layerIssueGroups: [LayerIssueGroup] {
+        var findings: [LayerIssueGroup.Finding] = []
         if let plate = preview.plate, let diagnostics = plate.supports?.diagnostics {
-            let points = diagnostics.unresolvedPoints + diagnostics.unresolvedSurfacePoints
-            for (index, point) in points.prefix(100).enumerated() {
-                let layer = min(max(Int(floor((point.z + plate.lift) / plate.thickness)), 0), plate.count - 1)
-                result.append(ReviewIssue(id: "support-\(index)", group: "Support coverage",
-                    title: index < diagnostics.unresolvedPoints.count ? "Unattached start" : "Unreached surface",
-                    detail: "Layer \(layer+1) · X \(point.x.formatted(.number.precision(.fractionLength(1))))  Y \(point.y.formatted(.number.precision(.fractionLength(1)))) mm",
-                    isError: index < diagnostics.unresolvedPoints.count, layer: layer,
-                    location: SIMD2((point.x + 111.5) / 223, (point.y + 63) / 126)))
+            for (points, title, isError) in [(diagnostics.unresolvedPoints, "Unattached start", true),
+                                              (diagnostics.unresolvedSurfacePoints, "Unreached surface", false)] {
+                for point in points {
+                    let layer = min(max(Int(floor((point.z + plate.lift) / plate.thickness)), 0), plate.count - 1)
+                    findings.append(.init(layer: layer, message: title, isError: isError,
+                                          location: SIMD2((point.x + 111.5) / 223, (point.y + 63) / 126)))
+                }
             }
         }
         var layers = preview.issues
         if preview.renderedIndex == preview.layerIndex {
             for message in preview.currentIssues {
                 let title = message.replacingOccurrences(of: ", highlighted red", with: "")
-                let issue = PrintPreview.Issue(layer: preview.layerIndex, message: title,
-                                              location: title.contains("unsupported island") ? preview.currentIslandLocation : nil)
+                let issue = PrintPreview.Issue(layer: preview.layerIndex, message: title)
                 if !layers.contains(where: { $0.id == issue.id }) { layers.append(issue) }
             }
         }
-        for issue in layers {
-            result.append(ReviewIssue(id: issue.id, group: "Layers", title: issue.message,
-                                      detail: "Go to layer \(issue.layer+1)", isError: issue.isError,
-                                      layer: issue.layer, location: issue.location))
+        findings += layers.map { .init(layer: $0.layer, message: $0.message, isError: $0.isError, location: $0.location) }
+        let described = Set(layers.map(\.layer))
+        for (layer, error) in preview.warningLayers where !described.contains(layer) {
+            findings.append(.init(layer: layer, message: error ? "Layer needs review" : "Layer warning", isError: error))
         }
-        return result
+        return LayerIssueGroup.grouped(findings)
+    }
+    private var currentLayerHasIssues: Bool {
+        layerIssueGroups.contains { $0.layer == preview.layerIndex }
+    }
+    private var currentLayerLocations: [SIMD2<Double>] {
+        let reported = layerIssueGroups.first { $0.layer == preview.layerIndex }?.locations ?? []
+        return Array(Set(reported + preview.currentIslandLocations)).filter {
+            (0...1).contains($0.x) && (0...1).contains($0.y)
+        }
     }
 
     private var sliderMarks: [Int: Bool] {
@@ -606,24 +606,22 @@ struct PrintPreviewView: View {
                 }
             } else if !items.isEmpty {
                 Text("\(items.count) issues shown").font(.system(size: 12, weight: .semibold))
-                ForEach(["Plate", "Models", "Support coverage", "Layers"], id: \.self) { group in
+                ForEach(["Plate", "Models", "Layers"], id: \.self) { group in
                     let grouped = items.filter { $0.group == group }
                     if !grouped.isEmpty {
                         Text(group).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                        ForEach(grouped) { issue in
-                            PreviewIssueRow(title: issue.title, detail: issue.detail, isError: issue.isError,
-                                            selected: focusedIssueID == issue.id) { activate(issue) }
+                        LazyVStack(spacing: 8) {
+                            ForEach(grouped) { issue in
+                                PreviewIssueRow(title: issue.title, detail: issue.detail, isError: issue.isError,
+                                                selected: focusedIssueID == issue.id) { activate(issue) }
+                            }
                         }
                     }
                 }
             }
             if preview.issueCount > preview.issues.count {
-                Text("Showing the first 200 layer issues. The slider marks all affected layers.")
+                Text("Detailed scan messages are limited to 200; all affected layers remain listed and marked on the slider.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            if let diagnostics = preview.plate?.supports?.diagnostics,
-               diagnostics.unresolvedStarts + diagnostics.unresolvedSurfaceRegions > 100 {
-                Text("Showing the first 100 support locations.").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             DisclosureGroup("Passed checks", isExpanded: $passedChecksExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -657,7 +655,6 @@ struct PrintPreviewView: View {
         if issue.needsPrepare {
             sidebarVisible = true
             workspace.tab = .prepare
-            marker = nil
             return
         }
         if let model = issue.model, let object = workspace.objects.first(where: { $0.id == model }) {
@@ -665,25 +662,15 @@ struct PrintPreviewView: View {
             if preview.plate == nil { workspace.tab = .prepare }
             else { mode = .model }
             workspace.cameraCommand = .init(action: .frame(workspace.displayObjects.first(where: { $0.id == model })?.worldBounds ?? object.worldBounds))
-            marker = nil
             return
         }
         guard let layer = issue.layer else { return }
         jumpToIssue(.init(layer: layer, message: issue.title, location: issue.location))
-        if let location = issue.location, (0...1).contains(location.x), (0...1).contains(location.y) {
-            marker = IssueMarker(layer: layer, location: location, isError: issue.isError)
-        } else { marker = nil }
+
     }
 
     private func navigateIssue(_ direction: Int) {
-        var all = reviewIssues
-        let represented = Set(all.compactMap(\.layer))
-        for (layer, error) in preview.warningLayers where !represented.contains(layer) {
-            all.append(ReviewIssue(id: "layer-\(layer)", group: "Layers",
-                                   title: error ? "Layer needs review" : "Layer warning",
-                                   detail: "Go to layer \(layer+1)", isError: error, layer: layer))
-        }
-        let items = all.sorted { ($0.layer ?? -1, $0.id) < ($1.layer ?? -1, $1.id) }
+        let items = reviewIssues.sorted { ($0.layer ?? -1, $0.id) < ($1.layer ?? -1, $1.id) }
         guard !items.isEmpty else { return }
         if let index = items.firstIndex(where: { $0.id == focusedIssueID }) {
             activate(items[(index + direction + items.count) % items.count])
