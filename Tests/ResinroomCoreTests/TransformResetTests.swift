@@ -3,6 +3,42 @@ import simd
 @testable import ResinroomCore
 
 final class TransformResetTests: XCTestCase {
+    func testCenteredOffOriginModelDoesNotOfferMoveResetWithSupports() throws {
+        let source = Mesh.calibrationBlock()
+        let offset = SIMD3<Float>(235.49, 0, -13.26)
+        let mesh = try Mesh(positions: source.positions.map { $0 + offset }, indices: source.indices)
+        var object = SceneObject(name: "Imported case", mesh: mesh)
+        object.transform.position = -offset
+        XCTAssertNotEqual(object.transform.position, .zero)
+        for enabled in [true, false] {
+            for elevation in [5.0, 10.0] {
+                var settings = SLASupports.Settings(); settings.elevation = elevation
+                object.supportOverride = .init(enabled: enabled, settings: settings)
+                XCTAssertFalse(TransformReset.canApply(to: [object], selection: [object.id], component: .move))
+            }
+        }
+        object.transform.position.x += 1
+        XCTAssertTrue(TransformReset.canApply(to: [object], selection: [object.id], component: .move))
+    }
+    func testCenteredTiltedModelAndGroupDoNotOfferNoOpMoveReset() {
+        var a = SceneObject(name: "A", mesh: .calibrationBlock()), b = a
+        a.transform.rotation = [25, 35, 0]; a.centerOnPlate()
+        XCTAssertGreaterThan(a.transform.position.z, 0)
+        XCTAssertFalse(TransformReset.canApply(to: [a], selection: [a.id], component: .move))
+        b.id = UUID(); b.transform.position.x = 60
+        let centered = TransformReset.applying(to: [a,b], selection: [a.id,b.id], component: .move)
+        XCTAssertFalse(TransformReset.canApply(to: centered, selection: [a.id,b.id], component: .move))
+        var moved = centered; moved[0].transform.position.y += 0.1
+        XCTAssertTrue(TransformReset.canApply(to: moved, selection: [a.id,b.id], component: .move))
+    }
+    func testMoveResetIgnoresTinyResidueAndUnselectedOrHiddenObjects() {
+        var a = SceneObject(name: "A", mesh: .calibrationBlock()), b = a
+        a.transform.position = [0.00001,0,0.00001]
+        b.id = UUID(); b.transform.position.x = 20
+        XCTAssertFalse(TransformReset.canApply(to: [a,b], selection: [a.id], component: .move))
+        b.isVisible = false
+        XCTAssertFalse(TransformReset.canApply(to: [a,b], selection: [a.id,b.id], component: .move))
+    }
     func testMoveCentersGroupAndDropsWithoutStacking() {
         var a = SceneObject(name:"A",mesh:.calibrationBlock()),b = a
         b.id = UUID(); a.transform.position = [40,10,5]; b.transform.position = [80,20,15]

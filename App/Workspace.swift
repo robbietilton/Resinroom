@@ -374,6 +374,7 @@ final class Workspace: ObservableObject {
         guard busyMessage == nil,interactionStart == nil,!selectedObjects.isEmpty else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         let component: TransformReset.Component = tool == .rotate ? .rotate : (tool == .scale ? .scale : .move)
+        guard TransformReset.canApply(to: objects, selection: selection, component: component) else { return }
         let next = TransformReset.applying(to:objects,selection:selection,component:component)
         guard zip(objects,next).contains(where:{ $0.transform != $1.transform }) else { return }
         change { $0 = next }

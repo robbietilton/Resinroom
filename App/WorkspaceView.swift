@@ -474,13 +474,8 @@ private struct QuickTransformPanel: View {
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
     private var hasNonDefaultTransform: Bool {
-        workspace.selectedObjects.contains { object in
-            let values = tool == .scale ? object.transform.worldAxisScale :
-                (tool == .rotate ? object.transform.rotation : object.transform.position)
-            let baseline: Float = tool == .scale ? 1 : 0
-            // Ignore floating-point residue around the default values.
-            return (0..<3).contains { abs(values[$0]-baseline) > 0.00001 }
-        }
+        let component: TransformReset.Component = tool == .scale ? .scale : (tool == .rotate ? .rotate : .move)
+        return TransformReset.canApply(to: workspace.objects, selection: workspace.selection, component: component)
     }
     private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")

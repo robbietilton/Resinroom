@@ -1705,3 +1705,12 @@ The stable global-coordinate resize model now detects deliberate inward overshoo
 Validation: `bash Scripts/build.sh` passed (native Release). `swift Scripts/check-sidebar-resize.swift` passed existing stable-coordinate/direction/bounds/pixel tests plus collapse thresholds for left and right panels, reversal before release and restored width. `git diff --check` passed. No UI automation, screen capture or printer commands. Reopening for manual evaluation of the interaction/design trial.
 
 Next manual check: drag each open sidebar inward to its minimum, continue about48pt and release. Confirm its rail appears in place, the rail icon reopens at its previous width, and Monitor no longer has competing sidebar/camera icons.
+
+
+## Hide no-op Move zeroing icon — 2026-11-04
+
+QuickTransformPanel no longer treats a raw nonzero translation as proof that Move can be reset. Imported mesh origins, tilt compensation and the current support placement can require nonzero transform numbers even when the geometry is already centered and at its intended base height. Shared TransformReset.canApply compares the actual Move-reset outcome against current positions with a0.0001mm tolerance. Already-centered selections, including multi-part groups, hide the icon. The action uses the same guard to avoid no-op undo entries/support work. Rotate/Scale retain their existing angle/imported-scale baseline checks. Numeric values and the support lift setup are unchanged.
+
+Validation: native Release `bash Scripts/build.sh` passed. `swift test -c release --scratch-path "$TMPDIR/Resinroom-tests-release" --filter TransformResetTests` passed7tests, zero failures. New cases cover imported geometry offset by235.49mm/-13.26mm with compensating nonzero transforms and on/off/different-lift support overrides, centered tilted geometry, centered multi-object placement, genuine offsets, floating residue, hidden/unselected objects. Existing rotation/scale/reset placement checks passed. `git diff --check` passed. No computer use or printer commands. Reopening the verified build for manual confirmation on the user's case.
+
+Next: confirm Move zeroing icon disappears after centering the imported case, reappears after a real move, and disappears after resetting again.
