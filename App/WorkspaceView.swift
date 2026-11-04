@@ -353,7 +353,9 @@ struct WorkspaceView: View {
                     }
                 }.font(.caption)
                 }
-                SupportSettingsView(workspace: workspace)
+                if !workspace.selectedObjects.isEmpty {
+                    SupportSettingsView(workspace: workspace)
+                }
                 }
 
 
@@ -739,14 +741,12 @@ struct SupportSettingsView: View {
                 Spacer()
                 Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled }, set: workspace.setEditedSupportsEnabled))
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
-                    .disabled(workspace.busyMessage != nil || workspace.selectedObjects.isEmpty)
+                    .disabled(workspace.busyMessage != nil)
                     .tint(AppTheme.accent)
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {
-            if workspace.selectedObjects.isEmpty {
-                Text("Select an object to edit its supports.").foregroundStyle(.secondary)
-            } else if workspace.selectedSupportsMixed {
+            if workspace.selectedSupportsMixed {
                 Text("Mixed settings · A change applies to that value on every selected object.")
                     .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -774,7 +774,7 @@ struct SupportSettingsView: View {
                             .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
                     }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
                 }
-            }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil || workspace.selectedObjects.isEmpty)
+            }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil)
             if workspace.canApplySupportsToAll {
                 Button("Apply to all objects", action: workspace.applySupportsToAll).buttonStyle(SurfaceButtonStyle())
                     .help("Give every object on the plate these support settings.")
@@ -790,7 +790,7 @@ struct SupportSettingsView: View {
     }
     private var selectionTitle: String {
         let selected = workspace.selectedObjects
-        return selected.isEmpty ? "No object selected" : selected.count == 1 ? selected[0].name : "\(selected.count) objects selected"
+        return selected.count == 1 ? selected[0].name : "\(selected.count) objects selected"
     }
     /// Light, Medium and Heavy change contact density and sizing. Edited values appear as Custom.
     private var presetPicker: some View {
@@ -809,7 +809,7 @@ struct SupportSettingsView: View {
                     .accessibilityAddTraits(presetLabel == preset.rawValue ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelInputBackground, in: RoundedRectangle(cornerRadius: 7))
-            if SLASupports.Settings.Preset(rawValue: presetLabel) == nil, !workspace.selectedObjects.isEmpty {
+            if SLASupports.Settings.Preset(rawValue: presetLabel) == nil {
                 Text(presetLabel == "Mixed" ? "Mixed levels" : "Custom values").font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }

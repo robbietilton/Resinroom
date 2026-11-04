@@ -1796,3 +1796,5 @@ Validation: helper-enabled `swift test -c release` 222 tests, 2 optional skips, 
 Known: tilted wide parts use far more resin than the part itself (keyboard 21 ml part, 87 ml supports at Medium, 35°). Next: small test part at all three levels on one plate when the printer is free; tune tip sizes from that.
 
 Supports panel layout (2026-11-04): individual values always show below the level control, with no Advanced disclosure. The level control sits on `panelInputBackground` (its earlier `panelBackground` matched the card and was invisible). Release build ok; relaunched; not exercised by the agent.
+
+Supports card visibility (2026-11-04): the left panel hides the Supports card when nothing is selected, instead of showing it disabled. Support settings and previews are unaffected; the plate-total summary shows only while the card does. Release build ok; relaunched; not exercised by the agent.
