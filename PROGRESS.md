@@ -1714,3 +1714,8 @@ QuickTransformPanel no longer treats a raw nonzero translation as proof that Mov
 Validation: native Release `bash Scripts/build.sh` passed. `swift test -c release --scratch-path "$TMPDIR/Resinroom-tests-release" --filter TransformResetTests` passed7tests, zero failures. New cases cover imported geometry offset by235.49mm/-13.26mm with compensating nonzero transforms and on/off/different-lift support overrides, centered tilted geometry, centered multi-object placement, genuine offsets, floating residue, hidden/unselected objects. Existing rotation/scale/reset placement checks passed. `git diff --check` passed. No computer use or printer commands. Reopening the verified build for manual confirmation on the user's case.
 
 Next: confirm Move zeroing icon disappears after centering the imported case, reappears after a real move, and disappears after resetting again.
+
+
+## Larger Monitor print controls — 2026-11-04
+
+Pause/Resume and Stop now have matching minimum112×44pt targets,14pt semibold icon/text labels,20pt horizontal padding and12pt corners with the shared neutral control background/hover style. Kept existing enablement, pending-control handling, stop confirmation and pinned progress placement. Styling only; no printer operations performed. Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual size comparison.

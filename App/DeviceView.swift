@@ -97,8 +97,18 @@ struct DeviceView: View {
                 if let pending = printer.pendingControl { ProgressView().controlSize(.small); Text("\(pending.capitalized) requested…").font(.caption) }
                 Button { printer.control(job.isPaused ? .resume : .pause) } label: {
                     Label(job.isPaused ? "Resume" : "Pause",systemImage:job.isPaused ? "play" : "pause")
-                }.disabled(!(job.isPaused ? printer.canResume : printer.canPause))
-                Button { stopJobIdentity = job.identity; confirmingStop = true } label: { Label("Stop",systemImage:"stop") }.disabled(!printer.canStop)
+                        .font(.system(size:14,weight:.semibold)).padding(.horizontal,20)
+                        .frame(minWidth:112,minHeight:44)
+                        .contentShape(RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground,cornerRadius:12))
+                    .disabled(!(job.isPaused ? printer.canResume : printer.canPause))
+                Button { stopJobIdentity = job.identity; confirmingStop = true } label: {
+                    Label("Stop",systemImage:"stop")
+                        .font(.system(size:14,weight:.semibold)).padding(.horizontal,20)
+                        .frame(minWidth:112,minHeight:44)
+                        .contentShape(RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground,cornerRadius:12))
+                    .disabled(!printer.canStop)
             }
         }
     }
