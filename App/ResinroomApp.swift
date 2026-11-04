@@ -482,9 +482,14 @@ private struct SidebarEdge: View {
     @State private var moved = false
     @State private var hovered = false
     @State private var overEdgeLine = false
+    @State private var dwelled = false
     @State private var cursorPushed = false
-    /// The line lights up and shows the resize cursor only when it's what the pointer would grab.
-    private var highlighted: Bool { overEdgeLine || (pressed && (moved || visible)) }
+    /// Long enough that a pointer passing over the edge never lights it; a press lights it at once.
+    private static let highlightDelay: Duration = .milliseconds(200)
+    private var grabbing: Bool { pressed && (moved || visible) }
+    /// The cursor responds instantly, so the edge still feels grabbable while the line waits.
+    private var showsResizeCursor: Bool { overEdgeLine || grabbing }
+    private var lineLit: Bool { dwelled || grabbing }
 
     private func apply(_ change: () -> Void) {
         var transaction = Transaction(); transaction.disablesAnimations = true
@@ -503,7 +508,7 @@ private struct SidebarEdge: View {
                 }
             }
             Rectangle()
-                .fill(highlighted ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
+                .fill(lineLit ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
                 .frame(width: 1)
                 .frame(maxWidth: .infinity, alignment: visible ? .center : (trailing ? .leading : .trailing))
         }
@@ -545,14 +550,20 @@ private struct SidebarEdge: View {
         .onChange(of: pressed) { _, active in
             if !active { drag = nil; moved = false } // Also resets on cancellation, not only mouse-up.
         }
-        .onChange(of: highlighted) { _, active in
+        .task(id: overEdgeLine) {
+            guard overEdgeLine else { dwelled = false; return }
+            try? await Task.sleep(for: Self.highlightDelay)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.1)) { dwelled = true }
+        }
+        .onChange(of: showsResizeCursor) { _, active in
             guard active != cursorPushed else { return }
             cursorPushed = active
             if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
         }
         .onDisappear {
             if cursorPushed { NSCursor.pop(); cursorPushed = false }
-            hovered = false; overEdgeLine = false; drag = nil; moved = false
+            hovered = false; overEdgeLine = false; dwelled = false; drag = nil; moved = false
         }
         .help(visible ? "" : "Show " + title)
         .accessibilityElement()
