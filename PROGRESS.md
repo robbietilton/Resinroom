@@ -1731,3 +1731,8 @@ Arrange is now icon-only directly after Drop each selected part to plate. It app
 Light-mode ghost density is now10.5 (3× Dark's unchanged3.5). Workspace resolves density from the active appearance at render time, so model/support passes use the higher Light value. Preserved black ink in Light, white ink in Dark, contrast2.2/exposure0.25 and50% support opacity. Replaced Light's dark amber warning override with native bright system yellow; Dark retains system yellow. No debug controls added.
 
 Native Release `bash Scripts/build.sh`, `swift Scripts/check-xray.swift` and `git diff --check` passed. GPU checks cover attenuation/overlap, black/white ink alpha, half-opacity supports, clipping and camera stability. Reopening for the user's visual comparison; no UI automation or printer commands. Next: compare Light ghost opacity and bright warning labels on the same case model.
+
+
+## Passed-check alignment — 2026-11-04
+
+Expanded Passed checks content now fills the available panel width with explicit leading alignment. Its short green success labels no longer sit in a narrow centered content stack. Disclosure behavior and check results unchanged. Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual alignment check. Support-scope simplification discussed in chat remains a proposal, not implemented by this styling fix.

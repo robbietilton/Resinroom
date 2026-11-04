@@ -639,7 +639,8 @@ struct PrintPreviewView: View {
                     if !preview.isChecking, preview.checkedLayers > 0, preview.issueCount == 0 {
                         Label("\(preview.checkedLayers) layers checked", systemImage: "checkmark.circle")
                     }
-                }.font(.system(size: 11)).foregroundStyle(.green).padding(.top, 6)
+                }.font(.system(size: 11)).foregroundStyle(.green)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
             }.font(.system(size: 11))
             DisclosureGroup("What is checked?") {
                 Text("Mesh edges, sampled support reach and layer islands are checked. Thin features, resin traps and printing forces still need review.")
