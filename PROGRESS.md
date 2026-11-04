@@ -1719,3 +1719,8 @@ Next: confirm Move zeroing icon disappears after centering the imported case, re
 ## Larger Monitor print controls — 2026-11-04
 
 Pause/Resume and Stop now have matching minimum112×44pt targets,14pt semibold icon/text labels,20pt horizontal padding and12pt corners with the shared neutral control background/hover style. Kept existing enablement, pending-control handling, stop confirmation and pinned progress placement. Styling only; no printer operations performed. Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual size comparison.
+
+
+## Contextual Arrange toolbar icon — 2026-11-04
+
+Arrange is now icon-only directly after Drop each selected part to plate. It appears only when more than one visible object is selected. Removed the labeled Arrange control from the far-right actions; Auto-prepare remains there with its narrow-width icon fallback. Existing plate-wide Arrange behavior is unchanged, and its tooltip explicitly says all visible parts. Label retains accessibility name. Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual toolbar confirmation; no UI automation or printer actions.

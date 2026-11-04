@@ -259,14 +259,12 @@ struct WorkspaceView: View {
                 Divider().frame(height:20)
                 Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
                 Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
+                if workspace.selectedObjects.count > 1 { arrangeButton.labelStyle(.iconOnly) }
             }
             Spacer(minLength: 0)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { arrangeButton; autoPrepareButton }.fixedSize()
-                HStack(spacing: 8) {
-                    arrangeButton.labelStyle(.iconOnly)
-                    autoPrepareButton.labelStyle(.iconOnly)
-                }
+                autoPrepareButton.fixedSize()
+                autoPrepareButton.labelStyle(.iconOnly)
             }
         }
         .disabled(workspace.busyMessage != nil)
@@ -275,7 +273,7 @@ struct WorkspaceView: View {
 
     private var arrangeButton: some View {
         Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-            .help("Arrange parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.")
+            .help("Arrange all visible parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.")
             .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
     }
 
