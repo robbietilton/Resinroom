@@ -1683,3 +1683,14 @@ Current-layer rendering now retains representative positions for every detected 
 Validation: native Release `bash Scripts/build.sh` passed. `swift test -c release --scratch-path "$TMPDIR/Resinroom-tests-release" --filter 'LayerIssueGroupTests|SliceAnalysisTests'` passed 10 tests, zero failures. New regression cases cover 120 same-layer support locations plus an island, separate layer order, stable IDs, mixed severity, duplicate/invalid locations and locationless warnings. Temporary isolated headless actual-App checks passed two separate islands on one layer, all current island locations retained, clearing on clean-layer scrub/source change, plus the prior per-object support entry-point checks. `git diff --check` passed. No computer use, screenshots, printer commands or rendering-framework changes. Reopening the verified build for manual inspection of layer rows and the bottom-center eye toggle.
 
 Next: manually inspect the user's many-gap layer, toggle X visibility, and verify adjacent-layer navigation. Grouping changes presentation only; support/island analysis limitations and physical validation requirements remain as previously documented.
+
+
+## Subtle, stable sidebar resize dividers — 2026-11-04
+
+Shared SidebarResizeHandle retains its existing 5pt hit target and constant 1pt visible line. Hover/drag uses neutral 88%-white instead of orange; no line-weight change. GestureState latches the pressed state from mouse-down through release/cancellation, so hover exits/reentries cannot drop the highlight or resize cursor during a drag. Cursor ownership is balanced on highlight exit and view disappearance.
+
+Replaced the old divider-local cumulative translation with an immutable initial width/pointer snapshot and absolute window/global pointer coordinates. Resizing the panel therefore cannot feed the divider's own movement back into the next pointer delta. Widths clamp to the existing ranges and snap to the display pixel grid; identical rounded widths do not rewrite AppStorage. Width writes disable animations. The shared fix covers Prepare properties, Objects, Preview details and Monitor printer details. Accessibility resizing remains available.
+
+Validation: native Release `bash Scripts/build.sh` passed. New `swift Scripts/check-sidebar-resize.swift` extracts and exercises the actual SidebarResizeDrag model without opening windows or injecting input. Passed stationary-pointer repeat stability, both divider directions, min/max bounds and reversal, 1x/2x pixel alignment and an out-of-range saved preference. `git diff --check` passed. No computer use or screenshot capture. Reopening the verified build for the user's manual drag check.
+
+Next manual check: hover/drag both left and right dividers, including moving outside the handle/window and returning before release. Confirm constant line weight, held neutral highlight and stable right-aligned controls.

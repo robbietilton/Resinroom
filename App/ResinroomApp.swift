@@ -416,34 +416,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// A docked divider keeps sidebar resizing separate from viewport navigation.
+/// A resize follows an absolute pointer in the window, never the moving divider's local space.
+struct SidebarResizeDrag {
+    let initialWidth: Double
+    let initialPointerX: Double
+    let range: ClosedRange<Double>
+    let trailing: Bool
+    let displayScale: Double
+
+    func width(at pointerX: Double) -> Double {
+        let delta = (pointerX - initialPointerX) * (trailing ? -1 : 1)
+        let initial = min(range.upperBound, max(range.lowerBound, initialWidth))
+        let value = min(range.upperBound, max(range.lowerBound, initial + delta))
+        let scale = max(1, displayScale)
+        return min(range.upperBound, max(range.lowerBound, (value * scale).rounded() / scale))
+    }
+}
+
 struct SidebarResizeHandle: View {
     @Binding var width: Double
     let range: ClosedRange<Double>
     let trailing: Bool
     let label: String
-    @State private var startingWidth: Double?
+    @Environment(\.displayScale) private var displayScale
+    @GestureState private var pressed = false
+    @State private var drag: SidebarResizeDrag?
     @State private var hovered = false
+    @State private var cursorPushed = false
+    private var highlighted: Bool { pressed || hovered }
 
     var body: some View {
         Rectangle()
-            .fill(hovered ? AppTheme.accent : AppTheme.propertySeparator)
-            .frame(width: hovered ? 3 : 1)
-            .frame(width: 5, height: nil)
+            .fill(highlighted ? Color(white: 0.88) : AppTheme.propertySeparator)
+            .frame(width: 1)
+            .frame(width: 5)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
-                if startingWidth == nil { startingWidth = width }
-                let delta = Double(value.translation.width) * (trailing ? -1 : 1)
-                width = min(range.upperBound, max(range.lowerBound, (startingWidth ?? width) + delta))
-            }.onEnded { _ in startingWidth = nil })
-            .onHover { active in
-                guard active != hovered else { return }
-                hovered = active
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($pressed) { _, state, transaction in
+                    transaction.disablesAnimations = true
+                    state = true
+                }
+                .onChanged { value in
+                    if drag == nil {
+                        drag = SidebarResizeDrag(initialWidth: width, initialPointerX: value.startLocation.x,
+                                                 range: range, trailing: trailing, displayScale: displayScale)
+                    }
+                    guard let next = drag?.width(at: value.location.x), next != width else { return }
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { width = next }
+                }
+                .onEnded { _ in drag = nil })
+            .onHover { hovered = $0 }
+            .onChange(of: pressed) { _, active in
+                if !active { drag = nil } // Also resets on cancellation, not only mouse-up.
+            }
+            .onChange(of: highlighted) { _, active in
+                guard active != cursorPushed else { return }
+                cursorPushed = active
                 if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
             }
             .onDisappear {
-                if hovered { NSCursor.pop(); hovered = false }
-                startingWidth = nil
+                if cursorPushed { NSCursor.pop(); cursorPushed = false }
+                hovered = false; drag = nil
             }
             .accessibilityLabel(label)
             .accessibilityValue("\(Int(width)) points")
@@ -454,7 +489,8 @@ struct SidebarResizeHandle: View {
                 case .decrement: delta = -10
                 @unknown default: return
                 }
-                width = min(range.upperBound, max(range.lowerBound, width + delta))
+                var transaction = Transaction(); transaction.disablesAnimations = true
+                withTransaction(transaction) { width = min(range.upperBound, max(range.lowerBound, width + delta)) }
             }
     }
 }
