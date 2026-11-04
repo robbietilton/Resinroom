@@ -391,17 +391,24 @@ struct PrintPreviewView: View {
                 Text(preview.plateError ?? preview.currentIssues.first ?? "Add models in Prepare to preview layers.")
                     .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:Color.secondary).padding()
             }
-        }.frame(minWidth:180,minHeight:200)
-        .overlay(alignment: .bottom) {
-            if preview.image != nil, currentLayerHasIssues {
-                Button { showIssueLocations.toggle() } label: {
-                    Image(systemName: showIssueLocations ? "eye" : "eye.slash")
-                        .font(.system(size: 14)).frame(width: 34, height: 30)
+        }.padding(.bottom, 46).background(Color.black)
+        .frame(minWidth:180,minHeight:200)
+        .overlay {
+            GeometryReader { geometry in
+                if preview.image != nil, currentLayerHasIssues {
+                    let canvasHeight = max(1, geometry.size.height - 46)
+                    let aspect = preview.aspect.width / preview.aspect.height
+                    let imageHeight = min(max(1, geometry.size.width - 24) / aspect, max(1, canvasHeight - 24))
+                    let plateBottom = (canvasHeight + imageHeight) / 2
+                    Button { showIssueLocations.toggle() } label: {
+                        Text(showIssueLocations ? "Hide issues" : "Show issues")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 12).frame(height: 30)
+                    }
+                    .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 10))
+                    .accessibilityValue(showIssueLocations ? "Shown" : "Hidden")
+                    .position(x: geometry.size.width / 2, y: plateBottom + 12 + 15)
                 }
-                .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 10))
-                .accessibilityLabel(showIssueLocations ? "Hide issue locations" : "Show issue locations")
-                .accessibilityValue(showIssueLocations ? "Shown" : "Hidden")
-                .padding(12)
             }
         }
         .environment(\.colorScheme, .dark)

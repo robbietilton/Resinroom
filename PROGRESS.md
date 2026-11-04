@@ -1736,3 +1736,10 @@ Native Release `bash Scripts/build.sh`, `swift Scripts/check-xray.swift` and `gi
 ## Passed-check alignment — 2026-11-04
 
 Expanded Passed checks content now fills the available panel width with explicit leading alignment. Its short green success labels no longer sit in a narrow centered content stack. Disclosure behavior and check results unchanged. Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual alignment check. Support-scope simplification discussed in chat remains a proposal, not implemented by this styling fix.
+
+
+## Image-anchored Show/Hide issues text button — 2026-11-04
+
+Replaced the 2D slice eye/eye-slash icon with Hide issues / Show issues text. The neutral text button is centered12pt beneath the aspect-fitted full build-plate raster, rather than pinned to the pane bottom. The slice canvas reserves46pt underneath in all layer states so there is room at short/wide pane sizes and scrubbing between affected/clean layers does not resize the image. Image, border and X markers share the same reduced canvas, preserving marker alignment and the Y flip. Button remains present only on affected layers; marker visibility and red island coloring behavior unchanged.
+
+Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual placement comparison. No UI automation or printer commands.
