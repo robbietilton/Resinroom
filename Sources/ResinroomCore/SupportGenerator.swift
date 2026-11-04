@@ -19,6 +19,8 @@ public enum SLASupports {
         public var tipLength = 1.2      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
+        /// Largest-layer area each mm² of tip contact may carry. A provisional target until calibrated by prints.
+        public var contactAreaRatio = 60.0
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
         public var braceRadius = 0.35   // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
@@ -27,7 +29,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, braceRadius, braceSpan, braceMinHeight
+            case bracing, braceRadius, braceSpan, braceMinHeight, contactAreaRatio
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -38,6 +40,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
+            try load(.contactAreaRatio, &contactAreaRatio)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
         }
@@ -50,9 +53,9 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4
+            case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4; contactAreaRatio = 100
             case .medium: break
-            case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7
+            case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7; contactAreaRatio = 30
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
@@ -66,6 +69,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
+                && (5...500).contains(contactAreaRatio)
         }
     }
 
@@ -179,7 +183,7 @@ public enum SLASupports {
             return try Mesh(positions: positions, indices: indices)
         }
 
-        public let settings: Settings
+        public var settings: Settings
         public let lift: Double     // part z 0 is printed at this height
         public let pillars: [Pillar]
         public var braces: [Brace] = []
@@ -195,6 +199,11 @@ public enum SLASupports {
             public var unresolvedSurfaceRegions: Int = 0
             public var unresolvedSurfacePoints: [SIMD3<Double>] = []
             public var prunedContacts: Int = 0
+            /// Total tip area on pad-landing supports, and what the largest layer asks for, in mm².
+            public var contactArea: Double = 0
+            public var contactAreaTarget: Double = 0
+            /// Largest area added in one layer (a flat underside or ledge), in mm².
+            public var largestFlatStep: Double = 0
         }
         public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
@@ -259,6 +268,9 @@ public enum SLASupports {
             diagnostics.repairedStarts += d.repairedStarts
             diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
             diagnostics.prunedContacts += d.prunedContacts
+            diagnostics.contactArea += d.contactArea
+            diagnostics.contactAreaTarget += d.contactAreaTarget
+            diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
             let delta = SIMD3<Double>(0, 0, plan.lift - lift)
             diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
             diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
@@ -293,6 +305,9 @@ public enum SLASupports {
                 diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
                 diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints
                 diagnostics.prunedContacts += d.prunedContacts
+                diagnostics.contactArea += d.contactArea
+                diagnostics.contactAreaTarget += d.contactAreaTarget
+                diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
             }
         }
         result.diagnostics=diagnostics

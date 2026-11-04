@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import ResinroomCore
 
 final class SupportGeneratorTests: XCTestCase {
@@ -197,5 +198,54 @@ final class BracingTests: XCTestCase {
         let settings = try JSONDecoder().decode(SLASupports.Settings.self, from: Data(saved.utf8))
         XCTAssertEqual(settings.spacing, 3.5); XCTAssertEqual(settings.elevation, 7)
         XCTAssertTrue(settings.bracing); XCTAssertEqual(settings.braceRadius, 0.35); XCTAssertTrue(settings.isValid)
+    }
+}
+
+final class SupportLoadTests: XCTestCase {
+    private func box(_ size: SIMD3<Float>) throws -> SceneObject {
+        let unit = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions: unit.positions.map { SIMD3($0.x / 30 * size.x, $0.y / 20 * size.y, $0.z / 40 * size.z) }, indices: unit.indices)
+        return SceneObject(name: "box", mesh: mesh)
+    }
+    private func contactArea(_ plan: SLASupports.Plan) -> Double {
+        plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi * pow($1.tipRadius ?? plan.settings.tipRadius, 2) }
+    }
+
+    func testLargeFlatPartsMeetEachLevelsContactTarget() throws {
+        let block = try box([30, 20, 40]) // 600 mm² flat underside.
+        var previous = 0.0
+        for preset in SLASupports.Settings.Preset.allCases {
+            let settings = SLASupports.Settings(preset: preset)
+            let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
+            let area = contactArea(plan), target = 600 / settings.contactAreaRatio
+            XCTAssertGreaterThanOrEqual(area, target * 0.95, "\(preset)")
+            XCTAssertGreaterThan(area, previous, "levels must increase contact area")
+            XCTAssertEqual(plan.settings, settings) // The chosen level is preserved for the panel and caches.
+            XCTAssertEqual(plan.diagnostics?.largestFlatStep ?? 0, 600, accuracy: 40)
+            XCTAssertTrue(plan.pillars.contains { $0.role == .reinforcement }, "a large flat start gets stronger contacts")
+            previous = area
+        }
+    }
+
+    func testSmallPartsAreNotInflatedAndTiltingReducesTheFlatStep() throws {
+        let small = try SLASupports.plan([try box([5, 5, 5])], settings: .init(preset: .light), thickness: 0.05)
+        XCTAssertLessThan(small.pillars.count, 15)
+        XCTAssertFalse(small.pillars.contains { $0.role == .reinforcement })
+        var tilted = try box([30, 20, 40]); tilted.transform.rotation.x = 35; tilted.dropToPlate()
+        let plan = try SLASupports.plan([tilted], settings: .init(), thickness: 0.05)
+        XCTAssertLessThan(plan.diagnostics?.largestFlatStep ?? 1000, 50)
+    }
+
+    func testPadGapsAreClosedButOutlineIsKept() {
+        // Three discs just touching around a central gap.
+        let r = 2.7, d = 2 * r * 0.98
+        let ring = [SIMD2(0, 0), SIMD2(d, 0), SIMD2(d / 2, d * 0.866)]
+        let closed = SupportRaft.closingHoles(ring, radius: r)
+        XCTAssertGreaterThan(closed.count, 3)
+        let middle = SIMD2(d / 2, d * 0.2887)
+        XCTAssertTrue(closed.contains { simd_distance($0, middle) <= r })
+        XCTAssertTrue(ring.allSatisfy { closed.contains($0) })
+        // Separate discs enclose nothing and gain nothing.
+        XCTAssertEqual(SupportRaft.closingHoles([SIMD2(0, 0), SIMD2(10, 0)], radius: r).count, 2)
     }
 }

@@ -35,6 +35,7 @@ public enum AutoPreparer {
         settings.spacing = min(settings.spacing,baseline.spacing)
         settings.tipRadius = max(settings.tipRadius,baseline.tipRadius)
         settings.pillarRadius = max(settings.pillarRadius,baseline.pillarRadius)
+        settings.contactAreaRatio = min(settings.contactAreaRatio,baseline.contactAreaRatio)
         settings.bracing = true
         settings.braceRadius = max(settings.braceRadius,min(baseline.braceRadius,settings.pillarRadius))
         let padRadius = Float(settings.padRadius)

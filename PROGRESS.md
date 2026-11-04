@@ -1798,3 +1798,16 @@ Known: tilted wide parts use far more resin than the part itself (keyboard 21 ml
 Supports panel layout (2026-11-04): individual values always show below the level control, with no Advanced disclosure. The level control sits on `panelInputBackground` (its earlier `panelBackground` matched the card and was invisible). Release build ok; relaunched; not exercised by the agent.
 
 Supports card visibility (2026-11-04): the left panel hides the Supports card when nothing is selected, instead of showing it disabled. Support settings and previews are unaffected; the plate-total summary shows only while the card does. Release build ok; relaunched; not exercised by the agent.
+
+
+## Load-aware support levels — 2026-11-04
+
+User asked whether Light could really hold the 30 × 20 × 40 mm sample block: 43 contacts, 2.1 mm² of tips under a 600 mm² flat underside (1:280), with 1 anchor and no reinforcement at any level. Levels changed spacing and size but ignored load, and gap checks measure coverage rather than strength.
+- `contactAreaRatio` per level (Light 100, Medium 60, Heavy 30): the largest layer's area ÷ ratio sets a target tip area on pad-landing supports, per plan group. If short by over 5%, the planner replans (up to 3 passes), splitting the increase between tip size and density, spacing floor 1.5 mm. Targets only raise contact area. **Provisional geometric ratios, not forces, until calibrated by prints.**
+- Large flat starts (early, peak area > 100 mm², no growth) get a spaced set of reinforcement contacts, 2 × spacing apart.
+- Panel warning when one layer adds > 200 mm² (`largeFlatLayer`, also provisional): "Large flat layer (N mm²): tilt this part for a safer print", plus a below-target note under 90% of target.
+- Pad pinholes were real: irregular spacing left enclosed gaps between pad discs. `SupportRaft.closingHoles` adds a disc over each; outline gaps remain.
+- Sample block after: Light 66 supports, 6.3 mm² (1:95), 9 reinforced; Medium 92, 11.3 mm² (1:53), 13 reinforced; Heavy 130, 32.5 mm² (1:18), 22 reinforced. AirPods case essentially unchanged. v1-right flat rises: Light 987→1,672 supports (19.2 ml), Medium 1,677→2,193 (21.4 ml), Heavy unchanged in count (2,963). Tilted models already met targets.
+Validation: helper-enabled `swift test -c release` 225 tests, 2 optional skips, 0 failures (new: targets met and increasing per level, chosen settings preserved, flat step ≈ 600 mm², small parts not inflated or reinforced, tilting cuts the flat step below 50 mm², pad gap closing). Shader check passes; Release build ok; relaunched. Panel not exercised by the agent.
+Cost: replanning makes Auto-prepare slower on parts below target (test suite 89 s → 166 s, all in Auto-prepare tests); replanning also applies to live plans on large flat parts.
+Next: calibrate with a test plate; then tune ratios and `largeFlatLayer`, and have Auto-prepare's orientation search use the flat-layer measure directly.

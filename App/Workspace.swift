@@ -125,6 +125,8 @@ final class Workspace: ObservableObject {
               let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
         return saved
     }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: "supportSettings") } }
+    /// Above this area added in one layer, the panel suggests tilting. A provisional value until calibrated by prints.
+    private static let largeFlatLayer = 200.0
     private var newObjectSupports: ObjectSupports { ObjectSupports(enabled: true, settings: lastUsedSupportSettings) }
     var displayObjects: [SceneObject] { SupportScene.displayObjects(visibleObjects, defaults: nil) }
     var displaySelectedObjects: [SceneObject] { displayObjects.filter { selection.contains($0.id) } }
@@ -738,7 +740,9 @@ final class Workspace: ObservableObject {
             entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, translation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift))) }
         }
         let plans = entries.map(\.plan), pillars = plans.flatMap(\.pillars), braceCount = plans.reduce(0) { $0+$1.braces.count }
-        supportCoverageNeedsReview=plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
+        let flatLayer = plans.compactMap { $0.diagnostics?.largestFlatStep }.max() ?? 0
+        let shortOfTarget = plans.contains { ($0.diagnostics?.contactArea ?? 0) < ($0.diagnostics?.contactAreaTarget ?? 0)*0.9 }
+        supportCoverageNeedsReview=flatLayer>Self.largeFlatLayer || shortOfTarget || plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
         let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
         let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
         supportMessage = "\(pillars.count) supports\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
@@ -746,6 +750,8 @@ final class Workspace: ObservableObject {
         if unresolved > 0 { supportMessage! += " · \(unresolved) unsupported starts—check Preview" }
         let gaps=plans.compactMap {$0.diagnostics?.unresolvedSurfaceRegions}.reduce(0,+)
         if gaps>0 {supportMessage! += " · \(gaps) surface coverage gaps—reorient or adjust spacing"}
+        if flatLayer>Self.largeFlatLayer {supportMessage! += " · Large flat layer (\(Int(flatLayer)) mm²): tilt this part for a safer print"}
+        if shortOfTarget {supportMessage! += " · Contact area is below target: try a stronger level or tilt the part"}
     }
 
     // MARK: Crash recovery

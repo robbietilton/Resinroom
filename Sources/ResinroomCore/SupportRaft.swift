@@ -71,7 +71,7 @@ enum SupportRaft {
         var pieces: [Piece] = []
         for key in groups.keys.sorted() {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let centers = groups[key]!
+            let centers = closingHoles(groups[key]!,radius: radius)
             let low = centers.reduce(centers[0],simd_min)-SIMD2(repeating: radius)
             let high = centers.reduce(centers[0],simd_max)+SIMD2(repeating: radius)
             let pivot = (low+high)/2, extent = max((high.x-low.x)/2,(high.y-low.y)/2)
@@ -84,6 +84,48 @@ enum SupportRaft {
             pieces.append(Piece(centers: centers,edges: edges,pivot: pivot,bottomScale: scale,area: area))
         }
         return Layout(pieces: pieces,radius: radius,height: height)
+    }
+    /// Irregular contact spacing can leave small enclosed gaps between pad discs. Add a disc over each one so
+    /// the pad is a solid slab. Gaps open to the outside are left alone: they're part of the pad's outline.
+    static func closingHoles(_ centers: [SIMD2<Double>],radius: Double) -> [SIMD2<Double>] {
+        var centers = centers
+        let pitch = max(radius/8,0.1)
+        for _ in 0..<8 {
+            let low = centers.reduce(centers[0],simd_min)-SIMD2(repeating: radius+pitch)
+            let high = centers.reduce(centers[0],simd_max)+SIMD2(repeating: radius+pitch)
+            let width = Int(ceil((high.x-low.x)/pitch))+1, height = Int(ceil((high.y-low.y)/pitch))+1
+            guard width*height <= 4_000_000 else { return centers }
+            func point(_ x: Int,_ y: Int) -> SIMD2<Double> { low+SIMD2(Double(x),Double(y))*pitch }
+            var state = [UInt8](repeating: 0,count: width*height) // 0 uncovered, 1 covered, 2 reachable from outside.
+            let reach = Int(ceil(radius/pitch))
+            for c in centers {
+                let cx = Int((c.x-low.x)/pitch), cy = Int((c.y-low.y)/pitch)
+                for y in max(0,cy-reach)...min(height-1,cy+reach) { for x in max(0,cx-reach)...min(width-1,cx+reach)
+                where simd_distance_squared(point(x,y),c) <= radius*radius { state[y*width+x] = 1 } }
+            }
+            var stack = [0]; state[0] = 2
+            while let i = stack.popLast() {
+                let x = i%width, y = i/width
+                for (nx,ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx>=0 && ny>=0 && nx<width && ny<height && state[ny*width+nx] == 0 {
+                    state[ny*width+nx] = 2; stack.append(ny*width+nx)
+                }
+            }
+            // Fill one enclosed gap per pass from its centre, then re-check.
+            var added = false
+            for seed in state.indices where state[seed] == 0 {
+                var gap = [seed], head = 0; state[seed] = 3
+                while head < gap.count {
+                    let i = gap[head], x = i%width, y = i/width; head += 1
+                    for (nx,ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx>=0 && ny>=0 && nx<width && ny<height && state[ny*width+nx] == 0 {
+                        state[ny*width+nx] = 3; gap.append(ny*width+nx)
+                    }
+                }
+                let middle = gap.reduce(SIMD2<Double>.zero) { $0+point($1%width,$1/width) }/Double(gap.count)
+                centers.append(middle); added = true
+            }
+            if !added { break }
+        }
+        return centers
     }
     static func mesh(centers: [SIMD2<Double>], radius: Double, bottom: Double, top: Double, sides: Int) throws -> Mesh? {
         guard !centers.isEmpty else { return nil }

@@ -19,6 +19,17 @@ struct AdaptiveSupportAnalysis {
     let thickness: Double
     var roots: [Root] = []
     var layers: [[Region]] = []
+    /// Largest total cross-section of any layer. Peeling that layer off the film loads the supports most.
+    var peakLayerArea: Double { layers.map { $0.reduce(0) { $0+$1.area } }.max() ?? 0 }
+    /// Largest area added in a single layer: a flat underside or ledge that peels all at once.
+    var largestFlatStep: Double {
+        var previous = 0.0, largest = 0.0
+        for layer in layers {
+            let area = layer.reduce(0) { $0+$1.area }
+            largest = max(largest,area-previous); previous = area
+        }
+        return largest
+    }
 
     init(objects: [SceneObject], thickness: Double, isCancelled: @Sendable () -> Bool) throws {
         self.thickness = thickness

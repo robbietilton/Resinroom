@@ -5,12 +5,41 @@ import simd
 /// No mechanical force margins or print-success certification are inferred from connectivity.
 enum AdaptiveSupportPlanner {
     struct Candidate { var point: SIMD3<Double>; var downward: Double;var normal:SIMD3<Double>;var patch:Int }
-    static func plan(_ objects:[SceneObject],settings s:SLASupports.Settings,thickness:Double,
+    /// Plans contacts, then raises them until the supports reaching the pad meet the area target for the
+    /// part's largest layer. Half the increase goes to tip size and half to density. The target is a
+    /// provisional geometric ratio, not a force calculation.
+    static func plan(_ objects:[SceneObject],settings:SLASupports.Settings,thickness:Double,
                      isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
-        func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
-        try check()
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
         let world = SupportGeometry(objects)
         let analysis = try AdaptiveSupportAnalysis(objects:objects,thickness:thickness,isCancelled:isCancelled)
+        let target = analysis.peakLayerArea/settings.contactAreaRatio
+        var effective = settings
+        var plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
+        func area(_ plan:SLASupports.Plan) -> Double {
+            plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi*pow($1.tipRadius ?? settings.tipRadius,2) }
+        }
+        // Within 5% is close enough for a provisional target, and each pass replans the part.
+        for _ in 0..<3 where area(plan)<target*0.95 && effective.spacing>minimumSpacing {
+            let step = pow(target/max(area(plan),1e-6),0.25)
+            effective.tipRadius = min(effective.pillarRadius*0.8,effective.tipRadius*step)
+            effective.spacing = max(minimumSpacing,effective.spacing/step)
+            plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
+        }
+        plan.settings = settings // Consumers and caches key on what the user chose.
+        let contactArea = area(plan)
+        plan.diagnostics?.contactArea = contactArea
+        plan.diagnostics?.contactAreaTarget = target
+        plan.diagnostics?.largestFlatStep = analysis.largestFlatStep
+        return plan
+    }
+    static let minimumSpacing = 1.5
+
+    private static func contacts(_ objects:[SceneObject],settings s:SLASupports.Settings,thickness:Double,
+                                 world:SupportGeometry,analysis:AdaptiveSupportAnalysis,
+                                 isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
+        func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
+        try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         let lift=s.padThickness+s.elevation,cover=s.spacing*0.75
         let origin=SIMD3<Double>(bounds.minimum)
@@ -137,6 +166,7 @@ enum AdaptiveSupportPlanner {
         let ordered=eligible.sorted {a,b in
             (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
         }
+        var reinforced:[SIMD3<Double>]=[]
         var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
             let slope=1+1.5*max(0,1-c.downward/normalThreshold)
             return .init(point:c.point,normal:c.normal,patch:c.patch,reach:cover*slope)
@@ -146,10 +176,15 @@ enum AdaptiveSupportPlanner {
             let p=ordered[index].point,demand=analysis.demand(at:p)
             let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
             let role:SLASupports.ContactRole
+            // Fast growth is reinforced everywhere. A large part that starts at full size doesn't grow, so
+            // it gets an evenly spaced set of stronger contacts across its first layers instead.
+            let spaced=demand.growth>2 || !reinforced.contains {simd_distance_squared($0,p)<pow(s.spacing*2,2)}
             if nearStart {role = .stabilization}
-            else if demand.early && demand.peakArea>100 && demand.growth>2 {role = .reinforcement}
+            else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
             else {role = .overhang}
-            return add(p,role:role,distance:0.02)
+            let placed=add(p,role:role,distance:0.02)
+            if placed && role == .reinforcement {reinforced.append(p)}
+            return placed
         }
         // A witness beside a wall may reject a vertical shaft although a nearby
         // point on the same surface can carry it. Try bounded alternative landings.
