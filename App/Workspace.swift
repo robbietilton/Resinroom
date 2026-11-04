@@ -14,12 +14,18 @@ final class Workspace: ObservableObject {
     let xrayDensity: Double = 3.5
     let xrayExposure: Double = 0.25
     let xrayContrast: Double = 2.2
-    let xrayInvert = false
+    var xrayInvert: Bool { AppTheme.isLight }
     let xrayBlur = false
     let xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]
     /// Display-space greys, decoded to linear light for Metal's sRGB drawable.
     func viewportColor(_ key:String) -> SIMD4<Float> {
+        if AppTheme.isLight {
+            let shades: [String: Float] = ["top": 0.96, "bottom": 0.84, "plate": 0.78, "grid": 0.59, "outline": 0.42]
+            let value = shades[key] ?? 0.9
+            let linear = value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            return SIMD4(linear, linear, linear, 1)
+        }
         let fixed:[String:Float] = ["plate":0.06,"grid":0.20,"outline":0.30]
         if let x = fixed[key] {
             let v = x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)

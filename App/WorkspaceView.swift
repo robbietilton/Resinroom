@@ -28,7 +28,7 @@ struct WorkspaceView: View {
                         .foregroundStyle(.primary)
                         .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
                 }
-                    .buttonStyle(SurfaceButtonStyle(background:Color.white.opacity(0.08),cornerRadius:HeaderControlMetrics.cornerRadius))
+                    .buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
                     .opacity(workspace.busyMessage == nil ? 1 : 0.5)
                     .disabled(workspace.busyMessage != nil)
                 }
@@ -42,7 +42,7 @@ struct WorkspaceView: View {
                         .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
                         .foregroundStyle(.primary)
                         .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-                }.buttonStyle(SurfaceButtonStyle(background:Color.white.opacity(0.08),cornerRadius:HeaderControlMetrics.cornerRadius)).disabled(true).opacity(0.5)
+                }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius)).disabled(true).opacity(0.5)
                     .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
                 }
                 }
@@ -172,7 +172,7 @@ struct WorkspaceView: View {
                         .frame(width: 72)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab || hoveredTab == tab ? Color.white : Color.secondary)
+                        .foregroundStyle(workspace.tab == tab ? Color.white : (hoveredTab == tab ? Color.primary : Color.secondary))
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator))
@@ -181,7 +181,7 @@ struct WorkspaceView: View {
             }
         }
         .padding(6)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .animation(.easeInOut(duration: 0.15), value: workspace.tab)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace")
@@ -398,7 +398,7 @@ private struct TransformKeyGuide: View {
     private func hint(_ key: String,_ title: String) -> some View {
         HStack(spacing:8) {
             Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
-                .frame(width:42,height:20).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:5))
+                .frame(width:42,height:20).background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:5))
             Text(title)
         }
     }
@@ -624,7 +624,7 @@ struct HeaderCameraControl: View {
                 .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
                 .foregroundStyle(.primary)
                 .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
-        }.buttonStyle(SurfaceButtonStyle(background:Color.white.opacity(0.08),cornerRadius:HeaderControlMetrics.cornerRadius))
+        }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
             .disabled(printer.phase != .online && !printer.cameraRequested)
             .opacity(printer.phase == .online || printer.cameraRequested ? 1 : 0.5)
             .help(printer.phase == .online ? "Toggle the printer camera" : "Connect the printer to view its camera")
@@ -807,7 +807,7 @@ private struct SupportNumberInput: View {
         HStack(spacing:4) {
             TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                .foregroundStyle(.white).focused($focused).accessibilityLabel(label)
+                .foregroundStyle(.primary).focused($focused).accessibilityLabel(label)
             Text(unit).font(.system(size:10)).foregroundStyle(.secondary)
                 .frame(width:20,alignment:.trailing).allowsHitTesting(false)
         }.padding(.horizontal,8).frame(width:104,height:26)
@@ -877,7 +877,7 @@ private final class VisibilityEyeControl: NSControl {
     }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func draw(_ dirtyRect:NSRect) {
-        let tint = NSColor.white.withAlphaComponent(isEnabled ? (objectVisible ? 0.85 : 0.5) : 0.3)
+        let tint = AppTheme.textColor.withAlphaComponent(isEnabled ? (objectVisible ? 0.85 : 0.5) : 0.3)
         let configuration = NSImage.SymbolConfiguration(pointSize:13,weight:.regular)
             .applying(NSImage.SymbolConfiguration(paletteColors:[tint]))
         let image = NSImage(systemSymbolName:objectVisible ? "eye" : "eye.slash",accessibilityDescription:nil)?

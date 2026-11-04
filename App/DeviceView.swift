@@ -57,6 +57,7 @@ struct DeviceView: View {
                     }.foregroundStyle(.secondary).padding(24)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                .environment(\.colorScheme, .dark)
         }.background(AppTheme.panelBackground).clipShape(RoundedRectangle(cornerRadius:12))
     }
     private var progressCard: some View {

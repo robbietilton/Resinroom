@@ -1,21 +1,63 @@
 import SwiftUI
 import AppKit
 
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case dark
+    case light
+
+    var id: String { rawValue }
+    var title: String { self == .dark ? "Dark" : "Light" }
+    var colorScheme: ColorScheme { self == .dark ? .dark : .light }
+}
+
+@MainActor
+final class AppearanceSettings: ObservableObject {
+    @Published var mode: AppAppearance {
+        didSet {
+            UserDefaults.standard.set(mode.rawValue, forKey: "appearanceMode")
+            apply()
+        }
+    }
+
+    init() {
+        mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
+        apply()
+    }
+
+    private func apply() {
+        NSApplication.shared.appearance = NSAppearance(named: mode == .dark ? .darkAqua : .aqua)
+    }
+}
+
 /// Shared accent for SwiftUI controls and Metal viewport highlights.
 enum AppTheme {
     static let accentRGBA = SIMD4<Float>(0.96, 0.24, 0.075, 1)
     static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
     static let accentLinearRGBA = SIMD4<Float>(Float(linearChannel(Double(accentRGBA.x))), Float(linearChannel(Double(accentRGBA.y))), Float(linearChannel(Double(accentRGBA.z))), 1)
-    static let background = Color.black // #000000
-    static let panelHeader = gray(26) // #1A1A1A
-    static let panelBackground = gray(21) // #151515
-    static let controlBackground = gray(38) // #262626
-    static let panelInputBackground = gray(32) // Subtle resting input surface.
-    static let panelInputHover = gray(42)
-    static let controlPressed = gray(51)
-    static let propertySeparator = gray(36) // #242424
-    private static func gray(_ byte: Double) -> Color {
-        Color(red: byte/255, green: byte/255, blue: byte/255)
+    static var isLight: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "light" }
+    static let background = surface(light: 246, dark: 0)
+    static let panelHeader = surface(light: 231, dark: 26)
+    static let panelBackground = surface(light: 255, dark: 21)
+    static let controlBackground = surface(light: 226, dark: 38)
+    static let panelInputBackground = surface(light: 237, dark: 32)
+    static let panelInputHover = surface(light: 223, dark: 42)
+    static let controlPressed = surface(light: 210, dark: 51)
+    static let propertySeparator = surface(light: 214, dark: 36)
+    static let subtleSurface = Color.primary.opacity(0.08)
+    static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.white.withAlphaComponent(0.24)
+            : NSColor.black.withAlphaComponent(0.12)
+    })
+    static let textColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : NSColor(calibratedWhite: 0.12, alpha: 1)
+    }
+
+    private static func surface(light: CGFloat, dark: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(calibratedWhite: value / 255, alpha: 1)
+        })
     }
     // Metal's sRGB render target encodes linear shader/clear values back to display RGB.
     static let viewportBackgroundLinear = linearChannel(29.0/255) // Gradient bottom #1D1D1D; top is black.
@@ -40,7 +82,7 @@ private struct ButtonSurface: ViewModifier {
             return pressed ? Color(red:0.82,green:0.19,blue:0.05) :
                 (hovered ? Color(red:1,green:0.30,blue:0.12) : AppTheme.accent)
         }
-        return pressed ? Color.white.opacity(0.24) : (hovered ? hoverBackground : background)
+        return pressed ? AppTheme.pressedOverlay : (hovered ? hoverBackground : background)
     }
     func body(content: Content) -> some View {
         content
@@ -55,7 +97,8 @@ struct SurfaceButtonStyle: ButtonStyle {
     var selected = false
     var hoverBackground: Color = AppTheme.controlPressed
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.modifier(ButtonSurface(background:background,cornerRadius:cornerRadius,
+        configuration.label.foregroundStyle(selected ? Color.white : Color.primary)
+            .modifier(ButtonSurface(background:background,cornerRadius:cornerRadius,
                                                     selected:selected,pressed:configuration.isPressed,hoverBackground:hoverBackground))
     }
 }
@@ -63,7 +106,7 @@ struct NeutralButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal,10).padding(.vertical,5)
             .modifier(ButtonSurface(background:AppTheme.controlBackground,cornerRadius:7,pressed:configuration.isPressed))
             .opacity(isEnabled ? 1 : 0.4)
@@ -125,7 +168,7 @@ private struct NativeDropdown: NSViewRepresentable {
         button.cell = cell
         button.isBordered = false
         button.font = .systemFont(ofSize: fontSize)
-        button.contentTintColor = .white
+        button.contentTintColor = AppTheme.textColor
         button.setContentHuggingPriority(.defaultLow, for: .horizontal)
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.target = context.coordinator; button.action = #selector(Coordinator.choose(_:))
@@ -149,7 +192,7 @@ private struct NativeDropdown: NSViewRepresentable {
         button.setAccessibilityLabel(label)
         button.attributedTitle = NSAttributedString(string: button.title, attributes: [
             .font: NSFont.systemFont(ofSize: fontSize),
-            .foregroundColor: isEnabled ? NSColor.white : NSColor.disabledControlTextColor
+            .foregroundColor: isEnabled ? AppTheme.textColor : NSColor.disabledControlTextColor
         ])
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
@@ -173,7 +216,7 @@ private struct NativeDropdown: NSViewRepresentable {
         }
         override func draw(withFrame rect: NSRect, in controlView: NSView) {
             super.draw(withFrame: rect, in: controlView)
-            let color: NSColor = isEnabled ? .white : .disabledControlTextColor
+            let color: NSColor = isEnabled ? AppTheme.textColor : .disabledControlTextColor
             let arrow = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))
             arrow?.draw(in: NSRect(x: rect.maxX-10, y: rect.midY-6, width: 9, height: 12),
@@ -185,6 +228,7 @@ private struct NativeDropdown: NSViewRepresentable {
 @main
 struct ResinroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var appearance = AppearanceSettings()
     @StateObject private var workspace = Workspace()
     @StateObject private var printers = PrinterStore(link: PrinterLink())
     @StateObject private var preview = PrintPreview()
@@ -198,7 +242,7 @@ struct ResinroomApp: App {
                     if !delegate.hasPendingOpenRequests { workspace.offerRecovery() }
                 }
                 .frame(minWidth: 1050, minHeight: 680)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(appearance.mode.colorScheme)
                 .tint(AppTheme.accent)
                 .accentColor(AppTheme.accent)
                 .buttonStyle(NeutralButtonStyle())
@@ -230,6 +274,13 @@ struct ResinroomApp: App {
                 Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).configuredShortcut(.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil || workspace.tab != .prepare)
             }
+            CommandGroup(after: .sidebar) {
+                Picker("Appearance", selection: $appearance.mode) {
+                    ForEach(AppAppearance.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            }
             CommandMenu("Viewport") {
                 Button("Frame Selected", action: workspace.frameSelection).configuredShortcut(.frame)
                 Button("Home") { workspace.cameraCommand = .init(action: .home) }
@@ -246,7 +297,7 @@ struct ResinroomApp: App {
                 KeyboardSettingsView().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
                 UpdatesSettingsView().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
             }.frame(width:760,height:560)
-                .preferredColorScheme(.dark).tint(AppTheme.accent)
+                .preferredColorScheme(appearance.mode.colorScheme).tint(AppTheme.accent)
                 .buttonStyle(NeutralButtonStyle())
         }
     }

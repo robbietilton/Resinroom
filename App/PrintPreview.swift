@@ -351,6 +351,7 @@ struct PrintPreviewView: View {
                     .font(.system(size:11)).foregroundStyle(.secondary)
             }.padding(12)
         }
+        .environment(\.colorScheme, .dark)
     }
     private func jumpToIssue(_ issue:PrintPreview.Issue) {
         if mode == .model { mode = preview.plate == nil ? .slice:.split }
@@ -487,7 +488,7 @@ struct PrintPreviewView: View {
                     Text("Raw LCD image as stored in the file, before the printer's \(Int(file.machine.rotateZ))° rotation. The Y pixel size is as declared and not yet physically verified.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-            }.font(.system(size: 12)).tint(.white).padding(12)
+            }.font(.system(size: 12)).tint(.primary).padding(12)
         }
     }
 

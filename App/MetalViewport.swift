@@ -7,6 +7,7 @@ import ResinroomCore
 
 struct MetalViewport: NSViewRepresentable {
     @ObservedObject var workspace: Workspace
+    @Environment(\.colorScheme) private var colorScheme
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     var previewSupports: Mesh? = nil
@@ -23,6 +24,7 @@ struct MetalViewport: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: ViewportView, context: Context) {
+        view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
         view.contentInsets = contentInsets
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
@@ -629,8 +631,8 @@ private final class CameraNavigationButton: NSButton {
         imagePosition = .imageOnly
         wantsLayer = true
         layer?.cornerRadius = 16
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
-        contentTintColor = NSColor.white.withAlphaComponent(0.7)
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(AppTheme.isLight ? 0.06 : 0.18).cgColor
+        contentTintColor = AppTheme.textColor.withAlphaComponent(0.7)
         let symbol: String
         let label: String
         switch action {
@@ -684,9 +686,15 @@ private final class CameraNavigationButton: NSButton {
     }
     override func mouseEntered(with event: NSEvent) { hovered = true; updateIconTint() }
     override func mouseExited(with event: NSEvent) { hovered = false; updateIconTint() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(AppTheme.isLight ? 0.06 : 0.18).cgColor
+        updateIconTint()
+    }
+
     private func updateIconTint() {
         if navigationAction == .xray { updateXRay(enabled:viewport?.workspace?.xrayEnabled ?? false); return }
-        contentTintColor = NSColor.white.withAlphaComponent(hovered ? 1 : 0.7)
+        contentTintColor = AppTheme.textColor.withAlphaComponent(hovered ? 1 : 0.7)
         needsDisplay = true
     }
 
@@ -709,7 +717,7 @@ private final class CameraNavigationButton: NSButton {
     func updateXRay(enabled:Bool) {
         guard navigationAction == .xray else { return }
         if xrayActive != enabled { xrayActive = enabled; image = Self.xrayIcon(active:enabled) }
-        contentTintColor = NSColor.white.withAlphaComponent(hovered ? 1:0.7)
+        contentTintColor = AppTheme.textColor.withAlphaComponent(hovered ? 1:0.7)
         setAccessibilityValue(enabled ? "On":"Off")
     }
     func updateProjection(orthographic: Bool) {
@@ -1634,7 +1642,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         for (handle,shape) in gizmo.shapes.enumerated() {
-            let base = handle == 6 ? NSColor(calibratedWhite: 0.85,alpha: 1) : ViewportAxisPalette.colors[handle%3]
+            let base = handle == 6 ? NSColor(calibratedWhite: AppTheme.isLight ? 0.25 : 0.85,alpha: 1) : ViewportAxisPalette.colors[handle%3]
             let color = handle == highlightedAxis ? (base.blended(withFraction:0.35,of:.white) ?? base) :
                         base.withAlphaComponent(activeConstraint == nil ? 1 : 0.45)
             let width: CGFloat = handle == highlightedAxis ? 3.6 : 2.2

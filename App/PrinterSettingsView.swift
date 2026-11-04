@@ -54,7 +54,7 @@ struct PrinterSettingsView: View {
                         if config.id == store.selectedID {
                             Text("Selected").font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal,7).padding(.vertical,3)
-                                .background(Color.white.opacity(0.07),in:Capsule())
+                                .background(Color.primary.opacity(0.07),in:Capsule())
                         }
                     }
                     Text(config.model.rawValue).font(.system(size:12)).foregroundStyle(.secondary)
@@ -180,7 +180,7 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
         if isHovered || isHighlighted {
-            NSColor(calibratedWhite:isHighlighted ? 0.14 : 0.10,alpha:1).setFill()
+            (AppTheme.isLight ? NSColor(calibratedWhite: isHighlighted ? 0.82 : 0.90, alpha: 1) : NSColor(calibratedWhite: isHighlighted ? 0.14 : 0.10, alpha: 1)).setFill()
             if let context = NSGraphicsContext.current?.cgContext {
                 context.addPath(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous).path(in:rect).cgPath)
                 context.fillPath()
@@ -188,7 +188,7 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
         }
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
         let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
-            .foregroundColor:NSColor.white,.paragraphStyle:paragraph])
+            .foregroundColor:AppTheme.textColor,.paragraphStyle:paragraph])
         let textHeight = text.size().height
         let textWidth = min(ceil(text.size().width),max(0,rect.width-Self.horizontalChrome))
         text.draw(in:NSRect(x:rect.minX+Self.leadingPadding,y:rect.midY-textHeight/2,width:textWidth,height:textHeight))

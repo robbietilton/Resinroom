@@ -1610,3 +1610,11 @@ Release build and `swift Scripts/check-shader.swift` passed. A temporary variant
 ## Final studio material — 2026-11-03
 
 Applied the user's final renderer values. Cavity darkness, edge highlight and cavity radius are zero. Contact line is 0.5 at 1.2 pt. Specular is 2.0, highlight width is 1.8 and fill light is 1.0. Removed the tuning overlays from Prepare and Preview and removed their preference bindings so the final material applies to existing installations. Release build and `swift Scripts/check-shader.swift` passed.
+
+## Light / Dark appearance — 2026-11-03
+
+Added View → Appearance picker with Dark and Light. Dark is the fallback for missing/invalid preferences. AppearanceSettings persists the selected mode under appearanceMode and applies AppKit appearance for native controls, menus and sheets. Main and Settings windows follow the chosen SwiftUI color scheme. Shared dynamic neutral surfaces and text cover panels, inputs/dropdowns, buttons, printer selector, object eyes and transform helpers. Selected controls retain white labels on the orange accent.
+
+Light viewport uses grayscale display-space values top96%, bottom84%, plate78%, grid59%, outline42%. Camera buttons and neutral transform rings adapt for contrast. MetalViewport explicitly observes colorScheme and redraws when it changes. Light mode uses the existing inverted X-Ray path for dark density against its light viewport. Binary slice and camera image areas retain dark local schemes so overlaid labels remain readable against black image backgrounds.
+
+Release build succeeded. Existing offscreen check-shader.swift passed. Temporary headless appearance check extracted the actual appearance settings/theme and viewport palette implementations, verifying Dark fallback, remembered Light/Dark selections, native text contrast, neutral/ordered Light viewport values and original Dark plate value. No computer use or screen capture. Next manual check is switching View → Appearance while viewing Prepare, Preview, Monitor and Settings. Relaunching the verified build for user testing.
