@@ -334,8 +334,8 @@ struct PreviewModelChecks: View {
         PreviewDetailsSection("Model checks") {
             ForEach(Array(workspace.visibleObjects.enumerated()), id: \.element.id) { index, object in
                 if index > 0 { Divider().overlay(AppTheme.propertySeparator) }
-                VStack(alignment: .leading, spacing: 8) {
-                    Button { workspace.select(object.id) } label: {
+                Button { workspace.select(object.id) } label: {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Image(systemName: "cube")
                             Text(object.name).font(.system(size: 12,weight: .semibold)).lineLimit(2)
@@ -344,27 +344,32 @@ struct PreviewModelChecks: View {
                                 Image(systemName: "checkmark").foregroundStyle(.secondary)
                             }
                         }.foregroundStyle(.primary).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    if !BuildPlate.contains(object.worldBounds) {
-                        Label("Outside build volume",systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                    }
-                    if let report = workspace.inspections[object.mesh.id] {
-                        Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
-                              systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
-                            .foregroundStyle(report.hasEdgeIssues ? Color.yellow : Color.green)
-                        if workspace.selection.contains(object.id) {
-                            Divider().overlay(AppTheme.propertySeparator)
-                            LabeledContent("Open edges",value: report.boundaryEdges.formatted())
-                            LabeledContent("Non-manifold edges",value: report.nonManifoldEdges.formatted())
-                            LabeledContent("Winding conflicts",value: report.inconsistentEdges.formatted())
-                            LabeledContent("Connected shells",value: report.shells.formatted())
+                        Text("\(object.worldBounds.size.x.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.y.formatted(.number.precision(.fractionLength(2)))) × \(object.worldBounds.size.z.formatted(.number.precision(.fractionLength(2)))) mm")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        if !BuildPlate.contains(object.worldBounds) {
+                            Label("Outside build volume",systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                         }
-                    } else {
-                        Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary)
+                        if let report = workspace.inspections[object.mesh.id] {
+                            Label(report.hasEdgeIssues ? "Edge issues found" : "No edge issues found",
+                                  systemImage: report.hasEdgeIssues ? "exclamationmark.triangle" : "checkmark.circle")
+                                .foregroundStyle(report.hasEdgeIssues ? Color.yellow : Color.green)
+                            if workspace.selection.contains(object.id) {
+                                Divider().overlay(AppTheme.propertySeparator)
+                                LabeledContent("Open edges",value: report.boundaryEdges.formatted())
+                                LabeledContent("Non-manifold edges",value: report.nonManifoldEdges.formatted())
+                                LabeledContent("Winding conflicts",value: report.inconsistentEdges.formatted())
+                                LabeledContent("Connected shells",value: report.shells.formatted())
+                            }
+                        } else {
+                            Text(workspace.inspectionMessages[object.mesh.id] ?? "Checking mesh…").foregroundStyle(.secondary)
+                        }
                     }
-                }.padding(.vertical,2)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(SurfaceButtonStyle(cornerRadius: 8))
+                .accessibilityHint("Select this model and show its mesh details")
             }
             Divider().overlay(AppTheme.propertySeparator)
             Text("Checks exact-coordinate edge connectivity. Self-intersections and resin traps are not checked. Layer island checks are separate.")

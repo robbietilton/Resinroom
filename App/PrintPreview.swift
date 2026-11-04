@@ -29,10 +29,6 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var thumbnail: NSImage?
     @Published var layerIndex = 0 { didSet { if layerIndex != oldValue { requestRender() } } }
     @Published private(set) var image: CGImage?
-    @Published private(set) var binaryImage: CGImage?
-    @Published private(set) var islandRegions:[IslandAnalysis.Region] = []
-    @Published var showIssues = true
-    private(set) var rasterSize = CGSize(width:1,height:1)
     @Published private(set) var renderedIndex: Int?
     @Published private(set) var litPixels: Int?
     @Published private(set) var isOpening = false
@@ -55,7 +51,7 @@ final class PrintPreview: ObservableObject {
         guard plateRevision != revision || (plate == nil && !isOpening) else { return }
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
-        plate = nil; file = nil; image = nil; binaryImage = nil; islandRegions = []; sourceURL = nil; thumbnail = nil; plateError = nil
+        plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
         renderedIndex = nil; currentIssues = []; issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
@@ -97,7 +93,7 @@ final class PrintPreview: ObservableObject {
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
-        isOpening = true; file = nil; image = nil; binaryImage = nil; islandRegions = []; renderedIndex = nil; litPixels = nil; thumbnail = nil
+        isOpening = true; file = nil; image = nil; renderedIndex = nil; litPixels = nil; thumbnail = nil
         name = url.lastPathComponent; sourceURL = url
         Task {
             do {
@@ -121,7 +117,6 @@ final class PrintPreview: ObservableObject {
 
     func showIssue(_ issue:Issue) {
         NSApp.keyWindow?.makeFirstResponder(nil)
-        showIssues = true
         layerIndex = min(max(issue.layer,0),max(layerCount-1,0))
         requestRender()
     }
@@ -186,7 +181,7 @@ final class PrintPreview: ObservableObject {
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, CGImage?, Int, [String], [IslandAnalysis.Region], CGSize), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String]), Error> in
                 Result {
                     let raster: LayerRaster
                     if let plate { raster = try plate.layer(index) }
@@ -199,19 +194,17 @@ final class PrintPreview: ObservableObject {
                     else { previous = nil }
                     let islands = try IslandAnalysis.inspect(raster, previous: previous)
                     let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
-                    return (Self.image(raster, islands:islands.mask),Self.image(raster,islands:[]),raster.litPixels,warnings,
-                            islands.regions,CGSize(width:raster.width,height:raster.height))
+                    return (Self.image(raster, islands:islands.mask),raster.litPixels,warnings)
                 }
             }.value
             rendering = false
             guard generation == revision else { requestRender(); return }
             switch result {
-            case .success(let (image,binary,lit,warnings,regions,size)):
+            case .success(let (image,lit,warnings)):
                 guard layerIndex == index else { requestRender(); return }
-                binaryImage = binary; islandRegions = regions; rasterSize = size
                 self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
             case .failure(let error):
-                image = nil; binaryImage = nil; islandRegions = []; renderedIndex = index
+                image = nil; renderedIndex = index
                 currentIssues = ["Layer cannot be analyzed: "+error.localizedDescription]
                 errorMessage = error.localizedDescription
             }
@@ -309,11 +302,11 @@ struct PrintPreviewView: View {
     private var sliceView: some View {
         ZStack {
             Color.black
-            if let image = preview.showIssues ? preview.image : preview.binaryImage {
+            if let image = preview.image {
                 Image(decorative:image,scale:1).resizable().interpolation(.none)
                     .aspectRatio(preview.aspect,contentMode:.fit)
                     .scaleEffect(x:1,y:-1).padding(12)
-                if preview.showIssues,preview.renderedIndex == preview.layerIndex {
+                if preview.renderedIndex == preview.layerIndex {
                     GeometryReader { geometry in
                         let aspect = preview.aspect.width/preview.aspect.height
                         let w = min(max(1,geometry.size.width-24),max(1,geometry.size.height-24)*aspect)
@@ -330,27 +323,6 @@ struct PrintPreviewView: View {
                     .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:Color.secondary).padding()
             }
         }.frame(minWidth:180,minHeight:200)
-        .overlay(alignment:.topTrailing) {
-            VStack(alignment:.trailing,spacing:6) {
-                Button { preview.showIssues.toggle() } label: {
-                    Label("Show issues",systemImage:preview.showIssues ? "eye":"eye.slash")
-                        .padding(.horizontal,12).padding(.vertical,8)
-                }.buttonStyle(SurfaceButtonStyle(selected:preview.showIssues))
-                if preview.showIssues {
-                    Text("Red: unsupported islands").font(.system(size:10)).foregroundStyle(.secondary)
-                    if preview.renderedIndex == preview.layerIndex,preview.currentIssues.contains(where: { $0.contains("cannot") }) {
-                        Label("Layer analysis failed",systemImage:"xmark.octagon").font(.system(size:11)).foregroundStyle(.red)
-                    } else if preview.renderedIndex == preview.layerIndex {
-                        Label(preview.islandRegions.isEmpty ? "No islands detected on this layer" : "\(preview.islandRegions.count) island region(s)",
-                              systemImage:preview.islandRegions.isEmpty ? "checkmark.circle":"exclamationmark.triangle")
-                            .font(.system(size:11))
-                            .foregroundStyle(preview.islandRegions.isEmpty ? Color.green:Color.red)
-                    }
-                }
-                Text(preview.renderedIndex == preview.layerIndex ? "Layer \(preview.layerIndex+1)" : "Loading layer \(preview.layerIndex+1)…")
-                    .font(.system(size:11)).foregroundStyle(.secondary)
-            }.padding(12)
-        }
         .environment(\.colorScheme, .dark)
     }
     private func jumpToIssue(_ issue:PrintPreview.Issue) {
@@ -411,11 +383,15 @@ struct PrintPreviewView: View {
                             .foregroundStyle(good ? Color.green:Color.yellow)
                         if diagnostics.unresolvedStarts>0 {row("Unattached starts",diagnostics.unresolvedStarts.formatted())}
                         if diagnostics.unresolvedSurfaceRegions>0 {row("Unreached surfaces",diagnostics.unresolvedSurfaceRegions.formatted())}
-                        ForEach(Array((diagnostics.unresolvedPoints+diagnostics.unresolvedSurfacePoints).prefix(12).enumerated()),id:\.offset) { _,point in
+                        ForEach(Array((diagnostics.unresolvedPoints+diagnostics.unresolvedSurfacePoints).prefix(12).enumerated()),id:\.offset) { offset,point in
                             let index=min(max(Int(floor((point.z+plate.lift)/plate.thickness)),0),plate.count-1)
-                            Button("Layer \(index+1) · X \(point.x.formatted(.number.precision(.fractionLength(1))))  Y \(point.y.formatted(.number.precision(.fractionLength(1)))) mm") {
+                            PreviewIssueRow(
+                                title: offset < diagnostics.unresolvedPoints.count ? "Unattached start" : "Unreached surface",
+                                detail: "Layer \(index+1) · X \(point.x.formatted(.number.precision(.fractionLength(1))))  Y \(point.y.formatted(.number.precision(.fractionLength(1)))) mm",
+                                isError: offset < diagnostics.unresolvedPoints.count
+                            ) {
                                 jumpToIssue(.init(layer:index,message:"Support coverage"))
-                            }.buttonStyle(.plain).font(.system(size:11)).foregroundStyle(.yellow)
+                            }
                         }
                         Text("Checks sampled surface reach and layer attachment. Resin-specific strength and peel forces still need print calibration.")
                             .font(.system(size:11)).foregroundStyle(.secondary)
@@ -425,9 +401,12 @@ struct PrintPreviewView: View {
                     section("Current layer checks") {
                         if preview.renderedIndex == preview.layerIndex {
                             if preview.currentIssues.isEmpty { Label("No layer warnings",systemImage: "checkmark.circle").foregroundStyle(.green) }
-                            ForEach(preview.currentIssues, id: \.self) { Label($0,systemImage:"exclamationmark.triangle").font(.system(size:11)).foregroundStyle(($0.localizedCaseInsensitiveContains("cannot") || $0.localizedCaseInsensitiveContains("unsupported island")) ? Color.red:Color.yellow) }
+                            ForEach(preview.currentIssues, id: \.self) { message in
+                                let issue = PrintPreview.Issue(layer: preview.layerIndex, message: message)
+                                issueRow(issue)
+                            }
                         } else { Text("Rendering layer…").font(.system(size: 11)) }
-                        Text("Unsupported islands are highlighted red with Show issues enabled. Checks use adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Unsupported islands are highlighted red. Checks use adjacent-layer overlap at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 if preview.plate != nil {
@@ -439,7 +418,7 @@ struct PrintPreviewView: View {
                                 .foregroundStyle(preview.issueCount == 0 ? Color.green : (preview.issues.contains(where: { $0.isError }) ? Color.red:Color.yellow))
                         }
                         ForEach(preview.issues) { issue in
-                            Button("Go to layer \(issue.layer+1) · \(issue.message)") { jumpToIssue(issue) }.buttonStyle(.plain).font(.system(size:11)).foregroundStyle(issue.isError ? Color.red:Color.yellow)
+                            issueRow(issue)
                         }
                         Text("No detected islands is not a guarantee of print success; thin features and contacts need full-resolution validation.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
@@ -454,8 +433,7 @@ struct PrintPreviewView: View {
                                 .font(.system(size: 11)).foregroundStyle(preview.issueCount == 0 ? Color.green : (preview.issues.contains(where: { $0.isError }) ? Color.red:Color.yellow))
                         }
                         ForEach(preview.issues) { issue in
-                            Button("Go to layer \(issue.layer+1) · \(issue.message)") { jumpToIssue(issue) }
-                                .font(.system(size:11)).buttonStyle(.plain).foregroundStyle(issue.isError ? Color.red:Color.yellow)
+                            issueRow(issue)
                         }
                         if preview.issueCount > preview.issues.count { Text("Showing the first 200 warnings.").font(.system(size: 11)) }
                         Text("Islands are checked at display resolution. Cavity and mechanical strength checks are not included.").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -492,11 +470,50 @@ struct PrintPreviewView: View {
         }
     }
 
+    private func issueRow(_ issue: PrintPreview.Issue) -> some View {
+        PreviewIssueRow(title: issue.message, detail: "Go to layer \(issue.layer+1)", isError: issue.isError) {
+            jumpToIssue(issue)
+        }
+    }
+
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         PreviewDetailsSection(title,content: content)
     }
     private func row(_ label: String, _ value: String) -> some View {
         LabeledContent(label, value: value).font(.system(size: 12)).monospacedDigit()
+    }
+}
+
+/// Full-width issue targets share feedback across layer and support diagnostics.
+private struct PreviewIssueRow: View {
+    let title: String
+    let detail: String
+    let isError: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(isError ? Color.red : Color.yellow)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isError ? Color.red : Color.yellow)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelInputBackground, cornerRadius: 8))
+        .accessibilityLabel(title + ", " + detail)
+        .accessibilityHint("Show this issue's layer")
     }
 }
 

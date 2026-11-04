@@ -1618,3 +1618,11 @@ Added View → Appearance picker with Dark and Light. Dark is the fallback for m
 Light viewport uses grayscale display-space values top96%, bottom84%, plate78%, grid59%, outline42%. Camera buttons and neutral transform rings adapt for contrast. MetalViewport explicitly observes colorScheme and redraws when it changes. Light mode uses the existing inverted X-Ray path for dark density against its light viewport. Binary slice and camera image areas retain dark local schemes so overlaid labels remain readable against black image backgrounds.
 
 Release build succeeded. Existing offscreen check-shader.swift passed. Temporary headless appearance check extracted the actual appearance settings/theme and viewport palette implementations, verifying Dark fallback, remembered Light/Dark selections, native text contrast, neutral/ordered Light viewport values and original Dark plate value. No computer use or screen capture. Next manual check is switching View → Appearance while viewing Prepare, Preview, Monitor and Settings. Relaunching the verified build for user testing.
+
+## Preview issue navigation simplification — 2026-11-03
+
+Removed the Show issues toggle and complete top-right status/legend/layer text overlay from the slice canvas. Issue coloring is always present in the slice and 3D section image. Retained actual screen-edge warning geometry. Removed unused toggle state and secondary binary-image generation.
+
+Current-layer, whole-plate, opened-print-file and support-coverage issue entries now use a shared full-width button row with 10pt padding, quiet input-surface fill, hover/pressed feedback, severity icon, layer/location subtitle and trailing chevron. Entire row including padding/issue text activates the existing layer navigation. Model checks similarly make the whole model entry clickable with hover feedback to select it and expand mesh details. Success summaries remain informational.
+
+Release build passed. No UI automation. Relaunching for manual validation of row hover/clicks and clean slice canvas in both appearances.
