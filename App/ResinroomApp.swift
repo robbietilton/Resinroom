@@ -43,6 +43,8 @@ enum AppTheme {
     static let panelInputHover = surface(light: 223, dark: 42)
     static let controlPressed = surface(light: 210, dark: 51)
     static let propertySeparator = surface(light: 214, dark: 36)
+    /// A sidebar edge under the pointer: just a step more visible than its resting separator.
+    static let propertySeparatorHover = surface(light: 192, dark: 56)
     static let warning = Color(nsColor: .systemYellow)
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
@@ -415,17 +417,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// A docked divider keeps sidebar resizing separate from viewport navigation.
 /// A resize follows an absolute pointer in the window, never the moving divider's local space.
 struct SidebarResizeDrag {
+    static let railWidth: Double = 32
+    static let handleWidth: Double = 5
+    /// Pointer travel before a press counts as a drag rather than a click.
+    static let clickSlop: Double = 3
+    /// How far past the minimum an expanded panel is dragged before it collapses.
+    static let collapseOvershoot: Double = 48
+    /// How far out a collapsed panel is dragged before it opens.
+    static let openDistance: Double = 24
+
     let initialWidth: Double
     let initialPointerX: Double
     let range: ClosedRange<Double>
     let trailing: Bool
     let displayScale: Double
+    var startedCollapsed = false
 
     var restoredWidth: Double { min(range.upperBound, max(range.lowerBound, initialWidth)) }
+    private func outward(at pointerX: Double) -> Double { (pointerX - initialPointerX) * (trailing ? -1 : 1) }
     func proposedWidth(at pointerX: Double) -> Double {
-        restoredWidth + (pointerX - initialPointerX) * (trailing ? -1 : 1)
+        (startedCollapsed ? Self.railWidth : restoredWidth) + outward(at: pointerX)
     }
-    func shouldCollapse(at pointerX: Double) -> Bool { proposedWidth(at: pointerX) < range.lowerBound - 48 }
+    /// Whether the panel should be collapsed with the pointer here. Evaluated live, so reversing cancels it.
+    func shouldCollapse(at pointerX: Double) -> Bool {
+        startedCollapsed ? outward(at: pointerX) < Self.openDistance
+                         : proposedWidth(at: pointerX) < range.lowerBound - Self.collapseOvershoot
+    }
     func width(at pointerX: Double) -> Double {
         let value = min(range.upperBound, max(range.lowerBound, proposedWidth(at: pointerX)))
         let scale = max(1, displayScale)
@@ -433,101 +450,125 @@ struct SidebarResizeDrag {
     }
 }
 
-struct SidebarResizeHandle: View {
+/// A sidebar and its edge. The edge stays the same view whether the panel is open or collapsed, so one drag can
+/// collapse and reopen the panel live; swapping views would destroy the gesture in progress.
+struct DockedSidebar<Content: View>: View {
     @Binding var width: Double
+    @Binding var visible: Bool
     let range: ClosedRange<Double>
     let trailing: Bool
-    let label: String
-    let collapse: () -> Void
-    @Environment(\.displayScale) private var displayScale
-    @GestureState private var pressed = false
-    @State private var drag: SidebarResizeDrag?
-    @State private var hovered = false
-    @State private var cursorPushed = false
-    private var highlighted: Bool { pressed || hovered }
+    let title: String
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Rectangle()
-            .fill(highlighted ? Color(white: 0.88) : AppTheme.propertySeparator)
-            .frame(width: 1)
-            .frame(width: 5)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                .updating($pressed) { _, state, transaction in
-                    transaction.disablesAnimations = true
-                    state = true
-                }
-                .onChanged { value in
-                    if drag == nil {
-                        drag = SidebarResizeDrag(initialWidth: width, initialPointerX: value.startLocation.x,
-                                                 range: range, trailing: trailing, displayScale: displayScale)
-                    }
-                    guard let next = drag?.width(at: value.location.x), next != width else { return }
-                    var transaction = Transaction(); transaction.disablesAnimations = true
-                    withTransaction(transaction) { width = next }
-                }
-                .onEnded { value in
-                    if let drag, drag.shouldCollapse(at: value.location.x) {
-                        var transaction = Transaction(); transaction.disablesAnimations = true
-                        withTransaction(transaction) { width = drag.restoredWidth; collapse() }
-                    }
-                    drag = nil
-                })
-            .onHover { hovered = $0 }
-            .onChange(of: pressed) { _, active in
-                if !active { drag = nil } // Also resets on cancellation, not only mouse-up.
-            }
-            .onChange(of: highlighted) { _, active in
-                guard active != cursorPushed else { return }
-                cursorPushed = active
-                if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .onDisappear {
-                if cursorPushed { NSCursor.pop(); cursorPushed = false }
-                hovered = false; drag = nil
-            }
-            .accessibilityLabel(label)
-            .accessibilityValue("\(Int(width)) points")
-            .accessibilityAction(named: "Collapse sidebar", collapse)
-            .accessibilityAdjustableAction { direction in
-                let delta: Double
-                switch direction {
-                case .increment: delta = 10
-                case .decrement: delta = -10
-                @unknown default: return
-                }
-                var transaction = Transaction(); transaction.disablesAnimations = true
-                withTransaction(transaction) { width = min(range.upperBound, max(range.lowerBound, width + delta)) }
-            }
+        HStack(spacing: 0) {
+            if !trailing && visible { content() }
+            SidebarEdge(width: $width, visible: $visible, range: range, trailing: trailing, title: title)
+            if trailing && visible { content() }
+        }
     }
 }
 
-
-/// The reopen affordance occupies the same docked edge as its collapsed panel.
-struct CollapsedSidebarRail: View {
-    static let width: CGFloat = 32
+/// Open: a thin resize divider. Collapsed: a full-height rail that opens on click or drag.
+private struct SidebarEdge: View {
+    @Binding var width: Double
+    @Binding var visible: Bool
+    let range: ClosedRange<Double>
     let trailing: Bool
     let title: String
-    let expand: () -> Void
+    @Environment(\.displayScale) private var displayScale
+    @GestureState private var pressed = false
+    @State private var drag: SidebarResizeDrag?
+    @State private var moved = false
+    @State private var hovered = false
+    @State private var overEdgeLine = false
+    @State private var cursorPushed = false
+    /// The line lights up and shows the resize cursor only when it's what the pointer would grab.
+    private var highlighted: Bool { overEdgeLine || (pressed && (moved || visible)) }
+
+    private func apply(_ change: () -> Void) {
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction, change)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Button(action: expand) {
-                Image(systemName: trailing ? "sidebar.right" : "sidebar.left")
-                    .font(.system(size: 14)).foregroundStyle(.secondary)
-                    .frame(width: 28, height: 30).contentShape(Rectangle())
+        ZStack {
+            if !visible {
+                AppTheme.background
+                VStack(spacing: 0) {
+                    Image(systemName: trailing ? "sidebar.right" : "sidebar.left")
+                        .font(.system(size: 14)).foregroundStyle(hovered ? Color.primary : Color.secondary)
+                        .frame(height: 30).padding(.top, 6)
+                    Spacer(minLength: 0)
+                }
             }
-            .buttonStyle(SurfaceButtonStyle(cornerRadius: 6))
-            .accessibilityLabel("Show " + title)
-            .help("Show " + title)
-            .padding(.top, 6)
-            Spacer(minLength: 0)
+            Rectangle()
+                .fill(highlighted ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
+                .frame(width: 1)
+                .frame(maxWidth: .infinity, alignment: visible ? .center : (trailing ? .leading : .trailing))
         }
-        .frame(width: Self.width).frame(maxHeight: .infinity)
-        .background(AppTheme.background)
-        .overlay(alignment: trailing ? .leading : .trailing) {
-            Rectangle().fill(AppTheme.propertySeparator).frame(width: 1).allowsHitTesting(false)
+        .frame(width: visible ? SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($pressed) { _, state, transaction in
+                transaction.disablesAnimations = true
+                state = true
+            }
+            .onChanged { value in
+                if drag == nil {
+                    drag = SidebarResizeDrag(initialWidth: width, initialPointerX: value.startLocation.x, range: range,
+                                             trailing: trailing, displayScale: displayScale, startedCollapsed: !visible)
+                }
+                guard let drag else { return }
+                if hypot(value.translation.width, value.translation.height) >= SidebarResizeDrag.clickSlop { moved = true }
+                guard moved || !drag.startedCollapsed else { return }
+                let collapse = drag.shouldCollapse(at: value.location.x)
+                let next = collapse ? drag.restoredWidth : drag.width(at: value.location.x)
+                guard next != width || collapse == visible else { return }
+                apply { width = next; visible = !collapse }
+            }
+            .onEnded { _ in
+                if drag?.startedCollapsed == true, !moved { apply { visible = true } } // A click anywhere on the rail.
+                drag = nil; moved = false
+            })
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let location):
+                hovered = true
+                overEdgeLine = visible || abs(location.x - (trailing ? 0 : SidebarResizeDrag.railWidth)) <= SidebarResizeDrag.handleWidth
+            case .ended:
+                hovered = false; overEdgeLine = false
+            }
+        }
+        .onChange(of: visible) { _, _ in hovered = false; overEdgeLine = false } // The pointer's position changed relative to the edge.
+        .onChange(of: pressed) { _, active in
+            if !active { drag = nil; moved = false } // Also resets on cancellation, not only mouse-up.
+        }
+        .onChange(of: highlighted) { _, active in
+            guard active != cursorPushed else { return }
+            cursorPushed = active
+            if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .onDisappear {
+            if cursorPushed { NSCursor.pop(); cursorPushed = false }
+            hovered = false; overEdgeLine = false; drag = nil; moved = false
+        }
+        .help(visible ? "" : "Show " + title)
+        .accessibilityElement()
+        .accessibilityLabel(visible ? "Resize " + title : "Show " + title)
+        .accessibilityValue(visible ? "\(Int(width)) points" : "")
+        .accessibilityAddTraits(visible ? [] : .isButton)
+        .accessibilityAction { if !visible { apply { visible = true } } }
+        .accessibilityAction(named: visible ? "Collapse sidebar" : "Show sidebar") { apply { visible.toggle() } }
+        .accessibilityAdjustableAction { direction in
+            let delta: Double
+            switch direction {
+            case .increment: delta = 10
+            case .decrement: delta = -10
+            @unknown default: return
+            }
+            apply { width = min(range.upperBound, max(range.lowerBound, width + delta)) }
         }
     }
 }

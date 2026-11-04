@@ -282,11 +282,8 @@ struct PrintPreviewView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if sidebarVisible {
+            DockedSidebar(width: $sidebarWidth, visible: $sidebarVisible, range: 240...360, trailing: false, title: "preview details") {
                 details.frame(width: min(360, max(240, sidebarWidth)))
-                SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize preview details") { sidebarVisible = false }
-            } else {
-                CollapsedSidebarRail(trailing: false, title: "preview details") { sidebarVisible = true }
             }
             VStack(spacing: 0) {
                 Group {

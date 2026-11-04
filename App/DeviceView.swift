@@ -13,16 +13,13 @@ struct DeviceView: View {
     private var job: PrinterJob { printer.job }
     var body: some View {
         HStack(alignment:.top,spacing:0) {
-            if sidebarVisible {
-            ScrollView {
-                VStack(spacing:16) {
-                    printerCard
-                    alertsCard
-                }.padding(12)
-            }.frame(width: min(360, max(240, sidebarWidth))).frame(maxHeight:.infinity)
-            SidebarResizeHandle(width: $sidebarWidth, range: 240...360, trailing: false, label: "Resize printer details") { sidebarVisible = false }
-            } else {
-                CollapsedSidebarRail(trailing: false, title: "printer details") { sidebarVisible = true }
+            DockedSidebar(width: $sidebarWidth, visible: $sidebarVisible, range: 240...360, trailing: false, title: "printer details") {
+                ScrollView {
+                    VStack(spacing:16) {
+                        printerCard
+                        alertsCard
+                    }.padding(12)
+                }.frame(width: min(360, max(240, sidebarWidth))).frame(maxHeight:.infinity)
             }
             VStack(spacing:0) {
                 cameraCard.frame(maxWidth:.infinity,maxHeight:.infinity)

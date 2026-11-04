@@ -64,14 +64,11 @@ struct WorkspaceView: View {
                     // The scene and docked controls share a stable canvas layout.
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
-                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + 5 : CollapsedSidebarRail.width, bottom: 0, right: objectsPanelExpanded ? rightWidth + 5 : CollapsedSidebarRail.width))
+                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth, bottom: 0, right: objectsPanelExpanded ? rightWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth))
                         .id(workspace.documentRevision)
                     HStack(spacing: 0) {
-                        if propertiesVisible {
+                        DockedSidebar(width: $propertiesWidth, visible: $propertiesVisible, range: 240...360, trailing: false, title: "print settings") {
                             inspector.frame(width: leftWidth).background(AppTheme.background)
-                            SidebarResizeHandle(width: $propertiesWidth, range: 240...360, trailing: false, label: "Resize print settings") { propertiesVisible = false }
-                        } else {
-                            CollapsedSidebarRail(trailing: false, title: "print settings") { propertiesVisible = true }
                         }
                         VStack(spacing: 0) {
                             toolStrip.background(AppTheme.background)
@@ -128,11 +125,8 @@ struct WorkspaceView: View {
                                 }
                             }.frame(maxWidth: .infinity,maxHeight: .infinity)
                         }
-                        if objectsPanelExpanded {
-                            SidebarResizeHandle(width: $objectsWidth, range: 180...300, trailing: true, label: "Resize objects") { objectsPanelExpanded = false }
+                        DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded, range: 180...300, trailing: true, title: "objects") {
                             sidebar.frame(width: rightWidth).background(AppTheme.background)
-                        } else {
-                            CollapsedSidebarRail(trailing: true, title: "objects") { objectsPanelExpanded = true }
                         }
                     }
                 }

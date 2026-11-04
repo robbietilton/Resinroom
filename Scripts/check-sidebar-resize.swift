@@ -2,7 +2,7 @@
 import Foundation
 let source = try String(contentsOfFile: "App/ResinroomApp.swift", encoding: .utf8)
 let start = source.range(of: "struct SidebarResizeDrag {")!.lowerBound
-let end = source.range(of: "\nstruct SidebarResizeHandle:", range: start..<source.endIndex)!.lowerBound
+let end = source.range(of: "\n/// A sidebar and its edge.", range: start..<source.endIndex)!.lowerBound
 let model = String(source[start..<end])
 let checks = #"""
 func close(_ value: Double, _ expected: Double) {
@@ -41,7 +41,20 @@ precondition(!rightCollapse.shouldCollapse(at: 940))
 precondition(rightCollapse.shouldCollapse(at: 989))
 precondition(!rightCollapse.shouldCollapse(at: 930))
 close(rightCollapse.restoredWidth, 220)
-print("PASS sidebar resizing: stable coordinates, directions, bounds, pixels, collapse thresholds, reversal and restored width")
+// Dragging a collapsed rail outward opens the panel, and its edge then follows the pointer.
+for (trailing, pointer, out) in [(false, 10.0, 1.0), (true, 1000.0, -1.0)] {
+    let rail = SidebarResizeDrag(initialWidth: 300, initialPointerX: pointer, range: 240...360, trailing: trailing, displayScale: 2, startedCollapsed: true)
+    precondition(rail.shouldCollapse(at: pointer))
+    precondition(rail.shouldCollapse(at: pointer + out * 23))    // Not far enough yet.
+    precondition(rail.shouldCollapse(at: pointer - out * 50))    // Dragging further into the edge stays collapsed.
+    precondition(!rail.shouldCollapse(at: pointer + out * 24))
+    close(rail.width(at: pointer + out * 24), 240)               // Opens at the minimum until the pointer catches up.
+    close(rail.width(at: pointer + out * 268), 300)              // 32 rail + 268 travel: the edge is under the pointer.
+    close(rail.width(at: pointer + out * 900), 360)
+    precondition(rail.shouldCollapse(at: pointer + out * 10))    // Reversing in one drag collapses it again.
+    close(rail.restoredWidth, 300)                               // And keeps the remembered width.
+}
+print("PASS sidebar resizing: stable coordinates, directions, bounds, pixels, collapse thresholds, reversal, restored width and rail drags")
 """#
 let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-sidebar-check-" + UUID().uuidString)
 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
