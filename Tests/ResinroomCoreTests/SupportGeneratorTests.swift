@@ -248,4 +248,17 @@ final class SupportLoadTests: XCTestCase {
         // Separate discs enclose nothing and gain nothing.
         XCTAssertEqual(SupportRaft.closingHoles([SIMD2(0, 0), SIMD2(10, 0)], radius: r).count, 2)
     }
+
+    func testLightKeepsEveryPillarThinWhileHeavierLevelsStrengthenThem() throws {
+        let block = try box([30, 20, 40])
+        let light = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
+        XCTAssertTrue(light.pillars.contains { $0.role == .reinforcement })
+        XCTAssertLessThanOrEqual(light.pillars.compactMap(\.shaftRadius).max() ?? 1, 0.4 + 1e-9)
+        XCTAssertLessThan(light.pillars.compactMap(\.shaftRadius).max()! / light.pillars.compactMap(\.shaftRadius).min()!, 1.2)
+        // Strong tips still fit on the thin pillars.
+        XCTAssertGreaterThan(light.pillars.compactMap(\.tipRadius).max()!, light.pillars.compactMap(\.tipRadius).min()!)
+        XCTAssertTrue(light.pillars.allSatisfy { ($0.tipRadius ?? 0) < ($0.shaftRadius ?? 0) })
+        let heavy = try SLASupports.plan([block], settings: .init(preset: .heavy), thickness: 0.05)
+        XCTAssertGreaterThan(heavy.pillars.compactMap(\.shaftRadius).max()! / heavy.pillars.compactMap(\.shaftRadius).min()!, 1.2)
+    }
 }

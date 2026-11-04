@@ -7,8 +7,10 @@ import simd
 /// dimensions. Preview/slicing share their profiles. Not physically calibrated.
 public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
-        /// Anchors and reinforcement use thicker pillars than the baseline `pillarRadius`.
-        public var maximumPillarRadius: Double { min(2,max(0.7,pillarRadius*1.4)) }
+        /// Anchors and reinforcement use pillars this much thicker than `pillarRadius`. Their extra strength
+        /// comes mainly from larger tips, so Light keeps every pillar thin.
+        public var reinforcedPillarScale = 1.4
+        public var maximumPillarRadius: Double { min(2,pillarRadius*reinforcedPillarScale) }
         public var padRadius: Double { max(maximumPillarRadius+padMargin,spacing*0.75) }
         public var elevation = 5.0      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
@@ -29,7 +31,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, braceRadius, braceSpan, braceMinHeight, contactAreaRatio
+            case bracing, braceRadius, braceSpan, braceMinHeight, contactAreaRatio, reinforcedPillarScale
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -40,7 +42,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.contactAreaRatio, &contactAreaRatio)
+            try load(.contactAreaRatio, &contactAreaRatio); try load(.reinforcedPillarScale, &reinforcedPillarScale)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
         }
@@ -53,7 +55,7 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4; contactAreaRatio = 100
+            case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.4; contactAreaRatio = 100; reinforcedPillarScale = 1
             case .medium: break
             case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7; contactAreaRatio = 30
             }
@@ -69,7 +71,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (5...500).contains(contactAreaRatio)
+                && (5...500).contains(contactAreaRatio) && (1...2).contains(reinforcedPillarScale)
         }
     }
 

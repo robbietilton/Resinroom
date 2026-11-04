@@ -121,10 +121,12 @@ final class Workspace: ObservableObject {
     // Supports preview: settings are saved; the plan follows the plate a moment after each change.
     /// The preset and values new objects start from. New objects always start with supports on.
     @Published var lastUsedSupportSettings: SLASupports.Settings = {
-        guard let data = UserDefaults.standard.data(forKey: "supportSettings"),
-              let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init() }
+        guard let data = UserDefaults.standard.data(forKey: Workspace.lastUsedSupportsKey),
+              let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init(preset: .light) }
         return saved
-    }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: "supportSettings") } }
+    }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: Self.lastUsedSupportsKey) } }
+    /// Change the version when presets gain fields, so values saved by an older build can't read as Custom.
+    private static let lastUsedSupportsKey = "lastUsedSupportSettings.v1"
     /// Above this area added in one layer, the panel suggests tilting. A provisional value until calibrated by prints.
     private static let largeFlatLayer = 200.0
     private var newObjectSupports: ObjectSupports { ObjectSupports(enabled: true, settings: lastUsedSupportSettings) }
