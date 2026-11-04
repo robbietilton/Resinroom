@@ -6,14 +6,16 @@ public struct SupportPreviewCache {
         public let objects: [SceneObject]
         public let settings: SLASupports.Settings
         public let thickness: Double
+        /// Other recipes are blockers, never additional contact targets. Coordinates use this request’s lift.
+        public var obstacles: [SceneObject] = []
         /// A common XY shift is rigid placement, not a change to support geometry.
         func xyTranslation(from other: Request) -> SIMD3<Float>? {
             guard settings == other.settings, thickness == other.thickness,
-                  objects.count == other.objects.count,
+                  objects.count == other.objects.count, obstacles.count == other.obstacles.count,
                   let first = objects.first, let previous = other.objects.first else { return nil }
             let shift = first.transform.position-previous.transform.position
             guard shift.z == 0 else { return nil }
-            for (object,old) in zip(objects,other.objects) {
+            for (object,old) in zip(objects + obstacles,other.objects + other.obstacles) {
                 guard object.id == old.id,object.mesh.id == old.mesh.id else { return nil }
                 var geometry = old.transform
                 geometry.position.x = object.transform.position.x; geometry.position.y = object.transform.position.y
@@ -49,7 +51,7 @@ public struct SupportPreviewCache {
     public init() {}
     /// Plate height follows print settings, never temporary mesh-generation availability.
     public static func lift(objects: [SceneObject],enabled: Bool,settings: SLASupports.Settings) -> Float {
-        enabled && objects.contains(where:{ $0.isVisible }) && settings.isValid ? Float(settings.padThickness+settings.elevation) : 0
+        Float(SupportScene.lift(objects: objects, defaults: enabled ? settings : nil))
     }
     public func entry(for request: Request) -> Entry? {
         guard let id = request.objects.first?.id,let entry = entries[id],
@@ -63,13 +65,65 @@ public struct SupportPreviewCache {
         let ids = Set(objects.map(\.id))
         entries = entries.filter { $0.value.request.objects.allSatisfy { ids.contains($0.id) } }
     }
-    public static func requests(objects: [SceneObject],settings: SLASupports.Settings,thickness: Double) -> [Request] {
-        groups(objects,settings:settings).map { Request(objects:$0,settings:settings,thickness:thickness) }
+    public static func requests(objects: [SceneObject],settings: SLASupports.Settings,thickness: Double, enabled: Bool = true) -> [Request] {
+        var batches: [(SLASupports.Settings, [SceneObject])] = []
+        for object in objects where object.isVisible {
+            guard let recipe = SupportScene.settings(for: object, defaults: enabled ? settings : nil) else { continue }
+            if let i = batches.firstIndex(where: { $0.0 == recipe }) { batches[i].1.append(object) }
+            else { batches.append((recipe, [object])) }
+        }
+        return batches.flatMap { recipe, parts in
+            groups(parts, settings: recipe).map { group in
+                var request = Request(objects: group, settings: recipe, thickness: thickness)
+                let ids = Set(group.map(\.id)), reach = Float(max(recipe.padRadius, recipe.braceSpan) + recipe.maximumPillarRadius)
+                let bounds = Bounds(points: group.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] })
+                request.obstacles = objects.filter { other in
+                    guard other.isVisible, !ids.contains(other.id) else { return false }
+                    let b = other.worldBounds
+                    return b.minimum.x <= bounds.maximum.x + reach && b.maximum.x >= bounds.minimum.x - reach &&
+                           b.minimum.y <= bounds.maximum.y + reach && b.maximum.y >= bounds.minimum.y - reach
+                }.sorted { $0.id.uuidString < $1.id.uuidString }.map { other in
+                    var copy = other
+                    copy.transform.position.z += Float(SupportScene.lift(for: other, defaults: enabled ? settings : nil) - recipe.padThickness - recipe.elevation)
+                    return copy
+                }
+                return request
+            }
+        }
     }
     public static func build(_ request: Request,isCancelled: @Sendable () -> Bool = { false }) throws -> Entry {
+        try Entry(request: request, plan: validatedPlan(request, isCancelled: isCancelled))
+    }
+    static func validatedPlan(_ request: Request,isCancelled: @Sendable () -> Bool = { false }) throws -> SLASupports.Plan {
         let plan = try SLASupports.plan(request.objects,settings:request.settings,thickness:request.thickness,isCancelled:isCancelled)
         if isCancelled() { throw CancellationError() }
-        return try Entry(request:request,plan:plan)
+        if !request.obstacles.isEmpty {
+            let world = SupportGeometry(request.obstacles), s = request.settings, lift = s.padThickness + s.elevation
+            var samples = 0
+            for p in plan.pillars {
+                if isCancelled() { throw CancellationError() }
+                let sections = p.sections(settings: s)
+                for (a, b) in zip(sections, sections.dropFirst()) {
+                    let steps = max(1, Int(ceil((b.z - a.z) / 0.5)))
+                    for step in 0...steps {
+                        if step.isMultiple(of: 64), isCancelled() { throw CancellationError() }
+                        samples += 9
+                        guard samples <= 4_000_000 else { throw ModelError.invalid("Object support collision checking exceeded its work limit. Separate parts or use a shared recipe.") }
+                        let t = Double(step) / Double(steps), z = a.z + (b.z-a.z)*t - lift, r = a.radius + (b.radius-a.radius)*t
+                        for k in 0..<9 {
+                            let angle = Double(k)*Double.pi/4, radius = k == 8 ? 0 : r
+                            if world.contains(SIMD3(p.x+radius*cos(angle), p.y+radius*sin(angle), z)) {
+                                throw ModelError.invalid("Supports intersect another object. Move the parts apart or use a shared support recipe.")
+                            }
+                        }
+                    }
+                }
+            }
+            for brace in plan.braces where !world.isClear(brace, radius: s.braceRadius, lift: lift) {
+                throw ModelError.invalid("Support braces intersect another object. Move the parts apart or use a shared support recipe.")
+            }
+        }
+        return plan
     }
     /// Reuse already-generated Auto-prepare plans instead of planning those objects a second time.
     public static func seed(objects: [SceneObject],plan: SLASupports.Plan,thickness: Double) throws -> [Entry] {

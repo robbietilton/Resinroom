@@ -202,11 +202,13 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public let mesh: Mesh
     public var transform: Transform
     public var isVisible = true
+    /// Nil inherits the plate recipe; an explicit override travels with this object.
+    public var supportOverride: ObjectSupports?
     private var boundsCache = SceneBoundsCache()
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
         self.name = name; self.mesh = mesh; self.transform = transform
     }
-    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible }
+    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supportOverride }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy:CodingKeys.self)
         id = try values.decode(UUID.self,forKey:.id)
@@ -214,6 +216,7 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         mesh = try values.decode(Mesh.self,forKey:.mesh)
         transform = try values.decode(Transform.self,forKey:.transform)
         isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
+        supportOverride = try values.decodeIfPresent(ObjectSupports.self,forKey:.supportOverride)
     }
     public var worldBounds: Bounds {
         boundsCache.bounds(mesh:mesh,transform:transform)
@@ -266,19 +269,19 @@ public struct Project: Codable, Sendable {
     }
     public init(objects: [SceneObject], material: MaterialProfile? = nil,
                 supportSettings: SLASupports.Settings? = nil,supportsEnabled: Bool? = nil, thumbnailPNG: Data? = nil) {
-        formatVersion = 2; self.objects = objects; self.material = material
+        formatVersion = objects.contains { $0.supportOverride != nil } ? 3 : 2; self.objects = objects; self.material = material
         self.supportSettings = supportSettings; self.supportsEnabled = supportsEnabled; self.thumbnailPNG = thumbnailPNG
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
-        guard [1, 2].contains(try JSONDecoder().decode(Header.self, from: data).formatVersion) else {
+        guard [1, 2, 3].contains(try JSONDecoder().decode(Header.self, from: data).formatVersion) else {
             throw ModelError.invalid("This project uses an unsupported format version.")
         }
         let result = try JSONDecoder().decode(Project.self, from: data)
         guard result.supportSettings?.isValid != false else { throw ModelError.invalid("The saved support settings have invalid values.") }
         guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
-              result.objects.allSatisfy({ $0.transform.isValid }) else {
+              result.objects.allSatisfy({ $0.transform.isValid && $0.supportOverride?.settings.isValid != false }) else {
             throw ModelError.invalid("The project contains invalid transforms or duplicate object IDs.")
         }
         var meshes: [UUID: Mesh] = [:]

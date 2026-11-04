@@ -281,7 +281,7 @@ struct WorkspaceView: View {
 
     private var autoPrepareButton: some View {
         Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
-            .help("Compare inclined orientations and layer cross-sections, arrange with support clearance, and generate adaptive anchors and lighter local coverage. Undo restores the previous setup.")
+            .help("Auto-prepare all visible objects: choose orientations, arrange, and replace their support overrides with an adaptive plate recipe. Undo restores the previous setup.")
             .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
     }
 
@@ -337,7 +337,7 @@ struct WorkspaceView: View {
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("PLATE SETTINGS · ALL VISIBLE OBJECTS")
+                Text("PLATE SETTINGS")
                     .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
 
                 if workspace.tab == .prepare {
@@ -751,33 +751,48 @@ struct SupportSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Supports")
-                    Text("All visible objects").font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary)
+                    Text(workspace.supportScope == .plate ? "Default for objects without overrides" : (workspace.selectedObjects.count == 1 ? (workspace.selectedObjects.first?.name ?? "Selected object") : "\(workspace.selectedObjects.count) selected objects")).font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Toggle("Supports", isOn: $workspace.generateSupports)
+                Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled }, set: workspace.setEditedSupportsEnabled))
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
+                    .disabled(workspace.busyMessage != nil || (workspace.supportScope == .selected && workspace.selectedObjects.isEmpty))
                     .tint(AppTheme.accent)
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {
+            NeutralDropdown(selection: Binding(get: { workspace.supportScope.rawValue }, set: { NSApp.keyWindow?.makeFirstResponder(nil); workspace.supportScope = Workspace.SupportScope(rawValue: $0) ?? .plate }),
+                            options: [DropdownOption("plate", "Plate default"), DropdownOption("selected", "Selected objects")],
+                            label: "Apply supports to", fontSize: 11)
+            if workspace.supportScope == .selected {
+                if workspace.selectedObjects.isEmpty {
+                    Text("Select objects in the viewport or Objects panel.").foregroundStyle(.secondary)
+                } else {
+                    Text(workspace.selectedSupportsMixed ? "Mixed settings · Editing changes only that parameter on each selected object." : (workspace.hasSelectedSupportOverrides ? "Object override" : "Using plate default · Editing creates an override."))
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                    if workspace.hasSelectedSupportOverrides {
+                        Button("Use plate default", action: workspace.usePlateSupportDefaults).buttonStyle(SurfaceButtonStyle())
+                    }
+                }
+            }
             VStack(spacing: 14) {
             HStack {
                 Text("Preset")
                 Spacer(minLength: 12)
-                NeutralDropdown(selection: Binding(get: { workspace.supportSettings.preset?.rawValue ?? (workspace.supportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom") },
+                NeutralDropdown(selection: Binding(get: { workspace.editedSupportSettings.preset?.rawValue ?? (workspace.editedSupportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom") },
                                                    set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) {
                                                        var settings = SLASupports.Settings(preset: preset)
-                                                       settings.padBevel = workspace.supportSettings.padBevel
-                                                       workspace.supportSettings = settings
+                                                       settings.padBevel = workspace.editedSupportSettings.padBevel
+                                                       workspace.editSupportSettings { $0 = settings }
                                                    } }),
                                 options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
-                                    + (workspace.supportSettings.preset == nil ? [DropdownOption(workspace.supportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom")] : []),
+                                    + (workspace.editedSupportSettings.preset == nil ? [DropdownOption(workspace.editedSupportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom")] : []),
                                 label: "Support preset",fontSize:11).frame(width: 104)
             }
             groupDivider
             VStack(spacing: 8) {
                 field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
-                    .help(workspace.supportSettings.algorithm == .adaptiveV1 ? "Baseline contact diameter. Adaptive supports strengthen anchors and reinforcement and use smaller tips for ordinary coverage.":"Diameter where each support touches the model.")
+                    .help(workspace.editedSupportSettings.algorithm == .adaptiveV1 ? "Baseline contact diameter. Adaptive supports strengthen anchors and reinforcement and use smaller tips for ordinary coverage.":"Diameter where each support touches the model.")
                 field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
                 field("Spacing", \.spacing, unit: "mm")
                 field("Lift above pad", \.elevation, unit: "mm")
@@ -789,25 +804,28 @@ struct SupportSettingsView: View {
             HStack {
                 Text("Brace tall pillars")
                 Spacer()
-                Toggle("Brace tall pillars", isOn: $workspace.supportSettings.bracing)
+                Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
             }
             HStack {
                 Text("Scraper edge")
                 Spacer()
-                Toggle("Scraper edge",isOn: $workspace.supportSettings.padBevel)
+                Toggle("Scraper edge",isOn: supportBinding(\.padBevel))
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
             }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
             }
-            }.disabled(!workspace.generateSupports)
+            }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil || (workspace.supportScope == .selected && workspace.selectedObjects.isEmpty))
             if let message = workspace.supportMessage {
                 groupDivider
-                Text(message).font(.system(size: 11))
-                    .foregroundStyle(workspace.supportCoverageNeedsReview ? AppTheme.warning : (workspace.supportSettings.isValid ? Color.secondary : Color.orange))
+                Text("Plate total · " + message).font(.system(size: 11))
+                    .foregroundStyle(workspace.supportCoverageNeedsReview ? AppTheme.warning : (workspace.editedSupportSettings.isValid ? Color.secondary : Color.orange))
                     .fixedSize(horizontal: false, vertical: true)
             }
             }.font(.caption)
         }
+    }
+    private func supportBinding<T>(_ path: WritableKeyPath<SLASupports.Settings, T>) -> Binding<T> {
+        Binding(get: { workspace.editedSupportSettings[keyPath: path] }, set: { value in workspace.editSupportSettings { $0[keyPath: path] = value } })
     }
     private var groupDivider: some View {
         Rectangle().fill(AppTheme.propertySeparator).frame(height:1)
@@ -816,8 +834,8 @@ struct SupportSettingsView: View {
         HStack {
             Text(label)
             Spacer(minLength: 12)
-            SupportNumberInput(value: Binding(get: { workspace.supportSettings[keyPath: path] * scale },
-                                               set: { workspace.supportSettings[keyPath: path] = $0 / scale }),
+            SupportNumberInput(value: Binding(get: { workspace.editedSupportSettings[keyPath: path] * scale },
+                                               set: { value in workspace.editSupportSettings { $0[keyPath: path] = value / scale } }),
                                label: label,unit:unit)
         }
     }

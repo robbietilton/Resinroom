@@ -532,7 +532,8 @@ struct PrintPreviewView: View {
                                           detail: error + " Review in Prepare.", isError: true, needsPrepare: true))
             }
             for object in workspace.visibleObjects {
-                let outside = !BuildPlate.contains(object.worldBounds)
+                var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: workspace.supportDefaults))
+                let outside = !BuildPlate.contains(physical.worldBounds)
                 let report = workspace.inspections[object.mesh.id]
                 let checkMessage = workspace.inspectionMessages[object.mesh.id]
                 let checkFailed = report == nil && checkMessage != nil && checkMessage != "Checking mesh…"
@@ -628,7 +629,9 @@ struct PrintPreviewView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if preview.file == nil {
                         ForEach(workspace.visibleObjects.filter {
-                            workspace.inspections[$0.mesh.id]?.hasEdgeIssues == false && BuildPlate.contains($0.worldBounds)
+                            var physical = $0
+                            physical.transform.position.z += Float(SupportScene.lift(for: $0, defaults: workspace.supportDefaults))
+                            return workspace.inspections[$0.mesh.id]?.hasEdgeIssues == false && BuildPlate.contains(physical.worldBounds)
                         }) { object in
                             Label(object.name + " · Mesh checks", systemImage: "checkmark.circle")
                         }
@@ -661,7 +664,7 @@ struct PrintPreviewView: View {
             workspace.select(model)
             if preview.plate == nil { workspace.tab = .prepare }
             else { mode = .model }
-            workspace.cameraCommand = .init(action: .frame(object.worldBounds))
+            workspace.cameraCommand = .init(action: .frame(workspace.displayObjects.first(where: { $0.id == model })?.worldBounds ?? object.worldBounds))
             marker = nil
             return
         }

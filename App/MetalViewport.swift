@@ -28,7 +28,7 @@ struct MetalViewport: NSViewRepresentable {
         view.isSlicePreview = clipHeight != nil
         view.contentInsets = contentInsets
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
-        view.renderer?.update(objects: workspace.visibleObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
+        view.renderer?.update(objects: workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
                               plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift)
         view.updateCameraControls()
@@ -207,7 +207,7 @@ final class ViewportView: MTKView {
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
            !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
             picking?.cancel()
-            let starts = Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id, $0.transform) })
+            let starts = Dictionary(uniqueKeysWithValues: workspace.displaySelectedObjects.map { ($0.id, $0.transform) })
             drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot, viewNormal: renderer.camera.back)
             // Compute before assigning: `drag?.reference = dragParameter(…)` holds write access to `drag`
             // while dragParameter reads it, which traps at runtime (exclusivity violation).
@@ -222,7 +222,7 @@ final class ViewportView: MTKView {
     }
     private func pickClick(at point: NSPoint, extend: Bool) {
         guard let renderer, let workspace else { return }
-        let ray = renderer.ray(point: point, size: bounds.size), objects = workspace.visibleObjects
+        let ray = renderer.ray(point: point, size: bounds.size), objects = workspace.displayObjects
         picking?.cancel()
         picking = Task {
             let worker = Task.detached(priority: .userInitiated) { try pick(objects: objects, origin: ray.0, direction: ray.1) }
@@ -255,7 +255,7 @@ final class ViewportView: MTKView {
         guard let renderer, let workspace else { return }
         let rectangle = box.rectangle.intersection(interactionRect)
         guard !rectangle.isNull, !rectangle.isEmpty else { return }
-        let objects = workspace.visibleObjects, revision = workspace.plateRevision
+        let objects = workspace.displayObjects, revision = workspace.plateRevision
         let matrix = renderer.viewProjection(size: bounds.size)
         let size = SIMD2(Float(bounds.width),Float(bounds.height))
         picking?.cancel()
@@ -325,7 +325,7 @@ final class ViewportView: MTKView {
             update = { $0.rotated(by: rotation,about: drag.pivot) }
         case .select: return
         }
-        workspace.preview(drag.starts.mapValues(update))
+        workspace.previewDisplayed(drag.starts.mapValues(update))
     }
     /// Tool selection is separate from the G/R/S modal transforms.
     private func handleToolShortcut(_ event: NSEvent) -> Bool {
@@ -388,7 +388,7 @@ final class ViewportView: MTKView {
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty, let renderer, let window else { return false }
         picking?.cancel()
-        let boxes = workspace.selectedObjects.map(\.worldBounds)
+        let boxes = workspace.displaySelectedObjects.map(\.worldBounds)
         let pivot = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] }).center
         guard let center = renderer.screen(pivot,size: bounds.size) else { return false }
         let point = convert(window.mouseLocationOutsideOfEventStream,from: nil)
@@ -396,7 +396,7 @@ final class ViewportView: MTKView {
                                       worldPerPoint: renderer.worldPerPoint(at: pivot,height: bounds.height),
                                       start: SIMD2(Float(point.x),Float(point.y)),center: center)
         if let axis { input.lock(axis:axis,excluding:excluding) }
-        modal = ModalSession(input: input,starts: Dictionary(uniqueKeysWithValues: workspace.selectedObjects.map { ($0.id,$0.transform) }),previousTool: workspace.tool,previousMouseMoved: window.acceptsMouseMovedEvents)
+        modal = ModalSession(input: input,starts: Dictionary(uniqueKeysWithValues: workspace.displaySelectedObjects.map { ($0.id,$0.transform) }),previousTool: workspace.tool,previousMouseMoved: window.acceptsMouseMovedEvents)
         modalWindow = window; window.acceptsMouseMovedEvents = true
         workspace.beginInteraction()
         workspace.instantTransformActive = true
@@ -461,7 +461,7 @@ final class ViewportView: MTKView {
     private func updateModal(modifiers: NSEvent.ModifierFlags) {
         guard let modal, let workspace else { return }
         let valid = modal.input.applying(to: modal.starts,snapping: modifiers.contains(.control))
-        if let valid { workspace.preview(valid) }
+        if let valid { workspace.previewDisplayed(valid) }
         let names = ["X","Y","Z","YZ","XZ","XY","View"]
         workspace.transformReadout = valid == nil ? nil : modal.input.value(snapping:modifiers.contains(.control))
         workspace.transformConstraint = names[modal.input.constraint.rawValue]
@@ -474,7 +474,7 @@ final class ViewportView: MTKView {
         guard let modal else { return }
         if confirm {
             guard let transforms = modal.input.applying(to: modal.starts,snapping: NSEvent.modifierFlags.contains(.control)) else { NSSound.beep(); return }
-            workspace?.preview(transforms)
+            workspace?.previewDisplayed(transforms)
         }
         self.modal = nil
         workspace?.instantTransformActive = false
@@ -482,7 +482,7 @@ final class ViewportView: MTKView {
         modalWindow?.acceptsMouseMovedEvents = modal.previousMouseMoved; modalWindow = nil
         if let modalMonitor { NSEvent.removeMonitor(modalMonitor); self.modalMonitor = nil }
         for observer in modalObservers { NotificationCenter.default.removeObserver(observer) }; modalObservers.removeAll()
-        if !confirm { workspace?.preview(modal.starts) }
+        if !confirm { workspace?.previewDisplayed(modal.starts) }
         workspace?.endInteraction()
         workspace?.tool = modal.previousTool
         renderer?.dragPivot = nil; renderer?.highlightedAxis = nil; renderer?.activeConstraint = nil
@@ -526,7 +526,7 @@ final class ViewportView: MTKView {
         switch event.charactersIgnoringModifiers {
         case "\u{1b}":
             if boxDrag != nil { boxDrag = nil; selectionMarquee.rectangle = nil; picking?.cancel() }
-            else if let drag { workspace?.preview(drag.starts); finishDrag() } else { picking?.cancel(); super.keyDown(with: event) }
+            else if let drag { workspace?.previewDisplayed(drag.starts); finishDrag() } else { picking?.cancel(); super.keyDown(with: event) }
         default: super.keyDown(with: event)
         }
     }
@@ -757,7 +757,7 @@ private final class CameraNavigationButton: NSButton {
         case .zoom: viewport.renderer?.camera.zoom(-0.15)
         case .pan: break // Pan is a continuous drag interaction.
         case .focus:
-            let bounds = workspace.selectionBounds ?? (workspace.visibleObjects.isEmpty ? nil : Bounds(points: workspace.visibleObjects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] }))
+            let bounds = workspace.selectionBounds ?? (workspace.visibleObjects.isEmpty ? nil : Bounds(points: workspace.displayObjects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] }))
             if let bounds { workspace.cameraCommand = .init(action: .frame(bounds)) }
         case .xray: workspace.xrayEnabled.toggle()
         case .projection: viewport.renderer?.camera.orthographic.toggle()
@@ -1309,7 +1309,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         let objectColor = SIMD4<Float>(0.38,0.38,0.38,1)
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
-            let color: SIMD4<Float> = !BuildPlate.contains(object.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
+            var physical = object; physical.transform.position.z += plateDrop
+            let color: SIMD4<Float> = !BuildPlate.contains(physical.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
             uniforms(object.transform.matrix,color)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)

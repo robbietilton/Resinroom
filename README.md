@@ -16,6 +16,14 @@ Use Import model, drop one or more model files anywhere in the app window, or dr
 
 Imports run sequentially; multiple STL/OBJ files receive individual unit prompts. Cancelling an active import cancels the remaining queue. Files are limited to 256 MB and converted geometry to five million triangles. The FBX/STEP worker has a 65-second wall timeout and can be cancelled. Arrange can lay out separately imported parts after import.
 
+## Per-object supports
+
+The Supports scope dropdown switches between **Plate default** and **Selected objects**. Select one or more objects, choose Selected objects, then change their support switch, preset or parameters. Edits create stored overrides; **Use plate default** removes them. Changing one parameter across a mixed selection preserves each object's other parameters. Overrides follow duplication, Undo/Redo, project save/load, Preview and print export. Support statistics are labeled as plate totals.
+
+Supported objects can have different lift heights; objects with supports disabled remain on the physical plate. Nearby objects with different recipes are treated as collision blockers. If their supports collide, separate the parts or use a shared recipe; automatic routing around those blockers is not implemented. Projects with object overrides use format version 3 so older builds reject them instead of silently dropping the overrides. Existing version 1/2 projects still open.
+
+**Auto-prepare** remains a whole-plate operation: it replaces visible objects' overrides with its newly chosen adaptive plate recipe. Undo restores the previous settings.
+
 ## Auto-prepare
 
 In Prepare, **Auto-prepare** sits immediately to the right of Arrange. It searches orientations, packs with support clearance and generates **Adaptive** supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.

@@ -19,15 +19,12 @@ public struct PlateSlice: Sendable {
         for object in objects where !BuildPlate.contains(object.worldBounds) {
             throw ModelError.invalid("“\(object.name)” is outside the build volume. Move it onto the plate in Prepare.")
         }
-        slicer = try MeshSlicer(objects: objects)
-        if let settings {
-            guard settings.isValid else { throw ModelError.invalid("Adjust the support settings in Prepare before slicing.") }
-            lift = settings.padThickness + settings.elevation
-            guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {
-                throw ModelError.invalid("Parts and supports exceed the build height.")
-            }
-            supports = try SLASupports.plan(objects, settings: settings, thickness: thickness, isCancelled: isCancelled)
-        } else { supports = nil; lift = 0 }
+        guard objects.allSatisfy({ SupportScene.settings(for: $0, defaults: settings)?.isValid != false }) else {
+            throw ModelError.invalid("Adjust the support settings in Prepare before slicing.")
+        }
+        lift = SupportScene.lift(objects: objects, defaults: settings)
+        slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
+        supports = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {
             throw ModelError.invalid("Parts and supports exceed the build height.")
         }

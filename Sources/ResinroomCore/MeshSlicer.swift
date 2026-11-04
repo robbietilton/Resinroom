@@ -12,7 +12,11 @@ public struct MeshSlicer: Sendable {
     private let triangles: [Triangle] // Sorted by zMin.
     public let height: Double
 
-    public init(objects: [SceneObject]) throws {
+    public init(objects: [SceneObject]) throws { try self.init(objects: objects, sourceLift: 0) }
+
+    /// Internal offset for independently lifted objects; physical geometry must still be above the plate.
+    init(objects: [SceneObject], sourceLift: Double) throws {
+        guard sourceLift.isFinite, sourceLift >= 0 else { throw ModelError.invalid("Invalid slicing origin.") }
         let objects = objects.filter(\.isVisible)
         var triangles: [Triangle] = []
         for object in objects {
@@ -24,7 +28,7 @@ public struct MeshSlicer: Sendable {
             }
         }
         guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
-        guard triangles.allSatisfy({ $0.zMin >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
+        guard triangles.allSatisfy({ $0.zMin + sourceLift >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
         self.triangles = triangles.sorted { $0.zMin < $1.zMin }
         height = triangles.map(\.zMax).max() ?? 0
     }
@@ -63,7 +67,7 @@ public struct MeshSlicer: Sendable {
     public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false,
                       lift: Double = 0, discs: [Disc] = []) -> EncodedLayer {
         let z = (Double(index) + 0.5) * thickness - lift
-        let segments = z > 0 ? segments(at: z) : []
+        let segments = segments(at: z)
         return Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
     }
 

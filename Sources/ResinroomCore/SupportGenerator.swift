@@ -110,6 +110,16 @@ public enum SLASupports {
     public struct Plan: Sendable {
         /// Pillars, tips and pad as a triangle mesh for previews, in plate space (print z minus `lift`).
         public func mesh(sides: Int = 10) throws -> Mesh? {
+            if usesComponentGeometry {
+                var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
+                for plan in components {
+                    guard let mesh = try plan.mesh(sides: sides) else { continue }
+                    let offset = UInt32(positions.count), z = Float(plan.lift - lift)
+                    positions += mesh.positions.map { $0 + SIMD3(0, 0, z) }
+                    indices += mesh.indices.map { $0 + offset }
+                }
+                return positions.isEmpty ? nil : try Mesh(positions: positions, indices: indices)
+            }
             guard !pillars.isEmpty else { return nil }
             guard (3...128).contains(sides) else { throw ModelError.invalid("Support preview resolution must be 3–128 sides.") }
             let s = settings
@@ -176,6 +186,7 @@ public enum SLASupports {
         public var braces: [Brace] = []
         public var objectIDs: Set<UUID> = []
         public var components: [Plan] = []
+        var usesComponentGeometry = false
         public struct Diagnostics: Sendable {
             public var analysisPitch: Double
             public var analyzedLayers: Int
@@ -191,6 +202,7 @@ public enum SLASupports {
 
         /// Pad, pillar and tip cross-sections at print height `z`.
         public func discs(at z: Double) -> [MeshSlicer.Disc] {
+            if usesComponentGeometry { return components.flatMap { $0.discs(at: z) } }
             let s = settings
             if z < s.padThickness {
                 guard z >= 0 else { return [] }
@@ -217,6 +229,7 @@ public enum SLASupports {
 
     /// Approximate resin in pillars/tips/braces and the merged pad, in ml. Rod overlaps are approximate.
     public static func volume(_ plan: Plan) -> Double {
+        if plan.usesComponentGeometry { return plan.components.reduce(0) { $0 + volume($1) } }
         let s = plan.settings
         var total = 0.0
         for p in plan.pillars {
@@ -228,6 +241,31 @@ public enum SLASupports {
         total += plan.pad?.volume ?? 0
         for brace in plan.braces { total += Double.pi*s.braceRadius*s.braceRadius*simd_distance(brace.low,brace.high) }
         return total / 1000
+    }
+
+    public static func combined(_ plans: [Plan], lift: Double) throws -> Plan? {
+        guard let first = plans.first else { return nil }
+        let pillars = plans.flatMap(\.pillars)
+        guard pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
+        var result = Plan(settings: first.settings, lift: lift, pillars: pillars)
+        result.components = plans; result.usesComponentGeometry = true
+        result.braces = plans.flatMap(\.braces); result.objectIDs = Set(plans.flatMap(\.objectIDs))
+        var diagnostics = Plan.Diagnostics(analysisPitch: 0, analyzedLayers: 0, unresolvedStarts: 0)
+        var hasDiagnostics = false
+        for plan in plans {
+            guard let d = plan.diagnostics else { continue }; hasDiagnostics = true
+            diagnostics.analysisPitch = max(diagnostics.analysisPitch, d.analysisPitch)
+            diagnostics.analyzedLayers += d.analyzedLayers
+            diagnostics.unresolvedStarts += d.unresolvedStarts
+            diagnostics.repairedStarts += d.repairedStarts
+            diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
+            diagnostics.prunedContacts += d.prunedContacts
+            let delta = SIMD3<Double>(0, 0, plan.lift - lift)
+            diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
+            diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
+        }
+        result.diagnostics = hasDiagnostics ? diagnostics : nil
+        return result
     }
 
     /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
@@ -527,31 +565,34 @@ struct PointGrid {
 extension PlateExport {
     /// Plans Resinroom's own supports and writes a P1 file: pad, pillars and tips unioned with the lifted part.
     public static func exportWithSupports(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil,
-                                          settings: SLASupports.Settings = .init(), antialias: Bool = true,
+                                          settings: SLASupports.Settings? = .init(), antialias: Bool = true,
                                           progress: @escaping @Sendable (Double) -> Void = { _ in },
                                           isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         let objects = objects.filter(\.isVisible)
         guard !objects.isEmpty else { throw ModelError.invalid("There are no visible objects to export.") }
-        let lift = settings.padThickness + settings.elevation
+        let lift = SupportScene.lift(objects: objects, defaults: settings)
         for object in objects {
             let b = object.worldBounds
+            if SupportScene.settings(for: object, defaults: settings) == nil && b.minimum.z > 0.01 {
+                throw ModelError.invalid("“\(object.name)” has supports disabled and is floating above the plate.")
+            }
             guard b.minimum.x >= -BuildPlate.size.x / 2, b.maximum.x <= BuildPlate.size.x / 2,
                   b.minimum.y >= -BuildPlate.size.y / 2, b.maximum.y <= BuildPlate.size.y / 2, b.minimum.z >= -0.001,
-                  Double(b.maximum.z) + lift <= Double(BuildPlate.size.z) else {
+                  Double(b.maximum.z) + SupportScene.lift(for: object, defaults: settings) <= Double(BuildPlate.size.z) else {
                 throw ModelError.invalid("“\(object.name)” plus its supports doesn’t fit the build volume.")
             }
         }
         guard let templateThickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
         let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? templateThickness
-        let plan = try SLASupports.plan(objects, settings: settings, thickness: thickness, isCancelled: isCancelled)
+        let plan = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         progress(0.1)
-        let raster = PlateRaster(machine: template.machine), slicer = try MeshSlicer(objects: objects)
+        let raster = PlateRaster(machine: template.machine), slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
         let count = Int(((slicer.height + lift) / thickness).rounded(.up))
         let results = LayerResults(count: count)
         DispatchQueue.concurrentPerform(iterations: count) { i in
             guard !isCancelled() else { return }
             let z = (Double(i) + 0.5) * thickness
-            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, lift: lift, discs: plan.discs(at: z)))
+            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, lift: lift, discs: plan?.discs(at: z) ?? []))
             progress(0.1 + results.fraction * 0.9)
         }
         guard !isCancelled() else { throw CancellationError() }
