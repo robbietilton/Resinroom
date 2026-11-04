@@ -1724,3 +1724,10 @@ Pause/Resume and Stop now have matching minimum112×44pt targets,14pt semibold i
 ## Contextual Arrange toolbar icon — 2026-11-04
 
 Arrange is now icon-only directly after Drop each selected part to plate. It appears only when more than one visible object is selected. Removed the labeled Arrange control from the far-right actions; Auto-prepare remains there with its narrow-width icon fallback. Existing plate-wide Arrange behavior is unchanged, and its tooltip explicitly says all visible parts. Label retains accessibility name. Native Release `bash Scripts/build.sh` and `git diff --check` passed. Reopening for manual toolbar confirmation; no UI automation or printer actions.
+
+
+## Denser Light ghost and brighter warnings — 2026-11-04
+
+Light-mode ghost density is now10.5 (3× Dark's unchanged3.5). Workspace resolves density from the active appearance at render time, so model/support passes use the higher Light value. Preserved black ink in Light, white ink in Dark, contrast2.2/exposure0.25 and50% support opacity. Replaced Light's dark amber warning override with native bright system yellow; Dark retains system yellow. No debug controls added.
+
+Native Release `bash Scripts/build.sh`, `swift Scripts/check-xray.swift` and `git diff --check` passed. GPU checks cover attenuation/overlap, black/white ink alpha, half-opacity supports, clipping and camera stability. Reopening for the user's visual comparison; no UI automation or printer commands. Next: compare Light ghost opacity and bright warning labels on the same case model.

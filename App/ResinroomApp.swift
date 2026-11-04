@@ -43,10 +43,7 @@ enum AppTheme {
     static let panelInputHover = surface(light: 223, dark: 42)
     static let controlPressed = surface(light: 210, dark: 51)
     static let propertySeparator = surface(light: 214, dark: 36)
-    static let warning = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? .systemYellow : NSColor(calibratedRed: 0.55, green: 0.33, blue: 0, alpha: 1)
-    })
+    static let warning = Color(nsColor: .systemYellow)
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
