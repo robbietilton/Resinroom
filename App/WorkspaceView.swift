@@ -729,7 +729,6 @@ struct PrinterSheet: View {
 /// One support switch controls both the viewport and print output. Diameters are shown; radii are stored.
 struct SupportSettingsView: View {
     @ObservedObject var workspace: Workspace
-    @AppStorage("supportAdvancedExpanded") private var advancedExpanded = false
     var body: some View {
         PrintSettingsCard {
             HStack {
@@ -753,28 +752,27 @@ struct SupportSettingsView: View {
             }
             VStack(alignment: .leading, spacing: 12) {
                 presetPicker
-                DisclosureGroup("Advanced", isExpanded: $advancedExpanded) {
-                    VStack(spacing: 8) {
-                        field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
-                            .help("Baseline contact diameter. Contacts that carry more load get larger tips; ordinary coverage gets smaller ones.")
-                        field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-                        field("Spacing", \.spacing, unit: "mm")
-                        field("Lift above pad", \.elevation, unit: "mm")
-                        field("Overhang angle", \.overhangAngle, unit: "°")
-                            .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
-                        HStack {
-                            Text("Brace tall pillars")
-                            Spacer()
-                            Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))
-                                .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
-                        }
-                        HStack {
-                            Text("Scraper edge")
-                            Spacer()
-                            Toggle("Scraper edge",isOn: supportBinding(\.padBevel))
-                                .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
-                        }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
-                    }.padding(.top, 8)
+                groupDivider
+                VStack(spacing: 8) {
+                    field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+                        .help("Baseline contact diameter. Contacts that carry more load get larger tips; ordinary coverage gets smaller ones.")
+                    field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
+                    field("Spacing", \.spacing, unit: "mm")
+                    field("Lift above pad", \.elevation, unit: "mm")
+                    field("Overhang angle", \.overhangAngle, unit: "°")
+                        .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
+                    HStack {
+                        Text("Brace tall pillars")
+                        Spacer()
+                        Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))
+                            .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                    }
+                    HStack {
+                        Text("Scraper edge")
+                        Spacer()
+                        Toggle("Scraper edge",isOn: supportBinding(\.padBevel))
+                            .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                    }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
                 }
             }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil || workspace.selectedObjects.isEmpty)
             if workspace.canApplySupportsToAll {
@@ -810,7 +808,7 @@ struct SupportSettingsView: View {
                     .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, selected: presetLabel == preset.rawValue))
                     .accessibilityAddTraits(presetLabel == preset.rawValue ? .isSelected : [])
                 }
-            }.padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
+            }.padding(2).background(AppTheme.panelInputBackground, in: RoundedRectangle(cornerRadius: 7))
             if SLASupports.Settings.Preset(rawValue: presetLabel) == nil, !workspace.selectedObjects.isEmpty {
                 Text(presetLabel == "Mixed" ? "Mixed levels" : "Custom values").font(.system(size: 10)).foregroundStyle(.secondary)
             }

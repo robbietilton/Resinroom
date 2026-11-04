@@ -20,7 +20,7 @@ Imports run sequentially; multiple STL/OBJ files receive individual unit prompts
 
 Every object has its own supports, which update live. New objects start with supports on, at the level last used; duplicates copy their source. The Supports panel edits the selection. With several selected, values that differ show Mixed and a change applies to that value on each of them. **Apply to all objects** copies the selection's settings to the whole plate.
 
-Choose **Light**, **Medium** or **Heavy** to set contact density and size. Individual values are under **Advanced**; editing them shows Custom. Levels are starting points that have not been validated in physical prints.
+Choose **Light**, **Medium** or **Heavy** to set contact density and size. Individual values are shown below them; editing one shows Custom. Levels are starting points that have not been validated in physical prints.
 
 Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
 
