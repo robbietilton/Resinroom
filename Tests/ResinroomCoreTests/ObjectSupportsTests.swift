@@ -127,4 +127,26 @@ final class ObjectSupportsTests: XCTestCase {
         XCTAssertThrowsError(try SupportPreviewCache.build(request))
         XCTAssertThrowsError(try SupportScene.plan([roof,blocker], defaults: .init(), thickness: 0.1))
     }
+
+    func testOlderProjectsConvertToOwnSettingsAndKeepTheirOutput() throws {
+        let plateRecipe = SLASupports.Settings(preset: .light)
+        var own = SceneObject(name: "own", mesh: .calibrationBlock()); own.supportOverride = .init(enabled: false, settings: .init(preset: .heavy))
+        let inherited = SceneObject(name: "inherited", mesh: .calibrationBlock())
+        let converted = SupportScene.materialized([own, inherited], template: .init(enabled: true, settings: plateRecipe))
+        XCTAssertEqual(converted[0].supportOverride, own.supportOverride) // Existing settings are untouched.
+        XCTAssertEqual(converted[1].supportOverride, .init(enabled: true, settings: plateRecipe))
+        XCTAssertEqual(SupportScene.settings(for: converted[1], defaults: nil), SupportScene.settings(for: inherited, defaults: plateRecipe))
+    }
+
+    func testPlateSliceAndExportUseEachObjectsOwnSettingsWithNoSharedRecipe() throws {
+        var part = SceneObject(name: "part", mesh: .calibrationBlock()); part.transform.scale = 0.2
+        part.supportOverride = .init(enabled: true, settings: .init(preset: .normal))
+        let slice = try PlateSlice(objects: [part], thickness: 0.05, supports: nil, isCancelled: { false })
+        XCTAssertNotNil(slice.supports)
+        var off = part; off.supportOverride?.enabled = false
+        XCTAssertNil(try PlateSlice(objects: [off], thickness: 0.05, supports: nil, isCancelled: { false }).supports)
+        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
+        let supported = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([part], template: template, settings: nil, antialias: false)))
+        XCTAssertGreaterThan(supported.layers.count, 16) // 8 mm part plus its lift.
+    }
 }

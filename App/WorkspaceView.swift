@@ -136,7 +136,7 @@ struct WorkspaceView: View {
         .task(id: workspace.tab == .preview ? workspace.plateRevision.uuidString : "") {
             if workspace.tab == .preview && !workspace.showExternalPrint {
                 preview.slicePlate(objects: workspace.visibleObjects, material: workspace.material,
-                                   settings: workspace.generateSupports ? workspace.supportSettings : nil,
+                                   settings: nil,
                                    revision: workspace.plateRevision)
             }
         }
@@ -292,6 +292,8 @@ struct WorkspaceView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
                             Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
+                            Text("Supports: \(object.supportOverride.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
+                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         if object.isVisible && !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
                     }.padding(.vertical, 5).tag(object.id)
@@ -732,42 +734,34 @@ struct SupportSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Supports")
-                    Text(workspace.supportScope == .plate ? "Default for objects without overrides" : (workspace.selectedObjects.count == 1 ? (workspace.selectedObjects.first?.name ?? "Selected object") : "\(workspace.selectedObjects.count) selected objects")).font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary)
+                    Text(selectionTitle).font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
                 Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled }, set: workspace.setEditedSupportsEnabled))
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
-                    .disabled(workspace.busyMessage != nil || (workspace.supportScope == .selected && workspace.selectedObjects.isEmpty))
+                    .disabled(workspace.busyMessage != nil || workspace.selectedObjects.isEmpty)
                     .tint(AppTheme.accent)
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {
-            NeutralDropdown(selection: Binding(get: { workspace.supportScope.rawValue }, set: { NSApp.keyWindow?.makeFirstResponder(nil); workspace.supportScope = Workspace.SupportScope(rawValue: $0) ?? .plate }),
-                            options: [DropdownOption("plate", "Plate default"), DropdownOption("selected", "Selected objects")],
-                            label: "Apply supports to", fontSize: 11)
-            if workspace.supportScope == .selected {
-                if workspace.selectedObjects.isEmpty {
-                    Text("Select objects in the viewport or Objects panel.").foregroundStyle(.secondary)
-                } else {
-                    Text(workspace.selectedSupportsMixed ? "Mixed settings · Editing changes only that parameter on each selected object." : (workspace.hasSelectedSupportOverrides ? "Object override" : "Using plate default · Editing creates an override."))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                    if workspace.hasSelectedSupportOverrides {
-                        Button("Use plate default", action: workspace.usePlateSupportDefaults).buttonStyle(SurfaceButtonStyle())
-                    }
-                }
+            if workspace.selectedObjects.isEmpty {
+                Text("Select an object to edit its supports.").foregroundStyle(.secondary)
+            } else if workspace.selectedSupportsMixed {
+                Text("Mixed settings · A change applies to that value on every selected object.")
+                    .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 14) {
             HStack {
                 Text("Preset")
                 Spacer(minLength: 12)
-                NeutralDropdown(selection: Binding(get: { workspace.editedSupportSettings.preset?.rawValue ?? (workspace.editedSupportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom") },
+                NeutralDropdown(selection: Binding(get: { presetLabel },
                                                    set: { name in if let preset = SLASupports.Settings.Preset(rawValue: name) {
                                                        var settings = SLASupports.Settings(preset: preset)
                                                        settings.padBevel = workspace.editedSupportSettings.padBevel
                                                        workspace.editSupportSettings { $0 = settings }
                                                    } }),
                                 options: SLASupports.Settings.Preset.allCases.map { DropdownOption($0.rawValue) }
-                                    + (workspace.editedSupportSettings.preset == nil ? [DropdownOption(workspace.editedSupportSettings.algorithm == .adaptiveV1 ? "Adaptive (Custom)":"Custom")] : []),
+                                    + (SLASupports.Settings.Preset(rawValue: presetLabel) == nil ? [DropdownOption(presetLabel)] : []),
                                 label: "Support preset",fontSize:11).frame(width: 104)
             }
             groupDivider
@@ -795,7 +789,11 @@ struct SupportSettingsView: View {
                     .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
             }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
             }
-            }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil || (workspace.supportScope == .selected && workspace.selectedObjects.isEmpty))
+            }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil || workspace.selectedObjects.isEmpty)
+            if workspace.canApplySupportsToAll {
+                Button("Apply to all objects", action: workspace.applySupportsToAll).buttonStyle(SurfaceButtonStyle())
+                    .help("Give every object on the plate these support settings.")
+            }
             if let message = workspace.supportMessage {
                 groupDivider
                 Text("Plate total · " + message).font(.system(size: 11))
@@ -804,6 +802,14 @@ struct SupportSettingsView: View {
             }
             }.font(.caption)
         }
+    }
+    private var selectionTitle: String {
+        let selected = workspace.selectedObjects
+        return selected.isEmpty ? "No object selected" : selected.count == 1 ? selected[0].name : "\(selected.count) objects selected"
+    }
+    private var presetLabel: String {
+        let names = Set(workspace.selectedObjects.compactMap { $0.supportOverride?.settings.displayName })
+        return names.count > 1 ? "Mixed" : workspace.editedSupportSettings.displayName
     }
     private func supportBinding<T>(_ path: WritableKeyPath<SLASupports.Settings, T>) -> Binding<T> {
         Binding(get: { workspace.editedSupportSettings[keyPath: path] }, set: { value in workspace.editSupportSettings { $0[keyPath: path] = value } })
@@ -815,9 +821,14 @@ struct SupportSettingsView: View {
         HStack {
             Text(label)
             Spacer(minLength: 12)
+            let mixed = workspace.supportValueIsMixed(path)
             SupportNumberInput(value: Binding(get: { workspace.editedSupportSettings[keyPath: path] * scale },
-                                               set: { value in workspace.editSupportSettings { $0[keyPath: path] = value / scale } }),
-                               label: label,unit:unit)
+                                               set: { value in
+                                                   // Leaving a Mixed field untouched must not flatten the objects' values.
+                                                   if mixed, value == workspace.editedSupportSettings[keyPath: path] * scale { return }
+                                                   workspace.editSupportSettings { $0[keyPath: path] = value / scale }
+                                               }),
+                               label: label,unit:unit,mixed:mixed)
         }
     }
 }
@@ -827,12 +838,16 @@ private struct SupportNumberInput: View {
     @Binding var value: Double
     let label: String
     let unit: String
+    var mixed = false
     @FocusState private var focused: Bool
     var body: some View {
         HStack(spacing:4) {
             TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                .foregroundStyle(.primary).focused($focused).accessibilityLabel(label)
+                .foregroundStyle(mixed && !focused ? Color.clear : Color.primary).focused($focused).accessibilityLabel(label)
+                .overlay(alignment: .trailing) {
+                    if mixed && !focused { Text("Mixed").foregroundStyle(.secondary).allowsHitTesting(false) }
+                }
             Text(unit).font(.system(size:10)).foregroundStyle(.secondary)
                 .frame(width:20,alignment:.trailing).allowsHitTesting(false)
         }.padding(.horizontal,8).frame(width:104,height:26)

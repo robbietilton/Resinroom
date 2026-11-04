@@ -1767,3 +1767,15 @@ Sidebar edge hover delay (2026-11-04): the highlight now waits 200 ms on the edg
 Objects panel actions (2026-11-04): action row is now Import (`square.and.arrow.down`, always enabled unless busy), Duplicate, then Trash at the far right. Duplicate and Trash still need a selection. Tooltip uses the configured import shortcut. Release build ok; relaunched; not exercised by the agent.
 
 Sidebar edge cursor delay (2026-11-04, user's choice): the resize cursor now waits 75 ms on the edge and the line 200 ms, so fast passes change nothing; a press still shows both at once. Timing not exercised by the agent.
+
+
+## Per-object supports, no plate default — 2026-11-04
+
+User decision: every object owns its support settings; the Plate default / Selected objects dropdown is gone. Live updates stay (no Generate/Clear).
+- **Invariant:** every object in the workspace has a non-nil `supportOverride` (field name kept for project compatibility). `Workspace.objects` `didSet` fills any nil from the last-used values, covering import, sample and any other add path. `SupportScene.materialized` converts opened/recovered projects using that project's saved plate values, so older projects print the same. App callers now pass `defaults: nil`; core's `defaults` parameter remains for shared-recipe callers and tests.
+- **Last-used:** `supportSettings`/`generateSupports` now mean "what new objects start from". They update on each edit (invalid values are not remembered) and are still saved in projects and UserDefaults. Duplicates copy their source.
+- **Panel:** edits the selection, subtitle names it. Nothing selected: controls disabled with "Select an object to edit its supports." Several selected: differing numeric fields and presets show "Mixed", a change applies only that value to all selected, and leaving a Mixed field untouched doesn't flatten it. **Apply to all objects** appears when the selection has one set of values and another object differs.
+- **Elsewhere:** Objects rows show "Supports: Normal/Custom/Off". The export dialog has no plate checkbox; it says how many parts have no supports. Auto-prepare gives each visible object the chosen recipe (exact plan settings, so its seeded preview cache stays valid). Preview slices each object's own settings.
+Validation: helper-enabled `swift test -c release` 222 tests, 2 optional skips, 0 failures, including new tests that older projects convert without changing their settings and that `PlateSlice`/export work with no shared recipe. Release build ok; relaunched. Workspace selection logic is in the app target with no unit tests, and the UI was not exercised by the agent.
+User test: select one object, change preset; select another and confirm it's independent; Shift-select both (Mixed), edit one value; Apply to all; deselect (controls disabled); import a new model (takes last-used); turn one object's supports off; open an older project; Auto-prepare; Undo.
+Note: run tests via `bash Scripts/test.sh` or export `RESINROOM_IMPORT_HELPER` first, or 6 native import tests fail. The debug suite now exceeds 10 minutes; prefer `-c release`.

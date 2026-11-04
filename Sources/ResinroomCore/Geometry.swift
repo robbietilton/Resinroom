@@ -202,7 +202,8 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public let mesh: Mesh
     public var transform: Transform
     public var isVisible = true
-    /// Nil inherits the plate recipe; an explicit override travels with this object.
+    /// This object's own support settings. The app gives every object a value; nil only occurs in projects
+    /// saved with a plate default, and in core callers that pass shared settings instead.
     public var supportOverride: ObjectSupports?
     private var boundsCache = SceneBoundsCache()
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {

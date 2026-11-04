@@ -58,6 +58,8 @@ public enum SLASupports {
             case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.7
             }
         }
+        /// Short name for lists and menus: the preset, or Custom once edited.
+        public var displayName: String { preset?.rawValue ?? (algorithm == .adaptiveV1 ? "Adaptive (Custom)" : "Custom") }
         public var preset: Preset? {
             Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; return candidate == self }
         }

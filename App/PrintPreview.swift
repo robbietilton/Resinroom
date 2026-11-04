@@ -527,7 +527,7 @@ struct PrintPreviewView: View {
                                           detail: error + " Review in Prepare.", isError: true, needsPrepare: true))
             }
             for object in workspace.visibleObjects {
-                var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: workspace.supportDefaults))
+                var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
                 let outside = !BuildPlate.contains(physical.worldBounds)
                 let report = workspace.inspections[object.mesh.id]
                 let checkMessage = workspace.inspectionMessages[object.mesh.id]
@@ -639,7 +639,7 @@ struct PrintPreviewView: View {
                     if preview.file == nil {
                         ForEach(workspace.visibleObjects.filter {
                             var physical = $0
-                            physical.transform.position.z += Float(SupportScene.lift(for: $0, defaults: workspace.supportDefaults))
+                            physical.transform.position.z += Float(SupportScene.lift(for: $0, defaults: nil))
                             return workspace.inspections[$0.mesh.id]?.hasEdgeIssues == false && BuildPlate.contains(physical.worldBounds)
                         }) { object in
                             Label(object.name + " · Mesh checks", systemImage: "checkmark.circle")
