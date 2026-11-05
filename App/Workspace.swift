@@ -117,7 +117,10 @@ final class Workspace: ObservableObject {
     @Published var transformConstraint = "View"
     @Published var transformMask = SIMD3<Float>(repeating:1)
     enum PartStep { case supports, hollow, holes }
-    @Published var selectedStep: PartStep?
+    @Published var selectedStep: PartStep? { didSet { if selectedStep != .supports { supportSettingsOpen = false } } }
+    /// Supports can be selected for its edit tools without its settings panel covering the model.
+    @Published var supportSettingsOpen = false
+    var stepPanelVisible: Bool { selectedStep != nil && (selectedStep != .supports || supportSettingsOpen) }
     @Published var holeDiameter: Float = 3
     @Published private(set) var hollowCalculating = false
     private var shellCache: [ShellKey:Mesh?] = [:], shellTasks: [ShellKey:Task<Void,Never>] = [:]
@@ -273,6 +276,24 @@ final class Workspace: ObservableObject {
         case .hollow: return part.adjustments.hollow == nil ? nil : step
         case .holes: return part.adjustments.holes == nil ? nil : step
         }
+    }
+    /// Levels keep the choices they don't define, so changing level doesn't undo them.
+    static func settings(for preset: SLASupports.Settings.Preset, keeping current: SLASupports.Settings) -> SLASupports.Settings {
+        var next = SLASupports.Settings(preset: preset)
+        next.padBevel = current.padBevel; next.bundling = current.bundling
+        return next
+    }
+    /// The level menu on a Supports row. It changes that part, whatever else is selected.
+    func setSupportLevel(_ preset: SLASupports.Settings.Preset, on id: UUID) {
+        guard busyMessage == nil, interactionStart == nil, let i = objects.firstIndex(where: { $0.id == id }), let current = objects[i].supports?.settings else { return }
+        let next = Self.settings(for: preset,keeping: current)
+        guard next != current else { return }
+        change { objects in objects[i].supports?.settings = next }
+        lastUsedSupportSettings = next
+    }
+    func openSupportSettings(of id: UUID) {
+        selectStep(.supports,of: id)
+        supportSettingsOpen = true
     }
     func rename(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)

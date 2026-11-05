@@ -1918,3 +1918,5 @@ Parts list polish (2026-11-05, user's requests): part rows 40 pt with a cube ico
 
 Collapsing removed (2026-11-05, user's choice): parts always show their steps, and the arrow is gone. That settles the "can't collapse" question in the entry above.
 
+Level menu and layout (2026-11-05, user approved a mock and moved things): parts panel back on the left. Floating tools now run horizontally at the top center of the viewport; support tools join that row when Supports is selected, with a horizontal brush slider instead of the vertical one. Each Supports row has a level menu (Light, Medium, Heavy, More Settings…), which changes only that part. Clicking the Supports row selects it for its tools without opening settings, so the Move panel stays; More Settings opens the floating panel, with a close button. Auto-prepare is a labelled button above the bottom bar. Fixed along the way: changing level reset Share pillars back on. Not seen on screen by me.
+

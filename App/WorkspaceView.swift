@@ -64,14 +64,17 @@ struct WorkspaceView: View {
                     // The scene and docked controls share a stable canvas layout.
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
-                                  contentInsets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: partsPanelVisible ? clampedPartsWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth))
+                                  contentInsets: NSEdgeInsets(top: 0, left: partsPanelVisible ? clampedPartsWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth, bottom: 0, right: 0))
                         .id(workspace.documentRevision)
                     HStack(spacing: 0) {
+                        DockedSidebar(width: $partsPanelWidth, visible: $partsPanelVisible, range: 180...360, trailing: false, title: "parts") {
+                            inspector.frame(width: clampedPartsWidth).background(AppTheme.background)
+                        }
                         VStack(spacing: 0) {
                             ZStack {
                                 Color.clear.allowsHitTesting(false)
                                 ViewportToolDock(workspace:workspace)
-                                    .padding(12).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                                    .padding(12).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
                                 if workspace.objects.isEmpty && workspace.busyMessage == nil {
                                     VStack(spacing: 14) {
                                         Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
@@ -86,20 +89,20 @@ struct WorkspaceView: View {
                                 }
                                 if workspace.tool == .supports, workspace.busyMessage == nil {
                                     SupportToolPanel(workspace:workspace)
-                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool == .holes, workspace.busyMessage == nil {
                                     HoleToolPanel(workspace:workspace)
-                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
-                                if !workspace.tool.editsPart, workspace.selectedStep != nil, workspace.busyMessage == nil {
+                                if !workspace.tool.editsPart, workspace.stepPanelVisible, workspace.busyMessage == nil {
                                     StepSettingsPanel(workspace:workspace)
-                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
-                                if workspace.tool.isTransform, workspace.selectedStep == nil,
+                                if workspace.tool.isTransform, !workspace.stepPanelVisible,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     QuickTransformPanel(workspace:workspace,tool:workspace.tool)
-                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
@@ -110,7 +113,7 @@ struct WorkspaceView: View {
                                 if let summary = workspace.preparationSummary,
                                    summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
                                     preparationResult(summary)
-                                        .padding(.leading,60).padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                 }
                                 if let notice = workspace.operationNotice {
                                     Text(notice.text).font(.system(size: 12))
@@ -133,9 +136,6 @@ struct WorkspaceView: View {
                                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
                                 }
                             }.frame(maxWidth: .infinity,maxHeight: .infinity)
-                        }
-                        DockedSidebar(width: $partsPanelWidth, visible: $partsPanelVisible, range: 180...360, trailing: true, title: "parts") {
-                            inspector.frame(width: clampedPartsWidth).background(AppTheme.background)
                         }
                     }
                 }
@@ -357,11 +357,11 @@ private struct ViewportToolDock: View {
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing:1) { content() }.padding(2)
+        HStack(spacing:1) { content() }.padding(2)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:9,style:.continuous))
     }
     var body: some View {
-        VStack(spacing:10) {
+        HStack(spacing:10) {
             group {
                 ForEach(TransformTool.allCases) { tool in
                     dockButton(tool.symbol,"\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools",selected:workspace.tool == tool) {
@@ -375,7 +375,6 @@ private struct ViewportToolDock: View {
             }
             group {
                 dockButton("square.grid.3x3","Arrange all visible parts with support clearance",action:workspace.arrange)
-                dockButton("wand.and.stars","Auto-prepare all visible parts: choose orientations, arrange and add supports. Undo restores the previous plate.",action:workspace.autoPrepare)
             }.disabled(workspace.visibleObjects.isEmpty)
             if workspace.tool == .supports || workspace.selectedStep == .supports { supportTools }
         }.disabled(workspace.busyMessage != nil)
@@ -396,13 +395,12 @@ private struct ViewportToolDock: View {
         }.disabled(workspace.supportEditTarget?.supports?.enabled != true)
     }
     private var brushSize: some View {
-        VStack(spacing:4) {
-            Slider(value:$workspace.supportBrushRadius,in:0.5...15).controlSize(.small).labelsHidden()
-                .frame(width:110).rotationEffect(.degrees(-90)).frame(width:36,height:110)
+        HStack(spacing:6) {
+            Slider(value:$workspace.supportBrushRadius,in:0.5...15).controlSize(.small).labelsHidden().frame(width:100)
                 .help("Brush size").accessibilityLabel("Brush size")
-            Text(workspace.supportBrushRadius.formatted(.number.precision(.fractionLength(1))))
-                .font(.system(size:10,design:.monospaced)).monospacedDigit().foregroundStyle(.secondary)
-        }.padding(.vertical,4)
+            Text("\(workspace.supportBrushRadius.formatted(.number.precision(.fractionLength(1)))) mm")
+                .font(.system(size:10,design:.monospaced)).monospacedDigit().foregroundStyle(.secondary).frame(width:42,alignment:.trailing)
+        }.padding(.horizontal,8)
     }
 }
 
@@ -426,6 +424,12 @@ private struct PartTree: View {
                     }
                 }.padding(6)
             }
+            Button(action:workspace.autoPrepare) {
+                Label("Auto-prepare",systemImage:"wand.and.stars").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:28).contentShape(Rectangle())
+            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground))
+                .help("Auto-prepare all visible parts: choose orientations, arrange and add supports. Undo restores the previous plate.")
+                .disabled(workspace.visibleObjects.isEmpty)
+                .padding(.horizontal,8).padding(.bottom,8)
             Divider()
             bar
         }.disabled(workspace.busyMessage != nil)
@@ -505,7 +509,7 @@ private struct PartTree: View {
         Button("Delete") { selecting(object) { workspace.deleteSelection() } }
     }
     @ViewBuilder private func stepRows(_ object: SceneObject) -> some View {
-        stepRow(object,.supports,"Supports",object.supports?.settings.displayName ?? "",enabled: object.supports?.enabled ?? false) {
+        stepRow(object,.supports,"Supports","",enabled: object.supports?.enabled ?? false,trailing: AnyView(levelMenu(object))) {
             workspace.setSupportsEnabled($0,on:object.id)
         }
         if let hollow = object.adjustments.hollow {
@@ -519,7 +523,25 @@ private struct PartTree: View {
             }
         }
     }
-    private func stepRow(_ object: SceneObject, _ step: Workspace.PartStep, _ title: String, _ value: String, enabled: Bool, set: @escaping (Bool) -> Void) -> some View {
+    private func levelMenu(_ object: SceneObject) -> some View {
+        Menu {
+            ForEach(SLASupports.Settings.Preset.allCases) { preset in
+                Button { workspace.setSupportLevel(preset,on:object.id) } label: {
+                    if object.supports?.settings.preset == preset { Label(preset.rawValue,systemImage:"checkmark") } else { Text(preset.rawValue) }
+                }
+            }
+            Divider()
+            Button("More Settings…") { workspace.openSupportSettings(of:object.id) }
+        } label: {
+            HStack(spacing:3) {
+                Text(object.supports?.settings.displayName ?? "").font(.system(size:10))
+                Image(systemName:"chevron.down").font(.system(size:7,weight:.semibold))
+            }.padding(.horizontal,6).padding(.vertical,2)
+                .background(AppTheme.controlBackground,in:RoundedRectangle(cornerRadius:5)).contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Support level for this part").accessibilityLabel("Support level for \(object.name)")
+    }
+    private func stepRow(_ object: SceneObject, _ step: Workspace.PartStep, _ title: String, _ value: String, enabled: Bool, trailing: AnyView? = nil, set: @escaping (Bool) -> Void) -> some View {
         let selected = workspace.selection.contains(object.id) && workspace.selectedStep == step
         return HStack(spacing:4) {
             Image(systemName:enabled ? "eye":"eye.slash").font(.system(size:11)).foregroundStyle(.secondary)
@@ -530,7 +552,7 @@ private struct PartTree: View {
                 .accessibilityLabel("\(enabled ? "Hide" : "Show") \(title) on \(object.name)")
             Text(title).font(.system(size:11)).foregroundStyle(enabled ? .primary : .secondary)
             Spacer(minLength:4)
-            Text(value).font(.system(size:10)).foregroundStyle(.secondary).lineLimit(1)
+            if let trailing { trailing } else { Text(value).font(.system(size:10)).foregroundStyle(.secondary).lineLimit(1) }
         }.padding(.leading,26).padding(.trailing,8).frame(minHeight:24)
             .background(selected ? AppTheme.accent.opacity(0.28) : Color.clear,in:RoundedRectangle(cornerRadius:6))
             .contentShape(Rectangle())
@@ -540,6 +562,7 @@ private struct PartTree: View {
                 if step == .holes {
                     Button("Edit Holes") { workspace.selectStep(step,of:object.id); workspace.tool = .holes }.disabled(!enabled || !object.isVisible)
                 }
+                if step == .supports { Button("More Settings…") { workspace.openSupportSettings(of:object.id) } }
                 if step != .supports {
                     Divider()
                     Button("Delete") { workspace.selectStep(step,of:object.id); workspace.deleteSelectedStep() }
@@ -1059,6 +1082,9 @@ struct SupportSettingsView: View {
                     Text(selectionTitle).font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                Button { workspace.supportSettingsOpen = false } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 20, height: 20).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(.secondary).help("Close").accessibilityLabel("Close support settings")
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {
@@ -1130,8 +1156,7 @@ struct SupportSettingsView: View {
                 ForEach(SLASupports.Settings.Preset.allCases) { preset in
                     Button {
                         NSApp.keyWindow?.makeFirstResponder(nil)
-                        var settings = SLASupports.Settings(preset: preset)
-                        settings.padBevel = workspace.editedSupportSettings.padBevel
+                        let settings = Workspace.settings(for: preset,keeping: workspace.editedSupportSettings)
                         workspace.editSupportSettings { $0 = settings }
                     } label: {
                         Text(preset.rawValue).font(.system(size: 11)).frame(maxWidth: .infinity).frame(height: 24).contentShape(Rectangle())
