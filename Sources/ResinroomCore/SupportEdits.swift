@@ -126,6 +126,29 @@ public enum SupportEditing {
         }
         return direct?.1 ?? near?.1
     }
+    /// `entry`'s plan with one more support at `contact` (stored plate coordinates), shown straight away
+    /// while the full plan catches up. Nil when one is already there or none can stand there.
+    public static func adding(contact: SIMD3<Float>, to entry: SupportPreviewCache.Entry) throws -> SLASupports.Plan? {
+        var plan = entry.plan
+        let p = SIMD3<Double>(contact-entry.translation)
+        guard !plan.pillars.contains(where: { simd_distance(SIMD3($0.x,$0.y,($0.contactZ ?? $0.top)-plan.lift),p) < 0.02 }),
+              let pillar = AdaptiveSupportPlanner.pillar(at: p,role: .stabilization,area: nil,settings: plan.settings,
+                                                         world: SupportGeometry(entry.request.objects),thickness: entry.request.thickness) else { return nil }
+        plan.pillars.append(pillar)
+        try plan.refreshPad()
+        return plan
+    }
+    /// `entry`'s plan without the support at `contact`. Nil when it's already gone.
+    public static func removing(contact: SIMD3<Float>, from entry: SupportPreviewCache.Entry) throws -> SLASupports.Plan? {
+        var plan = entry.plan
+        let p = SIMD3<Double>(contact-entry.translation)
+        guard let i = plan.pillars.firstIndex(where: { simd_distance(SIMD3($0.x,$0.y,($0.contactZ ?? $0.top)-plan.lift),p) < 0.02 }) else { return nil }
+        let gone = plan.pillars.remove(at: i)
+        func touches(_ q: SIMD3<Double>) -> Bool { abs(q.x-gone.x) < 1e-6 && abs(q.y-gone.y) < 1e-6 }
+        plan.braces.removeAll { touches($0.low) || touches($0.high) }
+        try plan.refreshPad()
+        return plan
+    }
     /// Which of `objects` a support tip belongs to, and the tip in that part's coordinates.
     public static func owner(of contact: SIMD3<Float>, among objects: [SceneObject]) -> (id: UUID, local: SIMD3<Float>)? {
         var best: (Float,UUID)?
@@ -206,6 +229,4 @@ struct SupportEditRegions {
     func blocks(_ p: SIMD3<Double>, anchor: Bool) -> Bool {
         noSupports.contains(p) || (anchor ? removedReach : removedTips).contains(p)
     }
-    /// True when the surface at `p` no longer asks for a support.
-    func exempts(_ p: SIMD3<Double>) -> Bool { noSupports.contains(p) || removedReach.contains(p) }
 }

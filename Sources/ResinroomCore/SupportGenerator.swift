@@ -187,7 +187,7 @@ public enum SLASupports {
 
         public var settings: Settings
         public let lift: Double     // part z 0 is printed at this height
-        public let pillars: [Pillar]
+        public internal(set) var pillars: [Pillar]
         public var braces: [Brace] = []
         public var objectIDs: Set<UUID> = []
         public var components: [Plan] = []
@@ -213,6 +213,12 @@ public enum SLASupports {
         }
         public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
+        /// Rebuilds the pad after supports were added or removed by hand.
+        mutating func refreshPad() throws {
+            let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
+            pad = centers.isEmpty ? nil : try SupportRaft.layout(centers: centers,radius: settings.padRadius,height: settings.padThickness,
+                                                                 pillarRadius: settings.maximumPillarRadius,beveled: settings.padBevel,isCancelled: { false })
+        }
 
         /// Pad, pillar and tip cross-sections at print height `z`.
         public func discs(at z: Double) -> [MeshSlicer.Disc] {
@@ -352,14 +358,16 @@ extension SLASupports {
             } } }
             for (j, _) in near.sorted(by: { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }).prefix(2) { pairs.insert(SIMD2(min(i, j), max(i, j))) }
         }
-        var braces: [Brace] = []
         let clearance = 1.0
-        for pair in pairs.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }) {
-            let a = pillars[pair.x], b = pillars[pair.y]
+        let ordered = pairs.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) })
+        // Each pair is checked alone, so this runs on every core and joins in pair order.
+        let found = (try? Parallel.map(count: ordered.count) { index -> [Brace] in
+            let pair = ordered[index], a = pillars[pair.x], b = pillars[pair.y]
+            var braces: [Brace] = []
             let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
             let high = min(a.top, b.top) - s.tipLength - 1
             let run = hypot(a.x - b.x, a.y - b.y)
-            guard high - low >= s.braceMinHeight else { continue }
+            guard high - low >= s.braceMinHeight else { return [] }
             var z = low, fromA = true
             while z + run <= high {
                 let (p, q) = fromA ? (a, b) : (b, a)
@@ -367,8 +375,9 @@ extension SLASupports {
                 if world.isClear(brace, radius: s.braceRadius + clearance, lift: lift) { braces.append(brace) }
                 z += run; fromA.toggle()
             }
-        }
-        return braces
+            return braces
+        }) ?? []
+        return found.flatMap { $0 }
     }
 }
 

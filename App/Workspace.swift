@@ -182,6 +182,34 @@ final class Workspace: ObservableObject {
         let ids = supportPlacements[hit.entry].plan.objectIDs
         guard let owner = SupportEditing.owner(of: hit.contact,among: visibleObjects.filter { ids.isEmpty || ids.contains($0.id) }) else { return }
         editSupports(of: owner.id) { $0.removeSupport(at: owner.local) }
+        let contact = hit.contact
+        showInstantly(partOf: owner.id) { try SupportEditing.removing(contact: contact,from: $0) }
+    }
+    func addSupport(to id: UUID, at local: SIMD3<Float>) {
+        guard let object = objects.first(where: { $0.id == id }) else { return }
+        editSupports(of: id) { $0.addPin(local) }
+        let w = object.transform.matrix*SIMD4(local,1), contact = SIMD3(w.x,w.y,w.z)
+        showInstantly(partOf: id) { try SupportEditing.adding(contact: contact,to: $0) }
+    }
+    /// Shows a click's result straight away; the full plan replaces it when it arrives. Clicks run in order,
+    /// and both edits skip themselves when the full plan has already included them.
+    private func showInstantly(partOf id: UUID, _ update: @escaping @Sendable (SupportPreviewCache.Entry) throws -> SLASupports.Plan?) {
+        let earlier = instantEdit
+        instantEdit = Task { [weak self] in
+            await earlier?.value
+            guard let self, let base = self.supportEntries.first(where: { $0.request.objects.contains { $0.id == id } }) else { return }
+            let worker = Task.detached(priority: .userInitiated) { () -> SupportPreviewCache.Entry? in
+                guard let plan = try update(base) else { return nil }
+                return try base.replacing(plan: plan)
+            }
+            guard let next = try? await worker.value,
+                  let i = self.supportEntries.firstIndex(where: { $0.mesh?.id == base.mesh?.id && $0.request.objects.first?.id == base.request.objects.first?.id }) else { return }
+            var entries = self.supportEntries
+            entries[i] = next
+            let message = self.supportMessage
+            self.presentSupports(entries)
+            if message == "Planning supports…" { self.supportMessage = message }
+        }
     }
     func resetSupportEdits() {
         guard let id = supportEditTarget?.id else { return }
@@ -202,6 +230,9 @@ final class Workspace: ObservableObject {
     @Published private(set) var supportPlacements: [SupportEditing.PlacedPlan] = []
     /// What the user's edits leave unsupported.
     @Published private(set) var supportEditWarning: String?
+    /// What's on screen now, which can be slightly ahead of or behind the finished plans.
+    private var supportEntries: [SupportPreviewCache.Entry] = []
+    private var instantEdit: Task<Void,Never>?
     private var supportCache = SupportPreviewCache()
     private var supportTask: Task<Void,Never>?
     var supportPreviewLift: Float {
@@ -725,19 +756,21 @@ final class Workspace: ObservableObject {
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
         supportCache.retain(objects:objects)
-        guard showSupports,!visibleObjects.isEmpty else { supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = nil; return }
-        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = "Some support values are out of range."; return }
+        guard showSupports,!visibleObjects.isEmpty else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = nil; return }
+        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = "Some support values are out of range."; return }
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
         let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:lastUsedSupportSettings,thickness:thickness)
         // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
-        presentSupports(requests.compactMap { supportCache.entry(for:$0) })
+        presentSupports(shownEntries(requests))
         let missing = requests.filter { supportCache.entry(for:$0) == nil }
         guard !missing.isEmpty else { return }
+        // A hand edit starts at once. Other changes wait a moment, in case more follow straight away.
+        let handEditOnly = missing.allSatisfy { request in supportEntries.contains { SupportPreviewCache.carried($0,to:request) != nil } }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.planSupports(revision,requests:requests,missing:missing) }
         }
         supportWork = work
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.25,execute:work)
+        DispatchQueue.main.asyncAfter(deadline:.now()+(handEditOnly ? 0:0.08),execute:work)
     }
     private func planSupports(_ revision: UUID,requests:[SupportPreviewCache.Request],missing:[SupportPreviewCache.Request]) {
         supportMessage = "Planning supports…"
@@ -751,7 +784,7 @@ final class Workspace: ObservableObject {
                     let entry = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                     guard supportGeneration == revision,!Task.isCancelled else { return }
                     supportCache.insert(entry)
-                    presentSupports(requests.compactMap { supportCache.entry(for:$0) })
+                    presentSupports(shownEntries(requests))
                 }
             } catch {
                 guard supportGeneration == revision,!Task.isCancelled else { return }
@@ -760,7 +793,15 @@ final class Workspace: ObservableObject {
             }
         }
     }
+    /// Finished plans, or for a group that's only waiting on a hand edit, what's already showing.
+    private func shownEntries(_ requests:[SupportPreviewCache.Request]) -> [SupportPreviewCache.Entry] {
+        let current = supportEntries
+        return requests.compactMap { request in
+            supportCache.entry(for:request) ?? current.lazy.compactMap { SupportPreviewCache.carried($0,to:request) }.first
+        }
+    }
     private func presentSupports(_ entries:[SupportPreviewCache.Entry]) {
+        supportEntries = entries
         let commonLift = Double(supportPreviewLift)
         supportMeshes = entries.compactMap { entry in
             entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, translation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift))) }

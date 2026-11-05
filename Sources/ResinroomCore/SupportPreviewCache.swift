@@ -9,13 +9,13 @@ public struct SupportPreviewCache {
         /// Other recipes are blockers, never additional contact targets. Coordinates use this request’s lift.
         public var obstacles: [SceneObject] = []
         /// A common XY shift is rigid placement, not a change to support geometry.
-        func xyTranslation(from other: Request) -> SIMD3<Float>? {
+        func xyTranslation(from other: Request, comparingEdits: Bool = true) -> SIMD3<Float>? {
             guard settings == other.settings, thickness == other.thickness,
                   objects.count == other.objects.count, obstacles.count == other.obstacles.count,
                   let first = objects.first, let previous = other.objects.first else { return nil }
             let shift = first.transform.position-previous.transform.position
             guard shift.z == 0 else { return nil }
-            guard zip(objects,other.objects).allSatisfy({ $0.supports?.edits == $1.supports?.edits }) else { return nil }
+            guard !comparingEdits || zip(objects,other.objects).allSatisfy({ $0.supports?.edits == $1.supports?.edits }) else { return nil }
             for (object,old) in zip(objects + obstacles,other.objects + other.obstacles) {
                 guard object.id == old.id,object.mesh.id == old.mesh.id else { return nil }
                 var geometry = old.transform
@@ -37,10 +37,16 @@ public struct SupportPreviewCache {
     public struct Entry: Sendable {
         public let request: Request
         /// Geometry remains in the original request's coordinates; apply translation when displaying it.
-        public let plan: SLASupports.Plan
-        public let mesh: Mesh?
+        public private(set) var plan: SLASupports.Plan
+        public private(set) var mesh: Mesh?
         public let translation: SIMD3<Float>
         public var instance: MeshInstance? { mesh.map { MeshInstance(mesh:$0,translation:translation) } }
+        /// The same placement with new supports, for showing a result before the full plan arrives.
+        public func replacing(plan: SLASupports.Plan) throws -> Entry {
+            var copy = Entry(original: self,translation: translation)
+            copy.plan = plan; copy.mesh = try plan.mesh()
+            return copy
+        }
         fileprivate init(original: Entry,translation: SIMD3<Float>) {
             request = original.request; plan = original.plan; mesh = original.mesh; self.translation = translation
         }
@@ -58,6 +64,12 @@ public struct SupportPreviewCache {
         guard let id = request.objects.first?.id,let entry = entries[id],
               let shift = request.xyTranslation(from:entry.request) else { return nil }
         return Entry(original:entry,translation:shift)
+    }
+    /// An older result that still fits while a new plan is on its way: only the hand edits differ.
+    public static func carried(_ entry: Entry, to request: Request) -> Entry? {
+        guard request.objects.first?.id == entry.request.objects.first?.id,
+              let shift = request.xyTranslation(from: entry.request,comparingEdits: false) else { return nil }
+        return Entry(original: entry,translation: shift)
     }
     public mutating func insert(_ entry: Entry) {
         if let id = entry.request.objects.first?.id { entries[id] = entry }

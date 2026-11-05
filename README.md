@@ -24,10 +24,13 @@ Choose **Light**, **Medium** or **Heavy** to set contact density and size. Indiv
 
 Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
 
-The **Supports tool** (pin icon, next to Scale) changes where supports go on one part:
+**Edit supports** (the button to the right of the Move, Rotate and Scale tools) changes where supports go on one part:
 
 - **Add**: click a surface that faces down. Added supports stay, even at another level or inside a no-support area.
 - **Remove**: click a support to delete it. The planner won't put it back.
+
+Adding or removing shows immediately and leaves the other supports where they are.
+
 - **Paint more**: drag over an area to get about twice as many supports there.
 - **Paint none**: drag over an area to keep supports off it.
 

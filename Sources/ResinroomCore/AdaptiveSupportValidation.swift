@@ -13,28 +13,36 @@ enum AdaptiveSupportValidation {
         guard (slicer.height+plan.lift)/thickness<=20_000 else { throw ModelError.invalid("Adaptive validation exceeds its layer budget.") }
         let count=Int(ceil((slicer.height+plan.lift)/thickness))
         var previous=[UInt8](repeating:0,count:grid.width*grid.height),issues:[Issue]=[]
-        for layer in 0..<count {
+        // Each layer rasterizes on its own. Only comparing a layer with the one below needs order.
+        for batch in Parallel.ranges(count:count,size:32) {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let printZ=(Double(layer)+0.5)*thickness,z=printZ-plan.lift
-            let segments=z>0 ? slicer.segments(at:z):[]
-            let model=grid.mask(segments:segments)
-            let combined=grid.mask(segments:segments,discs:plan.discs(at:printZ))
-            if layer>0 && z>=0 {
-                let components=try grid.components(combined,isCancelled:isCancelled)
-                for component in components.regions where !component.pixels.contains(where:{previous[$0]>0}) {
-                    // Ignore raster aliases of rods alone: repairs must touch actual model geometry.
-                    if let pixel=component.pixels.first(where:{model[$0]>0}) {
-                        let p=grid.point(pixel%grid.width,pixel/grid.width)
-                        let issue=Issue(point:SIMD3(p.x,p.y,z),layer:layer)
-                        if try !hasFineAttachment(issue,objects:objects,slicer:slicer,plan:plan,thickness:thickness,isCancelled:isCancelled) {
-                            issues.append(issue)
+            let frames=try Parallel.map(count:batch.count) { offset -> (segments:[MeshSlicer.Segment],combined:[UInt8],regions:[SupportAnalysisGrid.Component]) in
+                let layer=batch.lowerBound+offset,printZ=(Double(layer)+0.5)*thickness,z=printZ-plan.lift
+                let segments=z>0 ? slicer.segments(at:z):[]
+                let combined=grid.mask(segments:segments,discs:plan.discs(at:printZ))
+                let regions=layer>0 && z>=0 ? try grid.components(combined,isCancelled:isCancelled).regions:[]
+                return (segments,combined,regions)
+            }
+            for (offset,frame) in frames.enumerated() {
+                let layer=batch.lowerBound+offset,z=(Double(layer)+0.5)*thickness-plan.lift
+                let starts=frame.regions.filter { !$0.pixels.contains(where:{previous[$0]>0}) }
+                if !starts.isEmpty {
+                    let model=grid.mask(segments:frame.segments)
+                    for component in starts {
+                        // Ignore raster aliases of rods alone: repairs must touch actual model geometry.
+                        if let pixel=component.pixels.first(where:{model[$0]>0}) {
+                            let p=grid.point(pixel%grid.width,pixel/grid.width)
+                            let issue=Issue(point:SIMD3(p.x,p.y,z),layer:layer)
+                            if try !hasFineAttachment(issue,objects:objects,slicer:slicer,plan:plan,thickness:thickness,isCancelled:isCancelled) {
+                                issues.append(issue)
+                            }
                         }
                     }
                 }
+                previous=frame.combined
+                // Explicitly bounded failure; never silently report a truncated pass as complete.
+                if issues.count>512 { throw ModelError.invalid("Adaptive validation found more than512 unsupported starts. Reorient or inspect the mesh.") }
             }
-            previous=combined
-            // Explicitly bounded failure; never silently report a truncated pass as complete.
-            if issues.count>512 { throw ModelError.invalid("Adaptive validation found more than512 unsupported starts. Reorient or inspect the mesh.") }
         }
         return issues
     }

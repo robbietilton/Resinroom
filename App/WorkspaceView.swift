@@ -252,14 +252,13 @@ struct WorkspaceView: View {
                         .accessibilityLabel(tool.rawValue)
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
-                Button { workspace.tool = .supports } label: {
-                    Image(systemName:TransformTool.supports.symbol).font(.system(size:13))
-                        .frame(width:27,height:24)
-                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == .supports))
-                    .help("Edit supports: add, remove or paint where they go")
-                    .accessibilityLabel("Edit supports")
-                    .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
+            Button { workspace.tool = workspace.tool == .supports ? .move : .supports } label: {
+                Label("Edit supports",systemImage:TransformTool.supports.symbol).font(.system(size:12))
+                    .fixedSize().padding(.horizontal,8).frame(height:24)
+            }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == .supports))
+                .help("Add, remove or paint where supports go")
+                .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
             if !workspace.selection.isEmpty {
                 Divider().frame(height:20)
                 Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")

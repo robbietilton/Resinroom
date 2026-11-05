@@ -11,56 +11,92 @@ struct AdaptiveSurfaceCoverage {
         var patch:Int
         var reach:Double
     }
-    struct Cell:Hashable { var patch:Int;var xyz:SIMD3<Int> }
     let samples:[Sample]
     let pitch:Double
-    private var cells:[Cell:[Int]] = [:]
     private var neighbors:[[(Int,Double)]]
     private(set) var counts:[Int]
     private var influences:[[Int]] = []
     private var linkCount=0
-    private var candidateInfluence:[Int:[Int]]=[:],candidateLinks=0
-    init(samples:[Sample],pitch:Double,isCancelled:() -> Bool) throws {
+    private var candidateInfluence:[[Int]?],candidateLinks=0
+    private var scratch:Scratch
+    /// Grid cell packed into one word, which hashes far faster than a vector key.
+    private static func cellKey(_ x:Int,_ y:Int,_ z:Int) -> Int {
+        (x&0x1F_FFFF)<<42 | (y&0x1F_FFFF)<<21 | (z&0x1F_FFFF)
+    }
+    private static func cell(_ p:SIMD3<Double>,_ pitch:Double) -> SIMD3<Int> {
+        SIMD3(Int(floor(p.x/pitch)),Int(floor(p.y/pitch)),Int(floor(p.z/pitch)))
+    }
+    /// Reusable search memory. One array per sample replaces a dictionary per search.
+    private struct Scratch:Sendable {
+        var best:[Double],touched:[Int]=[],heap=MinHeap()
+        init(count:Int) { best=Array(repeating:.infinity,count:count) }
+    }
+    init(samples:[Sample],pitch:Double,isCancelled:@Sendable () -> Bool) throws {
         if isCancelled() || Task.isCancelled {throw CancellationError()}
         guard samples.count<=1_000_000,pitch.isFinite,pitch>0,
               samples.allSatisfy({$0.reach.isFinite && $0.reach>0}) else {throw ModelError.invalid("Invalid adaptive coverage grid.")}
         self.samples=samples;self.pitch=pitch
         counts=Array(repeating:0,count:samples.count)
         neighbors=Array(repeating:[],count:samples.count)
+        candidateInfluence=Array(repeating:nil,count:samples.count)
+        scratch=Scratch(count:samples.count)
+        var grid:[Int:[Int]]=[:]
+        grid.reserveCapacity(samples.count)
         for (i,s) in samples.enumerated() {
-            spatial[SIMD3(Int(floor(s.point.x/pitch)),Int(floor(s.point.y/pitch)),Int(floor(s.point.z/pitch))),default:[]].append(i)
-            cells[Cell(patch:s.patch,xyz:SIMD3(Int(floor(s.point.x/pitch)),Int(floor(s.point.y/pitch)),Int(floor(s.point.z/pitch)))),default:[]].append(i)
+            let c=Self.cell(s.point,pitch)
+            grid[Self.cellKey(c.x,c.y,c.z),default:[]].append(i)
         }
-        for (i,s) in samples.enumerated() {
-            if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) { throw CancellationError() }
-            let cell=SIMD3(Int(floor(s.point.x/pitch)),Int(floor(s.point.y/pitch)),Int(floor(s.point.z/pitch)))
-            for x in -2...2 { for y in -2...2 { for z in -2...2 {
-                for j in cells[Cell(patch:s.patch,xyz:cell &+ SIMD3(x,y,z))] ?? [] where j>i {
-                    let other=samples[j],delta=other.point-s.point,distance=simd_length(delta)
-                    guard distance<=pitch*1.6,
-                          abs(simd_dot(delta,s.normal))<=pitch*0.45,
-                          abs(simd_dot(delta,other.normal))<=pitch*0.45,
-                          simd_dot(s.normal,other.normal)>0.5 else { continue }
-                    let cost=distance/min(s.reach,other.reach)
-                    neighbors[i].append((j,cost));neighbors[j].append((i,cost));linkCount += 2
+        spatial=grid
+        let spatial=grid
+        // Find each sample's later neighbors in parallel, then join the links in the same order every time.
+        for batch in Parallel.ranges(count:samples.count,size:8192) {
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
+            let chunks=Parallel.ranges(count:batch.count,size:256)
+            let found=try Parallel.map(count:chunks.count) { chunk -> [[(Int,Double)]] in
+                chunks[chunk].map { offset in
+                    let i=batch.lowerBound+offset,s=samples[i],c=Self.cell(s.point,pitch)
+                    var links:[(Int,Double)]=[]
+                    for x in -2...2 { for y in -2...2 { for z in -2...2 {
+                        for j in spatial[Self.cellKey(c.x+x,c.y+y,c.z+z)] ?? [] where j>i {
+                            let other=samples[j]
+                            guard other.patch==s.patch else { continue }
+                            let delta=other.point-s.point,distance=simd_length(delta)
+                            guard distance<=pitch*1.6,
+                                  abs(simd_dot(delta,s.normal))<=pitch*0.45,
+                                  abs(simd_dot(delta,other.normal))<=pitch*0.45,
+                                  simd_dot(s.normal,other.normal)>0.5 else { continue }
+                            links.append((j,distance/min(s.reach,other.reach)))
+                        }
+                    } } }
+                    return links
                 }
-            } } }
+            }
+            var i=batch.lowerBound
+            for chunk in found { for links in chunk {
+                for (j,cost) in links { neighbors[i].append((j,cost));neighbors[j].append((i,cost));linkCount += 2 }
+                i += 1
+            } }
             guard linkCount<=16_000_000 else { throw ModelError.invalid("Adaptive coverage graph exceeds its work budget. Split the model or use larger spacing.") }
         }
     }
-    mutating func register(_ point:SIMD3<Double>,sample:Int?=nil,isCancelled:() -> Bool) throws {
+    /// `everySheet` is for a support kept from an earlier plan, which doesn't record the sample it was placed
+    /// on: where sheets meet at that point, it counts for each of them rather than only the first found.
+    mutating func register(_ point:SIMD3<Double>,sample:Int?=nil,everySheet:Bool=false,isCancelled:@Sendable () -> Bool) throws {
         if isCancelled() || Task.isCancelled {throw CancellationError()}
         // Only seed the nearest local surface, never every sheet near a tip.
-        let cell=SIMD3(Int(floor(point.x/pitch)),Int(floor(point.y/pitch)),Int(floor(point.z/pitch)))
+        let cell=Self.cell(point,pitch)
         var seeds:[(Int,Double)]=[]
         let nearby=samplesNear(cell)
-        if let i=sample ?? nearby.min(by:{simd_distance_squared(samples[$0].point,point)<simd_distance_squared(samples[$1].point,point)}),
+        let exact=everySheet ? nearby.filter { simd_distance(samples[$0].point,point)<1e-5 } : []
+        if !exact.isEmpty {
+            seeds=exact.map { ($0,0) }
+        } else if let i=sample ?? nearby.min(by:{simd_distance_squared(samples[$0].point,point)<simd_distance_squared(samples[$1].point,point)}),
            simd_distance(samples[i].point,point)<=pitch*1.5 {
             seeds.append((i,simd_distance(samples[i].point,point)/samples[i].reach))
         }
         let influence:[Int]
         if let sample,simd_distance(samples[sample].point,point)<1e-5 {influence=try candidate(sample,isCancelled:isCancelled)}
-        else {influence=try reachable(seeds,isCancelled:isCancelled).map(\.0).sorted()}
+        else {influence=Self.reach(seeds,neighbors:neighbors,scratch:&scratch)}
         linkCount += influence.count
         guard linkCount<=24_000_000 else {throw ModelError.invalid("Adaptive coverage links exceed their work budget. Split the model or use larger spacing.")}
         influences.append(influence)
@@ -68,11 +104,24 @@ struct AdaptiveSurfaceCoverage {
     }
     /// Lazy greedy set cover favors contacts that cover the most remaining
     /// witnesses, rather than marching dense rows across an already served face.
-    mutating func fill(isCancelled:() -> Bool,add:(Int) throws -> Bool) throws {
+    mutating func fill(isCancelled:@Sendable () -> Bool,add:(Int) throws -> Bool) throws {
         var queue=MinHeap()
+        // Every candidate's reach is its own search, which suits every core. Batches keep cancelling prompt.
+        for batch in Parallel.ranges(count:samples.count,size:8192) {
+            if isCancelled() || Task.isCancelled {throw CancellationError()}
+            let chunks=Parallel.ranges(count:batch.count,size:256),neighbors=neighbors,count=samples.count
+            let found=try Parallel.map(count:chunks.count) { chunk -> [[Int]] in
+                var scratch=Scratch(count:count)
+                return chunks[chunk].map { Self.reach([(batch.lowerBound+$0,0)],neighbors:neighbors,scratch:&scratch) }
+            }
+            var i=batch.lowerBound
+            for chunk in found { for influence in chunk {
+                candidateInfluence[i]=influence;candidateLinks += influence.count;i += 1
+            } }
+            guard candidateLinks<=24_000_000 else {throw ModelError.invalid("Adaptive contact optimization exceeds its work budget. Split the model or increase spacing.")}
+        }
         for i in samples.indices {
-            if i.isMultiple(of:128) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
-            let influence=try candidate(i,isCancelled:isCancelled)
+            let influence=candidateInfluence[i]!
             let benefit=influence.reduce(0) {$0+(counts[$1]==0 ? 1:0)}
             if benefit>0 {queue.push((-Double(benefit),i))}
         }
@@ -89,7 +138,7 @@ struct AdaptiveSurfaceCoverage {
     }
     private mutating func candidate(_ i:Int,isCancelled:() -> Bool) throws -> [Int] {
         if let cached=candidateInfluence[i] {return cached}
-        let result=try reachable([(i,0)],isCancelled:isCancelled).map(\.0).sorted()
+        let result=Self.reach([(i,0)],neighbors:neighbors,scratch:&scratch)
         candidateLinks += result.count
         guard candidateLinks<=24_000_000 else {throw ModelError.invalid("Adaptive contact optimization exceeds its work budget. Split the model or increase spacing.")}
         candidateInfluence[i]=result
@@ -114,15 +163,32 @@ struct AdaptiveSurfaceCoverage {
         }
         return best.map {($0.key,$0.value)}
     }
+    /// Every sample within reach of the seeds, sorted, leaving the scratch memory clean for the next search.
+    private static func reach(_ seeds:[(Int,Double)],neighbors:[[(Int,Double)]],scratch:inout Scratch) -> [Int] {
+        scratch.touched.removeAll(keepingCapacity:true)
+        for (i,cost) in seeds where cost<=1 {scratch.best[i]=cost;scratch.touched.append(i);scratch.heap.push((cost,i))}
+        while let (cost,i)=scratch.heap.pop() {
+            if cost>scratch.best[i] {continue}
+            for (j,edge) in neighbors[i] {
+                let next=cost+edge
+                if next<=1 && next<scratch.best[j] {
+                    if scratch.best[j] == .infinity {scratch.touched.append(j)}
+                    scratch.best[j]=next;scratch.heap.push((next,j))
+                }
+            }
+        }
+        for i in scratch.touched {scratch.best[i] = .infinity}
+        return scratch.touched.sorted()
+    }
     private func samplesNear(_ cell:SIMD3<Int>) -> [Int] {
         // Separate patch lookup index avoids scanning the full surface for each tip.
         var result:[Int]=[]
         for x in -2...2 {for y in -2...2 {for z in -2...2 {
-            result += spatial[cell &+ SIMD3(x,y,z)] ?? []
+            result += spatial[Self.cellKey(cell.x+x,cell.y+y,cell.z+z)] ?? []
         }}}
         return result
     }
-    private var spatial:[SIMD3<Int>:[Int]] = [:]
+    private var spatial:[Int:[Int]] = [:]
     mutating func prune(_ pillars:[SLASupports.Pillar],isCancelled:() -> Bool) throws -> [SLASupports.Pillar] {
         precondition(influences.count==pillars.count)
         var keep=Array(repeating:true,count:pillars.count)
@@ -152,7 +218,7 @@ struct AdaptiveSurfaceCoverage {
         }
         return result
     }
-    private struct MinHeap {
+    private struct MinHeap:Sendable {
         var data:[(Double,Int)]=[]
         mutating func push(_ value:(Double,Int)) {
             data.append(value);var i=data.count-1

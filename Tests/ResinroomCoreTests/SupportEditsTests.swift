@@ -151,4 +151,60 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertEqual(hit.contact.z,Float((target.contactZ ?? target.top)-result.lift),accuracy: 0.001)
         XCTAssertNil(SupportEditing.pillar(in: [placed],origin: origin+SIMD3(500,0,0),direction: SIMD3(0,1,0),tolerance: 0.1))
     }
+    func testRemembersSlowResultsWithoutChangingThePlan() throws {
+        var object = try part()
+        let first = try plan(object), again = try plan(object)
+        XCTAssertEqual(first.pillars.map(\.x),again.pillars.map(\.x))
+        let center = underside(object)
+        object.supports?.edits.addPin(center)
+        let edited = try plan(object)
+        // A copy of the mesh has a new identity, so nothing is remembered and everything is computed again.
+        var fresh = SceneObject(name: "Copy",mesh: try Mesh(positions: object.mesh.positions,indices: object.mesh.indices))
+        fresh.transform = object.transform; fresh.supports = object.supports
+        XCTAssertEqual(edited.pillars.map(\.x),try plan(fresh).pillars.map(\.x))
+    }
+    func testInstantRemoveAndAddMatchWhatWasClicked() throws {
+        var object = try part()
+        let request = SupportPreviewCache.Request(objects: [object],settings: object.supports!.settings,thickness: 0.05)
+        let entry = try SupportPreviewCache.build(request)
+        let target = entry.plan.pillars[0]
+        let contact = SIMD3(Float(target.x),Float(target.y),Float((target.contactZ ?? target.top)-entry.plan.lift))
+        let removed = try XCTUnwrap(SupportEditing.removing(contact: contact,from: entry))
+        XCTAssertEqual(removed.pillars.count,entry.plan.pillars.count-1)
+        XCTAssertNil(try SupportEditing.removing(contact: contact,from: entry.replacing(plan: removed)),"Already gone")
+        XCTAssertNotNil(try entry.replacing(plan: removed).mesh)
+        let local = underside(object,x: 0.37,y: 0.41), w = object.transform.matrix*SIMD4(local,1)
+        let spot = SIMD3(w.x,w.y,w.z)
+        let added = try XCTUnwrap(SupportEditing.adding(contact: spot,to: entry))
+        XCTAssertEqual(added.pillars.count,entry.plan.pillars.count+1)
+        XCTAssertNil(try SupportEditing.adding(contact: spot,to: entry.replacing(plan: added)),"Already there")
+        object.supports?.edits.addPin(local)
+        let full = try plan(object)
+        XCTAssertTrue(tips(full).contains { simd_distance($0,SIMD3<Double>(spot)) < 0.01 },"The full plan agrees with the instant result")
+    }
+    func testHandEditKeepsShownSupportsButRotationDoesNot() throws {
+        var object = try part()
+        let settings = object.supports!.settings
+        let entry = try SupportPreviewCache.build(.init(objects: [object],settings: settings,thickness: 0.05))
+        let center = underside(object)
+        object.supports?.edits.addPin(center)
+        XCTAssertNotNil(SupportPreviewCache.carried(entry,to: .init(objects: [object],settings: settings,thickness: 0.05)))
+        object.transform.rotation.x = 30
+        XCTAssertNil(SupportPreviewCache.carried(entry,to: .init(objects: [object],settings: settings,thickness: 0.05)),"A rotated part's old supports would be wrong")
+    }
+    func testHandEditsLeaveOtherSupportsWhereTheyAre() throws {
+        var object = try part()
+        object.transform.rotation.x = 35
+        let before = try plan(object), all = tips(before)
+        let target = before.pillars.first { $0.role == .overhang } ?? before.pillars[0]
+        let contact = SIMD3(Float(target.x),Float(target.y),Float((target.contactZ ?? target.top)-before.lift))
+        let local = try XCTUnwrap(SupportEditing.owner(of: contact,among: [object])).local
+        object.supports?.edits.removeSupport(at: local)
+        let after = tips(try plan(object))
+        let lost = all.filter { a in !after.contains { simd_distance(a,$0) < 0.001 } }
+        XCTAssertEqual(lost.count,1,"Only the clicked support goes")
+        XCTAssertLessThanOrEqual(after.count,all.count)
+        object.supports?.edits = .init()
+        XCTAssertEqual(tips(try plan(object)),all,"Clearing edits restores the plan")
+    }
 }

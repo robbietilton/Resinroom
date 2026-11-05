@@ -1832,3 +1832,18 @@ Not validated: the tool has not been used in the running app (project rule: the 
 Known limits: paint stamps are spheres, so a large brush also covers the far side of a thin wall. A deleted support's mark can only be cleared with Shift-erase, Undo or Reset. Surface picks are brute force per triangle, so the brush may lag on very large meshes (no BVH yet).
 Next (separate tasks): hollowing and drain holes; test plate when the printer is free.
 
+## Support speed and instant edits — 2026-11-04
+
+User: move the tool button out of the tool group with a text label; add/remove is slow and supports vanish; can support calculation go faster everywhere, maybe on the GPU?
+- UI: "Edit supports" labelled button to the right of Move/Rotate/Scale; clicking it again returns to Move.
+- Measured (keyboard casing, 1218 supports, 35°, before): validation 432 ms, braces 260, coverage graph build 140, fill 165, analysis 146; about 1.15 s total. AirPods case 0.32 s. All ran on one core except a little. Profile hot spots were dictionary hashing and per-candidate graph searches, not arithmetic.
+- CPU speedups, no GPU: `Parallel.map` (ordered results); layer rasterizing in analysis and validation in batches of 32; candidate reach searches and neighbour finding in parallel; braces per pair; search scratch arrays instead of a dictionary per search; one-word grid keys; the model mask in validation only when a layer has an unattached region.
+- Result: 18-case fingerprint (block, AirPods case, v1-right; 0° and 35°; three levels) is bit-identical to before. Times: keyboard Light 35° 1.16 → 0.28 s, Heavy 35° 2.14 → 0.58 s; AirPods Light 35° 0.32 → 0.15 s or better; test suite 131 → 41 s. Delay before planning 250 → 80 ms, none for hand edits.
+- GPU decision: not now. Analysis and validation rasterizing are the only GPU-shaped stages (roughly half of what's left), and a compute shader would have to reproduce the exact rasterization and be read back for ordered tracing. Graph search, greedy fill and clearance rays with branching are poor fits. Revisit if a real model is still slow after this.
+- Vanishing fixed: when only edits differ, the shown supports stay until the new plan arrives (`SupportPreviewCache.carried`). After rotating, scaling or moving in Z, old supports are still hidden, because they'd be in the wrong place.
+- Instant: `SupportEditing.adding/removing` patch the shown plan off the main thread (2–34 ms measured for removal), then the full plan replaces it. Both skip themselves if the full plan already includes the change.
+- Stability, a design change from the earlier support-editing entry: from-scratch re-planning moved up to 399 of 1218 other supports after a single removal. Edited plans now start from the part's plan without edits (`AdaptivePlanMemo`, 4 most recent parts) and change only what the edits touch. No pruning in that mode. A deleted support's coverage is registered as if present so nothing replaces it, and its samples stay in the graph so paths through them still work. Measured for 10 removals on two models: 0 others moved, 0 new supports. Full replan after an edit: 43 ms AirPods, 230 ms keyboard.
+Consequence: an edited part's layout depends on the no-edit plan and is the same however it was reached; clearing edits restores the no-edit plan exactly (tested).
+Validation: helper-enabled `swift test -c release` 243 tests, 2 optional skips, 0 failures; shader, sidebar, project-loading checks pass; Release build ok, relaunched, binary matches.
+Not validated: the feel in the app (user tests UI), and very large meshes. Add latency wasn't measured separately; it also builds the support geometry lookup.
+

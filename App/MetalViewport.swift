@@ -442,7 +442,7 @@ final class ViewportView: MTKView {
                 // A click on another part selects it, as it does with the other tools.
                 guard hit.objectID == target?.id else { workspace.select(hit.objectID); return }
                 guard action == .add, target?.supports?.enabled == true else { return }
-                if hit.facesDown { workspace.editSupports(of: hit.objectID) { $0.addPin(hit.local) } }
+                if hit.facesDown { workspace.addSupport(to: hit.objectID,at: hit.local) }
                 else { workspace.supportToolNote = "Supports attach to surfaces that face down. Orbit under the part and click there." }
             } catch { /* A newer click superseded this one. */ }
         }

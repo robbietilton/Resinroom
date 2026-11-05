@@ -42,11 +42,15 @@ struct AdaptiveSupportAnalysis {
         var previous = [Int32](repeating:0,count:grid.width*grid.height)
         var previousRegions: [Region] = []
         var events = 0, ancestryLinks = 0
-        for index in 0..<count {
-            if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let z = (Double(index)+0.5)*thickness
-            let mask = grid.mask(segments:slicer.segments(at:z))
-            let components = try grid.components(mask,isCancelled:isCancelled)
+        // Rasterizing is per layer and runs on every core. Tracing ancestry between layers needs order.
+        for batch in Parallel.ranges(count:count,size:32) {
+          if isCancelled() || Task.isCancelled { throw CancellationError() }
+          let frames = try Parallel.map(count:batch.count) { offset in
+              let z = (Double(batch.lowerBound+offset)+0.5)*thickness
+              return try grid.components(grid.mask(segments:slicer.segments(at:z)),isCancelled:isCancelled)
+          }
+          for (offset,components) in frames.enumerated() {
+            let z = (Double(batch.lowerBound+offset)+0.5)*thickness
             var current: [Region] = []
             for component in components.regions {
                 var inherited = Set<Int>(), parents = Set<Int>()
@@ -82,6 +86,7 @@ struct AdaptiveSupportAnalysis {
             guard events <= 1_000_000, ancestryLinks <= 2_000_000, roots.count <= 50_000 else { throw ModelError.invalid("Adaptive region analysis is too complex. Split or repair the model.") }
             layers.append(current)
             previous = components.labels; previousRegions = current
+          }
         }
     }
     func demand(at p: SIMD3<Double>) -> (peakArea: Double, growth: Double, early: Bool) {
