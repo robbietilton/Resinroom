@@ -15,7 +15,12 @@ enum AdaptiveSupportPlanner {
         let analysis = try AdaptiveSupportAnalysis(objects:objects,thickness:thickness,isCancelled:isCancelled)
         let target = analysis.peakLayerArea/settings.contactAreaRatio
         var effective = settings
-        var plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
+        // Density is settled from the part alone, so one hand edit can't reshuffle every other support.
+        let edited = objects.contains { $0.supports?.edits.isEmpty == false }
+        let unedited = !edited ? objects : objects.map { object in
+            var copy = object; copy.supports?.edits = .init(); return copy
+        }
+        var plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
         func area(_ plan:SLASupports.Plan) -> Double {
             plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi*pow($1.tipRadius ?? settings.tipRadius,2) }
         }
@@ -24,8 +29,9 @@ enum AdaptiveSupportPlanner {
             let step = pow(target/max(area(plan),1e-6),0.25)
             effective.tipRadius = min(effective.pillarRadius*0.8,effective.tipRadius*step)
             effective.spacing = max(minimumSpacing,effective.spacing/step)
-            plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
+            plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
         }
+        if edited { plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled) }
         plan.settings = settings // Consumers and caches key on what the user chose.
         let contactArea = area(plan)
         plan.diagnostics?.contactArea = contactArea
@@ -46,9 +52,11 @@ enum AdaptiveSupportPlanner {
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
         var missingStarts=0
+        let edits=SupportEditRegions(objects:objects,reach:cover)
 
-        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil) -> Bool {
+        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false) -> Bool {
             let anchor=role == .anchor, strong=anchor || role == .reinforcement
+            if !pinned && edits.blocks(p,anchor:anchor) { return false }
             let tipBase = strong ? max(0.3,s.tipRadius*1.5) : (role == .stabilization ? s.tipRadius:s.tipRadius*0.75)
             let stemBase = strong ? s.maximumPillarRadius : (role == .stabilization ? s.pillarRadius:s.pillarRadius*0.8)
             let stem=min(s.maximumPillarRadius,max(0.35,stemBase)+min(0.15,max(0,p.z)*0.0015))
@@ -76,6 +84,10 @@ enum AdaptiveSupportPlanner {
             pillars.append(pillar)
             return true
         }
+
+        // The user's own supports come first, so nothing automatic takes their place.
+        var rejectedPins=0
+        for pin in edits.pins where !add(pin,role:.stabilization,distance:0.02,pinned:true) { rejectedPins += 1 }
 
         // Collapse flat minimum patches before placing their first anchor. Triangle
         // tessellation vertices on one plateau must not become independent anchors.
@@ -156,12 +168,12 @@ enum AdaptiveSupportPlanner {
             }}
             guard samples.count<=1_000_000 else { throw ModelError.invalid("Adaptive surface coverage exceeds its work budget. Split the part or use a larger spacing.") }
         }
-        var eligible:[Candidate]=[]
+        var eligible:[Candidate]=[],exempted:[Candidate]=[]
         for (i,candidate) in samples.values.enumerated() {
             if i.isMultiple(of:1024) {try check()}
             let p=candidate.point
             if let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
-            eligible.append(candidate)
+            if edits.exempts(p) { exempted.append(candidate) } else { eligible.append(candidate) }
         }
         let ordered=eligible.sorted {a,b in
             (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
@@ -169,7 +181,8 @@ enum AdaptiveSupportPlanner {
         var reinforced:[SIMD3<Double>]=[]
         var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
             let slope=1+1.5*max(0,1-c.downward/normalThreshold)
-            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:cover*slope)
+            let density=edits.moreSupports.contains(c.point) ? 0.5:1
+            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:cover*slope*density)
         },pitch:samplePitch,isCancelled:isCancelled)
         for p in pillars {try coverage.register(SIMD3(p.x,p.y,(p.contactZ ?? p.top)-lift),isCancelled:isCancelled)}
         try coverage.fill(isCancelled:isCancelled) { index in
@@ -207,7 +220,8 @@ enum AdaptiveSupportPlanner {
         // Rebuild the contact grid after pruning before bounded island repairs.
         points=PointGrid(cell:max(0.5,cover))
         for p in pillars {points.insert(SIMD3(p.x,p.y,(p.contactZ ?? p.top)-lift),minimumDistance:0)}
-        guard !pillars.isEmpty else { throw ModelError.invalid("Adaptive supports could not find printable contacts. Check mesh winding and orientation.") }
+        // With edits this can be what the user asked for, and the warnings below say what it leaves.
+        guard !pillars.isEmpty || edits.hasRemovals else { throw ModelError.invalid("Adaptive supports could not find printable contacts. Check mesh winding and orientation.") }
         guard pillars.count<=50_000 else { throw ModelError.invalid("This part would need more than 50,000 adaptive supports.") }
         // Re-slice the actual model together with its pillar profiles. Repair
         // missed starts once, then independently check the replacement result.
@@ -224,8 +238,13 @@ enum AdaptiveSupportPlanner {
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
         let gaps=try coverage.unresolvedRegions(isCancelled:isCancelled)
+        let tips=SupportEditRegions.Zones(pillars.map { (SIMD3($0.x,$0.y,($0.contactZ ?? $0.top)-lift),cover) })
+        let skipped=exempted.filter { $0.downward>=normalThreshold && !tips.contains($0.point) }
         plan.objectIDs=Set(objects.map(\.id))
         plan.diagnostics = .init(analysisPitch:analysis.pitch,analyzedLayers:analysis.layers.count,unresolvedStarts:missingStarts,repairedStarts:repairs,unresolvedPoints:remaining.map(\.point),unresolvedSurfaceRegions:gaps.count,unresolvedSurfacePoints:gaps,prunedContacts:prunedCount)
+        plan.diagnostics?.skippedOverhangArea=Double(skipped.count)*samplePitch*samplePitch
+        plan.diagnostics?.rejectedPins=rejectedPins
+        guard !pillars.isEmpty else { return plan }
         plan.pad=try SupportRaft.layout(centers:pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
                                        height:s.padThickness,pillarRadius:s.maximumPillarRadius,beveled:s.padBevel,isCancelled:isCancelled)
         if s.bracing { plan.braces=SLASupports.braces(for:pillars,settings:s,lift:lift,world:world) }

@@ -3,7 +3,10 @@ import Foundation
 public struct ObjectSupports: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var settings: SLASupports.Settings
-    public init(enabled: Bool, settings: SLASupports.Settings) { self.enabled = enabled; self.settings = settings }
+    public var edits: SupportEdits
+    public init(enabled: Bool, settings: SLASupports.Settings, edits: SupportEdits = .init()) {
+        self.enabled = enabled; self.settings = settings; self.edits = edits
+    }
 }
 
 /// One common display origin, with independent physical lift and recipe per object.

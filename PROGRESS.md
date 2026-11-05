@@ -1815,3 +1815,20 @@ Next: calibrate with a test plate; then tune ratios and `largeFlatLayer`, and ha
 Light pillars and default level (2026-11-04): anchors/reinforcement had a fixed 1.4 mm minimum pillar diameter regardless of level. `reinforcedPillarScale` replaces it (Light 1.0, others 1.4; Medium and Heavy sizes unchanged). All Light pillars are now about Ø0.7–0.8 mm with strong tips kept (sample block 6.3 mm², as before); thin tall pillars rely on bracing and are unproven. New installs default to Light. Last-used settings moved to versioned key `lastUsedSupportSettings.v1` because values saved before a field existed decode with that field's default and read as Custom, which is why a new import showed no level selected. Bump the key when presets gain fields. Validation: 226 tests, 2 optional skips, 0 failures; Release build ok; relaunched. Panel not exercised by the agent.
 
 Sidebar edge hover (2026-11-04, user's choice): hovering no longer changes the line colour; it only shows the resize cursor, after 40 ms (`hoverDelay`). The line still brightens while pressed or dragging. Build and resize check pass; relaunched; not exercised by the agent.
+
+## Support editing — 2026-11-04
+
+User asked for adding and removing supports, painting both "support here" and "no support here" for all resin users, a warning rather than a refusal, a simple UI, and per-object only. Left the design to me.
+- `ObjectSupports.edits: SupportEdits`, in part-local coordinates: `pins` (added), `removed` (deleted automatic supports), `stamps` (paint spheres, more or none). They follow transforms and survive re-plans; duplicates copy them; Auto-prepare keeps them.
+- Planner: pins go first and ignore no-support areas. No-support stamps block contacts and drop their samples from coverage. A removed support blocks contacts within 0.75 mm, drops coverage samples within one support's reach so nothing replaces it, and keeps anchors and repairs out of that reach. More-support stamps halve coverage reach.
+- Density is settled on the part without edits, then edits are applied once with those values. Otherwise one removal could fall below the contact-area target and reshuffle every support.
+- Warnings: `skippedOverhangArea` (edits left this overhang with no support within reach), `rejectedPins`, plus the existing unsupported-start and below-target notes. A plan with no pillars is now allowed when edits caused it; `mesh()` is nil and the start warning fires.
+- Cache: `xyTranslation` compares edits, so an edit re-plans and an XY move still reuses the plan.
+- App: `TransformTool.supports` (pin icon; not in the Tab cycle, Esc returns to Move) with `SupportToolPanel`: Add, Remove, Paint more, Paint none, brush size, hint, warning, Reset. Paint is tinted in the mesh fragment shader by world-space distance, so it follows curved surfaces; the shader draws up to 2048 stamps. Surface tests run off the main thread, newest pointer position only. A stroke is one undo step.
+- Picking moved to Core as `SupportEditing` (surface, pillar, owner), replacing the App-private `pick`.
+- Removed the "Apply to all objects" button. The user described supports as per-object only, and it would have copied edits between parts.
+Validation: helper-enabled `swift test -c release` 239 tests, 2 optional skips, 0 failures (13 new in `SupportEditsTests`); `check-shader` (new paint pixel check), `check-sidebar-resize`, `check-project-loading` pass; Release build ok, relaunched, installed binary matches.
+Not validated: the tool has not been used in the running app (project rule: the user tests UI manually), and nothing has been printed. Reach-based warnings are geometric only.
+Known limits: paint stamps are spheres, so a large brush also covers the far side of a thin wall. A deleted support's mark can only be cleared with Shift-erase, Undo or Reset. Surface picks are brute force per triangle, so the brush may lag on very large meshes (no BVH yet).
+Next (separate tasks): hollowing and drain holes; test plate when the printer is free.
+

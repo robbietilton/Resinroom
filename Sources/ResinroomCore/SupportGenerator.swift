@@ -206,6 +206,10 @@ public enum SLASupports {
             public var contactAreaTarget: Double = 0
             /// Largest area added in one layer (a flat underside or ledge), in mm².
             public var largestFlatStep: Double = 0
+            /// Overhang the user's edits left with no support nearby, in mm².
+            public var skippedOverhangArea: Double = 0
+            /// Supports the user placed that can't be built where they are.
+            public var rejectedPins: Int = 0
         }
         public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
@@ -273,6 +277,8 @@ public enum SLASupports {
             diagnostics.contactArea += d.contactArea
             diagnostics.contactAreaTarget += d.contactAreaTarget
             diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
+            diagnostics.skippedOverhangArea += d.skippedOverhangArea
+            diagnostics.rejectedPins += d.rejectedPins
             let delta = SIMD3<Double>(0, 0, plan.lift - lift)
             diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
             diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
@@ -310,6 +316,10 @@ public enum SLASupports {
                 diagnostics.contactArea += d.contactArea
                 diagnostics.contactAreaTarget += d.contactAreaTarget
                 diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
+                diagnostics.skippedOverhangArea += d.skippedOverhangArea
+                diagnostics.rejectedPins += d.rejectedPins
+            diagnostics.skippedOverhangArea += d.skippedOverhangArea
+            diagnostics.rejectedPins += d.rejectedPins
             }
         }
         result.diagnostics=diagnostics

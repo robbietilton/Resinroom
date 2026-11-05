@@ -15,6 +15,7 @@ public struct SupportPreviewCache {
                   let first = objects.first, let previous = other.objects.first else { return nil }
             let shift = first.transform.position-previous.transform.position
             guard shift.z == 0 else { return nil }
+            guard zip(objects,other.objects).allSatisfy({ $0.supports?.edits == $1.supports?.edits }) else { return nil }
             for (object,old) in zip(objects + obstacles,other.objects + other.obstacles) {
                 guard object.id == old.id,object.mesh.id == old.mesh.id else { return nil }
                 var geometry = old.transform

@@ -37,6 +37,7 @@ struct CheckUniforms {
     var gridColor = SIMD4<Float>(0.083,0.083,0.083,1)
     var edgeColor = SIMD4<Float>(0.18,0.18,0.18,1)
     var backgroundTop = SIMD4<Float>(0,0,0,1)
+    var paint = SIMD4<Float>.zero, brush = SIMD4<Float>.zero
 }
 struct CheckVertex { var position: SIMD3<Float>; var normal = SIMD3<Float>(0,0,1) }
 let queue = device.makeCommandQueue()!
@@ -133,7 +134,7 @@ for i in 0..<(16*16) {
     precondition(backdrop[i*4] == backdrop[i*4+1] && backdrop[i*4+1] == backdrop[i*4+2], "Background dither introduced colored speckles")
 }
 // Flat mesh shading must be independent of imported/averaged vertex normals.
-func renderMesh(_ vertices: [CheckVertex],cameraRotation:simd_float4x4 = matrix_identity_float4x4) -> [UInt8] {
+func renderMesh(_ vertices: [CheckVertex],cameraRotation:simd_float4x4 = matrix_identity_float4x4,stamps:[SIMD4<Float>] = []) -> [UInt8] {
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = output
     pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
@@ -147,6 +148,8 @@ func renderMesh(_ vertices: [CheckVertex],cameraRotation:simd_float4x4 = matrix_
     uniforms.backgroundTop = cameraRotation*SIMD4(view,0)
     uniforms.gridColor = cameraRotation*SIMD4<Float>(1,0,0,0)
     uniforms.edgeColor = cameraRotation*SIMD4(simd_cross(view,SIMD3<Float>(1,0,0)),0)
+    uniforms.paint.w = Float(stamps.count)
+    if !stamps.isEmpty { encoder.setFragmentBuffer(device.makeBuffer(bytes: stamps,length: stamps.count*MemoryLayout<SIMD4<Float>>.stride),offset: 0,index: 2) }
     encoder.setVertexBytes(&uniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
     encoder.setFragmentBytes(&uniforms,length: MemoryLayout<CheckUniforms>.stride,index: 1)
     let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<CheckVertex>.stride)!
@@ -163,6 +166,15 @@ precondition(samples.allSatisfy { $0 == samples[0] }, "A planar face is smoothed
 precondition(samples[0][2] > 150, "Flat face normal points away from the camera/light")
 let reversed = renderMesh(flatPositions.reversed().map { CheckVertex(position: $0,normal: [0,0,-1]) })
 precondition(flatPixels == reversed, "Two-sided geometric lighting depends on source normal/winding")
+// Support paint: positive radius tints red, negative green, and only inside the stamp. Pixels are BGRA.
+let flatVertices = zip(flatPositions,smoothNormals).map { CheckVertex(position: $0,normal: $1) }
+let pixel = { (pixels: [UInt8],x: Int,y: Int) in Array(pixels[(y*16+x)*4..<(y*16+x)*4+4]) }
+let redPaint = renderMesh(flatVertices,stamps: [SIMD4(0,0,0.3,0.4)])
+let greenPaint = renderMesh(flatVertices,stamps: [SIMD4(0,0,0.3,-0.4)])
+precondition(pixel(redPaint,8,8)[2] > pixel(redPaint,8,8)[1]+40, "No-support paint does not tint red")
+precondition(pixel(greenPaint,8,8)[1] > pixel(greenPaint,8,8)[2]+20, "More-support paint does not tint green")
+precondition(pixel(redPaint,1,1) == pixel(flatPixels,1,1), "Paint leaks outside its stamp")
+print("PASS: support paint tints inside its stamp only.")
 let folded: [SIMD3<Float>] = [[-1,-1,0.2],[0,-1,0.5],[0,1,0.5],[-1,-1,0.2],[0,1,0.5],[-1,1,0.2],
                              [0,-1,0.5],[1,-1,0.2],[1,1,0.2],[0,-1,0.5],[1,1,0.2],[0,1,0.5]]
 let foldedPixels = renderMesh(folded.map { CheckVertex(position: $0,normal: [0,0,1]) })

@@ -1,0 +1,211 @@
+import Foundation
+import simd
+
+/// What the user changed by hand on one part. Everything is in the part's own coordinates, so edits
+/// follow it through moves, rotations and scaling and survive every automatic re-plan.
+public struct SupportEdits: Codable, Equatable, Sendable {
+    public enum PaintKind: String, Codable, Sendable { case noSupports, moreSupports }
+    public struct Stamp: Codable, Equatable, Sendable {
+        public var center: SIMD3<Float>, radius: Float, kind: PaintKind
+        public init(center: SIMD3<Float>, radius: Float, kind: PaintKind) {
+            self.center = center; self.radius = radius; self.kind = kind
+        }
+    }
+    /// Supports the user placed. These are kept even inside a no-support area.
+    public var pins: [SIMD3<Float>] = []
+    /// Automatic supports the user deleted.
+    public var removed: [SIMD3<Float>] = []
+    public var stamps: [Stamp] = []
+    public init() {}
+    public var isEmpty: Bool { pins.isEmpty && removed.isEmpty && stamps.isEmpty }
+
+    static let matchDistance: Float = 0.05
+    /// Local mm around a deleted support where the planner won't put another.
+    public static let removedMarkRadius: Float = 0.75
+
+    public mutating func addPin(_ point: SIMD3<Float>) {
+        removed.removeAll { simd_distance($0,point) < Self.removedMarkRadius }
+        pins.append(point)
+    }
+    /// Deletes a support at `point`: a placed one simply goes away, an automatic one is remembered as removed.
+    public mutating func removeSupport(at point: SIMD3<Float>) {
+        if let i = pins.firstIndex(where: { simd_distance($0,point) < Self.matchDistance }) { pins.remove(at: i) }
+        else { removed.append(point) }
+    }
+    /// New paint replaces the other kind beneath it and skips stamps that would add nothing.
+    public mutating func paint(_ stroke: [Stamp]) {
+        for stamp in stroke {
+            stamps.removeAll { $0.kind != stamp.kind && simd_distance($0.center,stamp.center) < stamp.radius }
+            let redundant = stamps.contains {
+                $0.kind == stamp.kind && $0.radius >= stamp.radius && simd_distance($0.center,stamp.center) < stamp.radius*0.25
+            }
+            if !redundant { stamps.append(stamp) }
+        }
+    }
+    /// Clears paint and removed-support marks under an eraser. Placed supports stay.
+    public mutating func erase(center: SIMD3<Float>, radius: Float) {
+        stamps.removeAll { simd_distance($0.center,center) < radius+$0.radius*0.5 }
+        removed.removeAll { simd_distance($0,center) < radius }
+    }
+}
+
+/// Picking used by the Supports tool. Kept here because it needs no GPU or window.
+public enum SupportEditing {
+    public struct SurfaceHit: Equatable, Sendable {
+        public var objectID: UUID
+        /// In the part's own coordinates.
+        public var local: SIMD3<Float>
+        /// In the coordinates the ray was given in.
+        public var world: SIMD3<Float>
+        public var worldNormal: SIMD3<Float>
+        public var distance: Float
+        /// Only a surface that faces down can carry a support tip.
+        public var facesDown: Bool { worldNormal.z < -1e-3 }
+    }
+    public struct PillarHit: Equatable, Sendable {
+        public var entry: Int, pillar: Int
+        /// Tip position in stored plate coordinates (no display offset).
+        public var contact: SIMD3<Float>
+        public var displayTop: SIMD3<Float>, displayBottom: SIMD3<Float>
+        public var radius: Float
+    }
+    /// One group's plan with the offset that places its pillars where they are displayed.
+    public struct PlacedPlan: Sendable {
+        public var plan: SLASupports.Plan
+        public var storedTranslation: SIMD3<Float>, displayTranslation: SIMD3<Float>
+        public init(plan: SLASupports.Plan, storedTranslation: SIMD3<Float>, displayTranslation: SIMD3<Float>) {
+            self.plan = plan; self.storedTranslation = storedTranslation; self.displayTranslation = displayTranslation
+        }
+    }
+    /// The nearest surface along a ray, with exact triangle tests in part coordinates.
+    public static func surface(objects: [SceneObject], origin: SIMD3<Float>, direction: SIMD3<Float>) throws -> SurfaceHit? {
+        var nearest: SurfaceHit?
+        for object in objects {
+            let matrix = object.transform.matrix, inverse = matrix.inverse
+            let o4 = inverse*SIMD4(origin,1), d4 = inverse*SIMD4(direction,0)
+            let o = SIMD3(o4.x,o4.y,o4.z), d = SIMD3(d4.x,d4.y,d4.z)
+            let mesh = object.mesh
+            for i in stride(from: 0,to: mesh.indices.count,by: 3) {
+                if i.isMultiple(of: 12288) { try Task.checkCancellation() }
+                let a = mesh.positions[Int(mesh.indices[i])], b = mesh.positions[Int(mesh.indices[i+1])], c = mesh.positions[Int(mesh.indices[i+2])]
+                let e1 = b-a, e2 = c-a, h = simd_cross(d,e2), determinant = simd_dot(e1,h)
+                if abs(determinant) < 1e-10 { continue }
+                let f = 1/determinant, s = o-a, u = f*simd_dot(s,h)
+                if u < 0 || u > 1 { continue }
+                let q = simd_cross(s,e1), v = f*simd_dot(d,q)
+                if v < 0 || u+v > 1 { continue }
+                // The local direction keeps the world ray's length scale, so t compares across parts.
+                let t = f*simd_dot(e2,q)
+                guard t > 0, t < (nearest?.distance ?? .infinity) else { continue }
+                let local = o+d*t, n = simd_cross(e1,e2)
+                // Normals transform by the inverse transpose, which also handles a mirrored part.
+                let w = inverse.transpose*SIMD4(n,0)
+                let flip: Float = simd_determinant(matrix) < 0 ? -1 : 1
+                nearest = SurfaceHit(objectID: object.id,local: local,world: origin+direction*t,
+                                     worldNormal: simd_normalize(SIMD3(w.x,w.y,w.z)*flip),distance: t)
+            }
+        }
+        return nearest
+    }
+    /// The support a ray points at. A direct hit in front wins; otherwise the closest within `tolerance`.
+    public static func pillar(in plans: [PlacedPlan], origin: SIMD3<Float>, direction: SIMD3<Float>, tolerance: Float) -> PillarHit? {
+        var direct: (Float,PillarHit)?, near: (Float,PillarHit)?
+        for (e,placed) in plans.enumerated() {
+            let lift = placed.plan.lift
+            for (i,p) in placed.plan.pillars.enumerated() {
+                let radius = Float(p.shaftRadius ?? placed.plan.settings.pillarRadius)
+                let top = SIMD3(Float(p.x),Float(p.y),Float(p.top-lift))+placed.displayTranslation
+                let bottom = SIMD3(Float(p.x),Float(p.y),Float(p.bottom-lift))+placed.displayTranslation
+                let (gap,along) = distance(origin: origin,direction: direction,from: bottom,to: top)
+                guard along > 0, gap <= max(radius,tolerance) else { continue }
+                let contact = SIMD3(Float(p.x),Float(p.y),Float((p.contactZ ?? p.top)-lift))+placed.storedTranslation
+                let hit = PillarHit(entry: e,pillar: i,contact: contact,displayTop: top,displayBottom: bottom,radius: radius)
+                if gap <= radius { if along < (direct?.0 ?? .infinity) { direct = (along,hit) } }
+                else if gap < (near?.0 ?? .infinity) { near = (gap,hit) }
+            }
+        }
+        return direct?.1 ?? near?.1
+    }
+    /// Which of `objects` a support tip belongs to, and the tip in that part's coordinates.
+    public static func owner(of contact: SIMD3<Float>, among objects: [SceneObject]) -> (id: UUID, local: SIMD3<Float>)? {
+        var best: (Float,UUID)?
+        for object in objects {
+            let b = object.worldBounds
+            let outside = simd_length(simd_max(simd_max(b.minimum-contact,contact-b.maximum),.zero))
+            if outside < (best?.0 ?? .infinity) { best = (outside,object.id) }
+        }
+        guard let best, best.0 < 0.25, let object = objects.first(where: { $0.id == best.1 }) else { return nil }
+        let local = object.transform.matrix.inverse*SIMD4(contact,1)
+        return (object.id,SIMD3(local.x,local.y,local.z))
+    }
+    /// Shortest distance from a ray to a segment, and how far along the ray that is.
+    private static func distance(origin: SIMD3<Float>, direction: SIMD3<Float>, from a: SIMD3<Float>, to b: SIMD3<Float>) -> (Float,Float) {
+        let axis = b-a, w = origin-a
+        let aa = simd_dot(axis,axis), ab = simd_dot(axis,direction), bb = simd_dot(direction,direction)
+        let aw = simd_dot(axis,w), bw = simd_dot(direction,w), denominator = aa*bb-ab*ab
+        var s: Float = aa > 1e-9 ? min(1,max(0,aw/aa)) : 0
+        if abs(denominator) > 1e-9 { s = min(1,max(0,(aw*bb-ab*bw)/denominator)) }
+        let closest = a+axis*s, t = simd_dot(closest-origin,direction)/max(bb,1e-9)
+        return (simd_distance(closest,origin+direction*t),t)
+    }
+}
+
+/// Edits in plate coordinates, for one planning pass.
+struct SupportEditRegions {
+    /// Fast lookup for "is this point inside any of these spheres?" over up to a million samples.
+    struct Zones {
+        private var cell: Double = 1, zones: [(SIMD3<Double>,Double)] = [], grid: [SIMD3<Int32>:[Int]] = [:]
+        init(_ items: [(SIMD3<Double>,Double)]) {
+            zones = items
+            cell = max(items.map(\.1).max() ?? 1,0.25)
+            for (i,zone) in items.enumerated() { grid[key(zone.0),default: []].append(i) }
+        }
+        private func key(_ p: SIMD3<Double>) -> SIMD3<Int32> {
+            SIMD3(Int32((p.x/cell).rounded(.down)),Int32((p.y/cell).rounded(.down)),Int32((p.z/cell).rounded(.down)))
+        }
+        func contains(_ p: SIMD3<Double>) -> Bool {
+            guard !zones.isEmpty else { return false }
+            let k = key(p)
+            for x in -1...1 { for y in -1...1 { for z in -1...1 {
+                guard let list = grid[k &+ SIMD3(Int32(x),Int32(y),Int32(z))] else { continue }
+                for i in list where simd_distance_squared(zones[i].0,p) <= zones[i].1*zones[i].1 { return true }
+            }}}
+            return false
+        }
+    }
+    var pins: [SIMD3<Double>] = []
+    private(set) var hasRemovals = false
+    let noSupports: Zones, moreSupports: Zones, removedTips: Zones, removedReach: Zones
+    /// `reach` is how far one support's coverage extends. A deleted support's area is the user's call.
+    init(objects: [SceneObject], reach: Double) {
+        var no: [(SIMD3<Double>,Double)] = [], more: [(SIMD3<Double>,Double)] = []
+        var tips: [(SIMD3<Double>,Double)] = [], around: [(SIMD3<Double>,Double)] = [], pins: [SIMD3<Double>] = []
+        for object in objects {
+            guard let edits = object.supports?.edits, !edits.isEmpty else { continue }
+            let matrix = object.transform.matrix
+            func world(_ p: SIMD3<Float>) -> SIMD3<Double> {
+                let w = matrix*SIMD4(p,1); return SIMD3<Double>(Double(w.x),Double(w.y),Double(w.z))
+            }
+            let size = Double(simd_length(matrix.columns.0)+simd_length(matrix.columns.1)+simd_length(matrix.columns.2))/3
+            pins += edits.pins.map(world)
+            for stamp in edits.stamps {
+                let zone = (world(stamp.center),Double(stamp.radius)*size)
+                if stamp.kind == .noSupports { no.append(zone) } else { more.append(zone) }
+            }
+            for point in edits.removed {
+                tips.append((world(point),Double(SupportEdits.removedMarkRadius)*size))
+                around.append((world(point),reach))
+            }
+        }
+        self.pins = pins
+        hasRemovals = !no.isEmpty || !tips.isEmpty
+        noSupports = Zones(no); moreSupports = Zones(more); removedTips = Zones(tips); removedReach = Zones(around)
+    }
+    /// True when no automatic support of this kind may sit at `p`. A start's anchor keeps clear of the whole
+    /// area of a deleted support, or the repair pass would put the same support straight back.
+    func blocks(_ p: SIMD3<Double>, anchor: Bool) -> Bool {
+        noSupports.contains(p) || (anchor ? removedReach : removedTips).contains(p)
+    }
+    /// True when the surface at `p` no longer asks for a support.
+    func exempts(_ p: SIMD3<Double>) -> Bool { noSupports.contains(p) || removedReach.contains(p) }
+}

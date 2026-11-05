@@ -87,12 +87,16 @@ struct WorkspaceView: View {
                                     }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
-                                if workspace.tool != .select,
+                                if workspace.tool == .supports, workspace.busyMessage == nil {
+                                    SupportToolPanel(workspace:workspace)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                }
+                                if workspace.tool.isTransform,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     QuickTransformPanel(workspace:workspace,tool:workspace.tool)
                                         .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
-                                if workspace.tool != .select, !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                                if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
                                                       panelOpen:workspace.transformPanel != nil)
                                         .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
@@ -248,6 +252,13 @@ struct WorkspaceView: View {
                         .accessibilityLabel(tool.rawValue)
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
+                Button { workspace.tool = .supports } label: {
+                    Image(systemName:TransformTool.supports.symbol).font(.system(size:13))
+                        .frame(width:27,height:24)
+                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == .supports))
+                    .help("Edit supports: add, remove or paint where they go")
+                    .accessibilityLabel("Edit supports")
+                    .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
             if !workspace.selection.isEmpty {
                 Divider().frame(height:20)
@@ -417,6 +428,73 @@ private struct TransformKeyGuide: View {
     }
 }
 
+/// Options for the Supports tool: what a click does, and what's been changed on this part.
+private struct SupportToolPanel: View {
+    @ObservedObject var workspace: Workspace
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            if let part = workspace.supportEditTarget {
+                Text("Edit supports · \(part.name)").font(.system(size:12,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+                if part.supports?.enabled == false {
+                    Text("Supports are off for this part.").font(.system(size:11)).foregroundStyle(.secondary)
+                    Button("Turn on") { workspace.setEditedSupportsEnabled(true) }.buttonStyle(SurfaceButtonStyle())
+                } else {
+                    actions
+                    if workspace.supportAction.paint != nil { brush }
+                    note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
+                    if let warning = workspace.supportEditWarning { note(warning,warn:true) }
+                    footer(part.supports?.edits ?? .init())
+                }
+            } else {
+                Text("Edit supports").font(.system(size:12,weight:.semibold))
+                note(workspace.selection.isEmpty ? "Click a part to edit its supports." : "Select just one part to edit its supports.",warn:false)
+            }
+        }.padding(14).frame(width:280,alignment:.leading)
+            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
+    }
+    private var actions: some View {
+        LazyVGrid(columns:[GridItem(.flexible(),spacing:6),GridItem(.flexible(),spacing:6)],spacing:6) {
+            ForEach(SupportAction.allCases) { action in
+                Button { workspace.supportAction = action } label: {
+                    Label(action.rawValue,systemImage:action.symbol).font(.system(size:11))
+                        .frame(maxWidth:.infinity,minHeight:24)
+                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.supportAction == action))
+                    .accessibilityAddTraits(workspace.supportAction == action ? .isSelected : [])
+            }
+        }
+    }
+    private var brush: some View {
+        HStack(spacing:8) {
+            Text("Brush").font(.system(size:11)).foregroundStyle(.secondary)
+            Slider(value:$workspace.supportBrushRadius,in:0.5...15).controlSize(.small).labelsHidden()
+            Text("\(workspace.supportBrushRadius.formatted(.number.precision(.fractionLength(1)))) mm")
+                .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
+        }
+    }
+    private func note(_ text: String,warn: Bool) -> some View {
+        Text(text).font(.system(size:11)).foregroundStyle(warn ? AppTheme.warning : Color.secondary)
+            .fixedSize(horizontal:false,vertical:true)
+    }
+    @ViewBuilder private func footer(_ edits: SupportEdits) -> some View {
+        if !edits.isEmpty {
+            HStack {
+                Text(summary(edits)).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength:6)
+                Button("Reset",action:workspace.resetSupportEdits).buttonStyle(SurfaceButtonStyle())
+                    .help("Remove all your support changes from this part")
+            }
+        }
+    }
+    private func summary(_ edits: SupportEdits) -> String {
+        var parts: [String] = []
+        if !edits.pins.isEmpty { parts.append("\(edits.pins.count) added") }
+        if !edits.removed.isEmpty { parts.append("\(edits.removed.count) removed") }
+        if !edits.stamps.isEmpty { parts.append("Painted") }
+        return parts.joined(separator:" · ")
+    }
+}
+
 /// Non-modal tool controls; repeating its shortcut starts the existing modal transform.
 private struct QuickTransformPanel: View {
     @ObservedObject var workspace: Workspace
@@ -507,7 +585,7 @@ struct TransformBar: View {
     var body: some View {
         HStack(spacing: 8) {
             switch tool {
-            case .select, .move: vector(\.position, unit: "mm")
+            case .select, .move, .supports: vector(\.position, unit: "mm")
             case .rotate: vector(\.rotation, unit: "°")
             case .scale:
                 HStack(spacing:8) {
@@ -775,10 +853,6 @@ struct SupportSettingsView: View {
                     }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
                 }
             }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil)
-            if workspace.canApplySupportsToAll {
-                Button("Apply to all objects", action: workspace.applySupportsToAll).buttonStyle(SurfaceButtonStyle())
-                    .help("Give every object on the plate these support settings.")
-            }
             if let message = workspace.supportMessage {
                 groupDivider
                 Text("Plate total · " + message).font(.system(size: 11))

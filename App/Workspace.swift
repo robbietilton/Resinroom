@@ -115,6 +115,11 @@ final class Workspace: ObservableObject {
     @Published var transformReadout: KeyboardTransform.Value?
     @Published var transformConstraint = "View"
     @Published var transformMask = SIMD3<Float>(repeating:1)
+    @Published var supportAction: SupportAction = .add { didSet { supportToolNote = nil } }
+    /// Brush radius on the plate, in mm.
+    @Published var supportBrushRadius: Float = 3
+    /// A short message about the last click, for example why a support wasn't added.
+    @Published var supportToolNote: String?
     @Published var tool: TransformTool = .move {
         didSet { if transformPanel != tool { transformPanel = nil } }
     }
@@ -160,14 +165,27 @@ final class Workspace: ObservableObject {
         let ids = selection
         change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].supports?.enabled = enabled } }
     }
-    /// Offered when the selection has one set of values and some other object differs.
-    var canApplySupportsToAll: Bool {
-        guard !selection.isEmpty, !selectedSupportsMixed, let value = selectedObjects.first?.supports else { return false }
-        return objects.contains { $0.supports != value }
+    // MARK: Support editing
+    /// The one part the Supports tool is working on.
+    var supportEditTarget: SceneObject? { selectedObjects.count == 1 ? selectedObjects.first : nil }
+    func editSupports(of id: UUID, _ edit: (inout SupportEdits) -> Void) {
+        guard busyMessage == nil, interactionStart == nil, let i = objects.firstIndex(where: { $0.id == id }),
+              var edits = objects[i].supports?.edits else { return }
+        edit(&edits)
+        guard edits != objects[i].supports?.edits else { return }
+        supportToolNote = nil
+        change { objects in objects[i].supports?.edits = edits }
     }
-    func applySupportsToAll() {
-        guard busyMessage == nil, interactionStart == nil, canApplySupportsToAll, let value = selectedObjects.first?.supports else { return }
-        change { objects in for i in objects.indices { objects[i].supports = value } }
+    /// Deletes the support a click landed on, from whichever part it belongs to.
+    func removeSupport(_ hit: SupportEditing.PillarHit) {
+        guard supportPlacements.indices.contains(hit.entry) else { return }
+        let ids = supportPlacements[hit.entry].plan.objectIDs
+        guard let owner = SupportEditing.owner(of: hit.contact,among: visibleObjects.filter { ids.isEmpty || ids.contains($0.id) }) else { return }
+        editSupports(of: owner.id) { $0.removeSupport(at: owner.local) }
+    }
+    func resetSupportEdits() {
+        guard let id = supportEditTarget?.id else { return }
+        editSupports(of: id) { $0 = .init() }
     }
     var showSupports: Bool { visibleObjects.contains { SupportScene.settings(for: $0, defaults: nil) != nil } }
     /// Transform gestures operate in displayed coordinates; persistence retains each object's own base plane.
@@ -180,6 +198,10 @@ final class Workspace: ObservableObject {
     }
 
     @Published private(set) var supportMeshes: [SupportPreviewCache.MeshInstance] = []
+    /// The current plans and where they are displayed, so a click can find a support.
+    @Published private(set) var supportPlacements: [SupportEditing.PlacedPlan] = []
+    /// What the user's edits leave unsupported.
+    @Published private(set) var supportEditWarning: String?
     private var supportCache = SupportPreviewCache()
     private var supportTask: Task<Void,Never>?
     var supportPreviewLift: Float {
@@ -432,7 +454,9 @@ final class Workspace: ObservableObject {
                 try Task.checkCancellation()
                 // Each prepared object owns the chosen recipe, so its cached preview stays valid after installing.
                 let prepared = result.objects.map { object in
-                    var copy = object; copy.supports = ObjectSupports(enabled: true, settings: result.supports.settings); return copy
+                    var copy = object
+                    copy.supports = ObjectSupports(enabled: true, settings: result.supports.settings, edits: object.supports?.edits ?? .init())
+                    return copy
                 }
                 let entries = try SupportPreviewCache.seed(objects:prepared,plan:result.supports,thickness:thickness)
                 try Task.checkCancellation()
@@ -701,8 +725,8 @@ final class Workspace: ObservableObject {
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
         supportCache.retain(objects:objects)
-        guard showSupports,!visibleObjects.isEmpty else { supportMeshes = []; supportMessage = nil; return }
-        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportMeshes = []; supportMessage = "Some support values are out of range."; return }
+        guard showSupports,!visibleObjects.isEmpty else { supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = nil; return }
+        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = "Some support values are out of range."; return }
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
         let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:lastUsedSupportSettings,thickness:thickness)
         // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
@@ -741,10 +765,21 @@ final class Workspace: ObservableObject {
         supportMeshes = entries.compactMap { entry in
             entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, translation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift))) }
         }
+        supportPlacements = entries.map { entry in
+            .init(plan: entry.plan,storedTranslation: entry.translation,
+                  displayTranslation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift)))
+        }
         let plans = entries.map(\.plan), pillars = plans.flatMap(\.pillars), braceCount = plans.reduce(0) { $0+$1.braces.count }
         let flatLayer = plans.compactMap { $0.diagnostics?.largestFlatStep }.max() ?? 0
         let shortOfTarget = plans.contains { ($0.diagnostics?.contactArea ?? 0) < ($0.diagnostics?.contactAreaTarget ?? 0)*0.9 }
-        supportCoverageNeedsReview=flatLayer>Self.largeFlatLayer || shortOfTarget || plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
+        let skipped = plans.compactMap { $0.diagnostics?.skippedOverhangArea }.reduce(0,+)
+        let rejected = plans.compactMap { $0.diagnostics?.rejectedPins }.reduce(0,+)
+        var editNotes: [String] = []
+        // Tiny leftovers around a deleted support aren't worth a warning.
+        if skipped >= 1 { editNotes.append("About \(Int(skipped.rounded())) mm² of overhang now has no support nearby") }
+        if rejected > 0 { editNotes.append("\(rejected) added \(rejected == 1 ? "support doesn't" : "supports don't") fit where placed") }
+        supportEditWarning = editNotes.isEmpty ? nil : editNotes.joined(separator: " · ")
+        supportCoverageNeedsReview = !editNotes.isEmpty || flatLayer>Self.largeFlatLayer || shortOfTarget || plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
         let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
         let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
         supportMessage = "\(pillars.count) supports\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
@@ -753,6 +788,7 @@ final class Workspace: ObservableObject {
         let gaps=plans.compactMap {$0.diagnostics?.unresolvedSurfaceRegions}.reduce(0,+)
         if gaps>0 {supportMessage! += " · \(gaps) surface coverage gaps—reorient or adjust spacing"}
         if flatLayer>Self.largeFlatLayer {supportMessage! += " · Large flat layer (\(Int(flatLayer)) mm²): tilt this part for a safer print"}
+        if let supportEditWarning {supportMessage! += " · " + supportEditWarning}
         if shortOfTarget {supportMessage! += " · Contact area is below target: try a stronger level or tilt the part"}
     }
 
@@ -903,13 +939,35 @@ final class Workspace: ObservableObject {
 
 }
 
+/// What a click or drag does while the Supports tool is active.
+enum SupportAction: String, CaseIterable, Identifiable {
+    case add = "Add", remove = "Remove", paintMore = "Paint more", paintNone = "Paint none"
+    var id: String { rawValue }
+    var symbol: String {
+        switch self { case .add: "plus"; case .remove: "minus"; case .paintMore: "paintbrush.pointed.fill"; case .paintNone: "nosign" }
+    }
+    var paint: SupportEdits.PaintKind? {
+        switch self { case .paintMore: .moreSupports; case .paintNone: .noSupports; default: nil }
+    }
+    var hint: String {
+        switch self {
+        case .add: "Click a surface that faces down to add a support. Orbit under the part to reach it."
+        case .remove: "Click a support to delete it."
+        case .paintMore: "Drag over an area to get more supports there. Hold ⇧ to erase."
+        case .paintNone: "Drag over an area to keep supports off it. Hold ⇧ to erase."
+        }
+    }
+}
+
 enum TransformTool: String, CaseIterable, Identifiable {
     // Select is a renderer-only sentinel for slice preview; it is never an available workspace tool.
-    case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale"
+    case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale", supports = "Supports"
     static var allCases: [TransformTool] { [.move,.rotate,.scale] }
-    var shortcutAction: ShortcutAction { switch self { case .select,.move: .move; case .rotate: .rotate; case .scale: .scale } }
+    /// Move, Rotate and Scale act through the gizmo and the transform keys. The others don't.
+    var isTransform: Bool { self == .move || self == .rotate || self == .scale }
+    var shortcutAction: ShortcutAction { switch self { case .select,.move,.supports: .move; case .rotate: .rotate; case .scale: .scale } }
     var id: String { rawValue }
-    var symbol: String { switch self { case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
+    var symbol: String { switch self { case .supports: "pin"; case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
     func cycled(backward: Bool = false) -> TransformTool {
         let tools = Self.allCases
         guard let index = tools.firstIndex(of:self) else { return .move }
