@@ -24,13 +24,22 @@ public struct PlateSlice: Sendable {
         }
         lift = SupportScene.lift(objects: objects, defaults: settings)
         slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
-        supports = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
+        let supports = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
+        self.supports = supports
         guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {
             throw ModelError.invalid("Parts and supports exceed the build height.")
         }
         self.thickness = thickness
         raster = PlateRaster(width: width, height: height, pitchX: Double(BuildPlate.size.x)/Double(width), pitchY: Double(BuildPlate.size.y)/Double(height))
-        count = max(Int(ceil((slicer.height + lift)/thickness)), 1)
+        // A layer samples at its middle, so the top one can land just above the part. Nothing prints there.
+        var layers = max(Int(ceil((slicer.height + lift)/thickness)), 1)
+        while layers > 1 {
+            let z = (Double(layers-1)+0.5)*thickness
+            let top = slicer.layer(layers-1, thickness: thickness, raster: raster, antialias: true, lift: lift, discs: supports?.discs(at: z) ?? [])
+            if top.litPixels > 0 { break }
+            layers -= 1
+        }
+        count = layers
     }
     public func layer(_ index: Int) throws -> LayerRaster {
         guard (0..<count).contains(index) else { throw ModelError.invalid("Layer is outside the sliced plate.") }

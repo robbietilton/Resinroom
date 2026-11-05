@@ -209,7 +209,7 @@ public enum PlateExport {
         guard !isCancelled() else { throw CancellationError() }
         let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
         let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
-        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.layers.map { $0! }, preview: preview, material: material), template: template)
+        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material), template: template)
     }
 }
 
@@ -219,5 +219,12 @@ final class LayerResults: @unchecked Sendable {
     private(set) var layers: [EncodedLayer?]
     init(count: Int) { layers = Array(repeating: nil, count: count) }
     func set(_ index: Int, _ layer: EncodedLayer) { lock.lock(); layers[index] = layer; done += 1; lock.unlock() }
+    /// The layers without blank ones at the end. A layer samples at its middle, so when the part's top
+    /// falls in a layer's lower half that layer is above the part and nothing should print there.
+    var finished: [EncodedLayer] {
+        var result = layers.map { $0! }
+        while result.count > 1, result.last?.litPixels == 0 { result.removeLast() }
+        return result
+    }
     var fraction: Double { lock.lock(); defer { lock.unlock() }; return Double(done) / Double(max(layers.count, 1)) }
 }

@@ -24,14 +24,16 @@ Choose **Light**, **Medium** or **Heavy** to set contact density and size. Indiv
 
 Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
 
-**Edit supports** (the button to the right of the Move, Rotate and Scale tools) changes where supports go on one part:
+**Edit Supports** (at the bottom of the Supports section in the left panel) changes where supports go on one part:
+
+The panel has four icons, with names on hover:
 
 - **Add**: click a surface that faces down. Added supports stay, even at another level or inside a no-support area.
 - **Remove**: click a support to delete it. The planner won't put it back.
 - **Paint more**: drag over an area to get about twice as many supports there.
 - **Paint none**: drag over an area to keep supports off it.
 
-Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Reset** to clear all of a part's changes. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
+**OK** (Return) keeps your changes and **Cancel** (Esc) restores the part as it was when you opened Edit Supports. Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Clear Custom Edits**, which appears under Edit Supports once a selected part has changes, to clear them. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
 
 **Auto-prepare** remains a whole-plate operation: it gives all visible objects one newly chosen set of support settings. Undo restores the previous settings.
 

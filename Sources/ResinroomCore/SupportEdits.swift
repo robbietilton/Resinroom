@@ -230,3 +230,43 @@ struct SupportEditRegions {
         noSupports.contains(p) || (anchor ? removedReach : removedTips).contains(p)
     }
 }
+
+/// What the Supports panel tells someone about the parts they have selected.
+public struct SupportReport: Equatable, Sendable {
+    public var supports: Int, resin: Double
+    public var warnings: [String]
+    /// mm² added in one layer before it's called a big flat area. Provisional, not from test prints.
+    static let largeFlatLayer = 200.0
+    public var summary: String {
+        "\(supports) \(supports == 1 ? "support" : "supports") · about \(resin.formatted(.number.precision(.fractionLength(1)))) ml of support resin"
+    }
+    /// Nil when none of `parts` have supports. Parts planned together share one pad and one set of braces,
+    /// so each gets a share of the resin by its number of supports.
+    public static func make(parts: Set<UUID>, entries: [SupportPreviewCache.Entry]) -> SupportReport? {
+        var count = 0, resin = 0.0, starts = 0, gaps = 0, rejected = 0, skipped = 0.0, flat = 0.0, weak = false, found = false
+        for entry in entries where entry.request.objects.contains(where: { parts.contains($0.id) }) {
+            found = true
+            let plan = entry.plan, objects = entry.request.objects
+            let owned = objects.allSatisfy { parts.contains($0.id) } ? plan.pillars.count : plan.pillars.filter { pillar in
+                let tip = SIMD3(Float(pillar.x),Float(pillar.y),Float((pillar.contactZ ?? pillar.top)-plan.lift))
+                return SupportEditing.owner(of: tip,among: objects).map { parts.contains($0.id) } ?? false
+            }.count
+            count += owned
+            if !plan.pillars.isEmpty { resin += SLASupports.volume(plan)*Double(owned)/Double(plan.pillars.count) }
+            guard let d = plan.diagnostics else { continue }
+            starts += d.unresolvedStarts; gaps += d.unresolvedSurfaceRegions; rejected += d.rejectedPins
+            skipped += d.skippedOverhangArea; flat = max(flat,d.largestFlatStep)
+            weak = weak || d.contactArea < d.contactAreaTarget*0.9
+        }
+        guard found else { return nil }
+        var warnings: [String] = []
+        if starts > 0 { warnings.append(starts == 1 ? "1 spot starts printing in mid-air with no support." : "\(starts) spots start printing in mid-air with no support.") }
+        if flat > largeFlatLayer { warnings.append("Big flat area may fail to print. Tilt the part.") }
+        if weak { warnings.append("Supports may be too weak for this part. Try a stronger level or tilt it.") }
+        if gaps > 0 { warnings.append(gaps == 1 ? "1 area couldn't get supports. Try tilting the part." : "\(gaps) areas couldn't get supports. Try tilting the part.") }
+        // Tiny leftovers around a deleted support aren't worth a warning.
+        if skipped >= 1 { warnings.append("Your edits left about \(Int(skipped.rounded())) mm² of overhang with no support.") }
+        if rejected > 0 { warnings.append(rejected == 1 ? "1 added support can't be built where it was placed." : "\(rejected) added supports can't be built where they were placed.") }
+        return SupportReport(supports: count,resin: resin,warnings: warnings)
+    }
+}

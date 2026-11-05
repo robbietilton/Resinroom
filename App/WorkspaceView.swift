@@ -253,12 +253,6 @@ struct WorkspaceView: View {
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
-            Button { workspace.tool = workspace.tool == .supports ? .move : .supports } label: {
-                Label("Edit supports",systemImage:TransformTool.supports.symbol).font(.system(size:12))
-                    .fixedSize().padding(.horizontal,8).frame(height:24)
-            }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == .supports))
-                .help("Add, remove or paint where supports go")
-                .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
             if !workspace.selection.isEmpty {
                 Divider().frame(height:20)
                 Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
@@ -427,6 +421,46 @@ private struct TransformKeyGuide: View {
     }
 }
 
+/// A support (tip, pillar, foot) or a brush, with a small plus or minus.
+private struct SupportActionIcon: View {
+    let action: SupportAction
+    var body: some View {
+        ZStack(alignment:.bottomTrailing) {
+            Group {
+                if action.isBrush { Image(systemName:"paintbrush.pointed.fill").font(.system(size:14)) }
+                else { SupportGlyph().frame(width:12,height:17) }
+            }.frame(width:20,height:20,alignment:.leading)
+            Image(systemName:action.adds ? "plus" : "minus").font(.system(size:8,weight:.black))
+        }.frame(width:24,height:20)
+    }
+}
+private struct SupportGlyph: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path(), c = r.midX
+        // Tip narrowing up to the part, a thin pillar, then a wide foot on the pad.
+        p.addLines([CGPoint(x:c-0.6,y:r.minY),CGPoint(x:c+0.6,y:r.minY),CGPoint(x:c+1.6,y:r.minY+r.height*0.28),
+                    CGPoint(x:c+1.1,y:r.minY+r.height*0.32),CGPoint(x:c+1.1,y:r.maxY-r.height*0.16),
+                    CGPoint(x:r.maxX,y:r.maxY-r.height*0.16),CGPoint(x:r.maxX,y:r.maxY),CGPoint(x:r.minX,y:r.maxY),
+                    CGPoint(x:r.minX,y:r.maxY-r.height*0.16),CGPoint(x:c-1.1,y:r.maxY-r.height*0.16),
+                    CGPoint(x:c-1.1,y:r.minY+r.height*0.32),CGPoint(x:c-1.6,y:r.minY+r.height*0.28)])
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// One line per problem, so a warning can't be mistaken for ordinary information.
+private struct SupportWarningList: View {
+    let warnings: [String]
+    var body: some View {
+        ForEach(warnings,id:\.self) { warning in
+            HStack(alignment:.firstTextBaseline,spacing:6) {
+                Image(systemName:"exclamationmark.triangle.fill").font(.system(size:10))
+                Text(warning).font(.system(size:11)).fixedSize(horizontal:false,vertical:true)
+            }.foregroundStyle(AppTheme.warning)
+        }
+    }
+}
+
 /// Options for the Supports tool: what a click does, and what's been changed on this part.
 private struct SupportToolPanel: View {
     @ObservedObject var workspace: Workspace
@@ -441,26 +475,40 @@ private struct SupportToolPanel: View {
                     actions
                     if workspace.supportAction.paint != nil { brush }
                     note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
-                    if let warning = workspace.supportEditWarning { note(warning,warn:true) }
+                    SupportWarningList(warnings: workspace.selectedSupportReport?.warnings ?? [])
                     footer(part.supports?.edits ?? .init())
                 }
             } else {
                 Text("Edit supports").font(.system(size:12,weight:.semibold))
                 note(workspace.selection.isEmpty ? "Click a part to edit its supports." : "Select just one part to edit its supports.",warn:false)
             }
+            confirmation
         }.padding(14).frame(width:280,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
     private var actions: some View {
-        LazyVGrid(columns:[GridItem(.flexible(),spacing:6),GridItem(.flexible(),spacing:6)],spacing:6) {
+        HStack(spacing:6) {
             ForEach(SupportAction.allCases) { action in
                 Button { workspace.supportAction = action } label: {
-                    Label(action.rawValue,systemImage:action.symbol).font(.system(size:11))
-                        .frame(maxWidth:.infinity,minHeight:24)
+                    SupportActionIcon(action:action).frame(maxWidth:.infinity,minHeight:30).contentShape(Rectangle())
                 }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.supportAction == action))
+                    .help(action.rawValue)
+                    .accessibilityLabel(action.rawValue)
                     .accessibilityAddTraits(workspace.supportAction == action ? .isSelected : [])
             }
+        }
+    }
+    private var confirmation: some View {
+        HStack(spacing:6) {
+            Button(action:workspace.cancelSupportEdits) {
+                Text("Cancel").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground))
+                .keyboardShortcut(.cancelAction).help("Undo the changes made since opening Edit Supports (Esc)")
+            Button(action:workspace.confirmSupportEdits) {
+                Text("OK").font(.system(size:12,weight:.medium)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+            }.buttonStyle(SurfaceButtonStyle(selected:true))
+                .keyboardShortcut(.defaultAction).help("Keep these changes (Return)")
         }
     }
     private var brush: some View {
@@ -477,12 +525,7 @@ private struct SupportToolPanel: View {
     }
     @ViewBuilder private func footer(_ edits: SupportEdits) -> some View {
         if !edits.isEmpty {
-            HStack {
-                Text(summary(edits)).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(2)
-                Spacer(minLength:6)
-                Button("Reset",action:workspace.resetSupportEdits).buttonStyle(SurfaceButtonStyle())
-                    .help("Remove all your support changes from this part")
-            }
+            Text(summary(edits)).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(2)
         }
     }
     private func summary(_ edits: SupportEdits) -> String {
@@ -808,6 +851,11 @@ struct PrinterSheet: View {
 /// One support switch controls both the viewport and print output. Diameters are shown; radii are stored.
 struct SupportSettingsView: View {
     @ObservedObject var workspace: Workspace
+    private func editButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 12)).frame(maxWidth: .infinity,minHeight: 26).contentShape(Rectangle())
+        }.buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground,selected: selected))
+    }
     var body: some View {
         PrintSettingsCard {
             HStack {
@@ -852,10 +900,29 @@ struct SupportSettingsView: View {
                     }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
                 }
             }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil)
-            if let message = workspace.supportMessage {
-                groupDivider
-                Text("Plate total · " + message).font(.system(size: 11))
-                    .foregroundStyle(workspace.supportCoverageNeedsReview ? AppTheme.warning : (workspace.editedSupportSettings.isValid ? Color.secondary : Color.orange))
+            groupDivider
+            VStack(spacing: 6) {
+                editButton("Edit Supports",selected: workspace.tool == .supports) {
+                    workspace.tool = workspace.tool == .supports ? .move : .supports
+                }
+                .disabled(workspace.supportEditTarget?.supports?.enabled != true || workspace.busyMessage != nil)
+                .help(workspace.supportEditTarget == nil ? "Select just one part to edit its supports" : "Add, remove or paint where supports go")
+                .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
+                if workspace.selectionHasSupportEdits {
+                    editButton("Clear Custom Edits",selected: false,action: workspace.clearSupportEdits)
+                        .disabled(workspace.busyMessage != nil)
+                        .help("Remove your added, removed and painted supports from the selection")
+                }
+            }
+            let report = workspace.selectedSupportReport
+            if let report {
+                Text(report.summary).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                SupportWarningList(warnings: report.warnings)
+            }
+            // Planning only needs a mention when there are no numbers to show yet.
+            if let message = workspace.supportMessage, report == nil || !workspace.supportPlanning {
+                Text(message).font(.system(size: 11))
+                    .foregroundStyle(workspace.supportPlanning ? Color.secondary : Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
             }.font(.caption)

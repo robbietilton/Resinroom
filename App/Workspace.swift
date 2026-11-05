@@ -121,7 +121,35 @@ final class Workspace: ObservableObject {
     /// A short message about the last click, for example why a support wasn't added.
     @Published var supportToolNote: String?
     @Published var tool: TransformTool = .move {
-        didSet { if transformPanel != tool { transformPanel = nil } }
+        didSet {
+            if transformPanel != tool { transformPanel = nil }
+            if tool != .supports { supportEditSession = nil }
+            else if oldValue != .supports {
+                supportEditSession = .init(edits: Dictionary(uniqueKeysWithValues: objects.compactMap { o in o.supports.map { (o.id,$0.edits) } }),
+                                           undoCount: undoStates.count,wasDirty: isDirty)
+            }
+        }
+    }
+    /// What Cancel returns to: everything as it was when Edit Supports was opened.
+    private struct SupportEditSession { var edits: [UUID:SupportEdits], undoCount: Int, wasDirty: Bool }
+    private var supportEditSession: SupportEditSession?
+    func confirmSupportEdits() { tool = .move }
+    func cancelSupportEdits() {
+        guard tool == .supports else { return }
+        defer { tool = .move }
+        guard let session = supportEditSession, busyMessage == nil, interactionStart == nil else { return }
+        let restored = objects.map { object -> SceneObject in
+            var copy = object
+            if let edits = session.edits[object.id] { copy.supports?.edits = edits }
+            return copy
+        }
+        guard restored.map({ $0.supports?.edits }) != objects.map({ $0.supports?.edits }) else { return }
+        objects = restored
+        // Nothing happened, as far as Undo is concerned.
+        if undoStates.count > session.undoCount { undoStates.removeLast(undoStates.count-session.undoCount) }
+        isDirty = session.wasDirty
+        supportToolNote = nil
+        refreshUndo()
     }
     // Supports preview: settings are saved; the plan follows the plate a moment after each change.
     /// The preset and values new objects start from. New objects always start with supports on.
@@ -133,7 +161,6 @@ final class Workspace: ObservableObject {
     /// Change the version when presets gain fields, so values saved by an older build can't read as Custom.
     private static let lastUsedSupportsKey = "lastUsedSupportSettings.v1"
     /// Above this area added in one layer, the panel suggests tilting. A provisional value until calibrated by prints.
-    private static let largeFlatLayer = 200.0
     private var newObjectSupports: ObjectSupports { ObjectSupports(enabled: true, settings: lastUsedSupportSettings) }
     var displayObjects: [SceneObject] { SupportScene.displayObjects(visibleObjects, defaults: nil) }
     var displaySelectedObjects: [SceneObject] { displayObjects.filter { selection.contains($0.id) } }
@@ -206,14 +233,16 @@ final class Workspace: ObservableObject {
                   let i = self.supportEntries.firstIndex(where: { $0.mesh?.id == base.mesh?.id && $0.request.objects.first?.id == base.request.objects.first?.id }) else { return }
             var entries = self.supportEntries
             entries[i] = next
-            let message = self.supportMessage
             self.presentSupports(entries)
-            if message == "Planning supports…" { self.supportMessage = message }
         }
     }
-    func resetSupportEdits() {
-        guard let id = supportEditTarget?.id else { return }
-        editSupports(of: id) { $0 = .init() }
+    var selectionHasSupportEdits: Bool { selectedObjects.contains { $0.supports?.edits.isEmpty == false } }
+    /// One undo step, however many parts are selected.
+    func clearSupportEdits() {
+        guard busyMessage == nil, interactionStart == nil, selectionHasSupportEdits else { return }
+        let ids = selection
+        supportToolNote = nil
+        change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].supports?.edits = .init() } }
     }
     var showSupports: Bool { visibleObjects.contains { SupportScene.settings(for: $0, defaults: nil) != nil } }
     /// Transform gestures operate in displayed coordinates; persistence retains each object's own base plane.
@@ -228,8 +257,6 @@ final class Workspace: ObservableObject {
     @Published private(set) var supportMeshes: [SupportPreviewCache.MeshInstance] = []
     /// The current plans and where they are displayed, so a click can find a support.
     @Published private(set) var supportPlacements: [SupportEditing.PlacedPlan] = []
-    /// What the user's edits leave unsupported.
-    @Published private(set) var supportEditWarning: String?
     /// What's on screen now, which can be slightly ahead of or behind the finished plans.
     private var supportEntries: [SupportPreviewCache.Entry] = []
     private var instantEdit: Task<Void,Never>?
@@ -239,7 +266,7 @@ final class Workspace: ObservableObject {
         Float(SupportScene.lift(objects:objects,defaults:nil))
     }
     @Published private(set) var supportMessage: String?
-    @Published private(set) var supportCoverageNeedsReview=false
+    var supportPlanning: Bool { supportMessage == "Planning supports…" }
     private var supportWork: DispatchWorkItem?
     private var supportGeneration = UUID()
     private struct HistoryState {
@@ -756,8 +783,8 @@ final class Workspace: ObservableObject {
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
         supportCache.retain(objects:objects)
-        guard showSupports,!visibleObjects.isEmpty else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = nil; return }
-        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportEditWarning = nil; supportMessage = "Some support values are out of range."; return }
+        guard showSupports,!visibleObjects.isEmpty else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = nil; return }
+        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = "Some support values are out of range."; return }
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
         let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:lastUsedSupportSettings,thickness:thickness)
         // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
@@ -810,28 +837,10 @@ final class Workspace: ObservableObject {
             .init(plan: entry.plan,storedTranslation: entry.translation,
                   displayTranslation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift)))
         }
-        let plans = entries.map(\.plan), pillars = plans.flatMap(\.pillars), braceCount = plans.reduce(0) { $0+$1.braces.count }
-        let flatLayer = plans.compactMap { $0.diagnostics?.largestFlatStep }.max() ?? 0
-        let shortOfTarget = plans.contains { ($0.diagnostics?.contactArea ?? 0) < ($0.diagnostics?.contactAreaTarget ?? 0)*0.9 }
-        let skipped = plans.compactMap { $0.diagnostics?.skippedOverhangArea }.reduce(0,+)
-        let rejected = plans.compactMap { $0.diagnostics?.rejectedPins }.reduce(0,+)
-        var editNotes: [String] = []
-        // Tiny leftovers around a deleted support aren't worth a warning.
-        if skipped >= 1 { editNotes.append("About \(Int(skipped.rounded())) mm² of overhang now has no support nearby") }
-        if rejected > 0 { editNotes.append("\(rejected) added \(rejected == 1 ? "support doesn't" : "supports don't") fit where placed") }
-        supportEditWarning = editNotes.isEmpty ? nil : editNotes.joined(separator: " · ")
-        supportCoverageNeedsReview = !editNotes.isEmpty || flatLayer>Self.largeFlatLayer || shortOfTarget || plans.contains {($0.diagnostics?.unresolvedStarts ?? 0)>0 || ($0.diagnostics?.unresolvedSurfaceRegions ?? 0)>0}
-        let braces = braceCount == 0 ? "" : ", \(braceCount) braces"
-        let volume = plans.reduce(0.0) { $0+SLASupports.volume($1) }
-        supportMessage = "\(pillars.count) supports\(braces) · about \(volume.formatted(.number.precision(.fractionLength(1)))) ml"
-        let unresolved = plans.compactMap { $0.diagnostics?.unresolvedStarts }.reduce(0,+)
-        if unresolved > 0 { supportMessage! += " · \(unresolved) unsupported starts—check Preview" }
-        let gaps=plans.compactMap {$0.diagnostics?.unresolvedSurfaceRegions}.reduce(0,+)
-        if gaps>0 {supportMessage! += " · \(gaps) surface coverage gaps—reorient or adjust spacing"}
-        if flatLayer>Self.largeFlatLayer {supportMessage! += " · Large flat layer (\(Int(flatLayer)) mm²): tilt this part for a safer print"}
-        if let supportEditWarning {supportMessage! += " · " + supportEditWarning}
-        if shortOfTarget {supportMessage! += " · Contact area is below target: try a stronger level or tilt the part"}
+        supportMessage = nil
     }
+    /// The numbers and warnings for what's selected, from whatever is on screen now.
+    var selectedSupportReport: SupportReport? { SupportReport.make(parts: selection,entries: supportEntries) }
 
     // MARK: Crash recovery
 
@@ -982,11 +991,10 @@ final class Workspace: ObservableObject {
 
 /// What a click or drag does while the Supports tool is active.
 enum SupportAction: String, CaseIterable, Identifiable {
-    case add = "Add", remove = "Remove", paintMore = "Paint more", paintNone = "Paint none"
+    case add = "Add support", remove = "Remove support", paintMore = "Paint more supports", paintNone = "Paint no supports"
     var id: String { rawValue }
-    var symbol: String {
-        switch self { case .add: "plus"; case .remove: "minus"; case .paintMore: "paintbrush.pointed.fill"; case .paintNone: "nosign" }
-    }
+    var isBrush: Bool { self == .paintMore || self == .paintNone }
+    var adds: Bool { self == .add || self == .paintMore }
     var paint: SupportEdits.PaintKind? {
         switch self { case .paintMore: .moreSupports; case .paintNone: .noSupports; default: nil }
     }

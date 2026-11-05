@@ -163,7 +163,7 @@ final class AdaptiveSupportTests: XCTestCase {
         XCTAssertLessThan(reduced.count,pillars.count)
         XCTAssertEqual(reduced.first?.role,.anchor)
         XCTAssertTrue(coverage.counts.allSatisfy {$0>0})
-        XCTAssertTrue(try coverage.unresolvedRegions(isCancelled:{false}).isEmpty)
+        XCTAssertTrue(try coverage.unresolvedRegions(overhangDown:0,minimumArea:0,isCancelled:{false}).isEmpty)
     }
     func testConnectedRoofNeedsCoverageEvenWhenLayerConnectivityPasses() throws {
         let objects=[try box([2,2,4]),try box([18,10,1],at:[0,0,4])]
@@ -180,7 +180,7 @@ final class AdaptiveSupportTests: XCTestCase {
         let samples=(0...4).map {AdaptiveSurfaceCoverage.Sample(point:[Double($0),0,7],normal:[0,0,-1],patch:0,reach:2)}
         var coverage=try AdaptiveSurfaceCoverage(samples:samples,pitch:1,isCancelled:{false})
         try coverage.fill(isCancelled:{false},add:{_ in false})
-        XCTAssertEqual(try coverage.unresolvedRegions(isCancelled:{false}),[SIMD3<Double>(0,0,7)])
+        XCTAssertEqual(try coverage.unresolvedRegions(overhangDown:0,minimumArea:0,isCancelled:{false}),[SIMD3<Double>(0,0,7)])
         XCTAssertThrowsError(try coverage.register([0,0,7],isCancelled:{true})) {XCTAssertTrue($0 is CancellationError)}
     }
 

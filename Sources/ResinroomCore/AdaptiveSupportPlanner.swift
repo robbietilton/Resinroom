@@ -285,7 +285,7 @@ enum AdaptiveSupportPlanner {
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:pillars)
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
-        let gaps=try coverage.unresolvedRegions(isCancelled:isCancelled)
+        let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:1,isCancelled:isCancelled)
         let tips=SupportEditRegions.Zones(pillars.map { (SIMD3($0.x,$0.y,($0.contactZ ?? $0.top)-lift),cover) })
         let skipped=exempted.filter { $0.downward>=normalThreshold && !tips.contains($0.point) }
         plan.objectIDs=Set(objects.map(\.id))

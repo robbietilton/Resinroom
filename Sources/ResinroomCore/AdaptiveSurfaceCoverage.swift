@@ -204,17 +204,21 @@ struct AdaptiveSurfaceCoverage {
         influences=zip(influences,keep).filter(\.1).map(\.0)
         return zip(pillars,keep).filter(\.1).map(\.0)
     }
-    func unresolvedRegions(isCancelled:() -> Bool) throws -> [SIMD3<Double>] {
+    /// Connected surfaces left with no support that really are overhangs. A steep wall can't take a tip and
+    /// doesn't need one, so it only counts where at least `minimumArea` mm² is as flat as `overhangDown`.
+    func unresolvedRegions(overhangDown:Double,minimumArea:Double,isCancelled:() -> Bool) throws -> [SIMD3<Double>] {
         var visited=Array(repeating:false,count:samples.count),result:[SIMD3<Double>]=[],steps=0
         for i in samples.indices where counts[i]==0 && !visited[i] {
             if isCancelled() || Task.isCancelled {throw CancellationError()}
-            result.append(samples[i].point);visited[i]=true
-            var stack=[i]
+            visited[i]=true
+            var stack=[i],overhang=[Int]()
             while let j=stack.popLast() {
                 steps += 1
                 if steps.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
+                if -samples[j].normal.z>=overhangDown {overhang.append(j)}
                 for (k,_) in neighbors[j] where counts[k]==0 && !visited[k] {visited[k]=true;stack.append(k)}
             }
+            if Double(overhang.count)*pitch*pitch>=minimumArea,let first=overhang.min() {result.append(samples[first].point)}
         }
         return result
     }

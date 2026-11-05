@@ -207,4 +207,85 @@ final class SupportEditsTests: XCTestCase {
         object.supports?.edits = .init()
         XCTAssertEqual(tips(try plan(object)),all,"Clearing edits restores the plan")
     }
+    func testReportShowsOnlyTheSelectedPartAndNamesTheFlatArea() throws {
+        var a = SceneObject(name: "A",mesh: .calibrationBlock()), b = SceneObject(name: "B",mesh: .calibrationBlock())
+        a.centerOnPlate(); b.centerOnPlate()
+        a.transform.position.x -= 60; b.transform.position.x += 60
+        let settings = SLASupports.Settings(preset: .light)
+        a.supports = ObjectSupports(enabled: true,settings: settings); b.supports = a.supports
+        let entries = try SupportPreviewCache.requests(objects: [a,b],settings: settings,thickness: 0.05).map { try SupportPreviewCache.build($0) }
+        XCTAssertEqual(entries.count,2,"Far apart, so planned separately")
+        let one = try XCTUnwrap(SupportReport.make(parts: [a.id],entries: entries))
+        let both = try XCTUnwrap(SupportReport.make(parts: [a.id,b.id],entries: entries))
+        XCTAssertEqual(both.supports,one.supports*2)
+        XCTAssertEqual(both.resin,one.resin*2,accuracy: 0.001)
+        XCTAssertEqual(one.summary,"\(one.supports) supports · about \(one.resin.formatted(.number.precision(.fractionLength(1)))) ml of support resin")
+        XCTAssertTrue(one.warnings.contains("Big flat area may fail to print. Tilt the part."))
+        XCTAssertNil(SupportReport.make(parts: [UUID()],entries: entries))
+    }
+    func testReportSplitsPartsPlannedTogether() throws {
+        var a = SceneObject(name: "A",mesh: .calibrationBlock()), b = SceneObject(name: "B",mesh: .calibrationBlock())
+        a.centerOnPlate(); b.centerOnPlate()
+        let width = a.worldBounds.size.x
+        a.transform.position.x -= width/2+1; b.transform.position.x += width/2+1
+        let settings = SLASupports.Settings(preset: .light)
+        a.supports = ObjectSupports(enabled: true,settings: settings); b.supports = a.supports
+        let entries = try SupportPreviewCache.requests(objects: [a,b],settings: settings,thickness: 0.05).map { try SupportPreviewCache.build($0) }
+        XCTAssertEqual(entries.count,1,"Close together, so planned as one group")
+        let first = try XCTUnwrap(SupportReport.make(parts: [a.id],entries: entries))
+        let second = try XCTUnwrap(SupportReport.make(parts: [b.id],entries: entries))
+        let both = try XCTUnwrap(SupportReport.make(parts: [a.id,b.id],entries: entries))
+        XCTAssertGreaterThan(first.supports,0); XCTAssertGreaterThan(second.supports,0)
+        XCTAssertEqual(first.supports+second.supports,both.supports)
+        XCTAssertEqual(first.resin+second.resin,both.resin,accuracy: 0.001)
+    }
+    func testReportWarnsAboutEditsInPlainWords() throws {
+        var object = try part()
+        let center = underside(object)
+        object.supports?.edits.paint([.init(center: center,radius: 5,kind: .noSupports)])
+        let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
+        let warnings = try XCTUnwrap(SupportReport.make(parts: [object.id],entries: [entry])).warnings
+        XCTAssertTrue(warnings.contains { $0.hasPrefix("Your edits left about ") })
+    }
+    /// Samples across a square 20 mm plane that faces down by `down`, with no supports registered.
+    private func uncovered(down: Double, size: Double = 20) throws -> Int {
+        let side = sqrt(1-down*down), normal = SIMD3(side,0,-down), along = SIMD3(down,0,side), pitch = 0.5
+        let steps = Int(size/pitch)
+        var samples: [AdaptiveSurfaceCoverage.Sample] = []
+        for u in 0..<steps { for v in 0..<steps {
+            samples.append(.init(point: SIMD3(0,Double(u)*pitch,0)+along*Double(v)*pitch,normal: normal,patch: 0,reach: 3))
+        } }
+        let coverage = try AdaptiveSurfaceCoverage(samples: samples,pitch: pitch,isCancelled: { false })
+        return try coverage.unresolvedRegions(overhangDown: cos(45 * .pi/180),minimumArea: 1,isCancelled: { false }).count
+    }
+    func testOnlyRealOverhangsCountAsUnsupportedAreas() throws {
+        XCTAssertEqual(try uncovered(down: 0.26),0,"A wall leaning 15° prints without supports")
+        XCTAssertEqual(try uncovered(down: 0.9),1)
+        XCTAssertEqual(try uncovered(down: 0.9,size: 0.5),0,"Too small to mention")
+    }
+    func testLeaningPartDoesNotWarnAboutItsWalls() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation.x = 15; object.centerOnPlate()
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        XCTAssertEqual(try plan(object).diagnostics?.unresolvedSurfaceRegions,0)
+    }
+    func testNoBlankLayerAtTheTop() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        // Height 30.0225 mm is 600.45 layers, so a 601st layer would sample just above the top.
+        object.transform.scale = 30.0225/object.mesh.bounds.size.z
+        object.dropToPlate()
+        let slice = try PlateSlice(objects: [object],thickness: 0.05,supports: nil)
+        XCTAssertEqual(slice.count,600)
+        XCTAssertGreaterThan(try slice.layer(slice.count-1).litPixels,0)
+        // Past the middle of a layer, that layer is kept.
+        object.transform.scale = 30.04/object.mesh.bounds.size.z
+        object.dropToPlate()
+        XCTAssertEqual(try PlateSlice(objects: [object],thickness: 0.05,supports: nil).count,601)
+    }
+    func testExportDropsBlankLayersAtTheEndOnly() {
+        func layer(_ lit: Int) -> EncodedLayer { EncodedLayer(image: Data(),litPixels: lit,bounds: nil,contours: 0) }
+        let results = LayerResults(count: 4)
+        for (i,lit) in [5,0,5,0].enumerated() { results.set(i,layer(lit)) }
+        XCTAssertEqual(results.finished.map(\.litPixels),[5,0,5],"A blank layer in the middle is a real problem to report")
+    }
 }

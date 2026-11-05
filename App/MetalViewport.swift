@@ -396,6 +396,12 @@ final class ViewportView: MTKView {
     }
     /// Returns false when no Supports tool gesture was under way.
     private func finishSupportGesture(_ point: NSPoint) -> Bool {
+        // The tool can close mid-gesture, by a key or a button. What was under way is dropped.
+        guard workspace?.tool == .supports else {
+            let active = stroke != nil || supportClick != nil
+            stroke = nil; strokeFinishing = false; supportClick = nil
+            return active
+        }
         if stroke != nil {
             strokeFinishing = true
             // A probe still in flight can add the stroke's last stamp; it finishes the stroke itself.
@@ -410,7 +416,7 @@ final class ViewportView: MTKView {
     private func commitStroke() {
         guard let current = stroke else { return }
         stroke = nil; strokeFinishing = false
-        guard !current.centers.isEmpty else { return }
+        guard !current.centers.isEmpty, workspace?.tool == .supports else { return }
         workspace?.editSupports(of: current.object) { [self] edits in edits = applied(current,to: edits) }
         refreshSupportPaint(); requestFrame()
     }
@@ -541,7 +547,11 @@ final class ViewportView: MTKView {
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil else { return false }
         if event.keyCode == 53, workspace.tool == .supports {
-            if !event.isARepeat { cancelStroke(); workspace.tool = .move }
+            if !event.isARepeat { cancelStroke(); workspace.cancelSupportEdits() }
+            return true
+        }
+        if event.keyCode == 36 || event.keyCode == 76, workspace.tool == .supports {
+            if !event.isARepeat { workspace.confirmSupportEdits() }
             return true
         }
         if event.keyCode == 53, workspace.tool != .select, !workspace.selection.isEmpty {
