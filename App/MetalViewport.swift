@@ -1564,6 +1564,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let sides = 16, radius = hovered.radius+0.04
             var vertices: [Vertex] = []
             func tube(_ a: SIMD3<Float>, _ b: SIMD3<Float>) {
+                guard simd_distance(a,b) > 1e-3 else { return } // A joined tip has no shaft of its own.
                 let axis = simd_normalize(b-a)
                 let side = simd_normalize(simd_cross(axis,abs(axis.z) < 0.9 ? SIMD3(0,0,1) : SIMD3(1,0,0))), other = simd_cross(axis,side)
                 for k in 0..<sides {

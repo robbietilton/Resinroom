@@ -886,6 +886,12 @@ struct SupportSettingsView: View {
                     field("Overhang angle", \.overhangAngle, unit: "°")
                         .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
                     HStack {
+                        Text("Share pillars")
+                        Spacer()
+                        Toggle("Share pillars", isOn: supportBinding(\.bundling))
+                            .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                    }.help("Lets nearby tall supports join one thicker pillar, using less resin and a smaller pad.")
+                    HStack {
                         Text("Brace tall pillars")
                         Spacer()
                         Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))

@@ -164,17 +164,18 @@ final class BracingTests: XCTestCase {
     func testTallPillarsAreBracedAt45Degrees() throws {
         let plan = try SLASupports.plan([try box([20, 20, 2], at: [0, 0, 20])], settings: .init(), thickness: 0.1)
         XCTAssertFalse(plan.braces.isEmpty)
-        let s = plan.settings, positions = Set(plan.pillars.map { SIMD2($0.x, $0.y) })
-        let lowestTop = plan.pillars.map(\.top).min()!
+        let s = plan.settings, positions = Set(plan.shafts.map { SIMD2($0.x, $0.y) })
         for b in plan.braces {
             XCTAssertEqual(b.high.z - b.low.z, hypot(b.high.x - b.low.x, b.high.y - b.low.y), accuracy: 1e-9) // 45°.
             XCTAssertTrue(positions.contains(SIMD2(b.low.x, b.low.y)) && positions.contains(SIMD2(b.high.x, b.high.y)))
             XCTAssertGreaterThanOrEqual(b.low.z, s.padThickness + 0.5)
-            XCTAssertLessThanOrEqual(b.high.z, lowestTop - s.tipLength - 1 + 1e-9)
+            // Stays below the top of both shafts it connects.
+            let ends = plan.shafts.filter { ($0.x == b.low.x && $0.y == b.low.y) || ($0.x == b.high.x && $0.y == b.high.y) }
+            XCTAssertLessThanOrEqual(b.high.z, ends.map(\.top).min()! - s.tipLength - 1 + 1e-9)
         }
         XCTAssertNoThrow(try plan.mesh())
         let b = plan.braces[0]
-        XCTAssertEqual(plan.discs(at: (b.low.z + b.high.z) / 2).count, plan.pillars.count + 3 * plan.braces.filter { $0.low.z <= (b.low.z + b.high.z) / 2 && $0.high.z >= (b.low.z + b.high.z) / 2 }.count)
+        XCTAssertEqual(plan.discs(at: (b.low.z + b.high.z) / 2).count, plan.shafts.count + 3 * plan.braces.filter { $0.low.z <= (b.low.z + b.high.z) / 2 && $0.high.z >= (b.low.z + b.high.z) / 2 }.count)
     }
 
     func testShortPillarsAndDisabledBracingHaveNoBraces() throws {

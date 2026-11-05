@@ -24,6 +24,7 @@ public enum SLASupports {
         /// Largest-layer area each mm² of tip contact may carry. A provisional target until calibrated by prints.
         public var contactAreaRatio = 60.0
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
+        public var bundling = true      // nearby tall supports share one trunk
         public var braceRadius = 0.35   // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
         public var braceMinHeight = 6.0 // mm of shared straight pillar needed before bracing
@@ -31,7 +32,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, braceRadius, braceSpan, braceMinHeight, contactAreaRatio, reinforcedPillarScale
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, contactAreaRatio, reinforcedPillarScale
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -44,6 +45,7 @@ public enum SLASupports {
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
             try load(.contactAreaRatio, &contactAreaRatio); try load(.reinforcedPillarScale, &reinforcedPillarScale)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
+            bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
         }
 
@@ -63,7 +65,7 @@ public enum SLASupports {
         /// Short name for lists and menus: the preset, or Custom once edited.
         public var displayName: String { preset?.rawValue ?? "Custom" }
         public var preset: Preset? {
-            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; return candidate == self }
+            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; return candidate == self }
         }
         /// Ranges keep pillars printable and the tip narrower than the pillar.
         public var isValid: Bool {
@@ -87,6 +89,10 @@ public enum SLASupports {
         public var contactZ: Double? = nil // Actual surface, before small adaptive engagement extension.
         /// A tip that leans over to reach the surface. The shaft then ends flat at `top`, under `knee`.
         public var head: Head? = nil
+        /// A shaft several joined tips share. It has no contact of its own.
+        public var isTrunk = false
+        /// This tip runs to a shared trunk at (x, y) instead of having its own shaft.
+        public var joined = false
         /// All in print coordinates. `tip` is `contact` pushed slightly into the part.
         public struct Head: Sendable, Equatable { public var knee, contact, tip: SIMD3<Double> }
         /// Where this support touches the part, in print coordinates.
@@ -99,7 +105,7 @@ public enum SLASupports {
             let length = max(0,top-bottom), cone = min(s.tipLength,length/(onPart ? 2:1))
             var result = [Section(z:bottom,radius:onPart ? tip:shaft)]
             if onPart && cone > 0 { result.append(Section(z:bottom+cone,radius:shaft)) }
-            if head != nil {
+            if head != nil || isTrunk {
                 if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:shaft)) }
                 return result
             }
@@ -160,7 +166,7 @@ public enum SLASupports {
                     indices += up ? [centre, ringStart + k, ringStart + n] : [centre, ringStart + n, ringStart + k]
                 }
             }
-            for p in pillars {
+            for p in shafts {
                 let sections = p.sections(settings:s)
                 guard let first = sections.first, let last = sections.last else { continue }
                 var low = ring(p.x,p.y,first.z,first.radius)
@@ -169,6 +175,8 @@ public enum SLASupports {
                     let high = ring(p.x,p.y,section.z,section.radius); band(low,high); low = high
                 }
                 cap(low,p.x,p.y,last.z,up:true)
+            }
+            for p in pillars {
                 if let head = p.head {
                     let axis = simd_normalize(head.tip-head.knee)
                     let side = simd_normalize(simd_cross(axis,abs(axis.z) < 0.9 ? SIMD3(0,0,1) : SIMD3(1,0,0))), up = simd_cross(axis,side)
@@ -186,7 +194,7 @@ public enum SLASupports {
                     cap(end,head.tip.x,head.tip.y,head.tip.z,up:true)
                 }
             }
-            let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
+            let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
             let raft = try pad?.mesh(bottom: -lift) ?? SupportRaft.mesh(centers: centers,radius: s.padRadius,bottom: -lift,top: s.padThickness-lift,sides: sides)
             if let raft {
                 let offset = UInt32(positions.count)
@@ -213,7 +221,14 @@ public enum SLASupports {
 
         public var settings: Settings
         public let lift: Double     // part z 0 is printed at this height
+        /// One per contact on the part.
         public internal(set) var pillars: [Pillar]
+        /// Shared shafts, when tips are bundled.
+        public internal(set) var trunks: [Pillar] = []
+        /// Every shaft that stands on something: separate supports' own, plus the shared ones.
+        public var shafts: [Pillar] { pillars.filter { !$0.joined }+trunks }
+        /// The contacts before bundling. Hand edits start from these.
+        var unbundled: [Pillar] = []
         public var braces: [Brace] = []
         public var objectIDs: Set<UUID> = []
         public var components: [Plan] = []
@@ -243,7 +258,7 @@ public enum SLASupports {
         var pad: SupportRaft.Layout?
         /// Rebuilds the pad after supports were added or removed by hand.
         mutating func refreshPad() throws {
-            let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
+            let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
             pad = centers.isEmpty ? nil : try SupportRaft.layout(centers: centers,radius: settings.padRadius,height: settings.padThickness,
                                                                  pillarRadius: settings.maximumPillarRadius,beveled: settings.padBevel,isCancelled: { false })
         }
@@ -257,7 +272,7 @@ public enum SLASupports {
                 if let pad { return pad.discs(at: z) }
                 // At least 0.75 × spacing so lattice neighbours (diagonals included) overlap into one continuous slab.
                 let r = s.padRadius
-                return pillars.filter { !$0.onPart }.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
+                return shafts.filter { !$0.onPart }.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
             }
             // A rod cut by a horizontal plane is an ellipse; three overlapping discs along the rod match it closely.
             var rods: [MeshSlicer.Disc] = []
@@ -276,7 +291,7 @@ public enum SLASupports {
                 let d = length > 1e-9 ? run/length*(simd_length(axis)/axis.z-1)*r : .zero
                 for k in [-1.0,0,1] { rods.append(MeshSlicer.Disc(x: c.x+d.x*k,y: c.y+d.y*k,r: r)) }
             }
-            return rods + pillars.compactMap { p in
+            return rods + shafts.compactMap { p in
                 guard let radius = p.radius(at:z,settings:s) else { return nil }
                 return MeshSlicer.Disc(x:p.x,y:p.y,r:radius)
             }
@@ -288,11 +303,13 @@ public enum SLASupports {
         if plan.usesComponentGeometry { return plan.components.reduce(0) { $0 + volume($1) } }
         let s = plan.settings
         var total = 0.0
-        for p in plan.pillars {
+        for p in plan.shafts {
             let sections = p.sections(settings:s)
             for (a,b) in zip(sections,sections.dropFirst()) {
                 total += Double.pi*(b.z-a.z)/3*(a.radius*a.radius+a.radius*b.radius+b.radius*b.radius)
             }
+        }
+        for p in plan.pillars {
             if let head = p.head {
                 let a = p.shaftRadius ?? s.pillarRadius, b = p.tipRadius ?? s.tipRadius
                 total += Double.pi*simd_distance(head.knee,head.tip)/3*(a*a+a*b+b*b)
@@ -308,6 +325,7 @@ public enum SLASupports {
         let pillars = plans.flatMap(\.pillars)
         guard pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
         var result = Plan(settings: first.settings, lift: lift, pillars: pillars)
+        result.trunks = plans.flatMap(\.trunks)
         result.components = plans; result.usesComponentGeometry = true
         result.braces = plans.flatMap(\.braces); result.objectIDs = Set(plans.flatMap(\.objectIDs))
         var diagnostics = Plan.Diagnostics(analysisPitch: 0, analyzedLayers: 0, unresolvedStarts: 0)
@@ -349,6 +367,7 @@ public enum SLASupports {
         }
         var result = Plan(settings:settings,lift:settings.padThickness+settings.elevation,pillars:plans.flatMap(\.pillars))
         guard result.pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
+        result.trunks = plans.flatMap(\.trunks)
         var diagnostics=Plan.Diagnostics(analysisPitch:0.5,analyzedLayers:0,unresolvedStarts:0)
         for plan in plans {
             if let d=plan.diagnostics {
@@ -370,7 +389,7 @@ public enum SLASupports {
         }
         result.diagnostics=diagnostics
         result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
-        result.pad = try SupportRaft.layout(centers:result.pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
+        result.pad = try SupportRaft.layout(centers:result.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
             radius:settings.padRadius,height:settings.padThickness,
             pillarRadius:settings.maximumPillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
         return result

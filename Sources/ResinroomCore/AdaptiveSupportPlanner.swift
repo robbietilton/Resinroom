@@ -42,7 +42,7 @@ enum AdaptiveSupportPlanner {
         if let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) {
             guard edited else { return known.plan }
             effective = known.density
-            plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,base:known.plan.pillars,isCancelled:isCancelled)
+            plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,base:known.plan.unbundled,isCancelled:isCancelled)
         } else {
             plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
             // Within 5% is close enough for a provisional target, and each pass replans the part.
@@ -53,7 +53,7 @@ enum AdaptiveSupportPlanner {
                 plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
             }
             let base = plan
-            if edited { plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,base:base.pillars,isCancelled:isCancelled) }
+            if edited { plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,base:base.unbundled,isCancelled:isCancelled) }
             AdaptivePlanMemo.shared.remember(plan:finished(base),density:effective,objects:objects,thickness:thickness,settings:settings)
         }
         return finished(plan)
@@ -128,7 +128,10 @@ enum AdaptiveSupportPlanner {
         }
         let cone=min(s.tipLength,(top-bottom)/(pillar.onPart ? 2:1))
         guard world.isClear(pillar,settings:s,lift:lift,lowerContact:bottom-lift,upperContact:top-lift+cone) else { return nil }
-        // Check the tip itself, except right at the surface it's meant to touch.
+        return tipIsClear(from:p,out:out,length:length,tip:tip,stem:stem,world:world) ? pillar:nil
+    }
+    /// Checks a leaning tip against the part, except right at the surface it's meant to touch.
+    static func tipIsClear(from p:SIMD3<Double>,out:SIMD3<Double>,length:Double,tip:Double,stem:Double,world:SupportGeometry) -> Bool {
         let steps=max(2,Int(ceil(length/0.25)))
         let spin=simd_normalize(simd_cross(out,abs(out.z)<0.9 ? SIMD3(0,0,1):SIMD3(1,0,0))),spin2=simd_cross(out,spin)
         let skip=tip*tan(maximumTipLean)+0.1
@@ -138,10 +141,10 @@ enum AdaptiveSupportPlanner {
             let r=tip+(stem-tip)*along/length,c=p+out*along
             for k in 0..<8 {
                 let a=Double(k)*Double.pi/4
-                if world.contains(c+(spin*cos(a)+spin2*sin(a))*r) { return nil }
+                if world.contains(c+(spin*cos(a)+spin2*sin(a))*r) { return false }
             }
         }
-        return pillar
+        return true
     }
     /// Builds one support from a surface point down to the part below or the pad. Nil if it can't stand there.
     static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
@@ -353,7 +356,10 @@ enum AdaptiveSupportPlanner {
         guard pillars.count<=50_000 else { throw ModelError.invalid("This part would need more than 50,000 adaptive supports.") }
         // Re-slice the actual model together with its pillar profiles. Repair
         // missed starts once, then independently check the replacement result.
-        let provisional=SLASupports.Plan(settings:s,lift:lift,pillars:pillars)
+        let separate=pillars
+        let bundled=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world,thickness:thickness):(pillars:separate,trunks:[])
+        var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
+        provisional.trunks=bundled.trunks
         let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         var repairs=0
         for issue in issues {
@@ -362,7 +368,9 @@ enum AdaptiveSupportPlanner {
             guard let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z+1e-5,radius:0),hit.facesDown else { continue }
             if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
         }
-        var plan=SLASupports.Plan(settings:s,lift:lift,pillars:pillars)
+        // Repairs are extra anchors, added after bundling and never joined to a trunk.
+        var plan=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars+pillars.dropFirst(separate.count))
+        plan.trunks=bundled.trunks;plan.unbundled=pillars
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
         let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:1,isCancelled:isCancelled)
@@ -373,9 +381,9 @@ enum AdaptiveSupportPlanner {
         plan.diagnostics?.skippedOverhangArea=Double(skipped.count)*samplePitch*samplePitch
         plan.diagnostics?.rejectedPins=rejectedPins
         guard !pillars.isEmpty else { return plan }
-        plan.pad=try SupportRaft.layout(centers:pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
+        plan.pad=try SupportRaft.layout(centers:plan.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
                                        height:s.padThickness,pillarRadius:s.maximumPillarRadius,beveled:s.padBevel,isCancelled:isCancelled)
-        if s.bracing { plan.braces=SLASupports.braces(for:pillars,settings:s,lift:lift,world:world) }
+        if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
         try check()
         return plan
     }

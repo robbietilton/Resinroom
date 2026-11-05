@@ -422,7 +422,8 @@ final class SupportEditsTests: XCTestCase {
         }
     }
     func testAutomaticLeanMeetsTheSlopeWithinTheLimit() throws {
-        let leaning = try automatic(rotation: SIMD3(35,0,0)).1.pillars.compactMap(\.head)
+        // Surface-following leans: tips joined to a trunk aim at the trunk instead, and have their own test.
+        let leaning = try automatic(rotation: SIMD3(35,0,0)).1.pillars.filter { !$0.joined }.compactMap(\.head)
         for head in leaning {
             let lean = acos(simd_normalize(head.contact-head.knee).z)
             XCTAssertLessThanOrEqual(lean,AdaptiveSupportPlanner.maximumTipLean+1e-6)
@@ -550,5 +551,107 @@ final class SupportEditsTests: XCTestCase {
         let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
         let report = try XCTUnwrap(SupportReport.make(parts: [object.id],entries: [entry]))
         XCTAssertTrue(report.warnings.contains { $0.contains("suction cup") })
+    }
+    // MARK: Bundling
+    private func bundled(rotation: SIMD3<Float> = SIMD3(35,0,0), preset: SLASupports.Settings.Preset = .medium, x: Float = 0) throws -> (SceneObject,SLASupports.Plan) {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = rotation; object.centerOnPlate(); object.transform.position.x += x
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: preset))
+        return (object,try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05))
+    }
+    func testNearbyTallSupportsShareTrunksWithoutMovingContacts() throws {
+        let (object,plan) = try bundled()
+        var separate = object.supports!.settings; separate.bundling = false
+        let alone = try SLASupports.plan([object],settings: separate,thickness: 0.05)
+        XCTAssertFalse(plan.trunks.isEmpty)
+        XCTAssertEqual(plan.pillars.count,alone.pillars.count,"Same number of contacts")
+        for (a,b) in zip(plan.pillars,alone.pillars) { XCTAssertLessThan(simd_distance(a.contactPoint,b.contactPoint),1e-6) }
+        XCTAssertLessThan(plan.shafts.count,alone.shafts.count)
+        XCTAssertLessThan(SLASupports.volume(plan),SLASupports.volume(alone))
+        XCTAssertTrue(alone.trunks.isEmpty && alone.pillars.allSatisfy { !$0.joined },"The switch turns it off")
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+        XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
+    }
+    func testBundlesFollowTheRules() throws {
+        for preset in SLASupports.Settings.Preset.allCases {
+            let (object,plan) = try bundled(preset: preset)
+            let world = SupportGeometry([object]), lift = plan.lift
+            var members: [SIMD2<Double>: Int] = [:]
+            for p in plan.pillars where p.joined {
+                XCTAssertTrue(p.role == .overhang || p.role == .stabilization,"Heavily loaded supports stay separate")
+                let head = try XCTUnwrap(p.head)
+                XCTAssertLessThanOrEqual(acos(simd_normalize(head.contact-head.knee).z),SupportBundler.lean+1e-6,"Tip stays printable")
+                XCTAssertFalse(world.contains(head.knee-SIMD3(0,0,lift)),"Junction is outside the part")
+                members[SIMD2(p.x,p.y),default: 0] += 1
+            }
+            for trunk in plan.trunks {
+                let count = try XCTUnwrap(members[SIMD2(trunk.x,trunk.y)],"Every trunk has tips")
+                XCTAssertTrue((2...SupportBundler.maximumMembers).contains(count))
+                XCTAssertEqual(trunk.bottom,plan.settings.padThickness,"Trunks stand on the pad")
+                XCTAssertNil(world.highestSurface(belowX: trunk.x,y: trunk.y,z: trunk.top-lift,radius: 0),"Nothing of the part under a trunk")
+                XCTAssertFalse(world.contains(SIMD3(trunk.x,trunk.y,(trunk.top+trunk.bottom)/2-lift)))
+                XCTAssertGreaterThan(trunk.shaftRadius ?? 0,plan.settings.pillarRadius*0.8,"Thicker than the tips it carries")
+            }
+            XCTAssertEqual(members.count,plan.trunks.count)
+        }
+    }
+    func testTipsConnectToTheirTrunkInEverySlice() throws {
+        let plan = try bundled().1
+        func solid(_ q: SIMD3<Double>) -> Bool { plan.discs(at: q.z).contains { hypot($0.x-q.x,$0.y-q.y) <= $0.r+1e-6 } }
+        let p = try XCTUnwrap(plan.pillars.first { $0.joined }), head = try XCTUnwrap(p.head)
+        for i in 0...20 { XCTAssertTrue(solid(head.knee+(head.tip-head.knee)*(Double(i)/20)),"Tip at step \(i)") }
+        // From the junction, the shared trunk carries on down to the pad.
+        for z in stride(from: head.knee.z,to: plan.settings.padThickness,by: -1) { XCTAssertTrue(solid(SIMD3(p.x,p.y,z)),"Trunk at \(z)") }
+        XCTAssertTrue(try XCTUnwrap(try plan.mesh()).positions.contains { simd_distance($0,SIMD3<Float>(head.tip-SIMD3(0,0,plan.lift))) < 0.5 })
+    }
+    func testPadSitsUnderTrunksNotJoinedTips() throws {
+        let plan = try bundled().1
+        for trunk in plan.trunks { XCTAssertTrue(plan.discs(at: 0.5).contains { hypot($0.x-trunk.x,$0.y-trunk.y) <= $0.r }) }
+    }
+    func testMovingAPartKeepsItsBundlesRelativeToIt() throws {
+        let a = try bundled().1, b = try bundled(x: 7.3).1
+        XCTAssertEqual(a.trunks.count,b.trunks.count)
+        for (p,q) in zip(a.trunks,b.trunks) { XCTAssertEqual(q.x-p.x,7.3,accuracy: 1e-3) }
+    }
+    func testRemovingATipLeavesOtherTipsAndTrunks() throws {
+        var (object,before) = try bundled()
+        let target = try XCTUnwrap(before.pillars.first { $0.joined })
+        let contact = SIMD3<Float>(target.contactPoint-SIMD3(0,0,before.lift))
+        let local = try XCTUnwrap(SupportEditing.owner(of: contact,among: [object])).local
+        object.supports?.edits.removeSupport(at: local)
+        let after = try plan(object)
+        let tipsBefore = tips(before), tipsAfter = tips(after)
+        XCTAssertEqual(tipsBefore.filter { a in !tipsAfter.contains { simd_distance(a,$0) < 0.001 } }.count,1,"Only the clicked one goes")
+        XCTAssertLessThanOrEqual(tipsAfter.count,tipsBefore.count)
+        object.supports?.edits = .init()
+        XCTAssertEqual(tips(try plan(object)),tipsBefore,"Clearing edits restores the plan")
+        XCTAssertEqual(try plan(object).trunks.count,before.trunks.count)
+    }
+    func testInstantRemoveDropsAnEmptyTrunk() throws {
+        let (object,_) = try bundled()
+        let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
+        var current = entry.plan
+        let axis = try XCTUnwrap(current.pillars.first { $0.joined })
+        let group = current.pillars.filter { $0.joined && $0.x == axis.x && $0.y == axis.y }
+        let start = current.trunks.count
+        for (i,member) in group.enumerated() {
+            let contact = SIMD3<Float>(member.contactPoint-SIMD3(0,0,current.lift))
+            current = try XCTUnwrap(SupportEditing.removing(contact: contact,from: entry.replacing(plan: current)))
+            XCTAssertEqual(current.trunks.count,i == group.count-1 ? start-1:start)
+        }
+        XCTAssertNotNil(try current.mesh())
+    }
+    func testAPlacedSupportKeepsItsOwnShaft() throws {
+        var (object,_) = try bundled()
+        let b = object.mesh.bounds, local = SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.minimum.z)
+        object.supports?.edits.addPin(local)
+        XCTAssertFalse(try placed(try plan(object),at: object,local).joined)
+    }
+    func testBundlesAreDeterministicAndOldSettingsStillDecode() throws {
+        XCTAssertEqual(try bundled().1.trunks.map(\.x),try bundled().1.trunks.map(\.x))
+        let data = Data(#"{"spacing":3}"#.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(SLASupports.Settings.self,from: data).bundling)
+        var off = SLASupports.Settings(preset: .light); off.bundling = false
+        XCTAssertEqual(off.preset,.light,"Turning it off doesn't make the level Custom")
     }
 }

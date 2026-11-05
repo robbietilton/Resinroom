@@ -142,7 +142,7 @@ public enum AutoPreparer {
         }
         // Recheck actual pad/contact extents, not just the packing envelopes.
         let halfX = Double(BuildPlate.size.x/2), halfY = Double(BuildPlate.size.y/2)
-        for p in plan.pillars {
+        for p in plan.shafts {
             let radius = p.onPart ? (p.shaftRadius ?? settings.pillarRadius) : Double(padRadius)
             guard abs(p.x)+radius <= halfX+0.001, abs(p.y)+radius <= halfY+0.001,
                   p.top <= Double(BuildPlate.size.z)+0.001 else {
@@ -152,8 +152,8 @@ public enum AutoPreparer {
         for object in arranged {
             let b = object.worldBounds
             guard plan.pillars.contains(where: {
-                $0.x >= Double(b.minimum.x)-0.001 && $0.x <= Double(b.maximum.x)+0.001 &&
-                $0.y >= Double(b.minimum.y)-0.001 && $0.y <= Double(b.maximum.y)+0.001
+                $0.contactPoint.x >= Double(b.minimum.x)-0.001 && $0.contactPoint.x <= Double(b.maximum.x)+0.001 &&
+                $0.contactPoint.y >= Double(b.minimum.y)-0.001 && $0.contactPoint.y <= Double(b.maximum.y)+0.001
             }) else {
                 throw ModelError.invalid("No support contacts were found for \(object.name). Check the mesh before preparing it.")
             }

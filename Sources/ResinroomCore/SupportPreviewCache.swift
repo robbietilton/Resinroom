@@ -114,7 +114,7 @@ public struct SupportPreviewCache {
         if !request.obstacles.isEmpty {
             let world = SupportGeometry(request.obstacles), s = request.settings, lift = s.padThickness + s.elevation
             var samples = 0
-            for p in plan.pillars {
+            for p in plan.shafts {
                 if isCancelled() { throw CancellationError() }
                 let sections = p.sections(settings: s)
                 for (a, b) in zip(sections, sections.dropFirst()) {
