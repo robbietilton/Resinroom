@@ -24,7 +24,7 @@ Automatic supports go straight up to flat undersides. On slopes, most tips lean 
 
 Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
 
-**Edit Supports** (at the bottom of the Supports settings, which open when you click Supports in the parts list) changes where supports go on one part:
+Selecting Supports in the parts list adds four tools to the bottom of the floating tools on the left, which change where supports go on one part:
 
 The panel has four icons, with names on hover:
 
@@ -35,7 +35,7 @@ The panel has four icons, with names on hover:
 
 **OK** (Return) keeps your changes and **Cancel** (Esc) restores the part as it was when you opened Edit Supports. Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Clear Custom Edits**, which appears under Edit Supports once a selected part has changes, to clear them. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
 
-The panel on the right lists every part with its steps, like layers and their effects. Each row has an eye to hide or show it, and parts expand and collapse. Click a step to open its settings over the model. The bar at the bottom imports, duplicates and adds a step; the trash deletes the selected step, or the selected parts when no step is selected. Supports can only be hidden, not deleted. They never change the imported model, so turning one off or deleting it restores the original:
+The panel on the right lists every part with its steps, like layers and their effects. Each row has an eye to hide or show it, and parts expand and collapse. Double-click a part's name to rename it, and right-click any row for its actions. Click a step to open its settings over the model. The bar at the bottom imports, duplicates and adds a step; the trash deletes the selected step, or the selected parts when no step is selected. Supports can only be hidden, not deleted. They never change the imported model, so turning one off or deleting it restores the original:
 
 - **Hollow**: makes the part a shell with the wall thickness you choose. The cavity gets its own supports, and it needs a hole near its lowest point or it can act as a suction cup.
 - **Holes**: click **Edit Holes**, then click the part to add a hole at the size you've set, or click a hole to remove it. A hole goes through the wall to the first open space, which in a solid part means right through.

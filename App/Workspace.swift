@@ -274,6 +274,15 @@ final class Workspace: ObservableObject {
         case .holes: return part.adjustments.holes == nil ? nil : step
         }
     }
+    func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].name != name else { return }
+        change { objects in objects[i].name = name }
+    }
+    func setVisible(_ visible: Bool, _ id: UUID) {
+        guard busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].isVisible != visible else { return }
+        change { objects in objects[i].isVisible = visible }
+    }
     func setSupportsEnabled(_ enabled: Bool, on id: UUID) {
         guard busyMessage == nil, interactionStart == nil else { return }
         change { objects in for i in objects.indices where objects[i].id == id { objects[i].supports?.enabled = enabled } }

@@ -86,20 +86,20 @@ struct WorkspaceView: View {
                                 }
                                 if workspace.tool == .supports, workspace.busyMessage == nil {
                                     SupportToolPanel(workspace:workspace)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool == .holes, workspace.busyMessage == nil {
                                     HoleToolPanel(workspace:workspace)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if !workspace.tool.editsPart, workspace.selectedStep != nil, workspace.busyMessage == nil {
                                     StepSettingsPanel(workspace:workspace)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool.isTransform, workspace.selectedStep == nil,
                                    !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     QuickTransformPanel(workspace:workspace,tool:workspace.tool)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                        .padding(.leading,60).padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
                                     TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
@@ -377,7 +377,32 @@ private struct ViewportToolDock: View {
                 dockButton("square.grid.3x3","Arrange all visible parts with support clearance",action:workspace.arrange)
                 dockButton("wand.and.stars","Auto-prepare all visible parts: choose orientations, arrange and add supports. Undo restores the previous plate.",action:workspace.autoPrepare)
             }.disabled(workspace.visibleObjects.isEmpty)
+            if workspace.tool == .supports || workspace.selectedStep == .supports { supportTools }
         }.disabled(workspace.busyMessage != nil)
+    }
+    /// Shown while Supports is selected. Picking one starts editing, with OK and Cancel in the panel beside it.
+    private var supportTools: some View {
+        group {
+            ForEach(SupportAction.allCases) { action in
+                Button {
+                    workspace.supportAction = action
+                    workspace.tool = .supports
+                } label: {
+                    SupportActionIcon(action:action).frame(width:36,height:34).contentShape(Rectangle())
+                }.buttonStyle(SurfaceButtonStyle(cornerRadius:7,selected:workspace.tool == .supports && workspace.supportAction == action))
+                    .help(action.rawValue).accessibilityLabel(action.rawValue)
+            }
+            if workspace.tool == .supports, workspace.supportAction.paint != nil { brushSize }
+        }.disabled(workspace.supportEditTarget?.supports?.enabled != true)
+    }
+    private var brushSize: some View {
+        VStack(spacing:4) {
+            Slider(value:$workspace.supportBrushRadius,in:0.5...15).controlSize(.small).labelsHidden()
+                .frame(width:110).rotationEffect(.degrees(-90)).frame(width:36,height:110)
+                .help("Brush size").accessibilityLabel("Brush size")
+            Text(workspace.supportBrushRadius.formatted(.number.precision(.fractionLength(1))))
+                .font(.system(size:10,design:.monospaced)).monospacedDigit().foregroundStyle(.secondary)
+        }.padding(.vertical,4)
     }
 }
 
@@ -386,6 +411,9 @@ private struct PartTree: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     @State private var collapsed = Set<UUID>()
+    @State private var renaming: UUID?
+    @State private var draft = ""
+    @FocusState private var nameFocused: Bool
     var body: some View {
         VStack(spacing:0) {
             ScrollView {
@@ -422,27 +450,69 @@ private struct PartTree: View {
                 .accessibilityLabel("Delete").disabled(!workspace.canDeleteFromPanel)
         }.padding(12)
     }
+    private func toggleCollapsed(_ id: UUID) {
+        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+    }
+    private func beginRename(_ object: SceneObject) { draft = object.name; renaming = object.id }
+    private func finishRename(_ id: UUID) {
+        guard renaming == id else { return }
+        renaming = nil
+        workspace.rename(id,to: draft)
+    }
     private func partRow(_ object: SceneObject) -> some View {
         let selected = workspace.selection.contains(object.id) && workspace.selectedStep == nil
-        return HStack(spacing:4) {
+        return HStack(spacing:6) {
             ObjectVisibilityEye(workspace:workspace,object:object).frame(width:22,height:24)
-            Button { if collapsed.contains(object.id) { collapsed.remove(object.id) } else { collapsed.insert(object.id) } } label: {
-                Image(systemName:collapsed.contains(object.id) ? "chevron.right":"chevron.down").font(.system(size:9,weight:.semibold))
-                    .frame(width:14,height:24).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(.secondary)
+            // Plain images, because a button inside a clickable row can lose its click to the row.
+            Image(systemName:collapsed.contains(object.id) ? "chevron.right":"chevron.down").font(.system(size:9,weight:.semibold))
+                .foregroundStyle(.secondary).frame(width:16,height:30).contentShape(Rectangle())
+                .onTapGesture { toggleCollapsed(object.id) }
+                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(collapsed.contains(object.id) ? "Expand \(object.name)" : "Collapse \(object.name)")
-            Text(object.name).font(.system(size:12)).lineLimit(1).truncationMode(.middle).foregroundStyle(object.isVisible ? .primary : .secondary)
+            Image(systemName:"cube").font(.system(size:15)).foregroundStyle(object.isVisible ? .primary : .secondary)
+            if renaming == object.id {
+                TextField("Name",text:$draft).textFieldStyle(.plain).font(.system(size:13,weight:.medium))
+                    .focused($nameFocused)
+                    .onAppear { nameFocused = true }
+                    .onSubmit { finishRename(object.id) }
+                    .onExitCommand { renaming = nil }
+                    .onChange(of:nameFocused) { _,focused in if !focused { finishRename(object.id) } }
+            } else {
+                Text(object.name).font(.system(size:13,weight:.medium)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(object.isVisible ? .primary : .secondary)
+            }
             Spacer(minLength:0)
             if object.isVisible && !BuildPlate.contains(object.worldBounds) {
                 Image(systemName:"exclamationmark.triangle.fill").font(.system(size:10)).foregroundStyle(.orange).help("Outside the build volume")
             }
-        }.padding(.horizontal,4).frame(minHeight:28)
+        }.padding(.horizontal,4).frame(minHeight:40)
             .background(selected ? AppTheme.controlBackground : (workspace.selection.contains(object.id) ? AppTheme.subtleSurface : Color.clear),in:RoundedRectangle(cornerRadius:6))
             .contentShape(Rectangle())
             .onTapGesture {
                 let flags = NSEvent.modifierFlags
                 workspace.selectPart(object.id,extend: flags.contains(.command) || flags.contains(.shift))
+                if NSApp.currentEvent?.clickCount == 2 { beginRename(object) }
             }
+            .contextMenu { partMenu(object) }
+    }
+    /// Actions apply to the clicked row, which may not be what's selected.
+    private func selecting(_ object: SceneObject, then action: () -> Void) {
+        if !workspace.selection.contains(object.id) { workspace.selection = [object.id] }
+        workspace.selectedStep = nil
+        action()
+    }
+    @ViewBuilder private func partMenu(_ object: SceneObject) -> some View {
+        Button("Rename") { beginRename(object) }
+        Button("Duplicate") { selecting(object) { workspace.duplicate() } }
+        Button(object.isVisible ? "Hide" : "Show") { workspace.setVisible(!object.isVisible,object.id) }
+        Divider()
+        Button("Center on Plate") { selecting(object) { workspace.center() } }
+        Button("Drop to Plate") { selecting(object) { workspace.drop() } }
+        Divider()
+        Button("Add Hollow") { workspace.selection = [object.id]; workspace.addHollow() }.disabled(object.adjustments.hollow != nil || !object.isVisible)
+        Button("Add Holes") { workspace.selection = [object.id]; workspace.addHoles() }.disabled(object.adjustments.holes != nil || !object.isVisible)
+        Divider()
+        Button("Delete") { selecting(object) { workspace.deleteSelection() } }
     }
     @ViewBuilder private func stepRows(_ object: SceneObject) -> some View {
         stepRow(object,.supports,"Supports",object.supports?.settings.displayName ?? "",enabled: object.supports?.enabled ?? false) {
@@ -462,18 +532,29 @@ private struct PartTree: View {
     private func stepRow(_ object: SceneObject, _ step: Workspace.PartStep, _ title: String, _ value: String, enabled: Bool, set: @escaping (Bool) -> Void) -> some View {
         let selected = workspace.selection.contains(object.id) && workspace.selectedStep == step
         return HStack(spacing:4) {
-            Button { set(!enabled) } label: {
-                Image(systemName:enabled ? "eye":"eye.slash").font(.system(size:11)).frame(width:22,height:22).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(.secondary)
-                .help(enabled ? "Turn \(title) off for this part" : "Turn \(title) on for this part")
+            Image(systemName:enabled ? "eye":"eye.slash").font(.system(size:11)).foregroundStyle(.secondary)
+                .frame(width:22,height:22).contentShape(Rectangle())
+                .onTapGesture { set(!enabled) }
+                .help(enabled ? "Hide \(title) on this part" : "Show \(title) on this part")
+                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("\(enabled ? "Hide" : "Show") \(title) on \(object.name)")
-            Text(title).font(.system(size:12)).foregroundStyle(enabled ? .primary : .secondary)
+            Text(title).font(.system(size:11)).foregroundStyle(enabled ? .primary : .secondary)
             Spacer(minLength:4)
-            Text(value).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
-        }.padding(.leading,18).padding(.trailing,8).frame(minHeight:26)
+            Text(value).font(.system(size:10)).foregroundStyle(.secondary).lineLimit(1)
+        }.padding(.leading,26).padding(.trailing,8).frame(minHeight:24)
             .background(selected ? AppTheme.accent.opacity(0.28) : Color.clear,in:RoundedRectangle(cornerRadius:6))
             .contentShape(Rectangle())
             .onTapGesture { workspace.selectStep(step,of:object.id) }
+            .contextMenu {
+                Button(enabled ? "Hide" : "Show") { set(!enabled) }
+                if step == .holes {
+                    Button("Edit Holes") { workspace.selectStep(step,of:object.id); workspace.tool = .holes }.disabled(!enabled || !object.isVisible)
+                }
+                if step != .supports {
+                    Divider()
+                    Button("Delete") { workspace.selectStep(step,of:object.id); workspace.deleteSelectedStep() }
+                }
+            }
     }
 }
 
@@ -630,8 +711,6 @@ private struct SupportToolPanel: View {
                     Text("Supports are off for this part.").font(.system(size:11)).foregroundStyle(.secondary)
                     Button("Turn on") { workspace.setEditedSupportsEnabled(true) }.buttonStyle(SurfaceButtonStyle())
                 } else {
-                    actions
-                    if workspace.supportAction.paint != nil { brush }
                     note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
                     footer(part.supports?.edits ?? .init())
                 }
@@ -644,27 +723,7 @@ private struct SupportToolPanel: View {
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
-    private var actions: some View {
-        HStack(spacing:6) {
-            ForEach(SupportAction.allCases) { action in
-                Button { workspace.supportAction = action } label: {
-                    SupportActionIcon(action:action).frame(maxWidth:.infinity,minHeight:30).contentShape(Rectangle())
-                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.supportAction == action))
-                    .help(action.rawValue)
-                    .accessibilityLabel(action.rawValue)
-                    .accessibilityAddTraits(workspace.supportAction == action ? .isSelected : [])
-            }
-        }
-    }
     private var confirmation: some View { EditToolConfirmation(workspace:workspace) }
-    private var brush: some View {
-        HStack(spacing:8) {
-            Text("Brush").font(.system(size:11)).foregroundStyle(.secondary)
-            Slider(value:$workspace.supportBrushRadius,in:0.5...15).controlSize(.small).labelsHidden()
-            Text("\(workspace.supportBrushRadius.formatted(.number.precision(.fractionLength(1)))) mm")
-                .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
-        }
-    }
     private func note(_ text: String,warn: Bool) -> some View {
         Text(text).font(.system(size:11)).foregroundStyle(warn ? AppTheme.warning : Color.secondary)
             .fixedSize(horizontal:false,vertical:true)
@@ -1050,12 +1109,6 @@ struct SupportSettingsView: View {
             }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil)
             groupDivider
             VStack(spacing: 6) {
-                editButton("Edit Supports",selected: workspace.tool == .supports) {
-                    workspace.tool = workspace.tool == .supports ? .move : .supports
-                }
-                .disabled(workspace.supportEditTarget?.supports?.enabled != true || workspace.busyMessage != nil)
-                .help(workspace.supportEditTarget == nil ? "Select just one part to edit its supports" : "Add, remove or paint where supports go")
-                .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
                 if workspace.selectionHasSupportEdits {
                     editButton("Clear Custom Edits",selected: false,action: workspace.clearSupportEdits)
                         .disabled(workspace.busyMessage != nil)
