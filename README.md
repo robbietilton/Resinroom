@@ -24,7 +24,7 @@ Automatic supports go straight up to flat undersides. On slopes, most tips lean 
 
 Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
 
-**Edit Supports** (at the bottom of the Supports section in the left panel) changes where supports go on one part:
+**Edit Supports** (at the bottom of the Supports settings, which open when you click Supports in the parts list) changes where supports go on one part:
 
 The panel has four icons, with names on hover:
 
@@ -46,7 +46,7 @@ A hole only vents the part once it has printed, so put it near the lowest point 
 
 ## Auto-prepare
 
-In Prepare, **Auto-prepare** sits immediately to the right of Arrange. It searches orientations, packs with support clearance and generates supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.
+In Prepare, **Auto-prepare** (the wand) sits below Arrange in the floating tools on the viewport's left. It searches orientations, packs with support clearance and generates supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.
 
 Orientation search evaluates72 candidates, refines the best12 using cross-sections, keeps compact alternatives and checks up to8 distinct layouts for support feasibility. It compares up to3 valid layouts using geometric orientation scores plus estimated generated support volume. Arrange first preserves orientations; when placement fails it tries rotations, with configured support-pad clearance.
 
