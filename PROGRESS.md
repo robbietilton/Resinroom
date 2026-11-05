@@ -1906,3 +1906,5 @@ Part steps: Hollow and Holes (2026-11-05): user's design: Photoshop-like non-des
 - Limits: non-uniform scale isn't accounted for in the wall (uses the uniform scale). Inner corners round off to about the grid size. Holes are straight, at most 64 shown per part. X-ray view doesn't show holes. Nothing printed. Holes in supports aren't checked: a pillar can pass through where a hole opens if it stands away from it.
 - Environment: the Rust toolchain in /private/tmp/resinroom-rustup was cleared by the system and had to be reinstalled (stable, minimal, there, not system-wide). If a build fails with a rustup error, that's why.
 
+Resin selector look (2026-11-05, user chose from five mocks): plain-text breadcrumb in the top bar, "Photon P1 / resin", with no box. One click opens the resin list directly, with Material Details… at the bottom for exposure and temperature. Not seen on screen by me; spacing beside the printer control may need adjusting.
+

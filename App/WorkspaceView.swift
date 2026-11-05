@@ -21,9 +21,11 @@ struct WorkspaceView: View {
         VStack(spacing: 0) {
             ZStack {
                 HStack(spacing: 14) {
-                HeaderPrinterControl(store: printers,printer: printers.link)
-                    .padding(.leading,60)
-                HeaderMaterialControl(workspace: workspace)
+                HStack(spacing: 8) {
+                    HeaderPrinterControl(store: printers,printer: printers.link)
+                    Text("/").font(.system(size:13)).foregroundStyle(.tertiary)
+                    HeaderMaterialControl(workspace: workspace)
+                }.padding(.leading,60)
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
@@ -508,31 +510,34 @@ private struct PartStepsView: View {
 /// Resin applies to the whole plate, so it sits beside the printer rather than with a part's settings.
 struct HeaderMaterialControl: View {
     @ObservedObject var workspace: Workspace
-    @State private var open = false
-    private var options: [DropdownOption] {
-        var options = [DropdownOption("", workspace.isLoadingMaterials ? "Loading materials…" : "Select material")]
-        if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
-            options.append(DropdownOption(saved.id, saved.label + " (saved)"))
-        }
-        options += workspace.materials.map { DropdownOption($0.id, $0.label) }
-        return options
-    }
+    @State private var showingDetails = false
     var body: some View {
-        Button { open.toggle() } label: {
-            HStack(spacing:6) {
+        Menu {
+            if workspace.isLoadingMaterials { Text("Loading materials…") }
+            // A material saved with a project can be missing from this computer's library.
+            if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
+                Button { } label: { Label(saved.label + " (saved)",systemImage: "checkmark") }
+            }
+            ForEach(workspace.materials,id: \.id) { profile in
+                Button { workspace.selectMaterial(profile.id) } label: {
+                    if profile.id == workspace.material?.id { Label(profile.label,systemImage: "checkmark") } else { Text(profile.label) }
+                }
+            }
+            if workspace.material != nil {
+                Divider()
+                Button("Material Details…") { showingDetails = true }
+            }
+        } label: {
+            // Plain text, so it reads as part of "Photon P1 / resin". The arrow is what says it's a menu.
+            HStack(spacing:4) {
                 Text(workspace.material?.label ?? "Select material").font(.system(size:13)).lineLimit(1).truncationMode(.tail)
-                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold)).foregroundStyle(.secondary)
-            }.padding(.horizontal,12).frame(maxWidth:220,minHeight:HeaderControlMetrics.height)
-                .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
-        }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
-            .fixedSize(horizontal:true,vertical:false)
+                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold))
+            }.foregroundStyle(.secondary).frame(maxWidth:240).contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help("Resin for this plate")
             .disabled(workspace.busyMessage != nil)
-            .popover(isPresented:$open,arrowEdge:.bottom) {
+            .popover(isPresented:$showingDetails,arrowEdge:.bottom) {
                 VStack(alignment:.leading,spacing:10) {
-                    NeutralDropdown(selection:Binding(get: { workspace.material?.id ?? "" },set:workspace.selectMaterial),
-                                    options:options,label:"Material",fontSize:11)
-                        .disabled(workspace.isLoadingMaterials)
                     if let profile = workspace.material {
                         Text(profile.resin).font(.subheadline.bold())
                         LabeledContent("Layer height",value:"\(profile.layerHeight.formatted()) mm")
