@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// Per-independent-group preview cache. Visibility is deliberately absent from cache keys.
 public struct SupportPreviewCache {
@@ -130,6 +131,16 @@ public struct SupportPreviewCache {
                             }
                         }
                     }
+                }
+            }
+            for p in plan.pillars {
+                guard let head = p.head else { continue }
+                let steps = max(1,Int(ceil(simd_distance(head.knee,head.tip)/0.25)))
+                for step in 0...steps {
+                    let t = Double(step)/Double(steps)
+                    let along: SIMD3<Double> = (head.tip-head.knee)*t
+                    let q: SIMD3<Double> = head.knee+along-SIMD3<Double>(0,0,lift)
+                    if world.contains(q) { throw ModelError.invalid("Supports intersect another object. Move the parts apart or use a shared support recipe.") }
                 }
             }
             for brace in plan.braces where !world.isClear(brace, radius: s.braceRadius, lift: lift) {

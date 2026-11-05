@@ -475,7 +475,6 @@ private struct SupportToolPanel: View {
                     actions
                     if workspace.supportAction.paint != nil { brush }
                     note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
-                    SupportWarningList(warnings: workspace.selectedSupportReport?.warnings ?? [])
                     footer(part.supports?.edits ?? .init())
                 }
             } else {

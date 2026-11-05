@@ -1000,7 +1000,7 @@ enum SupportAction: String, CaseIterable, Identifiable {
     }
     var hint: String {
         switch self {
-        case .add: "Click a surface that faces down to add a support. Orbit under the part to reach it."
+        case .add: "Click to add a support"
         case .remove: "Click a support to delete it."
         case .paintMore: "Drag over an area to get more supports there. Hold ⇧ to erase."
         case .paintNone: "Drag over an area to keep supports off it. Hold ⇧ to erase."

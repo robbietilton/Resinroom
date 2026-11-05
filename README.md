@@ -28,7 +28,7 @@ Supported objects can have different lift heights; objects with supports turned 
 
 The panel has four icons, with names on hover:
 
-- **Add**: click a surface that faces down. Added supports stay, even at another level or inside a no-support area.
+- **Add**: click any surface that faces down or to the side. The tip leans over to meet the surface, up to 45° from vertical, or goes straight up to a flat underside. Added supports stay, even at another level or inside a no-support area.
 - **Remove**: click a support to delete it. The planner won't put it back.
 - **Paint more**: drag over an area to get about twice as many supports there.
 - **Paint none**: drag over an area to keep supports off it.

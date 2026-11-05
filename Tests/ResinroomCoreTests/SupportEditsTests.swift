@@ -14,7 +14,7 @@ final class SupportEditsTests: XCTestCase {
         try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
     }
     private func tips(_ plan: SLASupports.Plan) -> [SIMD3<Double>] {
-        plan.pillars.map { SIMD3($0.x,$0.y,($0.contactZ ?? $0.top)-plan.lift) }
+        plan.pillars.map { $0.contactPoint-SIMD3(0,0,plan.lift) }
     }
     /// A point on the part's underside, in its own coordinates.
     private func underside(_ object: SceneObject, x: Float = 0.5, y: Float = 0.5) -> SIMD3<Float> {
@@ -134,11 +134,11 @@ final class SupportEditsTests: XCTestCase {
         let object = try part()
         let world = object.worldBounds, x = (world.minimum.x+world.maximum.x)/2, y = (world.minimum.y+world.maximum.y)/2
         let up = try XCTUnwrap(SupportEditing.surface(objects: [object],origin: SIMD3(x,y,-50),direction: SIMD3(0,0,1)))
-        XCTAssertTrue(up.facesDown)
+        XCTAssertTrue(up.canTakeSupport)
         XCTAssertEqual(up.world.z,world.minimum.z,accuracy: 0.001)
         XCTAssertEqual(up.local.z,object.mesh.bounds.minimum.z,accuracy: 0.001)
         let down = try XCTUnwrap(SupportEditing.surface(objects: [object],origin: SIMD3(x,y,500),direction: SIMD3(0,0,-1)))
-        XCTAssertFalse(down.facesDown)
+        XCTAssertFalse(down.canTakeSupport)
         XCTAssertNil(try SupportEditing.surface(objects: [object],origin: SIMD3(x+500,y,500),direction: SIMD3(0,0,-1)))
     }
     func testPillarPickFindsTheSupportAtItsDisplayedPosition() throws {
@@ -287,5 +287,123 @@ final class SupportEditsTests: XCTestCase {
         let results = LayerResults(count: 4)
         for (i,lit) in [5,0,5,0].enumerated() { results.set(i,layer(lit)) }
         XCTAssertEqual(results.finished.map(\.litPixels),[5,0,5],"A blank layer in the middle is a real problem to report")
+    }
+    // MARK: Leaning tips
+    private func tall(rotation: SIMD3<Float> = .zero) -> SceneObject {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = rotation
+        object.centerOnPlate(); object.transform.position.z += 12
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        return object
+    }
+    /// A point on the +X side wall, halfway up, in the part's own coordinates.
+    private func wallPoint(_ object: SceneObject) -> SIMD3<Float> {
+        let b = object.mesh.bounds
+        return SIMD3(b.maximum.x,(b.minimum.y+b.maximum.y)/2,(b.minimum.z+b.maximum.z)/2)
+    }
+    private func placed(_ plan: SLASupports.Plan, at object: SceneObject, _ local: SIMD3<Float>) throws -> SLASupports.Pillar {
+        let w = object.transform.matrix*SIMD4(local,1), world = SIMD3<Double>(Double(w.x),Double(w.y),Double(w.z))
+        return try XCTUnwrap(plan.pillars.first { simd_distance($0.contactPoint-SIMD3(0,0,plan.lift),world) < 0.01 })
+    }
+    func testSupportCanBePlacedOnASideWall() throws {
+        var object = tall()
+        let local = wallPoint(object)
+        object.supports?.edits.addPin(local)
+        let result = try plan(object)
+        XCTAssertEqual(result.diagnostics?.rejectedPins,0)
+        let pillar = try placed(result,at: object,local), head = try XCTUnwrap(pillar.head)
+        let wall = Double(object.worldBounds.maximum.x)
+        XCTAssertGreaterThan(pillar.x-(pillar.shaftRadius ?? 0),wall,"The shaft stands clear of the wall")
+        XCTAssertEqual(pillar.y,head.contact.y,accuracy: 0.001,"A +X wall leans the tip only in X")
+        let axis = simd_normalize(head.contact-head.knee)
+        XCTAssertEqual(axis.z,cos(AdaptiveSupportPlanner.maximumTipLean),accuracy: 0.001,"Leans as far as allowed toward a wall")
+        XCTAssertLessThan(head.tip.x,wall,"The tip runs slightly into the part")
+        XCTAssertEqual(result.diagnostics?.unresolvedStarts,0)
+    }
+    func testLeaningTipIsInTheSlicesFromKneeToWall() throws {
+        var object = tall()
+        let local = wallPoint(object)
+        object.supports?.edits.addPin(local)
+        let result = try plan(object)
+        let pillar = try placed(result,at: object,local), head = try XCTUnwrap(pillar.head)
+        func covers(_ q: SIMD3<Double>) -> Bool {
+            result.discs(at: q.z).contains { hypot($0.x-q.x,$0.y-q.y) <= $0.r+1e-6 }
+        }
+        for i in 0...20 {
+            XCTAssertTrue(covers(head.knee+(head.tip-head.knee)*(Double(i)/20)),"Tip must be solid at step \(i)")
+        }
+        XCTAssertTrue(covers(SIMD3(pillar.x,pillar.y,pillar.top-0.01)),"Shaft reaches the knee")
+        XCTAssertFalse(covers(SIMD3(pillar.x,pillar.y,head.tip.z+0.5)),"Nothing above the tip")
+        // The widest slice of the tip spans the ellipse a 45° cut makes: longer along the lean.
+        let z = head.knee.z+0.01, discs = result.discs(at: z).filter { abs($0.y-pillar.y) < 0.01 && abs($0.x-pillar.x) < 2 }
+        let span = (discs.map { $0.x+$0.r }.max() ?? 0)-(discs.map { $0.x-$0.r }.min() ?? 0)
+        XCTAssertEqual(span,2*(pillar.shaftRadius ?? 0)/cos(AdaptiveSupportPlanner.maximumTipLean),accuracy: 0.03)
+    }
+    func testLeaningTipIsInThePreviewMeshAndResinEstimate() throws {
+        var object = tall()
+        let plain = try plan(object)
+        let local = wallPoint(object)
+        object.supports?.edits.addPin(local)
+        let result = try plan(object)
+        let head = try XCTUnwrap(try placed(result,at: object,local).head)
+        let mesh = try XCTUnwrap(try result.mesh())
+        let end = SIMD3<Float>(head.tip-SIMD3(0,0,result.lift))
+        XCTAssertTrue(mesh.positions.contains { simd_distance($0,end) < 0.3 },"Mesh reaches the wall, in plate space")
+        XCTAssertGreaterThan(SLASupports.volume(result),SLASupports.volume(plain))
+    }
+    func testFlatUndersideStaysStraightAndSlopesLeanLess() throws {
+        var flat = tall()
+        let under = underside(flat)
+        flat.supports?.edits.addPin(under)
+        XCTAssertNil(try placed(try plan(flat),at: flat,under).head,"Straight up to a surface facing straight down")
+        var sloped = tall(rotation: SIMD3(0,20,0))
+        let b = sloped.mesh.bounds, bottom = SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.minimum.z)
+        sloped.supports?.edits.addPin(bottom)
+        let head = try XCTUnwrap(try placed(try plan(sloped),at: sloped,bottom).head)
+        let axis = simd_normalize(head.contact-head.knee)
+        XCTAssertEqual(acos(axis.z)*180 / .pi,20,accuracy: 0.5,"Leans just enough to meet a 20° slope head-on")
+    }
+    func testLeaningTipFollowsThePartAndFailsCleanlyIfBlocked() throws {
+        var object = tall()
+        let local = wallPoint(object)
+        object.supports?.edits.addPin(local)
+        object.transform.rotation.z = 90
+        object.centerOnPlate(); object.transform.position.z += 12
+        XCTAssertNotNil(try placed(try plan(object),at: object,local).head)
+        // Too close to the plate for the tip's shoulder and the pad: no support, and it's reported.
+        var low = SceneObject(name: "Block",mesh: .calibrationBlock())
+        low.dropToPlate()
+        low.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        let b = low.mesh.bounds
+        low.supports?.edits.addPin(SIMD3(b.maximum.x,(b.minimum.y+b.maximum.y)/2,b.minimum.z+0.01))
+        XCTAssertNoThrow(try plan(low))
+    }
+    func testInstantAddMatchesFullPlanAndPickFindsTheTip() throws {
+        var object = tall()
+        let settings = object.supports!.settings
+        let entry = try SupportPreviewCache.build(.init(objects: [object],settings: settings,thickness: 0.05))
+        let local = wallPoint(object), w = object.transform.matrix*SIMD4(local,1), contact = SIMD3(w.x,w.y,w.z)
+        let quick = try XCTUnwrap(SupportEditing.adding(contact: contact,to: entry))
+        object.supports?.edits.addPin(local)
+        let full = try plan(object)
+        let a = try placed(quick,at: object,local), b = try placed(full,at: object,local)
+        XCTAssertEqual(a.x,b.x,accuracy: 0.001); XCTAssertEqual(a.top,b.top,accuracy: 0.001)
+        let placedPlan = SupportEditing.PlacedPlan(plan: full,storedTranslation: .zero,displayTranslation: .zero)
+        let head = try XCTUnwrap(b.head), middle = SIMD3<Float>((head.knee+head.contact)/2-SIMD3(0,0,full.lift))
+        let hit = try XCTUnwrap(SupportEditing.pillar(in: [placedPlan],origin: middle+SIMD3(0,-200,0),direction: SIMD3(0,1,0),tolerance: 0.05))
+        XCTAssertEqual(simd_distance(hit.contact,contact),0,accuracy: 0.01,"Clicking the leaning tip selects that support")
+        XCTAssertNotNil(hit.displayContact)
+        let removed = try XCTUnwrap(SupportEditing.removing(contact: contact,from: entry.replacing(plan: quick)))
+        XCTAssertEqual(removed.pillars.count,quick.pillars.count-1)
+    }
+    func testLeaningTipAddsPixelsToTheRealSlice() throws {
+        var object = tall()
+        let plain = try PlateSlice(objects: [object],thickness: 0.05,supports: nil)
+        let local = wallPoint(object)
+        object.supports?.edits.addPin(local)
+        let edited = try PlateSlice(objects: [object],thickness: 0.05,supports: nil)
+        let head = try XCTUnwrap(try placed(try XCTUnwrap(edited.supports),at: object,local).head)
+        let layer = Int((((head.knee.z+head.contact.z)/2)/0.05).rounded(.down))
+        XCTAssertGreaterThan(try edited.layer(layer).litPixels,try plain.layer(layer).litPixels,"The tip prints beside the wall")
     }
 }

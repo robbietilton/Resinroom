@@ -59,16 +59,73 @@ enum AdaptiveSupportPlanner {
     }
     static let minimumSpacing = 1.5
 
-    /// Builds one support from a surface point down to the part below or the pad. Nil if it can't stand there.
-    static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                       world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
-        let lift=s.padThickness+s.elevation
+    /// Tip and shaft radius of a support at `p`.
+    private static func dimensions(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings) -> (tip:Double,stem:Double) {
         let anchor=role == .anchor, strong=anchor || role == .reinforcement
         let tipBase = strong ? max(0.3,s.tipRadius*1.5) : (role == .stabilization ? s.tipRadius:s.tipRadius*0.75)
         let stemBase = strong ? s.maximumPillarRadius : (role == .stabilization ? s.pillarRadius:s.pillarRadius*0.8)
         let stem=min(s.maximumPillarRadius,max(0.35,stemBase)+min(0.15,max(0,p.z)*0.0015))
         // A tiny start should not acquire a touchpoint wider than its own sampled footprint.
-        let tip=min(stem*0.8,min(1,max(0.075,min(tipBase,area.map { sqrt($0/Double.pi)*0.7 } ?? tipBase))))
+        return (min(stem*0.8,min(1,max(0.075,min(tipBase,area.map { sqrt($0/Double.pi)*0.7 } ?? tipBase)))),stem)
+    }
+    /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
+    static let maximumTipLean=45.0 * .pi/180
+    /// A support the user placed: the tip leans toward the surface, as far as is printable and clear of the
+    /// part, so it can reach sloped faces and side walls. A surface that faces up can't take one.
+    static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+        guard let normal=world.surfaceNormal(near:p),normal.z<=0.05 else { return nil }
+        let offVertical=acos(min(1,max(-1,-normal.z))),ideal=min(offVertical,maximumTipLean),degree=Double.pi/180
+        if ideal>=5*degree {
+            let sideways=simd_normalize(SIMD2(normal.x,normal.y))
+            for lean in [ideal]+[30*degree,15*degree].filter({ $0<ideal-degree }) {
+                if let bent=bentPillar(at:p,toward:sideways,lean:lean,settings:s,world:world,thickness:thickness) { return bent }
+            }
+        }
+        return pillar(at:p,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
+    }
+    private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,settings s:SLASupports.Settings,
+                                   world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:.stabilization,area:nil,settings:s)
+        let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
+        let length=max(s.tipLength,stem*3),knee=p+out*length
+        // The tip's shoulder must fit above the pad.
+        guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
+        let hit=world.highestSurface(belowX:knee.x,y:knee.y,z:knee.z-0.05,radius:0)
+        if hit?.facesDown == true { return nil }
+        // Runs a little past the knee so the shaft and the leaning tip join solidly.
+        let top=knee.z+lift+stem*tan(lean/2),bottom=hit.map { $0.z+lift } ?? s.padThickness
+        if hit != nil && top-bottom<0.15 { return nil }
+        guard top>bottom+1e-4 else { return nil }
+        var pillar=SLASupports.Pillar(x:knee.x,y:knee.y,top:top,bottom:bottom,onPart:hit != nil)
+        pillar.tipRadius=tip;pillar.shaftRadius=stem;pillar.role = .stabilization;pillar.contactZ=p.z+lift
+        let raised=SIMD3<Double>(0,0,lift)
+        pillar.head = .init(knee:knee+raised,contact:p+raised,tip:p-out*min(0.1,thickness*1.5)+raised)
+        if let hit {
+            let lower=world.highestSurface(belowX:knee.x,y:knee.y,z:hit.z-1e-5,radius:0)
+            pillar.bottom -= min(0.075,lower.map { max(0.001,(hit.z-$0.z)*0.3) } ?? 0.075)
+        }
+        let cone=min(s.tipLength,(top-bottom)/(pillar.onPart ? 2:1))
+        guard world.isClear(pillar,settings:s,lift:lift,lowerContact:bottom-lift,upperContact:top-lift+cone) else { return nil }
+        // Check the tip itself, except right at the surface it's meant to touch.
+        let steps=max(2,Int(ceil(length/0.25)))
+        let spin=simd_normalize(simd_cross(out,abs(out.z)<0.9 ? SIMD3(0,0,1):SIMD3(1,0,0))),spin2=simd_cross(out,spin)
+        let skip=tip*tan(maximumTipLean)+0.1
+        for i in 0..<steps {
+            let along=length*(1-Double(i)/Double(steps)) // From the knee toward the contact.
+            guard along>skip else { break }
+            let r=tip+(stem-tip)*along/length,c=p+out*along
+            for k in 0..<8 {
+                let a=Double(k)*Double.pi/4
+                if world.contains(c+(spin*cos(a)+spin2*sin(a))*r) { return nil }
+            }
+        }
+        return pillar
+    }
+    /// Builds one support from a surface point down to the part below or the pad. Nil if it can't stand there.
+    static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
+                       world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+        let lift=s.padThickness+s.elevation
+        let (tip,stem)=dimensions(at:p,role:role,area:area,settings:s)
         let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0)
         if hit?.facesDown == true { return nil } // Hidden inside an overlapping solid.
         let top=p.z+lift,bottom=hit.map { $0.z+lift } ?? s.padThickness
@@ -105,7 +162,7 @@ enum AdaptiveSupportPlanner {
 
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-            guard let pillar=pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
+            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world,thickness:thickness) : pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
             pillars.append(pillar)
             return true
@@ -119,7 +176,7 @@ enum AdaptiveSupportPlanner {
         if let base {
             // Keep everything the edits don't touch. Coverage below fills only what's newly uncovered.
             for pillar in base {
-                let p=SIMD3(pillar.x,pillar.y,(pillar.contactZ ?? pillar.top)-lift),anchor=pillar.role == .anchor
+                let p=pillar.contactPoint-SIMD3(0,0,lift),anchor=pillar.role == .anchor
                 if edits.blocks(p,anchor:anchor) {
                     if !edits.noSupports.contains(p) { deleted.append(p) }
                     continue
@@ -229,7 +286,7 @@ enum AdaptiveSupportPlanner {
             let density=edits.moreSupports.contains(c.point) ? 0.5:1
             return .init(point:c.point,normal:c.normal,patch:c.patch,reach:cover*slope*density)
         },pitch:samplePitch,isCancelled:isCancelled)
-        for p in pillars {try coverage.register(SIMD3(p.x,p.y,(p.contactZ ?? p.top)-lift),everySheet:base != nil,isCancelled:isCancelled)}
+        for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}
         try coverage.fill(isCancelled:isCancelled) { index in
@@ -267,7 +324,7 @@ enum AdaptiveSupportPlanner {
         let prunedCount=unprunedCount-pillars.count
         // Rebuild the contact grid after pruning before bounded island repairs.
         points=PointGrid(cell:max(0.5,cover))
-        for p in pillars {points.insert(SIMD3(p.x,p.y,(p.contactZ ?? p.top)-lift),minimumDistance:0)}
+        for p in pillars {points.insert(p.contactPoint-SIMD3(0,0,lift),minimumDistance:0)}
         // With edits this can be what the user asked for, and the warnings below say what it leaves.
         guard !pillars.isEmpty || edits.hasRemovals else { throw ModelError.invalid("Adaptive supports could not find printable contacts. Check mesh winding and orientation.") }
         guard pillars.count<=50_000 else { throw ModelError.invalid("This part would need more than 50,000 adaptive supports.") }
@@ -286,7 +343,7 @@ enum AdaptiveSupportPlanner {
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
         let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:1,isCancelled:isCancelled)
-        let tips=SupportEditRegions.Zones(pillars.map { (SIMD3($0.x,$0.y,($0.contactZ ?? $0.top)-lift),cover) })
+        let tips=SupportEditRegions.Zones(pillars.map { ($0.contactPoint-SIMD3(0,0,lift),cover) })
         let skipped=exempted.filter { $0.downward>=normalThreshold && !tips.contains($0.point) }
         plan.objectIDs=Set(objects.map(\.id))
         plan.diagnostics = .init(analysisPitch:analysis.pitch,analyzedLayers:analysis.layers.count,unresolvedStarts:missingStarts,repairedStarts:repairs,unresolvedPoints:remaining.map(\.point),unresolvedSurfaceRegions:gaps.count,unresolvedSurfacePoints:gaps,prunedContacts:prunedCount)

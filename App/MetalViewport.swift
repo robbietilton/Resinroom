@@ -448,8 +448,8 @@ final class ViewportView: MTKView {
                 // A click on another part selects it, as it does with the other tools.
                 guard hit.objectID == target?.id else { workspace.select(hit.objectID); return }
                 guard action == .add, target?.supports?.enabled == true else { return }
-                if hit.facesDown { workspace.addSupport(to: hit.objectID,at: hit.local) }
-                else { workspace.supportToolNote = "Supports attach to surfaces that face down. Orbit under the part and click there." }
+                if hit.canTakeSupport { workspace.addSupport(to: hit.objectID,at: hit.local) }
+                else { workspace.supportToolNote = "Supports can't reach a surface that faces up." }
             } catch { /* A newer click superseded this one. */ }
         }
     }
@@ -492,12 +492,13 @@ final class ViewportView: MTKView {
         guard let renderer, let workspace, workspace.tool == .supports else { return }
         guard let hit else { renderer.supportBrush = nil; requestFrame(); return }
         let action = workspace.supportAction
-        let radius = action.paint == nil ? 0.8 : workspace.supportBrushRadius
+        // The Add marker never shrinks below about 8 points on screen, so it's visible zoomed out.
+        let radius = action.paint == nil ? max(0.8,renderer.worldPerPoint(at: hit.world,height: bounds.height)*8) : workspace.supportBrushRadius
         renderer.supportBrush = SIMD4(hit.world,radius)
         renderer.supportBrushColor = switch action {
-        case .paintNone: SIMD3(0.85,0.18,0.16)
-        case .paintMore: SIMD3(0.18,0.62,0.30)
-        default: hit.facesDown ? SIMD3(0.18,0.62,0.30) : SIMD3(0.55,0.55,0.55)
+        case .paintNone: SIMD3(1,0.08,0.06)
+        case .paintMore: SIMD3(0.1,1,0.2)
+        default: hit.canTakeSupport ? SIMD3(0.1,1,0.2) : SIMD3(0.7,0.7,0.7)
         }
         if var current = stroke, current.object == hit.objectID {
             // Fill the gap a fast drag leaves between two pointer samples.
@@ -1562,14 +1563,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04
             var vertices: [Vertex] = []
-            for k in 0..<sides {
-                func rim(_ i: Int,_ end: SIMD3<Float>) -> Vertex {
-                    let a = Float(i)/Float(sides)*2 * .pi
-                    return Vertex(position: end+SIMD3(cos(a),sin(a),0)*radius,normal: SIMD3(cos(a),sin(a),0))
+            func tube(_ a: SIMD3<Float>, _ b: SIMD3<Float>) {
+                let axis = simd_normalize(b-a)
+                let side = simd_normalize(simd_cross(axis,abs(axis.z) < 0.9 ? SIMD3(0,0,1) : SIMD3(1,0,0))), other = simd_cross(axis,side)
+                for k in 0..<sides {
+                    func rim(_ i: Int,_ end: SIMD3<Float>) -> Vertex {
+                        let angle = Float(i)/Float(sides)*2 * .pi, out = side*cos(angle)+other*sin(angle)
+                        return Vertex(position: end+out*radius,normal: out)
+                    }
+                    vertices += [rim(k,a),rim(k+1,a),rim(k+1,b),rim(k,a),rim(k+1,b),rim(k,b)]
                 }
-                vertices += [rim(k,hovered.displayBottom),rim(k+1,hovered.displayBottom),rim(k+1,hovered.displayTop),
-                             rim(k,hovered.displayBottom),rim(k+1,hovered.displayTop),rim(k,hovered.displayTop)]
             }
+            tube(hovered.displayBottom,hovered.displayTop)
+            if let knee = hovered.displayKnee, let contact = hovered.displayContact { tube(knee,contact) }
             if let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride) {
                 uniforms(matrix_identity_float4x4,SIMD4(0.85,0.18,0.16,1),mode: 1)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
@@ -2138,12 +2144,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         if (more) albedo = mix(albedo,float3(0.18,0.62,0.30),0.7);
         if (none) albedo = mix(albedo,float3(0.85,0.18,0.16),0.7);
+        float3 lit = albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w;
         if (u.brush.w > 0) {
+            // Unlit, about 2.5 pixels wide, so it reads the same on a shadowed underside as on a bright wall.
             float d = distance(in.worldPosition,u.brush.xyz);
-            float ring = 1.0-smoothstep(0.0,max(fwidth(d)*1.5,0.0001),abs(d-u.brush.w));
-            albedo = mix(albedo,u.paint.xyz,max(ring,d < u.brush.w ? 0.18 : 0.0));
+            float pixel = max(fwidth(d),0.0001);
+            float ring = 1.0-smoothstep(pixel*1.25,pixel*2.0,abs(d-u.brush.w));
+            lit = mix(lit,u.paint.xyz,max(ring,d < u.brush.w ? 0.28 : 0.0));
         }
-        return float4(albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w,u.color.a);
+        return float4(lit,u.color.a);
     }
     """
 }

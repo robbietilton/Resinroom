@@ -85,6 +85,12 @@ public enum SLASupports {
         public var shaftRadius: Double? = nil
         public var role: ContactRole = .overhang
         public var contactZ: Double? = nil // Actual surface, before small adaptive engagement extension.
+        /// A tip that leans over to reach the surface. The shaft then ends flat at `top`, under `knee`.
+        public var head: Head? = nil
+        /// All in print coordinates. `tip` is `contact` pushed slightly into the part.
+        public struct Head: Sendable, Equatable { public var knee, contact, tip: SIMD3<Double> }
+        /// Where this support touches the part, in print coordinates.
+        public var contactPoint: SIMD3<Double> { head?.contact ?? SIMD3(x,y,contactZ ?? top) }
 
         public struct Section: Sendable { public let z: Double; public let radius: Double }
         /// The same piecewise-linear profile drives preview, slices and volume.
@@ -93,6 +99,10 @@ public enum SLASupports {
             let length = max(0,top-bottom), cone = min(s.tipLength,length/(onPart ? 2:1))
             var result = [Section(z:bottom,radius:onPart ? tip:shaft)]
             if onPart && cone > 0 { result.append(Section(z:bottom+cone,radius:shaft)) }
+            if head != nil {
+                if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:shaft)) }
+                return result
+            }
             if top-cone > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top-cone,radius:shaft)) }
             if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:tip)) }
             return result
@@ -159,6 +169,22 @@ public enum SLASupports {
                     let high = ring(p.x,p.y,section.z,section.radius); band(low,high); low = high
                 }
                 cap(low,p.x,p.y,last.z,up:true)
+                if let head = p.head {
+                    let axis = simd_normalize(head.tip-head.knee)
+                    let side = simd_normalize(simd_cross(axis,abs(axis.z) < 0.9 ? SIMD3(0,0,1) : SIMD3(1,0,0))), up = simd_cross(axis,side)
+                    func around(_ c: SIMD3<Double>, _ r: Double) -> UInt32 {
+                        let start = UInt32(positions.count)
+                        for k in 0..<sides {
+                            let a = Double(k)/Double(sides)*2 * .pi, q = c+(side*cos(a)+up*sin(a))*r
+                            positions.append(SIMD3(Float(q.x),Float(q.y),Float(q.z-lift)))
+                        }
+                        return start
+                    }
+                    let base = around(head.knee,p.shaftRadius ?? s.pillarRadius), end = around(head.tip,p.tipRadius ?? s.tipRadius)
+                    band(base,end)
+                    cap(base,head.knee.x,head.knee.y,head.knee.z,up:false)
+                    cap(end,head.tip.x,head.tip.y,head.tip.z,up:true)
+                }
             }
             let centers = pillars.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
             let raft = try pad?.mesh(bottom: -lift) ?? SupportRaft.mesh(centers: centers,radius: s.padRadius,bottom: -lift,top: s.padThickness-lift,sides: sides)
@@ -240,6 +266,14 @@ public enum SLASupports {
                 let d = length > 1e-9 ? run / length * stretch : .zero
                 for k in [-1.0, 0, 1] { rods.append(MeshSlicer.Disc(x: c.x + d.x * k, y: c.y + d.y * k, r: s.braceRadius)) }
             }
+            for p in pillars {
+                guard let head = p.head, z >= head.knee.z, z <= head.tip.z else { continue }
+                let axis = head.tip-head.knee, t = (z-head.knee.z)/axis.z, c = head.knee+axis*t
+                let shaft = p.shaftRadius ?? s.pillarRadius, r = shaft+((p.tipRadius ?? s.tipRadius)-shaft)*t
+                let run = SIMD2(axis.x,axis.y), length = simd_length(run)
+                let d = length > 1e-9 ? run/length*(simd_length(axis)/axis.z-1)*r : .zero
+                for k in [-1.0,0,1] { rods.append(MeshSlicer.Disc(x: c.x+d.x*k,y: c.y+d.y*k,r: r)) }
+            }
             return rods + pillars.compactMap { p in
                 guard let radius = p.radius(at:z,settings:s) else { return nil }
                 return MeshSlicer.Disc(x:p.x,y:p.y,r:radius)
@@ -256,6 +290,10 @@ public enum SLASupports {
             let sections = p.sections(settings:s)
             for (a,b) in zip(sections,sections.dropFirst()) {
                 total += Double.pi*(b.z-a.z)/3*(a.radius*a.radius+a.radius*b.radius+b.radius*b.radius)
+            }
+            if let head = p.head {
+                let a = p.shaftRadius ?? s.pillarRadius, b = p.tipRadius ?? s.tipRadius
+                total += Double.pi*simd_distance(head.knee,head.tip)/3*(a*a+a*b+b*b)
             }
         }
         total += plan.pad?.volume ?? 0
@@ -481,6 +519,31 @@ struct SupportGeometry {
             }
         }
         return true
+    }
+
+    /// The outward direction of the surface closest to `point`.
+    func surfaceNormal(near point: SIMD3<Double>) -> SIMD3<Double>? {
+        var best = Double.infinity, normal: SIMD3<Double>?
+        for t in triangles {
+            let lo = simd_min(simd_min(t.0,t.1),t.2), hi = simd_max(simd_max(t.0,t.1),t.2)
+            guard simd_length(simd_max(simd_max(lo-point,point-hi),.zero)) < best else { continue }
+            let n = simd_cross(t.1-t.0,t.2-t.0), length = simd_length(n)
+            guard length > 1e-12 else { continue }
+            let distance = Self.distance(from: point,to: t)
+            if distance < best { best = distance; normal = n/length }
+        }
+        return normal
+    }
+    /// Closest distance from a point to a triangle.
+    private static func distance(from p: SIMD3<Double>, to t: (SIMD3<Double>,SIMD3<Double>,SIMD3<Double>)) -> Double {
+        let ab = t.1-t.0, ac = t.2-t.0, n = simd_cross(ab,ac), ap = p-t.0
+        let v = simd_dot(simd_cross(ap,ac),n)/simd_dot(n,n), w = simd_dot(simd_cross(ab,ap),n)/simd_dot(n,n)
+        if v >= 0, w >= 0, v+w <= 1 { return abs(simd_dot(ap,n))/simd_length(n) }
+        func toEdge(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double {
+            let e = b-a, u = min(1,max(0,simd_dot(p-a,e)/max(simd_dot(e,e),1e-18)))
+            return simd_distance(p,a+e*u)
+        }
+        return min(toEdge(t.0,t.1),toEdge(t.1,t.2),toEdge(t.2,t.0))
     }
 
     /// Height of the triangle's plane at (x, y) if the point projects inside it.
