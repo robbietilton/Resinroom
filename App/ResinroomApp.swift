@@ -484,10 +484,10 @@ private struct SidebarEdge: View {
     @State private var overEdgeLine = false
     @State private var settled = false
     @State private var cursorPushed = false
-    /// A pointer passing over the edge changes nothing; a press shows both the cursor and the line at once.
-    private static let hoverDelay: Duration = .milliseconds(60)
+    /// A pointer passing over the edge doesn't change the cursor. Hover shows only the cursor; the line brightens while dragging.
+    private static let hoverDelay: Duration = .milliseconds(40)
     private var grabbing: Bool { pressed && (moved || visible) }
-    private var active: Bool { settled || grabbing }
+    private var showsResizeCursor: Bool { settled || grabbing }
 
     private func apply(_ change: () -> Void) {
         var transaction = Transaction(); transaction.disablesAnimations = true
@@ -506,7 +506,7 @@ private struct SidebarEdge: View {
                 }
             }
             Rectangle()
-                .fill(active ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
+                .fill(grabbing ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
                 .frame(width: 1)
                 .frame(maxWidth: .infinity, alignment: visible ? .center : (trailing ? .leading : .trailing))
         }
@@ -552,9 +552,9 @@ private struct SidebarEdge: View {
             guard overEdgeLine else { settled = false; return }
             try? await Task.sleep(for: Self.hoverDelay)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.1)) { settled = true }
+            settled = true
         }
-        .onChange(of: active) { _, active in
+        .onChange(of: showsResizeCursor) { _, active in
             guard active != cursorPushed else { return }
             cursorPushed = active
             if active { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
