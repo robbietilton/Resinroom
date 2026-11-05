@@ -1882,3 +1882,11 @@ Every level supports the same steep faces (2026-11-04): user saw a block tilted 
 - Trade-offs at the time of the change, measured against the first leaning version: block at 19.4° resin 1.91, 2.16, 2.86 to 1.91, 2.42, 5.11 ml; steep-face supports 24, 37, 9 to 24, 30, 52. AirPods flat Heavy 7.25 to 6.20 ml, keyboard 35° about unchanged. Contacts now change, unlike the first version.
 - Choice made by the user over the alternative of no steep-side supports at all. Printing will test both this and the 10° cutoff.
 
+PreForm 3.64.2 survey (2026-11-04, user's request; read-only: file listing and text strings in the app, no disassembly, nothing run). No PreForm code or text is in this repo. Names and descriptions only, so behaviour below is inference, and numbers like density-to-spacing weren't visible.
+- Touchpoint types with separate densities plus a global factor: minima (on/off), overhang, stabilization, reinforcement. Density is a multiplier, not mm. Overhang touchpoints are described as for downward-facing, low-angle surfaces, with an overhang angle.
+- Adaptive tip size: larger on minima, smaller on edges and corners. Preset tip sizes seen: 0.3–0.55 mm (Formlabs printers and resins).
+- Support structures: `SupportBundler`, `HexagonalSupportBundler`, `LatticeSupportBundler`, bundling diameter, lattice size. Likely several tips sharing a pillar, which may be a main reason for their bends, beyond meeting the surface squarely. "Classic" is described as more pillars under denser touchpoints. Trussed pillars have separate top and bottom diameters and a distance from the model.
+- Also present and missing here: cup detection with vent holes; internal supports with small branching legs; mini rafts; peel-force models; a printability warning for unsupported minima.
+- Auto-orient objectives: projected area, plate-parallel surfaces, minima vertices, touchpoint count, height, avoiding small angles to the plate.
+Ideas to consider, in priority order: bundling (big resin and raft savings on large tilted parts), suction-cup warning, smaller tips at edges and corners, separate densities by type. The levels' spacing question is still open; a PreForm side-by-side or a test print would settle it.
+
