@@ -236,6 +236,8 @@ public enum SLASupports {
             public var skippedOverhangArea: Double = 0
             /// Supports the user placed that can't be built where they are.
             public var rejectedPins: Int = 0
+            /// Pockets that could pull like a suction cup, in part coordinates.
+            public var cupPoints: [SIMD3<Double>] = []
         }
         public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
@@ -323,6 +325,7 @@ public enum SLASupports {
             diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
             diagnostics.skippedOverhangArea += d.skippedOverhangArea
             diagnostics.rejectedPins += d.rejectedPins
+            diagnostics.cupPoints += d.cupPoints
             let delta = SIMD3<Double>(0, 0, plan.lift - lift)
             diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
             diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
@@ -362,8 +365,7 @@ public enum SLASupports {
                 diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
                 diagnostics.skippedOverhangArea += d.skippedOverhangArea
                 diagnostics.rejectedPins += d.rejectedPins
-            diagnostics.skippedOverhangArea += d.skippedOverhangArea
-            diagnostics.rejectedPins += d.rejectedPins
+                diagnostics.cupPoints += d.cupPoints
             }
         }
         result.diagnostics=diagnostics

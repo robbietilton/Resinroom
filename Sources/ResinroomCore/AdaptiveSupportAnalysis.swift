@@ -19,6 +19,7 @@ struct AdaptiveSupportAnalysis {
     let thickness: Double
     var roots: [Root] = []
     var layers: [[Region]] = []
+    var cups: [SuctionCups.Cup] = []
     /// Largest total cross-section of any layer. Peeling that layer off the film loads the supports most.
     var peakLayerArea: Double { layers.map { $0.reduce(0) { $0+$1.area } }.max() ?? 0 }
     /// Largest area added in a single layer: a flat underside or ledge that peels all at once.
@@ -39,6 +40,7 @@ struct AdaptiveSupportAnalysis {
         guard thickness.isFinite,thickness>0,slicer.height/thickness<=20_000 else { throw ModelError.invalid("Adaptive analysis exceeds its layer budget. Check layer height and model size.") }
         let count = slicer.layerCount(thickness:thickness)
         guard count <= 20_000 else { throw ModelError.invalid("Adaptive analysis exceeds 20,000 layers. Check layer height and model size.") }
+        cups = try SuctionCups.find(slicer:slicer,grid:grid,thickness:thickness,count:count,isCancelled:isCancelled)
         var previous = [Int32](repeating:0,count:grid.width*grid.height)
         var previousRegions: [Region] = []
         var events = 0, ancestryLinks = 0

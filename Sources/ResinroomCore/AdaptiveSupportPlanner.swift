@@ -33,6 +33,7 @@ enum AdaptiveSupportPlanner {
             plan.diagnostics?.contactArea = contactArea
             plan.diagnostics?.contactAreaTarget = target
             plan.diagnostics?.largestFlatStep = analysis.largestFlatStep
+            plan.diagnostics?.cupPoints = analysis.cups.map(\.point)
             return plan
         }
         // A hand edit changes only what's around it. It starts from the plan the part gets with no edits,

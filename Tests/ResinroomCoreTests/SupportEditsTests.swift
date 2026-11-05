@@ -503,4 +503,52 @@ final class SupportEditsTests: XCTestCase {
         object.supports?.edits.addPin(local)
         XCTAssertEqual(try plan(object).diagnostics?.rejectedPins,0)
     }
+    // MARK: Suction cups
+    /// A box with a sealed floor and open top: walls `wall` thick, hollow from `floor` up.
+    private func cupMesh(size w: Float = 30, height h: Float = 30, wall t: Float = 3, floor f: Float = 3) throws -> Mesh {
+        let a = w/2, i = a-t
+        let p: [SIMD3<Float>] = [[-a,-a,0],[a,-a,0],[a,a,0],[-a,a,0],[-a,-a,h],[a,-a,h],[a,a,h],[-a,a,h],[-i,-i,h],[i,-i,h],[i,i,h],[-i,i,h],[-i,-i,f],[i,-i,f],[i,i,f],[-i,i,f]]
+        let t2: [[UInt32]] = [[0,2,1],[0,3,2],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7],
+            [4,5,9],[4,9,8],[5,6,10],[5,10,9],[6,7,11],[6,11,10],[7,4,8],[7,8,11],
+            [8,9,13],[8,13,12],[9,10,14],[9,14,13],[10,11,15],[10,15,14],[11,8,12],[11,12,15],[12,13,14],[12,14,15]]
+        return try Mesh(positions: p,indices: t2.flatMap { $0 })
+    }
+    private func cups(_ mesh: Mesh, rotation: SIMD3<Float> = .zero) throws -> [SuctionCups.Cup] {
+        var object = SceneObject(name: "Cup",mesh: mesh)
+        object.transform.rotation = rotation; object.centerOnPlate()
+        return try AdaptiveSupportAnalysis(objects: [object],thickness: 0.05,isCancelled: { false }).cups
+    }
+    func testCupOpeningAwayFromThePlateIsFound() throws {
+        let found = try cups(try cupMesh())
+        XCTAssertEqual(found.count,1)
+        XCTAssertGreaterThan(try XCTUnwrap(found.first).peakArea,500)
+    }
+    func testCupOpeningTowardThePlateIsVented() throws {
+        XCTAssertEqual(try cups(try cupMesh(),rotation: SIMD3(180,0,0)).count,0)
+    }
+    func testTiltedCupIsStillFound() throws {
+        XCTAssertEqual(try cups(try cupMesh(),rotation: SIMD3(25,0,0)).count,1)
+    }
+    func testSolidBlockAndSmallPocketsAreNotCups() throws {
+        XCTAssertEqual(try cups(.calibrationBlock()).count,0)
+        XCTAssertEqual(try cups(try cupMesh(size: 8,height: 8,wall: 3,floor: 3)).count,0,"A 2 mm pocket is too small to mention")
+    }
+    func testThroughTubeIsVented() throws {
+        // The same box with no floor: open at both ends.
+        let a: Float = 15, i: Float = 12, h: Float = 30
+        let p: [SIMD3<Float>] = [[-a,-a,0],[a,-a,0],[a,a,0],[-a,a,0],[-a,-a,h],[a,-a,h],[a,a,h],[-a,a,h],[-i,-i,0],[i,-i,0],[i,i,0],[-i,i,0],[-i,-i,h],[i,-i,h],[i,i,h],[-i,i,h]]
+        let t: [[UInt32]] = [[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7],
+            [4,5,13],[4,13,12],[5,6,14],[5,14,13],[6,7,15],[6,15,14],[7,4,12],[7,12,15],
+            [1,0,8],[1,8,9],[2,1,9],[2,9,10],[3,2,10],[3,10,11],[0,3,11],[0,11,8],
+            [9,8,12],[9,12,13],[10,9,13],[10,13,14],[11,10,14],[11,14,15],[8,11,15],[8,15,12]]
+        XCTAssertEqual(try cups(try Mesh(positions: p,indices: t.flatMap { $0 })).count,0)
+    }
+    func testCupShowsAsAWarningForItsOwnPartOnly() throws {
+        var object = SceneObject(name: "Cup",mesh: try cupMesh())
+        object.centerOnPlate()
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
+        let report = try XCTUnwrap(SupportReport.make(parts: [object.id],entries: [entry]))
+        XCTAssertTrue(report.warnings.contains { $0.contains("suction cup") })
+    }
 }
