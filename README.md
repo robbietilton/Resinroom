@@ -28,13 +28,10 @@ Supported objects can have different lift heights; objects with supports turned 
 
 - **Add**: click a surface that faces down. Added supports stay, even at another level or inside a no-support area.
 - **Remove**: click a support to delete it. The planner won't put it back.
-
-Adding or removing shows immediately and leaves the other supports where they are.
-
 - **Paint more**: drag over an area to get about twice as many supports there.
 - **Paint none**: drag over an area to keep supports off it.
 
-Hold Shift while painting to erase, and use **Reset** to clear all of a part's changes. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
+Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Reset** to clear all of a part's changes. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
 
 **Auto-prepare** remains a whole-plate operation: it gives all visible objects one newly chosen set of support settings. Undo restores the previous settings.
 
