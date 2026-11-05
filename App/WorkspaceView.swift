@@ -410,7 +410,6 @@ private struct ViewportToolDock: View {
 private struct PartTree: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject private var shortcuts = ShortcutSettings.shared
-    @State private var collapsed = Set<UUID>()
     @State private var renaming: UUID?
     @State private var draft = ""
     @FocusState private var nameFocused: Bool
@@ -423,7 +422,7 @@ private struct PartTree: View {
                     }
                     ForEach(workspace.objects) { object in
                         partRow(object)
-                        if !collapsed.contains(object.id) { stepRows(object) }
+                        stepRows(object)
                     }
                 }.padding(6)
             }
@@ -450,9 +449,6 @@ private struct PartTree: View {
                 .accessibilityLabel("Delete").disabled(!workspace.canDeleteFromPanel)
         }.padding(12)
     }
-    private func toggleCollapsed(_ id: UUID) {
-        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
-    }
     private func beginRename(_ object: SceneObject) { draft = object.name; renaming = object.id }
     private func finishRename(_ id: UUID) {
         guard renaming == id else { return }
@@ -463,12 +459,6 @@ private struct PartTree: View {
         let selected = workspace.selection.contains(object.id) && workspace.selectedStep == nil
         return HStack(spacing:6) {
             ObjectVisibilityEye(workspace:workspace,object:object).frame(width:22,height:24)
-            // Plain images, because a button inside a clickable row can lose its click to the row.
-            Image(systemName:collapsed.contains(object.id) ? "chevron.right":"chevron.down").font(.system(size:9,weight:.semibold))
-                .foregroundStyle(.secondary).frame(width:16,height:30).contentShape(Rectangle())
-                .onTapGesture { toggleCollapsed(object.id) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(collapsed.contains(object.id) ? "Expand \(object.name)" : "Collapse \(object.name)")
             Image(systemName:"cube").font(.system(size:15)).foregroundStyle(object.isVisible ? .primary : .secondary)
             if renaming == object.id {
                 TextField("Name",text:$draft).textFieldStyle(.plain).font(.system(size:13,weight:.medium))
