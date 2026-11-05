@@ -116,11 +116,8 @@ final class Workspace: ObservableObject {
     @Published var transformReadout: KeyboardTransform.Value?
     @Published var transformConstraint = "View"
     @Published var transformMask = SIMD3<Float>(repeating:1)
-    enum PartStep { case supports, hollow, holes }
-    @Published var selectedStep: PartStep? { didSet { if selectedStep != .supports { supportSettingsOpen = false } } }
-    /// Supports can be selected for its edit tools without its settings panel covering the model.
-    @Published var supportSettingsOpen = false
-    var stepPanelVisible: Bool { selectedStep != nil && (selectedStep != .supports || supportSettingsOpen) }
+    enum PartStep { case hollow, holes }
+    @Published var selectedStep: PartStep?
     @Published var holeDiameter: Float = 3
     @Published private(set) var hollowCalculating = false
     private var shellCache: [ShellKey:Mesh?] = [:], shellTasks: [ShellKey:Task<Void,Never>] = [:]
@@ -272,66 +269,15 @@ final class Workspace: ObservableObject {
     var deletableStep: PartStep? {
         guard let step = selectedStep, let part = supportEditTarget else { return nil }
         switch step {
-        case .supports: return nil
         case .hollow: return part.adjustments.hollow == nil ? nil : step
         case .holes: return part.adjustments.holes == nil ? nil : step
         }
-    }
-    /// Levels keep the choices they don't define, so changing level doesn't undo them.
-    static func settings(for preset: SLASupports.Settings.Preset, keeping current: SLASupports.Settings) -> SLASupports.Settings {
-        var next = SLASupports.Settings(preset: preset)
-        next.padBevel = current.padBevel; next.bundling = current.bundling
-        return next
-    }
-    /// The level menu on a Supports row. It changes that part, whatever else is selected.
-    func setSupportLevel(_ preset: SLASupports.Settings.Preset, on id: UUID) {
-        guard busyMessage == nil, interactionStart == nil, let i = objects.firstIndex(where: { $0.id == id }), let current = objects[i].supports?.settings else { return }
-        let next = Self.settings(for: preset,keeping: current)
-        guard next != current else { return }
-        change { objects in objects[i].supports?.settings = next }
-        lastUsedSupportSettings = next
-    }
-    func openSupportSettings(of id: UUID) {
-        selectStep(.supports,of: id)
-        supportSettingsOpen = true
-    }
-    func rename(_ id: UUID, to name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].name != name else { return }
-        change { objects in objects[i].name = name }
-    }
-    func setVisible(_ visible: Bool, _ id: UUID) {
-        guard busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].isVisible != visible else { return }
-        change { objects in objects[i].isVisible = visible }
-    }
-    func setSupportsEnabled(_ enabled: Bool, on id: UUID) {
-        guard busyMessage == nil, interactionStart == nil else { return }
-        change { objects in for i in objects.indices where objects[i].id == id { objects[i].supports?.enabled = enabled } }
-    }
-    /// A part row selects the part. A step row selects its part and shows that step's settings.
-    func selectPart(_ id: UUID, extend: Bool) {
-        select(id,extend: extend)
-        selectedStep = nil
-    }
-    func selectStep(_ step: PartStep, of id: UUID) {
-        // Supports can be edited across several parts at once. Other steps belong to one.
-        if !selection.contains(id) || (step != .supports && selection.count > 1) { selection = [id] }
-        selectedStep = step
-    }
-    /// The panel's trash: the selected step if there is one, otherwise the selected parts.
-    func deleteFromPanel() {
-        if selectedStep == nil { deleteSelection() } else { deleteSelectedStep() }
-    }
-    var canDeleteFromPanel: Bool {
-        guard busyMessage == nil else { return false }
-        return selectedStep == nil ? !selection.isEmpty : deletableStep != nil
     }
     func deleteSelectedStep() {
         guard let step = deletableStep, let id = supportEditTarget?.id else { return }
         if step == .holes, tool == .holes { tool = .move }
         editAdjustments(of: id) { adjustments in
             switch step {
-            case .supports: break
             case .hollow: adjustments.hollow = nil
             case .holes: adjustments.holes = nil
             }

@@ -24,7 +24,7 @@ Automatic supports go straight up to flat undersides. On slopes, most tips lean 
 
 Supported objects can have different lift heights; objects with supports turned off stay on the physical plate. Nearby objects with different settings are planned separately and treated as collision blockers, so they don't share a raft. If their supports collide, separate the parts or use Apply to all.
 
-The level on each Supports row is a menu: pick Light, Medium or Heavy, or **More Settings…** for the individual values. Selecting Supports adds four tools to the floating tools at the top of the viewport, which change where supports go on one part:
+**Edit Supports** (at the bottom of the Supports section in the left panel) changes where supports go on one part:
 
 The panel has four icons, with names on hover:
 
@@ -35,7 +35,7 @@ The panel has four icons, with names on hover:
 
 **OK** (Return) keeps your changes and **Cancel** (Esc) restores the part as it was when you opened Edit Supports. Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Clear Custom Edits**, which appears under Edit Supports once a selected part has changes, to clear them. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
 
-The panel on the left lists every part with its steps, like layers and their effects. Each row has an eye to hide or show it. Double-click a part's name to rename it, and right-click any row for its actions. Click a step to open its settings over the model. The bar at the bottom imports, duplicates and adds a step; the trash deletes the selected step, or the selected parts when no step is selected. Supports can only be hidden, not deleted. They never change the imported model, so turning one off or deleting it restores the original:
+The **+** at the bottom of the left panel adds optional steps to a part, and the trash icon deletes the selected one (click a step to select it). They never change the imported model, so turning one off or deleting it restores the original:
 
 - **Hollow**: makes the part a shell with the wall thickness you choose. The cavity gets its own supports, and it needs a hole near its lowest point or it can act as a suction cup.
 - **Holes**: click **Edit Holes**, then click the part to add a hole at the size you've set, or click a hole to remove it. A hole goes through the wall to the first open space, which in a solid part means right through.
@@ -46,7 +46,7 @@ A hole only vents the part once it has printed, so put it near the lowest point 
 
 ## Auto-prepare
 
-In Prepare, **Auto-prepare** sits at the bottom of the parts panel. It searches orientations, packs with support clearance and generates supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.
+In Prepare, **Auto-prepare** sits immediately to the right of Arrange. It searches orientations, packs with support clearance and generates supports. Anchors, stabilization, growth reinforcement and ordinary overhang coverage have different local tip/stem sizes; the panel reports their distribution and actual tip range. Its numeric fields are baseline values. Light/Normal/Heavy retain uniform geometry. Saved recipes without the new algorithm key retain their previous uniform mode until explicitly regenerated as Adaptive. Model scale and resin/exposure settings stay unchanged. Success is one undo step; failure/cancellation leaves the plate unchanged.
 
 Orientation search evaluates72 candidates, refines the best12 using cross-sections, keeps compact alternatives and checks up to8 distinct layouts for support feasibility. It compares up to3 valid layouts using geometric orientation scores plus estimated generated support volume. Arrange first preserves orientations; when placement fails it tries rotations, with configured support-pad clearance.
 
