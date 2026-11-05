@@ -18,7 +18,7 @@ final class Workspace: ObservableObject {
         willSet {
             if newValue != selection, NSApp?.keyWindow?.firstResponder is NSTextView { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
-        didSet { if selection != oldValue { transformPanel = nil } }
+        didSet { if selection != oldValue { transformPanel = nil; selectedStep = nil } }
     }
     // View-only settings; never change printable geometry or resin exposure.
     @Published var xrayEnabled = false
@@ -116,6 +116,8 @@ final class Workspace: ObservableObject {
     @Published var transformReadout: KeyboardTransform.Value?
     @Published var transformConstraint = "View"
     @Published var transformMask = SIMD3<Float>(repeating:1)
+    enum PartStep { case hollow, holes }
+    @Published var selectedStep: PartStep?
     @Published var holeDiameter: Float = 3
     @Published private(set) var hollowCalculating = false
     private var shellCache: [ShellKey:Mesh?] = [:], shellTasks: [ShellKey:Task<Void,Never>] = [:]
@@ -255,11 +257,32 @@ final class Workspace: ObservableObject {
     func addHollow() {
         guard let id = supportEditTarget?.id else { return }
         editAdjustments(of: id) { $0.hollow = .init() }
+        selectedStep = .hollow
     }
     func addHoles() {
         guard let id = supportEditTarget?.id else { return }
         editAdjustments(of: id) { if $0.holes == nil { $0.holes = .init() } }
+        selectedStep = .holes
         tool = .holes
+    }
+    /// The step the panel's delete button acts on, if the part still has it. Supports can't be deleted, only turned off.
+    var deletableStep: PartStep? {
+        guard let step = selectedStep, let part = supportEditTarget else { return nil }
+        switch step {
+        case .hollow: return part.adjustments.hollow == nil ? nil : step
+        case .holes: return part.adjustments.holes == nil ? nil : step
+        }
+    }
+    func deleteSelectedStep() {
+        guard let step = deletableStep, let id = supportEditTarget?.id else { return }
+        if step == .holes, tool == .holes { tool = .move }
+        editAdjustments(of: id) { adjustments in
+            switch step {
+            case .hollow: adjustments.hollow = nil
+            case .holes: adjustments.holes = nil
+            }
+        }
+        selectedStep = nil
     }
     /// Adds a hole where the part was clicked, or removes one that was clicked on.
     func toggleHole(on id: UUID, at local: SIMD3<Float>, outward: SIMD3<Float>) {

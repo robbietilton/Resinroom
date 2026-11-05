@@ -1908,3 +1908,5 @@ Part steps: Hollow and Holes (2026-11-05): user's design: Photoshop-like non-des
 
 Resin selector look (2026-11-05, user chose from five mocks): plain-text breadcrumb in the top bar, "Photon P1 / resin", with no box. One click opens the resin list directly, with Material Details… at the bottom for exposure and temperature. Not seen on screen by me; spacing beside the printer control may need adjusting.
 
+Left panel bottom bar (2026-11-05, user's request): + and trash sit in a fixed bar at the bottom, matching the right panel. Clicking a step's header selects it, shown with an accent outline, and trash deletes that step. Supports can't be selected or deleted, only switched off. A newly added step starts selected. Not seen on screen by me.
+

@@ -325,6 +325,31 @@ struct WorkspaceView: View {
     }
 
     private var inspector: some View {
+        VStack(spacing: 0) {
+            inspectorSettings
+            if workspace.tab == .prepare, !workspace.selectedObjects.isEmpty {
+                Divider()
+                HStack {
+                    Menu {
+                        if workspace.supportEditTarget?.adjustments.hollow == nil { Button("Hollow",action: workspace.addHollow) }
+                        if workspace.supportEditTarget?.adjustments.holes == nil { Button("Holes",action: workspace.addHoles) }
+                    } label: { Image(systemName: "plus") }
+                        .menuIndicator(.hidden).fixedSize()
+                        .help("Add a step to this part: hollow it, or cut holes")
+                        .accessibilityLabel("Add step")
+                        .disabled(workspace.busyMessage != nil || workspace.supportEditTarget == nil
+                                  || (workspace.supportEditTarget?.adjustments.hollow != nil && workspace.supportEditTarget?.adjustments.holes != nil))
+                    Spacer()
+                    Button(action: workspace.deleteSelectedStep) { Image(systemName: "trash") }
+                        .help("Delete the selected step. Click a step to select it.")
+                        .accessibilityLabel("Delete step")
+                        .disabled(workspace.deletableStep == nil || workspace.busyMessage != nil)
+                }.padding(12)
+            }
+        }
+    }
+
+    private var inspectorSettings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if workspace.tab == .prepare {
@@ -440,39 +465,34 @@ private struct HoleToolPanel: View {
     }
 }
 
-/// Hollow, Holes and whatever else a part has added below its Supports, then the menu that adds more.
+/// Hollow, Holes and whatever else a part has added below its Supports. Add and delete are in the panel's bottom bar.
 private struct PartStepsView: View {
     @ObservedObject var workspace: Workspace
     private var part: SceneObject? { workspace.supportEditTarget }
     var body: some View {
         if let part {
-            if let hollow = part.adjustments.hollow { hollowCard(part,hollow) }
-            if let holes = part.adjustments.holes { holesCard(part,holes) }
-            if part.adjustments.hollow == nil || part.adjustments.holes == nil {
-                Menu {
-                    if part.adjustments.hollow == nil { Button("Hollow",action:workspace.addHollow) }
-                    if part.adjustments.holes == nil { Button("Holes",action:workspace.addHoles) }
-                } label: {
-                    Label("Add",systemImage:"plus").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden)
-                    .background(AppTheme.controlBackground,in:RoundedRectangle(cornerRadius:7))
-                    .help("Add a step to this part: hollow it, or cut holes")
-            }
+            if let hollow = part.adjustments.hollow { selectable(.hollow,hollowCard(part,hollow)) }
+            if let holes = part.adjustments.holes { selectable(.holes,holesCard(part,holes)) }
         }
     }
-    private func header(_ title: String, enabled: Bool, set: @escaping (Bool) -> Void, remove: @escaping () -> Void) -> some View {
+    private func header(_ title: String, step: Workspace.PartStep, enabled: Bool, set: @escaping (Bool) -> Void) -> some View {
         HStack(spacing:8) {
             Text(title)
             Spacer()
-            Button(action:remove) { Image(systemName:"trash").font(.system(size:11)) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove \(title) from this part")
             Toggle(title,isOn:Binding(get: { enabled },set:set)).labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
+        }.contentShape(Rectangle()).onTapGesture { workspace.selectedStep = step }
+    }
+    /// Shows which step the panel's delete button would remove.
+    private func selectable<Content: View>(_ step: Workspace.PartStep, _ content: Content) -> some View {
+        content.overlay {
+            if workspace.selectedStep == step {
+                RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(AppTheme.accent,lineWidth:1).allowsHitTesting(false)
+            }
         }
     }
     private func hollowCard(_ part: SceneObject, _ hollow: PartAdjustments.Hollow) -> some View {
         PrintSettingsCard {
-            header("Hollow",enabled:hollow.enabled,set: { on in workspace.editAdjustments(of:part.id) { $0.hollow?.enabled = on } },
-                   remove: { workspace.editAdjustments(of:part.id) { $0.hollow = nil } })
+            header("Hollow",step:.hollow,enabled:hollow.enabled,set: { on in workspace.editAdjustments(of:part.id) { $0.hollow?.enabled = on } })
         } content: {
             VStack(alignment:.leading,spacing:8) {
                 HStack(spacing:8) {
@@ -492,12 +512,8 @@ private struct PartStepsView: View {
     }
     private func holesCard(_ part: SceneObject, _ holes: PartAdjustments.Holes) -> some View {
         PrintSettingsCard {
-            header(holes.items.isEmpty ? "Holes" : "Holes · \(holes.items.count)",enabled:holes.enabled,
-                   set: { on in workspace.editAdjustments(of:part.id) { $0.holes?.enabled = on } },
-                   remove: {
-                       if workspace.tool == .holes { workspace.tool = .move }
-                       workspace.editAdjustments(of:part.id) { $0.holes = nil }
-                   })
+            header(holes.items.isEmpty ? "Holes" : "Holes · \(holes.items.count)",step:.holes,enabled:holes.enabled,
+                   set: { on in workspace.editAdjustments(of:part.id) { $0.holes?.enabled = on } })
         } content: {
             Button { workspace.tool = workspace.tool == .holes ? .move : .holes } label: {
                 Text("Edit Holes").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
