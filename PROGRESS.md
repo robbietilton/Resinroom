@@ -1927,3 +1927,11 @@ Side painting: Paint more on a side wall did nothing. Exactly vertical faces nev
 
 Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 while the part sat well off center. The panel showed `Transform.position`, the mesh origin (bottom-center of the block), but handles sit at the part's center. Now the Move panel shows `SceneObject.placement`: X and Y of the bounds center, Z of the lowest point, so 0, 0, 0 means centered and on the plate, which matches what the reset button does. Typing moves the part to those values. Typed rotation now turns about the part's center, like the rotate handles; it used to swing around the origin. Z deliberately isn't the handles' height: a center Z would change whenever the part rotates and 0 wouldn't mean on the plate. Bounds center can shift as a part rotates, because it's the box around the rotated part rather than a fixed point on it.
 
+
+### Transform panel collapse (2026-11-05, Codex)
+
+- User chose a collapsible Move/Rotate/Scale panel and explicitly rejected a header right-click menu. Removed the reset icon from this panel; no reset menu was added.
+- Whole header is a plain clickable button with a trailing chevron. Collapse retains the title bar at the same width, hiding numeric fields/readouts; clicking again restores them. Defaults expanded and retains its state while the panel remains mounted. Escape behavior and transform math are unchanged. Header click ends field editing before hiding inputs to preserve pending edits.
+- Updated AGENTS.md to reflect the new user instruction. No other contributor changes were present at task start (HEAD 406a55c); no renderer/sidebar/support changes made.
+- Validation: `bash Scripts/build.sh` passed native Release; log `/private/tmp/resinroom-collapse-transform-build.log`. `git diff --check` passed. No UI automation/capture performed. Manual check: click header/chevron to collapse/reopen for Move/Rotate/Scale and verify typed values commit on collapse.
+- Next: user visual/interaction feedback on this compact panel; existing support and print-validation work remains separate.

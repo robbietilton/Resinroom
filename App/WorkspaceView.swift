@@ -731,62 +731,63 @@ private struct SupportToolPanel: View {
 private struct QuickTransformPanel: View {
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
+    @State private var collapsed = false
     var body: some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack {
-                Text(tool.rawValue).font(.system(size:13,weight:.semibold))
-                Spacer()
-                if hasNonDefaultTransform {
-                    Button { workspace.resetTransform(tool) } label: {
-                        Image(systemName:"smallcircle.filled.circle").font(.system(size:11,weight:.medium))
-                            .frame(width:22,height:22)
-                    }.buttonStyle(SurfaceButtonStyle()).foregroundStyle(.secondary)
-                        .disabled(workspace.instantTransformActive || workspace.busyMessage != nil)
-                        .help(tool == .move ? "Center selection on the plate and drop to its surface" :
-                              (tool == .rotate ? "Reset selected rotations to 0°" : "Restore selected objects to their imported size (100%)"))
-                        .accessibilityLabel("Reset \(tool.rawValue)")
-                }
-            }.frame(height:22)
-            if workspace.instantTransformActive {
-                Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
-                    .font(.system(size:11)).foregroundStyle(.secondary)
-                if let value = workspace.transformReadout {
-                    switch value {
-                    case .move(let delta):
-                        HStack(spacing:8) {
-                            ForEach(0..<3) { axis in
-                                VStack(alignment:.leading,spacing:4) {
-                                    readout(delta[axis],unit:"mm",axis:axis)
+            Button {
+                // Commit a typed value before removing its field from the view.
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                collapsed.toggle()
+            } label: {
+                HStack {
+                    Text(tool.rawValue).font(.system(size:13,weight:.semibold))
+                    Spacer()
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size:11,weight:.semibold))
+                        .foregroundStyle(.secondary)
+                }.frame(height:22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(tool.rawValue) controls")
+            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            if !collapsed {
+                if workspace.instantTransformActive {
+                    Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
+                        .font(.system(size:11)).foregroundStyle(.secondary)
+                    if let value = workspace.transformReadout {
+                        switch value {
+                        case .move(let delta):
+                            HStack(spacing:8) {
+                                ForEach(0..<3) { axis in
+                                    VStack(alignment:.leading,spacing:4) {
+                                        readout(delta[axis],unit:"mm",axis:axis)
+                                    }
+                                }
+                            }
+                        case .rotate(let radians): readout(radians*180 / .pi,unit:"°")
+                        case .scale(let factor):
+                            let factors = SIMD3<Float>(repeating:1)+workspace.transformMask*(factor-1)
+                            HStack(spacing:8) {
+                                ForEach(0..<3) { axis in
+                                    VStack(alignment:.leading,spacing:4) {
+                                        readout(factors[axis],unit:"×",axis:axis)
+                                    }
                                 }
                             }
                         }
-                    case .rotate(let radians): readout(radians*180 / .pi,unit:"°")
-                    case .scale(let factor):
-                        let factors = SIMD3<Float>(repeating:1)+workspace.transformMask*(factor-1)
-                        HStack(spacing:8) {
-                            ForEach(0..<3) { axis in
-                                VStack(alignment:.leading,spacing:4) {
-                                    readout(factors[axis],unit:"×",axis:axis)
-                                }
-                            }
-                        }
-                    }
-                } else { Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary) }
-            } else if let object = workspace.selected {
-                Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
-                    .font(.system(size:11)).foregroundStyle(.secondary)
-                TransformBar(object:object,tool:tool,apply:workspace.apply,insetAxisMarkers:true).id(object.id)
-            } else {
-                Text("\(workspace.selection.count) parts selected").font(.system(size:12))
+                    } else { Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary) }
+                } else if let object = workspace.selected {
+                    Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
+                        .font(.system(size:11)).foregroundStyle(.secondary)
+                    TransformBar(object:object,tool:tool,apply:workspace.apply,insetAxisMarkers:true).id(object.id)
+                } else {
+                    Text("\(workspace.selection.count) parts selected").font(.system(size:12))
 
+                }
             }
         }.padding(14).frame(width:320,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
-    }
-    private var hasNonDefaultTransform: Bool {
-        let component: TransformReset.Component = tool == .scale ? .scale : (tool == .rotate ? .rotate : .move)
-        return TransformReset.canApply(to: workspace.objects, selection: workspace.selection, component: component)
     }
     private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
