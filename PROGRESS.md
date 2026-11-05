@@ -1945,3 +1945,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Increased bottom-left transform/support/hole panel background fills from 70% to 80% opacity. Transform numeric input fills and instant transform readout fills now also use 80% opacity, including input hover fill. Text and axis markers stay opaque. Input transparency is scoped to the floating transform panel; sidebar inputs keep their existing styling.
 - Validation: `bash Scripts/build.sh` passed native Release (`/private/tmp/resinroom-panel-opacity80-build.log`); `git diff --check` passed. No UI automation/capture. Next: user visual feedback on layered transparent surfaces.
+
+### Viewport tool panel background 90% (2026-11-05, Codex)
+
+- Increased only the bottom-left transform/support/hole panel background fills to 90% opacity. Input and readout backgrounds remain 80%.
+- Validation: `bash Scripts/build.sh` passed native Release (`/private/tmp/resinroom-panel-opacity90-build.log`); `git diff --check` passed. Next: user visual feedback; merged left Objects/settings panel is a mockup discussion only.
