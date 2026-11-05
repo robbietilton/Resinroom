@@ -784,4 +784,36 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertTrue(plan.pillars.contains { $0.onPart },"They stand on the cavity floor")
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
     }
+    // MARK: Painting side walls
+    private func paintedWall(angle: Float, preset: SLASupports.Settings.Preset) throws -> (added: Int, plan: SLASupports.Plan, world: SIMD3<Double>) {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(0,angle,0); object.centerOnPlate(); object.transform.position.z += 12
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: preset))
+        let before = try plan(object)
+        let local = wallPoint(object), w = object.transform.matrix*SIMD4(local,1)
+        let center = SIMD3<Double>(Double(w.x),Double(w.y),Double(w.z))
+        let inside = { (p: SLASupports.Plan) in self.tips(p).filter { simd_distance($0,center) < 8 }.count }
+        object.supports?.edits.paint([.init(center: local,radius: 8,kind: .moreSupports)])
+        let after = try plan(object)
+        return (inside(after)-inside(before),after,center)
+    }
+    func testPaintingMoreOnAVerticalSideAddsLeaningSupports() throws {
+        for preset in SLASupports.Settings.Preset.allCases {
+            let result = try paintedWall(angle: 0,preset: preset)
+            XCTAssertGreaterThan(result.added,0,"\(preset)")
+            XCTAssertEqual(result.plan.diagnostics?.unresolvedStarts,0)
+            let onWall = result.plan.pillars.filter { simd_distance($0.contactPoint-SIMD3(0,0,result.plan.lift),result.world) < 8 }
+            XCTAssertTrue(onWall.allSatisfy { $0.head != nil },"A side wall needs a leaning tip")
+        }
+    }
+    func testPaintingMoreOnANearVerticalSideAddsSupports() throws {
+        XCTAssertGreaterThan(try paintedWall(angle: 5,preset: .light).added,0)
+    }
+    func testUnpaintedSidesStillGetNone() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.centerOnPlate(); object.transform.position.z += 12
+        let plan = try SLASupports.plan([object],settings: .init(preset: .light),thickness: 0.05)
+        let bottom = Double(object.worldBounds.minimum.z)
+        XCTAssertTrue(tips(plan).allSatisfy { abs($0.z-bottom) < 0.01 },"Only the underside")
+    }
 }

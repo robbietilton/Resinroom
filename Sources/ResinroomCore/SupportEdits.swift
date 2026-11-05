@@ -213,6 +213,7 @@ struct SupportEditRegions {
     }
     var pins: [SIMD3<Double>] = []
     private(set) var hasRemovals = false
+    private(set) var paintsMore = false
     let noSupports: Zones, moreSupports: Zones, removedTips: Zones, removedReach: Zones, holes: Zones
     /// `reach` is how far one support's coverage extends. A deleted support's area is the user's call.
     init(objects: [SceneObject], reach: Double) {
@@ -239,6 +240,7 @@ struct SupportEditRegions {
         }
         self.pins = pins
         hasRemovals = !no.isEmpty || !tips.isEmpty
+        paintsMore = !more.isEmpty
         noSupports = Zones(no); moreSupports = Zones(more); removedTips = Zones(tips); removedReach = Zones(around); holes = Zones(cut)
     }
     /// True when no automatic support of this kind may sit at `p`. A start's anchor keeps clear of the whole

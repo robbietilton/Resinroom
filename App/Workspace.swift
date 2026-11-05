@@ -196,6 +196,15 @@ final class Workspace: ObservableObject {
         change { $0 = next }
         if edited.settings.isValid { lastUsedSupportSettings = edited.settings }
     }
+    func rename(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].name != name else { return }
+        change { objects in objects[i].name = name }
+    }
+    func setVisible(_ visible: Bool, _ id: UUID) {
+        guard busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].isVisible != visible else { return }
+        change { objects in objects[i].isVisible = visible }
+    }
     func setEditedSupportsEnabled(_ enabled: Bool) {
         guard busyMessage == nil, interactionStart == nil, !selection.isEmpty else { return }
         let ids = selection

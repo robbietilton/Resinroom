@@ -30,7 +30,7 @@ The panel has four icons, with names on hover:
 
 - **Add**: click any surface that faces down or to the side. The tip leans over to meet the surface, up to 45° from vertical, or goes straight up to a flat underside. Added supports stay, even at another level or inside a no-support area.
 - **Remove**: click a support to delete it. The planner won't put it back.
-- **Paint more**: drag over an area to get about twice as many supports there.
+- **Paint more**: drag over an area to get more supports there, including on side walls, which get none otherwise.
 - **Paint none**: drag over an area to keep supports off it.
 
 **OK** (Return) keeps your changes and **Cancel** (Esc) restores the part as it was when you opened Edit Supports. Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Clear Custom Edits**, which appears under Edit Supports once a selected part has changes, to clear them. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.

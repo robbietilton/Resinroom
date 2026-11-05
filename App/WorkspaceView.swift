@@ -8,6 +8,9 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = false
+    @State private var renamingObject: UUID?
+    @State private var renameDraft = ""
+    @FocusState private var renameFocused: Bool
     @AppStorage("propertiesPanelWidth") private var propertiesWidth = 280.0
     @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
     @AppStorage("objectsPanelWidth") private var objectsWidth = 220.0
@@ -261,33 +264,71 @@ struct WorkspaceView: View {
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
             if !workspace.selection.isEmpty {
-                Divider().frame(height:20)
-                Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
-                Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
-                if workspace.selectedObjects.count > 1 { arrangeButton.labelStyle(.iconOnly) }
+                toolGroup {
+                    stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
+                    stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
+                    if workspace.selectedObjects.count > 1 {
+                        stripButton("square.grid.3x3","Arrange all visible parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.",action:workspace.arrange)
+                            .disabled(workspace.visibleObjects.isEmpty)
+                    }
+                }
             }
             Spacer(minLength: 0)
-            ViewThatFits(in: .horizontal) {
-                autoPrepareButton.fixedSize()
-                autoPrepareButton.labelStyle(.iconOnly)
-            }
+            toolGroup {
+                ViewThatFits(in: .horizontal) {
+                    autoPrepareButton(showsTitle:true).fixedSize()
+                    autoPrepareButton(showsTitle:false)
+                }
+            }.disabled(workspace.visibleObjects.isEmpty)
         }
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, 12).frame(height: 40)
     }
 
-    private var arrangeButton: some View {
-        Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-            .help("Arrange all visible parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.")
-            .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
+    /// Every group in the tool row shares one background and button style.
+    private func toolGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing:2) { content() }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
+    }
+    private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:13)).frame(width:27,height:24)
+        }.buttonStyle(SurfaceButtonStyle(cornerRadius:6)).help(help).accessibilityLabel(help)
+    }
+    private func autoPrepareButton(showsTitle: Bool) -> some View {
+        Button(action: workspace.autoPrepare) {
+            HStack(spacing:6) {
+                Image(systemName:"wand.and.stars").font(.system(size:13))
+                if showsTitle { Text("Auto-prepare").font(.system(size:12)) }
+            }.padding(.horizontal,showsTitle ? 8:6).frame(height:24)
+        }.buttonStyle(SurfaceButtonStyle(cornerRadius:6))
+            .help("Auto-prepare all visible objects: choose orientations, arrange, and replace their support overrides with an adaptive plate recipe. Undo restores the previous plate.")
+            .accessibilityLabel("Auto-prepare")
     }
 
-    private var autoPrepareButton: some View {
-        Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
-            .help("Auto-prepare all visible objects: choose orientations, arrange, and replace their support overrides with an adaptive plate recipe. Undo restores the previous setup.")
-            .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
+    private func beginRename(_ object: SceneObject) { renameDraft = object.name; renamingObject = object.id }
+    private func finishRename(_ id: UUID) {
+        guard renamingObject == id else { return }
+        renamingObject = nil
+        workspace.rename(id,to: renameDraft)
     }
-
+    /// Menu actions apply to the clicked row, which may not be what's selected.
+    private func selecting(_ object: SceneObject, then action: () -> Void) {
+        if !workspace.selection.contains(object.id) { workspace.selection = [object.id] }
+        action()
+    }
+    @ViewBuilder private func objectMenu(_ object: SceneObject) -> some View {
+        Button("Rename") { beginRename(object) }
+        Button("Duplicate") { selecting(object) { workspace.duplicate() } }
+        Button(object.isVisible ? "Hide" : "Show") { workspace.setVisible(!object.isVisible,object.id) }
+        Divider()
+        Button("Center on Plate") { selecting(object) { workspace.center() } }
+        Button("Drop to Plate") { selecting(object) { workspace.drop() } }
+        Divider()
+        Button("Add Hollow") { workspace.selection = [object.id]; workspace.addHollow() }.disabled(object.adjustments.hollow != nil || !object.isVisible)
+        Button("Add Holes") { workspace.selection = [object.id]; workspace.addHoles() }.disabled(object.adjustments.holes != nil || !object.isVisible)
+        Divider()
+        Button("Delete") { selecting(object) { workspace.deleteSelection() } }
+    }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -301,13 +342,23 @@ struct WorkspaceView: View {
                         ObjectVisibilityEye(workspace:workspace,object:object)
                             .frame(width:22,height:24)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
+                            if renamingObject == object.id {
+                                TextField("Name",text:$renameDraft).textFieldStyle(.plain).focused($renameFocused)
+                                    .onAppear { renameFocused = true }
+                                    .onSubmit { finishRename(object.id) }
+                                    .onExitCommand { renamingObject = nil }
+                                    .onChange(of:renameFocused) { _,focused in if !focused { finishRename(object.id) } }
+                            } else {
+                                Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
+                                    .simultaneousGesture(TapGesture(count:2).onEnded { beginRename(object) })
+                            }
                             Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
                             Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         if object.isVisible && !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
                     }.padding(.vertical, 5).tag(object.id)
+                        .contextMenu { objectMenu(object) }
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
                     Divider()

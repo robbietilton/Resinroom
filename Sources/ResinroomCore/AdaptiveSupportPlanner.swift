@@ -261,12 +261,14 @@ enum AdaptiveSupportPlanner {
         let patches=try downwardPatches(world,isCancelled:isCancelled)
         struct SampleKey:Hashable {var point:SIMD3<Int64>;var patch:Int}
         var samples:[SampleKey:Candidate]=[:],sampleWork=0
+        let paintsMore=edits.paintsMore
         for (index,t) in world.triangles.enumerated() {
             if index.isMultiple(of:1024) { try check() }
             let n=simd_cross(t.1-t.0,t.2-t.0),length=simd_length(n)
             guard length>1e-12 else { continue }
             let down = -n.z/length
-            guard down>1e-4 else { continue }
+            // Side walls only ask for supports where the user painted for more.
+            guard down>1e-4 || (paintsMore && down > -0.05) else { continue }
             // Sample on the dominant plane so steep faces get the same physical
             // sampling density as horizontal faces, independent of triangulation.
             let axis=abs(n.x)>abs(n.y) ? (abs(n.x)>abs(n.z) ? 0:2):(abs(n.y)>abs(n.z) ? 1:2)
@@ -286,6 +288,7 @@ enum AdaptiveSupportPlanner {
                 let xy=SIMD2(origin[u]+Double(x)*samplePitch,origin[v]+Double(y)*samplePitch)
                 if let z=SupportGeometry.height(of:triangle,x:xy.x,y:xy.y) {
                     var p=SIMD3<Double>.zero;p[u]=xy.x;p[v]=xy.y;p[axis]=z
+                    if down<=1e-4 && !edits.moreSupports.contains(p) {continue}
                     let key=SampleKey(point:SIMD3(Int64((p.x*100_000).rounded()),Int64((p.y*100_000).rounded()),Int64((p.z*100_000).rounded())),patch:patches[index])
                     if samples[key]?.downward ?? -1 < down {samples[key]=Candidate(point:p,downward:down,normal:n/length,patch:patches[index])}
                 }
@@ -296,13 +299,15 @@ enum AdaptiveSupportPlanner {
         for (i,candidate) in samples.values.enumerated() {
             if i.isMultiple(of:1024) {try check()}
             let p=candidate.point
-            if let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
+            let painted=edits.moreSupports.contains(p)
+            // A painted side wall is reached by a leaning tip, so what's straight below it doesn't matter.
+            if !painted,let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
             // Samples under a deleted support stay in: coverage paths run through them to the surface beyond.
-            if candidate.downward<sin(selfSupportingFromVertical) {continue}
+            if candidate.downward<sin(selfSupportingFromVertical) && !painted {continue}
             if edits.holes.contains(p) {continue}
-            let painted=edits.noSupports.contains(p)
-            if painted || edits.removedReach.contains(p) { exempted.append(candidate) }
-            if !painted { eligible.append(candidate) }
+            let blocked=edits.noSupports.contains(p)
+            if blocked || edits.removedReach.contains(p) { exempted.append(candidate) }
+            if !blocked { eligible.append(candidate) }
         }
         let ordered=eligible.sorted {a,b in
             (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
