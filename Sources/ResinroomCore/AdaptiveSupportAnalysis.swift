@@ -141,7 +141,7 @@ struct SupportAnalysisGrid {
             for row in rows(min(s.p.y,s.q.y),max(s.p.y,s.q.y)) {
                 let y = point(0,row).y
                 let x = s.p.x+(s.q.x-s.p.x)*(y-s.p.y)/(s.q.y-s.p.y)
-                crossings[row].append((x,s.q.y<s.p.y ? 1:-1))
+                crossings[row].append((x,s.weight))
             }
         }
         for d in discs {

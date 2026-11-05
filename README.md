@@ -35,6 +35,13 @@ The panel has four icons, with names on hover:
 
 **OK** (Return) keeps your changes and **Cancel** (Esc) restores the part as it was when you opened Edit Supports. Adding or removing shows immediately and leaves the other supports where they are. Hold Shift while painting to erase, and use **Clear Custom Edits**, which appears under Edit Supports once a selected part has changes, to clear them. Hold Option to orbit while the tool is active. Changes are saved on the part and follow it through moves, rotations and scaling. Removing or blocking supports is always allowed: the panel warns if it leaves an overhang or a starting island without support, or if an added support can't be built. These warnings are geometric and have not been checked in physical prints.
 
+**Add** below Supports adds optional steps to a part. They never change the imported model, so turning one off or deleting it restores the original:
+
+- **Hollow**: makes the part a shell with the wall thickness you choose. The cavity gets its own supports, and it needs a hole near its lowest point or it can act as a suction cup.
+- **Holes**: click **Edit Holes**, then click the part to add a hole at the size you've set, or click a hole to remove it. A hole goes through the wall to the first open space, which in a solid part means right through.
+
+A hole only vents the part once it has printed, so put it near the lowest point of a cavity.
+
 **Auto-prepare** remains a whole-plate operation: it gives all visible objects one newly chosen set of support settings. Undo restores the previous settings.
 
 ## Auto-prepare

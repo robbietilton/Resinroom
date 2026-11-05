@@ -299,6 +299,7 @@ enum AdaptiveSupportPlanner {
             if let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
             // Samples under a deleted support stay in: coverage paths run through them to the surface beyond.
             if candidate.downward<sin(selfSupportingFromVertical) {continue}
+            if edits.holes.contains(p) {continue}
             let painted=edits.noSupports.contains(p)
             if painted || edits.removedReach.contains(p) { exempted.append(candidate) }
             if !painted { eligible.append(candidate) }
@@ -431,6 +432,7 @@ final class AdaptivePlanMemo: @unchecked Sendable {
         func matches(_ objects: [SceneObject], _ thickness: Double) -> Bool {
             self.thickness == thickness && parts.count == objects.count && zip(parts,objects).allSatisfy {
                 $0.id == $1.id && $0.mesh.id == $1.mesh.id && $0.transform == $1.transform
+                    && $0.adjustments == $1.adjustments && $0.innerShell?.id == $1.innerShell?.id
             }
         }
     }

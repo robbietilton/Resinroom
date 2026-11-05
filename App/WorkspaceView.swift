@@ -23,6 +23,7 @@ struct WorkspaceView: View {
                 HStack(spacing: 14) {
                 HeaderPrinterControl(store: printers,printer: printers.link)
                     .padding(.leading,60)
+                HeaderMaterialControl(workspace: workspace)
                 Spacer()
                 if workspace.tab == .prepare {
                 Button(action: workspace.chooseImport) {
@@ -89,6 +90,10 @@ struct WorkspaceView: View {
                                 }
                                 if workspace.tool == .supports, workspace.busyMessage == nil {
                                     SupportToolPanel(workspace:workspace)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                }
+                                if workspace.tool == .holes, workspace.busyMessage == nil {
+                                    HoleToolPanel(workspace:workspace)
                                         .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
                                 }
                                 if workspace.tool.isTransform,
@@ -317,48 +322,16 @@ struct WorkspaceView: View {
         }
     }
 
-    private var materialOptions: [DropdownOption] {
-        var options = [DropdownOption("", workspace.isLoadingMaterials ? "Loading materials…" : "Select material")]
-        if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
-            options.append(DropdownOption(saved.id, saved.label + " (saved)"))
-        }
-        options += workspace.materials.map { DropdownOption($0.id, $0.label) }
-        return options
-    }
-
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("PLATE SETTINGS")
-                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-
                 if workspace.tab == .prepare {
-                PrintSettingsCard {
-                    Text("Material")
-                } content: {
-                VStack(alignment: .leading, spacing: 10) {
-                    NeutralDropdown(selection: Binding(get: { workspace.material?.id ?? "" }, set: workspace.selectMaterial),
-                                    options: materialOptions, label: "Material",fontSize:11)
-                        .disabled(workspace.isLoadingMaterials)
-                    if let profile = workspace.material {
-                        Text(profile.resin).font(.subheadline.bold())
-                        LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
-                        LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
-                        LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
-                        LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
-                        LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
-                        LabeledContent("Film", value: profile.film)
-                        Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
-                        Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
-                            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let message = workspace.materialLibraryError {
-                        Text(message).foregroundStyle(.secondary)
-                    }
-                }.font(.caption)
-                }
                 if !workspace.selectedObjects.isEmpty {
                     SupportSettingsView(workspace: workspace)
+                    PartStepsView(workspace: workspace)
+                } else {
+                    Text("Select a part to see its settings.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.top, 20)
                 }
                 }
 
@@ -418,6 +391,163 @@ private struct TransformKeyGuide: View {
                 .frame(width:42,height:20).background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:5))
             Text(title)
         }
+    }
+}
+
+/// Cancel and OK for the tools that edit a part by clicking it, on Esc and Return.
+private struct EditToolConfirmation: View {
+    @ObservedObject var workspace: Workspace
+    var body: some View {
+        HStack(spacing:6) {
+            Button(action:workspace.cancelSupportEdits) {
+                Text("Cancel").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground))
+                .keyboardShortcut(.cancelAction).help("Undo the changes made since opening this tool (Esc)")
+            Button(action:workspace.confirmSupportEdits) {
+                Text("OK").font(.system(size:12,weight:.medium)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+            }.buttonStyle(SurfaceButtonStyle(selected:true))
+                .keyboardShortcut(.defaultAction).help("Keep these changes (Return)")
+        }
+    }
+}
+
+/// Click to place a hole. Holes are cut when the part is sliced, so the mesh itself never changes.
+private struct HoleToolPanel: View {
+    @ObservedObject var workspace: Workspace
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            if let part = workspace.supportEditTarget {
+                Text("Edit holes · \(part.name)").font(.system(size:12,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+                HStack(spacing:8) {
+                    Text("Size").font(.system(size:11)).foregroundStyle(.secondary)
+                    Slider(value:$workspace.holeDiameter,in:1...10,step:0.5).controlSize(.small).labelsHidden()
+                    Text("\(workspace.holeDiameter.formatted(.number.precision(.fractionLength(1)))) mm")
+                        .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
+                }
+                Text("Click to add a hole. Click a hole to remove it.").font(.system(size:11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal:false,vertical:true)
+            } else {
+                Text("Edit holes").font(.system(size:12,weight:.semibold))
+                Text(workspace.selection.isEmpty ? "Click a part to edit its holes." : "Select just one part to edit its holes.")
+                    .font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            EditToolConfirmation(workspace:workspace)
+        }.padding(14).frame(width:280,alignment:.leading)
+            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
+    }
+}
+
+/// Hollow, Holes and whatever else a part has added below its Supports, then the menu that adds more.
+private struct PartStepsView: View {
+    @ObservedObject var workspace: Workspace
+    private var part: SceneObject? { workspace.supportEditTarget }
+    var body: some View {
+        if let part {
+            if let hollow = part.adjustments.hollow { hollowCard(part,hollow) }
+            if let holes = part.adjustments.holes { holesCard(part,holes) }
+            if part.adjustments.hollow == nil || part.adjustments.holes == nil {
+                Menu {
+                    if part.adjustments.hollow == nil { Button("Hollow",action:workspace.addHollow) }
+                    if part.adjustments.holes == nil { Button("Holes",action:workspace.addHoles) }
+                } label: {
+                    Label("Add",systemImage:"plus").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26)
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .background(AppTheme.controlBackground,in:RoundedRectangle(cornerRadius:7))
+                    .help("Add a step to this part: hollow it, or cut holes")
+            }
+        }
+    }
+    private func header(_ title: String, enabled: Bool, set: @escaping (Bool) -> Void, remove: @escaping () -> Void) -> some View {
+        HStack(spacing:8) {
+            Text(title)
+            Spacer()
+            Button(action:remove) { Image(systemName:"trash").font(.system(size:11)) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove \(title) from this part")
+            Toggle(title,isOn:Binding(get: { enabled },set:set)).labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
+        }
+    }
+    private func hollowCard(_ part: SceneObject, _ hollow: PartAdjustments.Hollow) -> some View {
+        PrintSettingsCard {
+            header("Hollow",enabled:hollow.enabled,set: { on in workspace.editAdjustments(of:part.id) { $0.hollow?.enabled = on } },
+                   remove: { workspace.editAdjustments(of:part.id) { $0.hollow = nil } })
+        } content: {
+            VStack(alignment:.leading,spacing:8) {
+                HStack(spacing:8) {
+                    Text("Wall").font(.system(size:11))
+                    Slider(value:Binding(get: { hollow.wall },set: { value in workspace.editAdjustments(of:part.id) { $0.hollow?.wall = value } }),
+                           in:1...6,step:0.5).controlSize(.small).labelsHidden()
+                    Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
+                        .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
+                }.disabled(!hollow.enabled)
+                if part.hollowIsPending || workspace.hollowCalculating && hollow.enabled {
+                    Text("Calculating…").font(.system(size:11)).foregroundStyle(.secondary)
+                } else if hollow.enabled, part.resolvedShell?.mesh == nil {
+                    Text("Too thin to hollow at this wall.").font(.system(size:11)).foregroundStyle(AppTheme.warning)
+                }
+            }
+        }
+    }
+    private func holesCard(_ part: SceneObject, _ holes: PartAdjustments.Holes) -> some View {
+        PrintSettingsCard {
+            header(holes.items.isEmpty ? "Holes" : "Holes · \(holes.items.count)",enabled:holes.enabled,
+                   set: { on in workspace.editAdjustments(of:part.id) { $0.holes?.enabled = on } },
+                   remove: {
+                       if workspace.tool == .holes { workspace.tool = .move }
+                       workspace.editAdjustments(of:part.id) { $0.holes = nil }
+                   })
+        } content: {
+            Button { workspace.tool = workspace.tool == .holes ? .move : .holes } label: {
+                Text("Edit Holes").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground,selected:workspace.tool == .holes))
+                .disabled(!holes.enabled)
+        }
+    }
+}
+
+/// Resin applies to the whole plate, so it sits beside the printer rather than with a part's settings.
+struct HeaderMaterialControl: View {
+    @ObservedObject var workspace: Workspace
+    @State private var open = false
+    private var options: [DropdownOption] {
+        var options = [DropdownOption("", workspace.isLoadingMaterials ? "Loading materials…" : "Select material")]
+        if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
+            options.append(DropdownOption(saved.id, saved.label + " (saved)"))
+        }
+        options += workspace.materials.map { DropdownOption($0.id, $0.label) }
+        return options
+    }
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing:6) {
+                Text(workspace.material?.label ?? "Select material").font(.system(size:13)).lineLimit(1).truncationMode(.tail)
+                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold)).foregroundStyle(.secondary)
+            }.padding(.horizontal,12).frame(maxWidth:220,minHeight:HeaderControlMetrics.height)
+                .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
+        }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
+            .fixedSize(horizontal:true,vertical:false)
+            .help("Resin for this plate")
+            .disabled(workspace.busyMessage != nil)
+            .popover(isPresented:$open,arrowEdge:.bottom) {
+                VStack(alignment:.leading,spacing:10) {
+                    NeutralDropdown(selection:Binding(get: { workspace.material?.id ?? "" },set:workspace.selectMaterial),
+                                    options:options,label:"Material",fontSize:11)
+                        .disabled(workspace.isLoadingMaterials)
+                    if let profile = workspace.material {
+                        Text(profile.resin).font(.subheadline.bold())
+                        LabeledContent("Layer height",value:"\(profile.layerHeight.formatted()) mm")
+                        LabeledContent("Normal exposure",value:"\(profile.exposure.formatted()) s")
+                        LabeledContent("Bottom exposure",value:"\(profile.bottomExposure.formatted()) s")
+                        LabeledContent("Bottom layers",value:"\(profile.bottomLayers)")
+                        LabeledContent("Temperature",value:"\(profile.temperature.formatted()) °C")
+                        LabeledContent("Film",value:profile.film)
+                        Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
+                        Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
+                            .foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if let message = workspace.materialLibraryError { Text(message).foregroundStyle(.secondary) }
+                }.font(.caption).padding(14).frame(width:300,alignment:.leading)
+            }
     }
 }
 
@@ -498,18 +628,7 @@ private struct SupportToolPanel: View {
             }
         }
     }
-    private var confirmation: some View {
-        HStack(spacing:6) {
-            Button(action:workspace.cancelSupportEdits) {
-                Text("Cancel").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
-            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground))
-                .keyboardShortcut(.cancelAction).help("Undo the changes made since opening Edit Supports (Esc)")
-            Button(action:workspace.confirmSupportEdits) {
-                Text("OK").font(.system(size:12,weight:.medium)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
-            }.buttonStyle(SurfaceButtonStyle(selected:true))
-                .keyboardShortcut(.defaultAction).help("Keep these changes (Return)")
-        }
-    }
+    private var confirmation: some View { EditToolConfirmation(workspace:workspace) }
     private var brush: some View {
         HStack(spacing:8) {
             Text("Brush").font(.system(size:11)).foregroundStyle(.secondary)
@@ -626,7 +745,7 @@ struct TransformBar: View {
     var body: some View {
         HStack(spacing: 8) {
             switch tool {
-            case .select, .move, .supports: vector(\.position, unit: "mm")
+            case .select, .move, .supports, .holes: vector(\.position, unit: "mm")
             case .rotate: vector(\.rotation, unit: "°")
             case .scale:
                 HStack(spacing:8) {

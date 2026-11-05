@@ -205,11 +205,18 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     /// This object's own support settings. The app gives every object a value; nil is for core callers
     /// that pass shared settings instead.
     public var supports: ObjectSupports?
+    public var adjustments = PartAdjustments()
+    /// The calculated inner shell and the wall it was made for. Worked out again as needed, never saved.
+    public var resolvedShell: ResolvedShell?
+    public struct ResolvedShell: Sendable {
+        public var wall: Float, mesh: Mesh?
+        public init(wall: Float, mesh: Mesh?) { self.wall = wall; self.mesh = mesh }
+    }
     private var boundsCache = SceneBoundsCache()
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
         self.name = name; self.mesh = mesh; self.transform = transform
     }
-    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supports }
+    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supports,adjustments }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy:CodingKeys.self)
         id = try values.decode(UUID.self,forKey:.id)
@@ -218,6 +225,7 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         transform = try values.decode(Transform.self,forKey:.transform)
         isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
         supports = try values.decodeIfPresent(ObjectSupports.self,forKey:.supports)
+        adjustments = try values.decodeIfPresent(PartAdjustments.self,forKey:.adjustments) ?? .init()
     }
     public var worldBounds: Bounds {
         boundsCache.bounds(mesh:mesh,transform:transform)

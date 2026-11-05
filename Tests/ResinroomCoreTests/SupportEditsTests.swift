@@ -654,4 +654,134 @@ final class SupportEditsTests: XCTestCase {
         var off = SLASupports.Settings(preset: .light); off.bundling = false
         XCTAssertEqual(off.preset,.light,"Turning it off doesn't make the level Custom")
     }
+    // MARK: Holes
+    private func holed(_ mesh: Mesh, _ hole: PartAdjustments.Hole) -> SceneObject {
+        var object = SceneObject(name: "Part",mesh: mesh)
+        object.centerOnPlate()
+        object.adjustments.holes = .init(); object.adjustments.holes?.items = [hole]
+        return object
+    }
+    func testHoleRemovesMaterialOnlyInsideThePart() throws {
+        let block = Mesh.calibrationBlock(), b = block.bounds
+        let center = SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.maximum.z)
+        let plain = SceneObject(name: "Part",mesh: block)
+        var solid = plain; solid.centerOnPlate()
+        let object = holed(block,.init(point: center,axis: SIMD3(0,0,-1),diameter: 6))
+        let layer = 200
+        let lit = try PlateSlice(objects: [solid],thickness: 0.05,supports: nil).layer(layer).litPixels
+        let cut = try PlateSlice(objects: [object],thickness: 0.05,supports: nil)
+        let holedLit = try cut.layer(layer).litPixels
+        XCTAssertLessThan(holedLit,lit,"The hole removes material")
+        let pixelArea = Double(BuildPlate.size.x)/1664*Double(BuildPlate.size.y)/640
+        XCTAssertEqual(Double(lit-holedLit)*pixelArea,Double.pi*9,accuracy: 3,"About the area of a 6 mm circle")
+        XCTAssertEqual(cut.count,try PlateSlice(objects: [solid],thickness: 0.05,supports: nil).count,"A hole doesn't change the height")
+    }
+    func testHoleVentsACup() throws {
+        let mesh = try cupMesh()
+        var object = SceneObject(name: "Cup",mesh: mesh)
+        object.centerOnPlate()
+        let analysis = { (o: SceneObject) in try AdaptiveSupportAnalysis(objects: [o],thickness: 0.05,isCancelled: { false }).cups.count }
+        XCTAssertEqual(try analysis(object),1)
+        // Through the floor, the pocket's lowest point.
+        object.adjustments.holes = .init()
+        object.adjustments.holes?.items = [.init(point: SIMD3(0,0,mesh.bounds.minimum.z),axis: SIMD3(0,0,1),diameter: 4)]
+        XCTAssertEqual(try analysis(object),0)
+        object.adjustments.holes?.enabled = false
+        XCTAssertEqual(try analysis(object),1,"Turning the step off brings the original back")
+    }
+    func testSupportsAvoidAHoleAndFollowIt() throws {
+        let block = Mesh.calibrationBlock(), b = block.bounds
+        let center = SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.minimum.z)
+        var object = holed(block,.init(point: center,axis: SIMD3(0,0,1),diameter: 8))
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .heavy))
+        let plan = try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
+        let cylinder = try XCTUnwrap(object.holeCylinders().first)
+        for tip in tips(plan) {
+            XCTAssertGreaterThan(hypot(tip.x-Double(cylinder.start.x),tip.y-Double(cylinder.start.y)),Double(cylinder.radius),"No support inside the hole")
+        }
+        XCTAssertEqual(try plan.mesh() != nil,true)
+    }
+    func testHoleGoesThroughTheWallAndStopsAtTheOpenSpace() throws {
+        let mesh = try cupMesh(wall: 3,floor: 4)
+        let object = holed(mesh,.init(point: SIMD3(0,0,mesh.bounds.minimum.z),axis: SIMD3(0,0,1),diameter: 3))
+        let c = try XCTUnwrap(object.holeCylinders().first)
+        XCTAssertEqual(simd_distance(c.start,c.end),5,accuracy: 0.01,"4 mm floor plus 1 mm margin")
+    }
+    func testAdjustmentsSaveAndCacheProperly() throws {
+        var object = SceneObject(name: "Part",mesh: .calibrationBlock())
+        object.adjustments.hollow = .init()
+        object.adjustments.holes = .init(); object.adjustments.holes?.items = [.init(point: .zero,axis: SIMD3(0,0,1),diameter: 3)]
+        let back = try JSONDecoder().decode(SceneObject.self,from: JSONEncoder().encode(object))
+        XCTAssertEqual(back.adjustments,object.adjustments)
+        var cached = SupportPreviewCache(), part = try part()
+        let s = part.supports!.settings
+        cached.insert(try SupportPreviewCache.build(.init(objects: [part],settings: s,thickness: 0.05)))
+        XCTAssertNotNil(cached.entry(for: .init(objects: [part],settings: s,thickness: 0.05)))
+        part.adjustments.holes = .init()
+        XCTAssertNil(cached.entry(for: .init(objects: [part],settings: s,thickness: 0.05)),"Adjustments replan")
+    }
+    // MARK: Hollow
+    private func hollowed(_ mesh: Mesh = .calibrationBlock(), wall: Float = 3) throws -> SceneObject {
+        var object = SceneObject(name: "Part",mesh: mesh)
+        object.centerOnPlate()
+        object.adjustments.hollow = .init(); object.adjustments.hollow?.wall = wall
+        object.resolvedShell = .init(wall: wall,mesh: try HollowShell.build(mesh,wall: wall))
+        return object
+    }
+    func testHollowLeavesAWallOfTheRightThickness() throws {
+        let object = try hollowed()
+        let shell = try XCTUnwrap(object.resolvedShell?.mesh)
+        let outer = object.mesh.bounds, inner = shell.bounds
+        for axis in 0..<3 {
+            XCTAssertEqual(inner.minimum[axis]-outer.minimum[axis],3,accuracy: 0.4)
+            XCTAssertEqual(outer.maximum[axis]-inner.maximum[axis],3,accuracy: 0.4)
+        }
+        let world = SupportGeometry([object]), c = object.worldBounds.center
+        let middle = SIMD3<Double>(Double(c.x),Double(c.y),Double(c.z))
+        XCTAssertFalse(world.contains(middle),"The middle is empty")
+        XCTAssertTrue(world.contains(SIMD3(middle.x,middle.y,Double(object.worldBounds.minimum.z)+1.5)),"The wall is solid")
+    }
+    func testHollowUsesLessResinInEveryLayer() throws {
+        let object = try hollowed()
+        var solid = object; solid.adjustments.hollow = nil; solid.resolvedShell = nil
+        let a = try PlateSlice(objects: [object],thickness: 0.05,supports: nil), b = try PlateSlice(objects: [solid],thickness: 0.05,supports: nil)
+        let middle = a.count/2
+        let hollowLit = try a.layer(middle).litPixels, solidLit = try b.layer(middle).litPixels
+        // A 30 x 20 mm section with a 3 mm wall leaves (24 x 14)/(30 x 20) open.
+        XCTAssertEqual(Double(hollowLit)/Double(solidLit),1-24.0*14/(30*20),accuracy: 0.04)
+        XCTAssertEqual(try a.layer(5).litPixels,try b.layer(5).litPixels,accuracy: 5,"The floor stays solid")
+    }
+    func testHollowPendingStopsSlicingAndTurningOffRestoresIt() throws {
+        var object = SceneObject(name: "Part",mesh: .calibrationBlock())
+        object.centerOnPlate()
+        object.adjustments.hollow = .init()
+        XCTAssertTrue(object.hollowIsPending)
+        XCTAssertThrowsError(try PlateSlice(objects: [object],thickness: 0.05,supports: nil))
+        object.adjustments.hollow?.enabled = false
+        XCTAssertFalse(object.hollowIsPending)
+        XCTAssertNoThrow(try PlateSlice(objects: [object],thickness: 0.05,supports: nil))
+    }
+    func testTooThinToHollowGivesNoShell() throws {
+        XCTAssertNil(try HollowShell.build(.calibrationBlock(),wall: 11))
+    }
+    func testClosedHollowIsACupUntilItHasAHoleAtTheBottom() throws {
+        var object = try hollowed()
+        func cups(_ o: SceneObject) throws -> Int { try AdaptiveSupportAnalysis(objects: [o],thickness: 0.05,isCancelled: { false }).cups.count }
+        XCTAssertEqual(try cups(object),1)
+        let b = object.mesh.bounds
+        object.adjustments.holes = .init()
+        object.adjustments.holes?.items = [.init(point: SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.minimum.z),axis: SIMD3(0,0,1),diameter: 4)]
+        XCTAssertEqual(try cups(object),0)
+    }
+    func testHollowPartGetsSupportsInsideItsCavity() throws {
+        var object = try hollowed()
+        object.transform.position.z += 8
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        let plan = try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
+        let top = Double(object.worldBounds.maximum.z)
+        let insideCeiling = tips(plan).filter { abs($0.z-(top-3)) < 0.6 }
+        XCTAssertFalse(insideCeiling.isEmpty,"The cavity's ceiling gets supports")
+        XCTAssertTrue(plan.pillars.contains { $0.onPart },"They stand on the cavity floor")
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+    }
 }

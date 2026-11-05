@@ -6,8 +6,14 @@ import simd
 /// Optional antialiasing uses four sub-scanlines per row with exact horizontal coverage, mapped to 4-bit grey.
 /// No supports or shrinkage compensation: parts must sit flat on the plate.
 public struct MeshSlicer: Sendable {
-    struct Triangle { var a, b, c: SIMD3<Double>; var zMin, zMax: Double }
-    struct Segment { var p, q: SIMD2<Double> } // Oriented so the solid is on the left (CCW outer boundaries).
+    struct Triangle { var a, b, c: SIMD3<Double>; var zMin, zMax: Double; var cuts = false }
+    struct Segment { // Oriented so the solid is on the left (CCW outer boundaries).
+        var p, q: SIMD2<Double>
+        var cuts = false
+        /// A hole counts separately from the solid, so it removes material without adding any outside the part.
+        var weight: Int { (q.y < p.y ? 1:-1)*(cuts ? MeshSlicer.cutWeight:1) }
+    }
+    static let cutWeight = 1 << 20
 
     private let triangles: [Triangle] // Sorted by zMin.
     public let height: Double
@@ -19,18 +25,27 @@ public struct MeshSlicer: Sendable {
         guard sourceLift.isFinite, sourceLift >= 0 else { throw ModelError.invalid("Invalid slicing origin.") }
         let objects = objects.filter(\.isVisible)
         var triangles: [Triangle] = []
+        var cutters: [Triangle] = []
         for object in objects {
-            let m = object.transform.matrix, mesh = object.mesh
-            let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
-            for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                let a = world[Int(mesh.indices[i])], b = world[Int(mesh.indices[i + 1])], c = world[Int(mesh.indices[i + 2])]
-                triangles.append(Triangle(a: a, b: b, c: c, zMin: min(a.z, b.z, c.z), zMax: max(a.z, b.z, c.z)))
+            guard !object.hollowIsPending else { throw ModelError.invalid("“\(object.name)” is still being hollowed. Try again in a moment.") }
+            let m = object.transform.matrix
+            for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
+                let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
+                for i in stride(from: 0, to: mesh.indices.count, by: 3) {
+                    let a = world[Int(mesh.indices[i])], b = world[Int(mesh.indices[i + 1])], c = world[Int(mesh.indices[i + 2])]
+                    triangles.append(Triangle(a: a, b: b, c: c, zMin: min(a.z, b.z, c.z), zMax: max(a.z, b.z, c.z)))
+                }
+            }
+            for cylinder in object.holeCylinders() {
+                for (a,b,c) in cylinder.triangles() {
+                    cutters.append(Triangle(a: a, b: b, c: c, zMin: min(a.z,b.z,c.z), zMax: max(a.z,b.z,c.z), cuts: true))
+                }
             }
         }
         guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
         guard triangles.allSatisfy({ $0.zMin + sourceLift >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
-        self.triangles = triangles.sorted { $0.zMin < $1.zMin }
         height = triangles.map(\.zMax).max() ?? 0
+        self.triangles = (triangles+cutters).sorted { $0.zMin < $1.zMin }
     }
 
     public func layerCount(thickness: Double) -> Int { max(Int((height / thickness).rounded(.up)), 1) }
@@ -52,7 +67,7 @@ public struct MeshSlicer: Sendable {
             let d = q - p
             // Outward normal must point to the right of travel: (d.y, -d.x)·n > 0.
             if d.y * normal.x - d.x * normal.y < 0 { swap(&p, &q) }
-            if simd_length_squared(q - p) > 1e-18 { out.append(Segment(p: p, q: q)) }
+            if simd_length_squared(q - p) > 1e-18 { out.append(Segment(p: p, q: q, cuts: t.cuts)) }
         }
         return out
     }
@@ -73,12 +88,17 @@ public struct MeshSlicer: Sendable {
 
     static let subrows = 4
 
-    /// Filled x-intervals (non-zero winding) along a horizontal line at `y`.
+    /// Filled x-intervals (non-zero winding) along a horizontal line at `y`, minus anything inside a hole.
     static func spans(_ crossings: [(x: Double, winding: Int)]) -> [(Double, Double)] {
         var out: [(Double, Double)] = [], winding = 0, start = 0.0
+        func filled(_ w: Int) -> Bool {
+            let cut = (w+cutWeight/2) >> 20
+            return cut == 0 && w != 0
+        }
         for crossing in crossings.sorted(by: { $0.x < $1.x }) {
-            let before = winding; winding += crossing.winding
-            if before == 0 && winding != 0 { start = crossing.x } else if before != 0 && winding == 0 { out.append((start, crossing.x)) }
+            let before = filled(winding); winding += crossing.winding
+            let after = filled(winding)
+            if !before && after { start = crossing.x } else if before && !after { out.append((start, crossing.x)) }
         }
         return out
     }
@@ -99,7 +119,7 @@ public struct MeshSlicer: Sendable {
         let sub = PlateRaster(width: 1, height: lines, pitchX: 1, pitchY: pitch)
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: lines)
         for s in segments where s.p.y != s.q.y {
-            let winding = s.q.y < s.p.y ? 1 : -1 // Downward edges are left boundaries of CCW outlines.
+            let winding = s.weight // Downward edges are left boundaries of CCW outlines.
             for line in sub.rows(min(s.p.y, s.q.y), max(s.p.y, s.q.y)) {
                 let y = sub.y(row: line) + pitch / 2
                 crossings[line].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))

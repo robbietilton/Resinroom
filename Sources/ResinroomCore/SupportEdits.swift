@@ -58,6 +58,8 @@ public enum SupportEditing {
         /// In the coordinates the ray was given in.
         public var world: SIMD3<Float>
         public var worldNormal: SIMD3<Float>
+        /// Facing out of the surface, in the part's own coordinates.
+        public var localNormal: SIMD3<Float>
         public var distance: Float
         /// A tip can reach a surface facing down or to the side, not one facing up.
         public var canTakeSupport: Bool { worldNormal.z <= 0.05 }
@@ -104,7 +106,7 @@ public enum SupportEditing {
                 let w = inverse.transpose*SIMD4(n,0)
                 let flip: Float = simd_determinant(matrix) < 0 ? -1 : 1
                 nearest = SurfaceHit(objectID: object.id,local: local,world: origin+direction*t,
-                                     worldNormal: simd_normalize(SIMD3(w.x,w.y,w.z)*flip),distance: t)
+                                     worldNormal: simd_normalize(SIMD3(w.x,w.y,w.z)*flip),localNormal: simd_normalize(n),distance: t)
             }
         }
         return nearest
@@ -211,12 +213,14 @@ struct SupportEditRegions {
     }
     var pins: [SIMD3<Double>] = []
     private(set) var hasRemovals = false
-    let noSupports: Zones, moreSupports: Zones, removedTips: Zones, removedReach: Zones
+    let noSupports: Zones, moreSupports: Zones, removedTips: Zones, removedReach: Zones, holes: Zones
     /// `reach` is how far one support's coverage extends. A deleted support's area is the user's call.
     init(objects: [SceneObject], reach: Double) {
         var no: [(SIMD3<Double>,Double)] = [], more: [(SIMD3<Double>,Double)] = []
-        var tips: [(SIMD3<Double>,Double)] = [], around: [(SIMD3<Double>,Double)] = [], pins: [SIMD3<Double>] = []
+        var tips: [(SIMD3<Double>,Double)] = [], around: [(SIMD3<Double>,Double)] = [], pins: [SIMD3<Double>] = [], cut: [(SIMD3<Double>,Double)] = []
         for object in objects {
+            // A support can't land on material a hole removes.
+            for cylinder in object.holeCylinders() { cut.append((SIMD3<Double>(cylinder.start),Double(cylinder.radius)+0.5)) }
             guard let edits = object.supports?.edits, !edits.isEmpty else { continue }
             let matrix = object.transform.matrix
             func world(_ p: SIMD3<Float>) -> SIMD3<Double> {
@@ -235,12 +239,12 @@ struct SupportEditRegions {
         }
         self.pins = pins
         hasRemovals = !no.isEmpty || !tips.isEmpty
-        noSupports = Zones(no); moreSupports = Zones(more); removedTips = Zones(tips); removedReach = Zones(around)
+        noSupports = Zones(no); moreSupports = Zones(more); removedTips = Zones(tips); removedReach = Zones(around); holes = Zones(cut)
     }
     /// True when no automatic support of this kind may sit at `p`. A start's anchor keeps clear of the whole
     /// area of a deleted support, or the repair pass would put the same support straight back.
     func blocks(_ p: SIMD3<Double>, anchor: Bool) -> Bool {
-        noSupports.contains(p) || (anchor ? removedReach : removedTips).contains(p)
+        noSupports.contains(p) || holes.contains(p) || (anchor ? removedReach : removedTips).contains(p)
     }
 }
 
@@ -277,7 +281,7 @@ public struct SupportReport: Equatable, Sendable {
         guard found else { return nil }
         var warnings: [String] = []
         if starts > 0 { warnings.append(starts == 1 ? "1 spot starts printing in mid-air with no support." : "\(starts) spots start printing in mid-air with no support.") }
-        if cups > 0 { warnings.append(cups == 1 ? "Hollow area can trap resin like a suction cup. Turn its opening toward the plate or add a vent hole." : "\(cups) hollow areas can trap resin like suction cups. Turn their openings toward the plate or add vent holes.") }
+        if cups > 0 { warnings.append(cups == 1 ? "Hollow area can trap resin like a suction cup. Turn its opening toward the plate, or add a hole near its lowest point." : "\(cups) hollow areas can trap resin like suction cups. Turn their openings toward the plate, or add a hole near each one's lowest point.") }
         if flat > largeFlatLayer { warnings.append("Big flat area may fail to print. Tilt the part.") }
         if weak { warnings.append("Supports may be too weak for this part. Try a stronger level or tilt it.") }
         if gaps > 0 { warnings.append(gaps == 1 ? "1 area couldn't get supports. Try tilting the part." : "\(gaps) areas couldn't get supports. Try tilting the part.") }

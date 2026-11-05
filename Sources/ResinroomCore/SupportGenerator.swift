@@ -449,10 +449,12 @@ struct SupportGeometry {
     init(_ objects: [SceneObject]) {
         var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = []
         for object in objects {
-            let m = object.transform.matrix, mesh = object.mesh
-            let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
-            for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                triangles.append((world[Int(mesh.indices[i])], world[Int(mesh.indices[i + 1])], world[Int(mesh.indices[i + 2])]))
+            let m = object.transform.matrix
+            for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
+                let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
+                for i in stride(from: 0, to: mesh.indices.count, by: 3) {
+                    triangles.append((world[Int(mesh.indices[i])], world[Int(mesh.indices[i + 1])], world[Int(mesh.indices[i + 2])]))
+                }
             }
         }
         self.triangles = triangles

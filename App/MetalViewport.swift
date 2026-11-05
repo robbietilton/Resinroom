@@ -156,7 +156,7 @@ final class ViewportView: MTKView {
     override func mouseMoved(with event: NSEvent) {
         guard drag == nil, boxDrag?.active != true, let renderer else { return }
         let point = convert(event.locationInWindow,from: nil)
-        if workspace?.tool == .supports, !isSlicePreview { updateSupportHover(point); return }
+        if workspace?.tool.editsPart == true, !isSlicePreview { updateSupportHover(point); return }
         let hovered = interactionRect.contains(point) ? renderer.hitGizmo(point: point,size: bounds.size) : nil
         if hovered != renderer.highlightedAxis { renderer.highlightedAxis = hovered; needsDisplay = true }
     }
@@ -216,7 +216,7 @@ final class ViewportView: MTKView {
         backgroundNavigationActive = event.modifierFlags.contains(.option)
         if backgroundNavigationActive { return }
         guard !isSlicePreview, let renderer, let workspace else { return }
-        if workspace.tool == .supports { beginSupportGesture(point,erase: event.modifierFlags.contains(.shift)); return }
+        if workspace.tool.editsPart { beginSupportGesture(point,erase: event.modifierFlags.contains(.shift)); return }
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
            !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
             picking?.cancel()
@@ -339,7 +339,7 @@ final class ViewportView: MTKView {
             if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
             let rotation = simd_quatf(angle: angle,axis: normal)
             update = { $0.rotated(by: rotation,about: drag.pivot) }
-        case .select, .supports: return
+        case .select, .supports, .holes: return
         }
         workspace.previewDisplayed(drag.starts.mapValues(update))
     }
@@ -364,12 +364,13 @@ final class ViewportView: MTKView {
     }
     func refreshSupportPaint() {
         guard let renderer else { return }
-        guard let workspace, workspace.tool == .supports, !isSlicePreview, let id = workspace.supportEditTarget?.id,
+        guard let workspace, workspace.tool.editsPart, !isSlicePreview, let id = workspace.supportEditTarget?.id,
               let object = workspace.displayObjects.first(where: { $0.id == id }), let base = object.supports?.edits else {
             renderer.setSupportPaint(object: nil,stamps: [])
             renderer.supportBrush = nil; renderer.hoveredSupport = nil
             return
         }
+        guard workspace.tool == .supports else { renderer.setSupportPaint(object: id,stamps: []); return }
         let edits = applied(stroke?.object == id ? stroke : nil,to: base)
         let matrix = object.transform.matrix, scale = localScale(of: object)
         func display(_ p: SIMD3<Float>, _ radius: Float) -> SIMD4<Float> {
@@ -386,7 +387,7 @@ final class ViewportView: MTKView {
     }
     private func beginSupportGesture(_ point: NSPoint, erase: Bool) {
         guard let workspace, workspace.busyMessage == nil else { return }
-        if let kind = workspace.supportAction.paint, let target = workspace.supportEditTarget, target.supports?.enabled == true {
+        if workspace.tool == .supports, let kind = workspace.supportAction.paint, let target = workspace.supportEditTarget, target.supports?.enabled == true {
             stroke = SupportStroke(object: target.id,erase: erase,kind: kind,
                                    radius: workspace.supportBrushRadius/localScale(of: target))
             updateSupportHover(point)
@@ -397,7 +398,7 @@ final class ViewportView: MTKView {
     /// Returns false when no Supports tool gesture was under way.
     private func finishSupportGesture(_ point: NSPoint) -> Bool {
         // The tool can close mid-gesture, by a key or a button. What was under way is dropped.
-        guard workspace?.tool == .supports else {
+        guard workspace?.tool.editsPart == true else {
             let active = stroke != nil || supportClick != nil
             stroke = nil; strokeFinishing = false; supportClick = nil
             return active
@@ -431,6 +432,21 @@ final class ViewportView: MTKView {
     private func supportClickAction(at point: NSPoint) {
         guard let renderer, let workspace, workspace.busyMessage == nil else { return }
         let ray = renderer.ray(point: point,size: bounds.size)
+        if workspace.tool == .holes {
+            let objects = workspace.displayObjects, target = workspace.supportEditTarget?.id
+            picking?.cancel()
+            picking = Task {
+                let worker = Task.detached(priority: .userInitiated) { try SupportEditing.surface(objects: objects,origin: ray.0,direction: ray.1) }
+                do {
+                    let hit = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    guard !Task.isCancelled else { return }
+                    guard let hit else { workspace.select(nil); return }
+                    guard hit.objectID == target else { workspace.select(hit.objectID); return }
+                    workspace.toggleHole(on: hit.objectID,at: hit.local,outward: hit.localNormal)
+                } catch { /* A newer click superseded this one. */ }
+            }
+            return
+        }
         if workspace.supportAction == .remove, workspace.showSupports,
            let hit = SupportEditing.pillar(in: workspace.supportPlacements,origin: ray.0,direction: ray.1,tolerance: supportPickTolerance()) {
             workspace.removeSupport(hit)
@@ -461,13 +477,13 @@ final class ViewportView: MTKView {
     private func updateSupportHover(_ point: NSPoint) {
         guard let renderer, let workspace, interactionRect.contains(point) || stroke != nil else { clearSupportHover(); return }
         let ray = renderer.ray(point: point,size: bounds.size)
-        if workspace.supportAction == .remove, stroke == nil {
+        if workspace.tool == .supports, workspace.supportAction == .remove, stroke == nil {
             renderer.supportBrush = nil
             renderer.hoveredSupport = workspace.showSupports ? SupportEditing.pillar(in: workspace.supportPlacements,origin: ray.0,direction: ray.1,tolerance: supportPickTolerance()) : nil
             requestFrame(); return
         }
         renderer.hoveredSupport = nil
-        guard let target = workspace.supportEditTarget, target.supports?.enabled == true,
+        guard let target = workspace.supportEditTarget, workspace.tool == .holes || target.supports?.enabled == true,
               let object = workspace.displayObjects.first(where: { $0.id == target.id }) else {
             renderer.supportBrush = nil; requestFrame(); return
         }
@@ -489,8 +505,13 @@ final class ViewportView: MTKView {
         }
     }
     private func handleSurfaceProbe(_ hit: SupportEditing.SurfaceHit?) {
-        guard let renderer, let workspace, workspace.tool == .supports else { return }
+        guard let renderer, let workspace, workspace.tool.editsPart else { return }
         guard let hit else { renderer.supportBrush = nil; requestFrame(); return }
+        if workspace.tool == .holes {
+            renderer.supportBrush = SIMD4(hit.world,workspace.holeDiameter/2)
+            renderer.supportBrushColor = SIMD3(0.1,0.75,1)
+            requestFrame(); return
+        }
         let action = workspace.supportAction
         // The Add marker never shrinks below about 8 points on screen, so it's visible zoomed out.
         let radius = action.paint == nil ? max(0.8,renderer.worldPerPoint(at: hit.world,height: bounds.height)*8) : workspace.supportBrushRadius
@@ -547,11 +568,11 @@ final class ViewportView: MTKView {
         guard !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
               NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
               workspace.busyMessage == nil else { return false }
-        if event.keyCode == 53, workspace.tool == .supports {
+        if event.keyCode == 53, workspace.tool.editsPart {
             if !event.isARepeat { cancelStroke(); workspace.cancelSupportEdits() }
             return true
         }
-        if event.keyCode == 36 || event.keyCode == 76, workspace.tool == .supports {
+        if event.keyCode == 36 || event.keyCode == 76, workspace.tool.editsPart {
             if !event.isARepeat { workspace.confirmSupportEdits() }
             return true
         }
@@ -1200,6 +1221,7 @@ private struct Uniforms {
     var backgroundTop = SIMD4<Float>(0,0,0,1)
     var paint = SIMD4<Float>.zero // xyz: brush ring colour, w: stamp count
     var brush = SIMD4<Float>.zero // xyz: ring centre in world space, w: radius (0 = none)
+    var holes = SIMD4<Float>.zero // x: cylinder count
 }
 private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
 
@@ -1238,6 +1260,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     var supportBrush: SIMD4<Float>?
     var supportBrushColor = SIMD3<Float>(0.18,0.62,0.30)
     var hoveredSupport: SupportEditing.PillarHit?
+    private struct HoleCache { let transform: Transform, adjustments: PartAdjustments, shell: UUID?, cylinders: [HoleCylinder] }
+    private var holeCylinders: [UUID:HoleCache] = [:]
     private var paintObject: UUID?, paintBuffer: MTLBuffer?, paintValues: [SIMD4<Float>] = []
     /// The newest stamps win if a part ever has more than the shader should loop over.
     private static let maximumPaintStamps = 2048
@@ -1382,7 +1406,18 @@ final class Renderer: NSObject, MTKViewDelegate {
                 supports: [SupportPreviewCache.MeshInstance] = [], plateDrop: Float = 0, reviewedObjects: Set<UUID> = []) {
         self.objects = objects; self.selection = selection; self.reviewedObjects = reviewedObjects
         self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
-        let meshes = objects.map(\.mesh) + supports.map(\.mesh)
+        // Finding how deep each hole goes tests every triangle, so it's only redone when something changes.
+        var known: [UUID:HoleCache] = [:]
+        for object in objects where object.adjustments.holes != nil {
+            if let cached = holeCylinders[object.id], cached.transform == object.transform,
+               cached.adjustments == object.adjustments, cached.shell == object.resolvedShell?.mesh?.id { known[object.id] = cached }
+            else {
+                known[object.id] = HoleCache(transform: object.transform,adjustments: object.adjustments,
+                                             shell: object.resolvedShell?.mesh?.id,cylinders: object.holeCylinders())
+            }
+        }
+        holeCylinders = known
+        let meshes = objects.map(\.mesh) + objects.compactMap { $0.adjustments.hollow?.enabled == true ? $0.resolvedShell?.mesh : nil } + supports.map(\.mesh)
         let ids = Set(meshes.map(\.id)); cache = cache.filter { ids.contains($0.key) }
         for mesh in meshes where cache[mesh.id] == nil {
             let vertices = zip(mesh.positions,mesh.normals).map { Vertex(position: $0,normal: $1) }
@@ -1441,8 +1476,14 @@ final class Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(plateLabel,index: 1)
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
-        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false) {
+        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = []) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
+            if !holes.isEmpty {
+                // Each hole hides the part inside it, so it looks cut without changing the mesh.
+                var values = holes.prefix(64).flatMap { [SIMD4($0.start,$0.radius),SIMD4($0.end,0)] }
+                u.holes.x = Float(values.count/2)
+                encoder.setFragmentBytes(&values,length: values.count*MemoryLayout<SIMD4<Float>>.stride,index: 3)
+            }
             if painted {
                 u.paint = SIMD4(supportBrushColor,Float(paintBuffer == nil ? 0 : paintValues.count))
                 u.brush = supportBrush ?? .zero
@@ -1542,9 +1583,36 @@ final class Renderer: NSObject, MTKViewDelegate {
             guard let mesh = cache[object.mesh.id] else { continue }
             var physical = object; physical.transform.position.z += plateDrop
             let color: SIMD4<Float> = !BuildPlate.contains(physical.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
-            uniforms(object.transform.matrix,color,painted: object.id == paintObject)
+            let holes = holeCylinders[object.id]?.cylinders ?? []
+            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+            // The cavity is only seen through a hole or an opening.
+            if object.adjustments.hollow?.enabled == true, let shell = object.resolvedShell?.mesh, let inner = cache[shell.id] {
+                uniforms(object.transform.matrix,SIMD4(color.x*0.7,color.y*0.7,color.z*0.7,1),holes: holes)
+                encoder.setVertexBuffer(inner.vertices,offset: 0,index: 0)
+                encoder.drawIndexedPrimitives(type: .triangle,indexCount: inner.count,indexType: .uint32,indexBuffer: inner.indices,indexBufferOffset: 0)
+            }
+            // The hole's own wall.
+            if !holes.isEmpty {
+                var wall: [Vertex] = []
+                for cylinder in holes {
+                    let axis = simd_normalize(cylinder.end-cylinder.start)
+                    let side = simd_normalize(simd_cross(axis,abs(axis.z) < 0.9 ? SIMD3(0,0,1) : SIMD3(1,0,0))), other = simd_cross(axis,side)
+                    for k in 0..<24 {
+                        func rim(_ i: Int,_ end: SIMD3<Float>) -> Vertex {
+                            let angle = Float(i)/24*2 * .pi, out = side*cos(angle)+other*sin(angle)
+                            return Vertex(position: end+out*cylinder.radius,normal: -out)
+                        }
+                        wall += [rim(k,cylinder.start),rim(k+1,cylinder.start),rim(k+1,cylinder.end),rim(k,cylinder.start),rim(k+1,cylinder.end),rim(k,cylinder.end)]
+                    }
+                }
+                if let buffer = device.makeBuffer(bytes: wall,length: wall.count*MemoryLayout<Vertex>.stride) {
+                    uniforms(matrix_identity_float4x4,SIMD4(color.x*0.55,color.y*0.55,color.z*0.55,1))
+                    encoder.setVertexBuffer(buffer,offset: 0,index: 0)
+                    encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: wall.count)
+                }
+            }
         }
         func drawSupports(color: SIMD4<Float>) {
             for supports in supports {
@@ -1557,7 +1625,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         // While editing supports, they're drawn later as a see-through layer so the part's surface stays in view.
-        let ghostSupports = tool == .supports
+        let ghostSupports = tool.editsPart
         if !ghostSupports { drawSupports(color: SIMD4(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
@@ -1963,7 +2031,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     #include <metal_stdlib>
     using namespace metal;
     struct Vertex { float3 position; float3 normal; };
-    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; float4 gridColor; float4 edgeColor; float4 backgroundTop; float4 paint; float4 brush; };
+    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; float4 gridColor; float4 edgeColor; float4 backgroundTop; float4 paint; float4 brush; float4 holes; };
     struct Out { float4 position [[position]]; float3 worldPosition; float2 plateXY; float worldZ; };
     struct OutlineOut { float4 position [[position]]; };
     vertex OutlineOut outlineVertex(uint id [[vertex_id]]) {
@@ -2078,7 +2146,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         o.worldPosition = world.xyz;
         o.plateXY = v[id].position.xy; o.worldZ = world.z; return o;
     }
-    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]], texture2d<float> plateLabel [[texture(1)]], constant float4 *stamps [[buffer(2)]]) {
+    fragment float4 fragmentMain(Out in [[stage_in]], constant Uniforms &u [[buffer(1)]], bool front [[front_facing]], texture2d<float> section [[texture(0)]], texture2d<float> plateLabel [[texture(1)]], constant float4 *stamps [[buffer(2)]], constant float4 *holes [[buffer(3)]]) {
         // Geometric face normal in world space: source normals cannot smooth print geometry.
         // Evaluate derivatives before divergent/discard branches; Metal pixel Y points down.
         float3 faceNormal = cross(dfdy(in.worldPosition),dfdx(in.worldPosition));
@@ -2121,6 +2189,11 @@ final class Renderer: NSObject, MTKViewDelegate {
             return float4(mix(color,u.accent.rgb,frontEdge),u.color.a);
         }
         if (u.options.x > 0.5) return u.color;
+        for (int i = 0; i < int(u.holes.x); i++) {
+            float3 a = holes[i*2].xyz, b = holes[i*2+1].xyz, axis = normalize(b-a), offset = in.worldPosition-a;
+            float along = dot(offset,axis), length = distance(a,b);
+            if (along > -0.5 && along < length && dot(offset,offset)-along*along < holes[i*2].w*holes[i*2].w) discard_fragment();
+        }
         float3 normal = normalize(faceNormal);
         float3 viewDir=length(u.backgroundTop.xyz)>0.5 ? normalize(u.backgroundTop.xyz):normalize(float3(0,-1,1));
         float3 right=length(u.gridColor.xyz)>0.9 ? normalize(u.gridColor.xyz):

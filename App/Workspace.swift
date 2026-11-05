@@ -10,6 +10,7 @@ final class Workspace: ObservableObject {
         didSet {
             // Every object owns its supports. New ones start from the last-used settings.
             if objects.contains(where: { $0.supports == nil }) { objects = SupportScene.materialized(objects, template: newObjectSupports) }
+            syncShells()
             plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections()
         }
     }
@@ -115,6 +116,9 @@ final class Workspace: ObservableObject {
     @Published var transformReadout: KeyboardTransform.Value?
     @Published var transformConstraint = "View"
     @Published var transformMask = SIMD3<Float>(repeating:1)
+    @Published var holeDiameter: Float = 3
+    @Published private(set) var hollowCalculating = false
+    private var shellCache: [ShellKey:Mesh?] = [:], shellTasks: [ShellKey:Task<Void,Never>] = [:]
     @Published var supportAction: SupportAction = .add { didSet { supportToolNote = nil } }
     /// Brush radius on the plate, in mm.
     @Published var supportBrushRadius: Float = 3
@@ -123,27 +127,30 @@ final class Workspace: ObservableObject {
     @Published var tool: TransformTool = .move {
         didSet {
             if transformPanel != tool { transformPanel = nil }
-            if tool != .supports { supportEditSession = nil }
-            else if oldValue != .supports {
+            if !tool.editsPart { supportEditSession = nil }
+            else if tool != oldValue {
                 supportEditSession = .init(edits: Dictionary(uniqueKeysWithValues: objects.compactMap { o in o.supports.map { (o.id,$0.edits) } }),
+                                           holes: Dictionary(uniqueKeysWithValues: objects.map { ($0.id,$0.adjustments.holes) }),
                                            undoCount: undoStates.count,wasDirty: isDirty)
             }
         }
     }
     /// What Cancel returns to: everything as it was when Edit Supports was opened.
-    private struct SupportEditSession { var edits: [UUID:SupportEdits], undoCount: Int, wasDirty: Bool }
+    private struct SupportEditSession { var edits: [UUID:SupportEdits], holes: [UUID:PartAdjustments.Holes?], undoCount: Int, wasDirty: Bool }
     private var supportEditSession: SupportEditSession?
     func confirmSupportEdits() { tool = .move }
     func cancelSupportEdits() {
-        guard tool == .supports else { return }
+        guard tool.editsPart else { return }
         defer { tool = .move }
         guard let session = supportEditSession, busyMessage == nil, interactionStart == nil else { return }
         let restored = objects.map { object -> SceneObject in
             var copy = object
             if let edits = session.edits[object.id] { copy.supports?.edits = edits }
+            if let holes = session.holes[object.id] { copy.adjustments.holes = holes }
             return copy
         }
-        guard restored.map({ $0.supports?.edits }) != objects.map({ $0.supports?.edits }) else { return }
+        guard restored.map({ $0.supports?.edits }) != objects.map({ $0.supports?.edits })
+                || restored.map(\.adjustments) != objects.map(\.adjustments) else { return }
         objects = restored
         // Nothing happened, as far as Undo is concerned.
         if undoStates.count > session.undoCount { undoStates.removeLast(undoStates.count-session.undoCount) }
@@ -235,6 +242,72 @@ final class Workspace: ObservableObject {
             entries[i] = next
             self.presentSupports(entries)
         }
+    }
+    // MARK: Part steps
+    /// Every change to a part's steps goes through here, so each is one Undo.
+    func editAdjustments(of id: UUID, _ edit: (inout PartAdjustments) -> Void) {
+        guard busyMessage == nil, interactionStart == nil, let i = objects.firstIndex(where: { $0.id == id }) else { return }
+        var adjustments = objects[i].adjustments
+        edit(&adjustments)
+        guard adjustments != objects[i].adjustments else { return }
+        change { objects in objects[i].adjustments = adjustments }
+    }
+    func addHollow() {
+        guard let id = supportEditTarget?.id else { return }
+        editAdjustments(of: id) { $0.hollow = .init() }
+    }
+    func addHoles() {
+        guard let id = supportEditTarget?.id else { return }
+        editAdjustments(of: id) { if $0.holes == nil { $0.holes = .init() } }
+        tool = .holes
+    }
+    /// Adds a hole where the part was clicked, or removes one that was clicked on.
+    func toggleHole(on id: UUID, at local: SIMD3<Float>, outward: SIMD3<Float>) {
+        guard let object = objects.first(where: { $0.id == id }) else { return }
+        let scale = max(object.transform.scale,1e-4), diameter = holeDiameter
+        editAdjustments(of: id) { adjustments in
+            var holes = adjustments.holes ?? .init()
+            if let i = holes.items.firstIndex(where: { simd_distance($0.point,local)*scale < $0.diameter/2 }) { holes.items.remove(at: i) }
+            else { holes.items.append(.init(point: local,axis: -outward,diameter: diameter)) }
+            adjustments.holes = holes
+        }
+    }
+    /// Hollowing is slow, so it runs in the background and its results are kept. Undo and redo come back instantly.
+    private struct ShellKey: Hashable { let mesh: UUID, wall: Float }
+    private func syncShells() {
+        var wanted = Set<ShellKey>()
+        for i in objects.indices {
+            guard let wall = objects[i].shellWall else {
+                if objects[i].resolvedShell != nil { objects[i].resolvedShell = nil }
+                continue
+            }
+            if objects[i].resolvedShell?.wall == wall { continue }
+            let key = ShellKey(mesh: objects[i].mesh.id,wall: wall)
+            if let known = shellCache[key] { objects[i].resolvedShell = .init(wall: wall,mesh: known) }
+            else { wanted.insert(key) }
+        }
+        for key in shellTasks.keys where !wanted.contains(key) { shellTasks[key]?.cancel(); shellTasks[key] = nil }
+        for key in wanted where shellTasks[key] == nil {
+            guard let mesh = objects.first(where: { $0.mesh.id == key.mesh })?.mesh else { continue }
+            shellTasks[key] = Task { [weak self] in
+                // A short wait, because a scale drag or a slider asks for many sizes on the way.
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                let worker = Task.detached(priority: .userInitiated) { try HollowShell.build(mesh,wall: key.wall,isCancelled: { Task.isCancelled }) }
+                let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
+                guard let self, !Task.isCancelled else { return }
+                self.shellTasks[key] = nil
+                switch result {
+                case .success(let shell):
+                    self.shellCache[key] = .some(shell)
+                    if self.shellCache.count > 12 { self.shellCache.removeValue(forKey: self.shellCache.keys.first { $0 != key }!) }
+                    self.objects = self.objects // Applies it and plans supports for the hollowed part.
+                case .failure(let error):
+                    if !(error is CancellationError) { self.errorMessage = error.localizedDescription }
+                }
+            }
+        }
+        hollowCalculating = !shellTasks.isEmpty
     }
     var selectionHasSupportEdits: Bool { selectedObjects.contains { $0.supports?.edits.isEmpty == false } }
     /// One undo step, however many parts are selected.
@@ -783,6 +856,8 @@ final class Workspace: ObservableObject {
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
         supportCache.retain(objects:objects)
+        // A part still hollowing has no final shape to plan for. This runs again as soon as it does.
+        if visibleObjects.contains(where: \.hollowIsPending) { supportMessage = "Planning supports…"; return }
         guard showSupports,!visibleObjects.isEmpty else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = nil; return }
         guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = "Some support values are out of range."; return }
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
@@ -1010,13 +1085,15 @@ enum SupportAction: String, CaseIterable, Identifiable {
 
 enum TransformTool: String, CaseIterable, Identifiable {
     // Select is a renderer-only sentinel for slice preview; it is never an available workspace tool.
-    case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale", supports = "Supports"
+    case select = "Select", move = "Move", rotate = "Rotate", scale = "Scale", supports = "Supports", holes = "Holes"
     static var allCases: [TransformTool] { [.move,.rotate,.scale] }
     /// Move, Rotate and Scale act through the gizmo and the transform keys. The others don't.
     var isTransform: Bool { self == .move || self == .rotate || self == .scale }
-    var shortcutAction: ShortcutAction { switch self { case .select,.move,.supports: .move; case .rotate: .rotate; case .scale: .scale } }
+    /// Tools that change what's printed by clicking the part, with OK and Cancel.
+    var editsPart: Bool { self == .supports || self == .holes }
+    var shortcutAction: ShortcutAction { switch self { case .select,.move,.supports,.holes: .move; case .rotate: .rotate; case .scale: .scale } }
     var id: String { rawValue }
-    var symbol: String { switch self { case .supports: "pin"; case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
+    var symbol: String { switch self { case .supports: "pin"; case .holes: "circle.dashed"; case .select: "cursorarrow"; case .move: "arrow.up.and.down.and.arrow.left.and.right"; case .rotate: "arrow.triangle.2.circlepath"; case .scale: "arrow.up.left.and.arrow.down.right" } }
     func cycled(backward: Bool = false) -> TransformTool {
         let tools = Self.allCases
         guard let index = tools.firstIndex(of:self) else { return .move }
