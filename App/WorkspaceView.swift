@@ -7,9 +7,9 @@ struct WorkspaceView: View {
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
-    @AppStorage("partsPanelWidth") private var propertiesWidth = 230.0
-    @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
-    private var leftWidth: Double { min(360, max(180, propertiesWidth)) }
+    @AppStorage("partsPanelWidth") private var partsPanelWidth = 230.0
+    @AppStorage("propertiesPanelVisible") private var partsPanelVisible = true
+    private var clampedPartsWidth: Double { min(360, max(180, partsPanelWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
@@ -64,17 +64,14 @@ struct WorkspaceView: View {
                     // The scene and docked controls share a stable canvas layout.
                     // The inset content projection preserves camera framing and control positions.
                     MetalViewport(workspace: workspace,
-                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth, bottom: 0, right: 0))
+                                  contentInsets: NSEdgeInsets(top: 0, left: 0, bottom: 0, right: partsPanelVisible ? clampedPartsWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth))
                         .id(workspace.documentRevision)
                     HStack(spacing: 0) {
-                        DockedSidebar(width: $propertiesWidth, visible: $propertiesVisible, range: 180...360, trailing: false, title: "parts") {
-                            inspector.frame(width: leftWidth).background(AppTheme.background)
-                        }
                         VStack(spacing: 0) {
-                            toolStrip.background(AppTheme.background)
-                            Divider().frame(height: 1)
                             ZStack {
                                 Color.clear.allowsHitTesting(false)
+                                ViewportToolDock(workspace:workspace)
+                                    .padding(12).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                                 if workspace.objects.isEmpty && workspace.busyMessage == nil {
                                     VStack(spacing: 14) {
                                         Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
@@ -113,7 +110,7 @@ struct WorkspaceView: View {
                                 if let summary = workspace.preparationSummary,
                                    summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
                                     preparationResult(summary)
-                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                        .padding(.leading,60).padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                 }
                                 if let notice = workspace.operationNotice {
                                     Text(notice.text).font(.system(size: 12))
@@ -136,6 +133,9 @@ struct WorkspaceView: View {
                                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
                                 }
                             }.frame(maxWidth: .infinity,maxHeight: .infinity)
+                        }
+                        DockedSidebar(width: $partsPanelWidth, visible: $partsPanelVisible, range: 180...360, trailing: true, title: "parts") {
+                            inspector.frame(width: clampedPartsWidth).background(AppTheme.background)
                         }
                     }
                 }
@@ -234,7 +234,7 @@ struct WorkspaceView: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
                 Button("Review issues") {
-                    propertiesVisible = true
+                    partsPanelVisible = true
                     workspace.tab = .preview
                 }
                 Button("Undo", action: workspace.undoPreparation).disabled(!workspace.canUndo)
@@ -243,47 +243,6 @@ struct WorkspaceView: View {
         .padding(12).frame(width: 300)
         .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.propertySeparator) }
-    }
-
-    private var toolStrip: some View {
-        HStack(spacing: 12) {
-            HStack(spacing:2) {
-                ForEach(TransformTool.allCases) { tool in
-                    Button { workspace.tool = tool } label: {
-                        Image(systemName:tool.symbol).font(.system(size:13))
-                            .frame(width:27,height:24)
-                    }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
-                        .help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools")
-                        .accessibilityLabel(tool.rawValue)
-                        .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
-                }
-            }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
-            if !workspace.selection.isEmpty {
-                Divider().frame(height:20)
-                Button(action: workspace.center) { Image(systemName: "align.horizontal.center") }.help("Center selection on plate")
-                Button(action: workspace.drop) { Image(systemName: "arrow.down.to.line") }.help("Drop each selected part to the plate")
-                if workspace.selectedObjects.count > 1 { arrangeButton.labelStyle(.iconOnly) }
-            }
-            Spacer(minLength: 0)
-            ViewThatFits(in: .horizontal) {
-                autoPrepareButton.fixedSize()
-                autoPrepareButton.labelStyle(.iconOnly)
-            }
-        }
-        .disabled(workspace.busyMessage != nil)
-        .padding(.horizontal, 12).frame(height: 40)
-    }
-
-    private var arrangeButton: some View {
-        Button(action: workspace.arrange) { Label("Arrange", systemImage: "square.grid.3x3") }
-            .help("Arrange all visible parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.")
-            .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
-    }
-
-    private var autoPrepareButton: some View {
-        Button(action: workspace.autoPrepare) { Label("Auto-prepare",systemImage: "wand.and.stars") }
-            .help("Auto-prepare all visible objects: choose orientations, arrange, and replace their support overrides with an adaptive plate recipe. Undo restores the previous setup.")
-            .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
     }
 
     private var inspector: some View { PartTree(workspace: workspace) }
@@ -383,6 +342,42 @@ private struct HoleToolPanel: View {
         }.padding(14).frame(width:280,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
+    }
+}
+
+/// The viewport's tools, floating over its left edge in small groups.
+private struct ViewportToolDock: View {
+    @ObservedObject var workspace: Workspace
+    @ObservedObject private var shortcuts = ShortcutSettings.shared
+    private func dockButton(_ symbol: String, _ help: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action:action) {
+            Image(systemName:symbol).font(.system(size:15)).frame(width:36,height:34).contentShape(Rectangle())
+        }.buttonStyle(SurfaceButtonStyle(cornerRadius:7,selected:selected))
+            .help(help).accessibilityLabel(help)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing:1) { content() }.padding(2)
+            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:9,style:.continuous))
+    }
+    var body: some View {
+        VStack(spacing:10) {
+            group {
+                ForEach(TransformTool.allCases) { tool in
+                    dockButton(tool.symbol,"\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools",selected:workspace.tool == tool) {
+                        workspace.tool = tool
+                    }
+                }
+            }
+            group {
+                dockButton("align.horizontal.center","Center selection on plate",action:workspace.center).disabled(workspace.selection.isEmpty)
+                dockButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop).disabled(workspace.selection.isEmpty)
+            }
+            group {
+                dockButton("square.grid.3x3","Arrange all visible parts with support clearance",action:workspace.arrange)
+                dockButton("wand.and.stars","Auto-prepare all visible parts: choose orientations, arrange and add supports. Undo restores the previous plate.",action:workspace.autoPrepare)
+            }.disabled(workspace.visibleObjects.isEmpty)
+        }.disabled(workspace.busyMessage != nil)
     }
 }
 
