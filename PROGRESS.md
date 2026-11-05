@@ -1935,3 +1935,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Updated AGENTS.md to reflect the new user instruction. No other contributor changes were present at task start (HEAD 406a55c); no renderer/sidebar/support changes made.
 - Validation: `bash Scripts/build.sh` passed native Release; log `/private/tmp/resinroom-collapse-transform-build.log`. `git diff --check` passed. No UI automation/capture performed. Manual check: click header/chevron to collapse/reopen for Move/Rotate/Scale and verify typed values commit on collapse.
 - Next: user visual/interaction feedback on this compact panel; existing support and print-validation work remains separate.
+
+### Viewport tool panel opacity (2026-11-05, Codex)
+
+- Set the background fills of all three bottom-left viewport tool panels (Move/Rotate/Scale, support editing, and hole editing) to 70% opacity in both themes. Text, inputs, buttons, and border rendering stay fully opaque. This is transparency without blur/material effects.
+- Validation: `bash Scripts/build.sh` passed native Release (`/private/tmp/resinroom-panel-opacity-build.log`); `git diff --check` passed. No UI automation/capture. Next: user checks panel readability over models/grid in light and dark mode.

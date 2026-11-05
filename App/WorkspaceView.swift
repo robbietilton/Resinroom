@@ -511,7 +511,7 @@ private struct HoleToolPanel: View {
             }
             EditToolConfirmation(workspace:workspace)
         }.padding(14).frame(width:280,alignment:.leading)
-            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            .background(AppTheme.panelBackground.opacity(0.7),in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
 }
@@ -685,7 +685,7 @@ private struct SupportToolPanel: View {
             }
             confirmation
         }.padding(14).frame(width:280,alignment:.leading)
-            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            .background(AppTheme.panelBackground.opacity(0.7),in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
     private var actions: some View {
@@ -786,7 +786,7 @@ private struct QuickTransformPanel: View {
                 }
             }
         }.padding(14).frame(width:320,alignment:.leading)
-            .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            .background(AppTheme.panelBackground.opacity(0.7),in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
     private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
