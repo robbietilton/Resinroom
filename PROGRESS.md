@@ -1940,3 +1940,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Set the background fills of all three bottom-left viewport tool panels (Move/Rotate/Scale, support editing, and hole editing) to 70% opacity in both themes. Text, inputs, buttons, and border rendering stay fully opaque. This is transparency without blur/material effects.
 - Validation: `bash Scripts/build.sh` passed native Release (`/private/tmp/resinroom-panel-opacity-build.log`); `git diff --check` passed. No UI automation/capture. Next: user checks panel readability over models/grid in light and dark mode.
+
+### Viewport tool panel opacity refinement (2026-11-05, Codex)
+
+- Increased bottom-left transform/support/hole panel background fills from 70% to 80% opacity. Transform numeric input fills and instant transform readout fills now also use 80% opacity, including input hover fill. Text and axis markers stay opaque. Input transparency is scoped to the floating transform panel; sidebar inputs keep their existing styling.
+- Validation: `bash Scripts/build.sh` passed native Release (`/private/tmp/resinroom-panel-opacity80-build.log`); `git diff --check` passed. No UI automation/capture. Next: user visual feedback on layered transparent surfaces.

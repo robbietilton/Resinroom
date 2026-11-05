@@ -172,11 +172,12 @@ struct NeutralDropdown: View {
 /// Quiet input fill with restrained pointer and keyboard-focus feedback.
 struct PanelInputSurface: ViewModifier {
     var focused = false
+    var backgroundOpacity = 1.0
     @State private var hovered = false
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
         content
-            .background(enabled && hovered ? AppTheme.panelInputHover : AppTheme.panelInputBackground,
+            .background((enabled && hovered ? AppTheme.panelInputHover : AppTheme.panelInputBackground).opacity(backgroundOpacity),
                         in: RoundedRectangle(cornerRadius:7,style:.continuous))
             .overlay {
                 RoundedRectangle(cornerRadius:7,style:.continuous)

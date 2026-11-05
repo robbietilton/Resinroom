@@ -511,7 +511,7 @@ private struct HoleToolPanel: View {
             }
             EditToolConfirmation(workspace:workspace)
         }.padding(14).frame(width:280,alignment:.leading)
-            .background(AppTheme.panelBackground.opacity(0.7),in:RoundedRectangle(cornerRadius:12))
+            .background(AppTheme.panelBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
 }
@@ -685,7 +685,7 @@ private struct SupportToolPanel: View {
             }
             confirmation
         }.padding(14).frame(width:280,alignment:.leading)
-            .background(AppTheme.panelBackground.opacity(0.7),in:RoundedRectangle(cornerRadius:12))
+            .background(AppTheme.panelBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
     private var actions: some View {
@@ -786,14 +786,14 @@ private struct QuickTransformPanel: View {
                 }
             }
         }.padding(14).frame(width:320,alignment:.leading)
-            .background(AppTheme.panelBackground.opacity(0.7),in:RoundedRectangle(cornerRadius:12))
+            .background(AppTheme.panelBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:12))
             .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
     private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
             .font(.system(size:12,weight:.medium,design:.monospaced)).monospacedDigit()
             .frame(maxWidth:.infinity,alignment:.trailing).padding(.horizontal,8).padding(.vertical,7)
-            .background(AppTheme.panelInputBackground,in:RoundedRectangle(cornerRadius:7))
+            .background(AppTheme.panelInputBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:7))
             .modifier(AxisInputMarker(axis:axis))
     }
 
@@ -865,7 +865,7 @@ struct TransformBar: View {
         }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
             .frame(width:insetAxisMarkers ? nil : 64,height:insetAxisMarkers ? 26 : 22)
             .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
-            .modifier(PanelInputSurface())
+            .modifier(PanelInputSurface(backgroundOpacity:insetAxisMarkers ? 0.8 : 1))
             .modifier(AxisInputMarker(axis:insetAxisMarkers ? axis : nil))
     }
 }
