@@ -35,8 +35,26 @@ var under=Camera();under.target=[0,0,20];under.distance=330;under.pitch = -0.6
 precondition(under.plateOpacity(at:-6.05)==0.25)
 under.pitch=0.6
 precondition(under.plateOpacity(at:-6.05)==1)
-under.target=[0,0,-400]
-precondition(under.plateOpacity(at:-6.05)==0.25,"Opacity must use actual camera position relative to the lowered plate")
+under.orthographic=false;under.target=[0,0,-400]
+precondition(under.plateOpacity(at:-6.05)==0.25,"Perspective opacity must use the actual camera position relative to the lowered plate")
+// Zoom out stops at a limit taken from the plate size, and an oversized part's framing isn't undone by it.
+var far=Camera();far.distance=300
+for _ in 0..<200 { far.zoom(0.5) }
+precondition(far.distance==Camera.maximumZoomDistance && far.distance>Camera().distance,"Zoom out must stop at the plate-based limit")
+far.distance=Camera.maximumZoomDistance*4;far.zoom(0.5)
+precondition(far.distance==Camera.maximumZoomDistance*4,"Zooming out from a framed oversized part must not jump")
+far.zoom(-0.5)
+precondition(far.distance<Camera.maximumZoomDistance*4,"Zooming in must still work from there")
+// Orthographic: a shallow view from below is see-through wherever the eye is, even zoomed in on a tall part.
+var shallow=Camera();shallow.orthographic=true;shallow.target=[0,0,300];shallow.distance=100;shallow.pitch = -0.05
+precondition(shallow.eye.z > -6.05 && shallow.plateOpacity(at:-6.05)==0.25,"Any view from below must show the plate see-through")
+shallow.pitch=0.05
+precondition(shallow.plateOpacity(at:-6.05)==1)
+// Zoomed far in, the plate's near corner lies behind the eye and must stay inside the depth range.
+var zoomed=Camera();zoomed.orthographic=true;zoomed.target=[0,0,0];zoomed.distance=10;zoomed.yaw=0;zoomed.pitch=0.3
+let corner=zoomed.matrix(aspect:1.5)*SIMD4<Float>(0,-120,0,1)
+precondition(simd_dot(SIMD3<Float>(0,-120,0)-zoomed.eye,-zoomed.back)<0,"Test point should be behind the eye")
+precondition(corner.z/corner.w>=0 && corner.z/corner.w<=1,"Plate behind the orthographic eye is clipped")
 print("PASS selection framing: landscape/portrait, orthographic/perspective, varied angles/sizes, unchanged orientation")
 """#
 let dir=FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-camera-fit-"+UUID().uuidString)

@@ -1124,8 +1124,15 @@ struct Camera {
     var right: SIMD3<Float> { simd_normalize(simd_cross(SIMD3(0,0,1),back)) }
     var up: SIMD3<Float> { simd_cross(back,right) }
     mutating func orbit(dx: Float, dy: Float) { yaw -= dx*0.007; pitch = min(.pi/2-0.001,max(-.pi/2+0.001,pitch+dy*0.007)) }
-    func plateOpacity(at plateZ:Float) -> Float { eye.z < plateZ ? 0.25:1 }
-    mutating func zoom(_ delta: Float) { distance = min(30_000,max(1,distance*exp(delta))) }
+    /// See-through whenever the view is from below. In orthographic mode the eye is only a zoom distance,
+    /// so what counts is the view direction, not where the eye happens to be.
+    func plateOpacity(at plateZ:Float) -> Float { (orthographic ? back.z < 0 : eye.z < plateZ) ? 0.25:1 }
+    /// As far as zooming out goes: the whole plate stays comfortably in view, whatever size the printer is.
+    static var maximumZoomDistance: Float { simd_length(BuildPlate.size)*3 }
+    /// Framing an oversized part can start beyond the limit; zooming just can't go further out from there.
+    mutating func zoom(_ delta: Float) {
+        distance = min(max(Self.maximumZoomDistance,distance),max(1,distance*exp(delta)))
+    }
     mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
     /// Fit the selection in camera space, with 9% margin on each viewport edge.
     mutating func frame(_ bounds: Bounds, aspect: Float) {
@@ -1143,7 +1150,6 @@ struct Camera {
             let x = abs(simd_dot(point,r)), y = abs(simd_dot(point,u)), z = simd_dot(point,b)
             if orthographic {
                 fitted = max(fitted,max(x/aspect,y)/(0.45*fill))
-                fitted = max(fitted,z+max(0.02,bounds.size.maxComponent*0.01))
             } else {
                 fitted = max(fitted,z+max(x/aspect,y)/(tangent*fill))
             }
@@ -1159,7 +1165,9 @@ struct Camera {
         let projection: simd_float4x4
         if orthographic {
             let h = distance*0.45
-            projection = simd_float4x4(columns: (SIMD4(1/(h*aspect),0,0,0), SIMD4(0,1/h,0,0), SIMD4(0,0,1/(near-far),0), SIMD4(0,0,near/(near-far),1)))
+            // Nothing is really "behind" an orthographic camera: zooming in must not cut through the scene.
+            let front = -far
+            projection = simd_float4x4(columns: (SIMD4(1/(h*aspect),0,0,0), SIMD4(0,1/h,0,0), SIMD4(0,0,1/(front-far),0), SIMD4(0,0,front/(front-far),1)))
         } else {
             let y: Float = 1/tan(45 * .pi/360)
             projection = simd_float4x4(columns: (SIMD4(y/aspect,0,0,0), SIMD4(0,y,0,0), SIMD4(0,0,far/(near-far),-1), SIMD4(0,0,near*far/(near-far),0)))
@@ -1537,15 +1545,19 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
         }
-        for supports in supports {
-            guard let mesh = cache[supports.mesh.id] else { continue }
-            let supportColor = SIMD4<Float>(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)
-            var placement = matrix_identity_float4x4
-            placement.columns.3 = SIMD4(supports.translation,1)
-            uniforms(placement,supportColor)
-            encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
-            encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+        func drawSupports(color: SIMD4<Float>) {
+            for supports in supports {
+                guard let mesh = cache[supports.mesh.id] else { continue }
+                var placement = matrix_identity_float4x4
+                placement.columns.3 = SIMD4(supports.translation,1)
+                uniforms(placement,color)
+                encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+                encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+            }
         }
+        // While editing supports, they're drawn later as a see-through layer so the part's surface stays in view.
+        let ghostSupports = tool == .supports
+        if !ghostSupports { drawSupports(color: SIMD4(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04
@@ -1580,6 +1592,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .load
         guard let afterCavity = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder = afterCavity
+        if ghostSupports {
+            encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(selectionDepth)
+            encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
+            drawSupports(color: SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
+        }
         if plateOpacity<1 { drawPlate(opacity:plateOpacity) }
         if showOutline {
             encoder.endEncoding()
@@ -2126,7 +2143,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             float ring = 1.0-smoothstep(0.0,max(fwidth(d)*1.5,0.0001),abs(d-u.brush.w));
             albedo = mix(albedo,u.paint.xyz,max(ring,d < u.brush.w ? 0.18 : 0.0));
         }
-        return float4(albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w,1);
+        return float4(albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w,u.color.a);
     }
     """
 }
