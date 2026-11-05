@@ -95,7 +95,7 @@ final class SupportEditsTests: XCTestCase {
         var object = try part()
         let before = try plan(object)
         let target = before.pillars.first { $0.role == .overhang } ?? before.pillars[before.pillars.count/2]
-        let contact = SIMD3(Float(target.x),Float(target.y),Float((target.contactZ ?? target.top)-before.lift))
+        let contact = SIMD3<Float>(target.contactPoint-SIMD3(0,0,before.lift))
         let local = try XCTUnwrap(SupportEditing.owner(of: contact,among: [object])).local
         object.supports?.edits.removeSupport(at: local)
         let after = try plan(object)
@@ -148,7 +148,7 @@ final class SupportEditsTests: XCTestCase {
         let placed = SupportEditing.PlacedPlan(plan: result,storedTranslation: shift,displayTranslation: display)
         let origin = SIMD3(Float(target.x),Float(target.y),0)+display+SIMD3(0,-300,5)
         let hit = try XCTUnwrap(SupportEditing.pillar(in: [placed],origin: origin,direction: SIMD3(0,1,0),tolerance: 0.1))
-        XCTAssertEqual(hit.contact.z,Float((target.contactZ ?? target.top)-result.lift),accuracy: 0.001)
+        XCTAssertEqual(hit.contact.z,Float(target.contactPoint.z-result.lift),accuracy: 0.001)
         XCTAssertNil(SupportEditing.pillar(in: [placed],origin: origin+SIMD3(500,0,0),direction: SIMD3(0,1,0),tolerance: 0.1))
     }
     func testRemembersSlowResultsWithoutChangingThePlan() throws {
@@ -197,7 +197,7 @@ final class SupportEditsTests: XCTestCase {
         object.transform.rotation.x = 35
         let before = try plan(object), all = tips(before)
         let target = before.pillars.first { $0.role == .overhang } ?? before.pillars[0]
-        let contact = SIMD3(Float(target.x),Float(target.y),Float((target.contactZ ?? target.top)-before.lift))
+        let contact = SIMD3<Float>(target.contactPoint-SIMD3(0,0,before.lift))
         let local = try XCTUnwrap(SupportEditing.owner(of: contact,among: [object])).local
         object.supports?.edits.removeSupport(at: local)
         let after = tips(try plan(object))
@@ -405,5 +405,102 @@ final class SupportEditsTests: XCTestCase {
         let head = try XCTUnwrap(try placed(try XCTUnwrap(edited.supports),at: object,local).head)
         let layer = Int((((head.knee.z+head.contact.z)/2)/0.05).rounded(.down))
         XCTAssertGreaterThan(try edited.layer(layer).litPixels,try plain.layer(layer).litPixels,"The tip prints beside the wall")
+    }
+    // MARK: Automatic leaning
+    private func automatic(rotation: SIMD3<Float>, preset: SLASupports.Settings.Preset = .light) throws -> (SceneObject,SLASupports.Plan) {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = rotation; object.centerOnPlate()
+        return (object,try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05))
+    }
+    func testAutomaticSupportsLeanOnSlopesAndStayStraightOnFlats() throws {
+        XCTAssertTrue(try automatic(rotation: .zero).1.pillars.allSatisfy { $0.head == nil },"A flat underside needs no bend")
+        let tilted = try automatic(rotation: SIMD3(35,0,0)).1
+        let leaning = tilted.pillars.filter { $0.head != nil }
+        XCTAssertGreaterThan(leaning.count,tilted.pillars.count/2,"A tilted underside leans most tips")
+        for pillar in tilted.pillars where pillar.role == .anchor || pillar.role == .reinforcement {
+            XCTAssertNil(pillar.head,"Supports carrying the most load stay straight")
+        }
+    }
+    func testAutomaticLeanMeetsTheSlopeWithinTheLimit() throws {
+        let leaning = try automatic(rotation: SIMD3(35,0,0)).1.pillars.compactMap(\.head)
+        for head in leaning {
+            let lean = acos(simd_normalize(head.contact-head.knee).z)
+            XCTAssertLessThanOrEqual(lean,AdaptiveSupportPlanner.maximumTipLean+1e-6)
+            XCTAssertGreaterThanOrEqual(lean,14 * .pi/180,"Only real leans, down to the smallest fallback")
+        }
+        // This block has two downward faces: its underside, 35° off flat, and a side 55° off flat, capped at 45°.
+        let degrees = leaning.map { acos(simd_normalize($0.contact-$0.knee).z)*180 / .pi }
+        func count(_ angle: Double) -> Int { degrees.filter { abs($0-angle) < 0.5 }.count }
+        XCTAssertGreaterThan(count(35),0,"Underside tips lean by the tilt")
+        XCTAssertGreaterThan(count(45),0,"Steeper side tips stop at the limit")
+        XCTAssertEqual(count(35)+count(45)+count(30)+count(15),degrees.count,"Every lean is the surface's, the limit, or a fallback")
+    }
+    func testAutomaticLeaningStaysOutOfThePart() throws {
+        for preset in SLASupports.Settings.Preset.allCases {
+            let (object,plan) = try automatic(rotation: SIMD3(35,20,0),preset: preset)
+            let world = SupportGeometry([object]), lift = plan.lift
+            for pillar in plan.pillars {
+                guard let head = pillar.head else { continue }
+                XCTAssertFalse(world.contains(head.knee-SIMD3(0,0,lift)),"Knee is outside the part")
+                XCTAssertFalse(world.contains(SIMD3(pillar.x,pillar.y,(pillar.top+pillar.bottom)/2-lift)),"Shaft is outside the part")
+                XCTAssertTrue(world.contains(head.tip-SIMD3(0,0,lift)) || simd_distance(head.tip,head.contact) < 0.11,"Tip ends at or in the surface")
+                XCTAssertLessThan(simd_distance(head.contact-SIMD3(0,0,lift),nearestSurfacePoint(world,head.contact-SIMD3(0,0,lift))),0.01)
+            }
+        }
+    }
+    private func nearestSurfacePoint(_ world: SupportGeometry, _ p: SIMD3<Double>) -> SIMD3<Double> {
+        var best = p, distance = Double.infinity
+        for t in world.triangles {
+            let n = simd_normalize(simd_cross(t.1-t.0,t.2-t.0)), q = p-n*simd_dot(p-t.0,n)
+            let d = simd_distance(p,q)
+            if d < distance, simd_dot(simd_cross(t.1-t.0,q-t.0),n) >= -1e-6, simd_dot(simd_cross(t.2-t.1,q-t.1),n) >= -1e-6,
+               simd_dot(simd_cross(t.0-t.2,q-t.2),n) >= -1e-6 { best = q; distance = d }
+        }
+        return best
+    }
+    func testTiltedPartWithAutomaticLeaningIsStillFullySupported() throws {
+        let (_,plan) = try automatic(rotation: SIMD3(35,0,0))
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+        XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
+        XCTAssertNotNil(try plan.mesh())
+    }
+    func testRemovingAnAutomaticLeaningSupportTakesOnlyThatOne() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(35,0,0); object.centerOnPlate()
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        let before = try plan(object), all = tips(before)
+        let target = try XCTUnwrap(before.pillars.first { $0.head != nil && $0.role == .overhang })
+        let contact = SIMD3<Float>(target.contactPoint-SIMD3(0,0,before.lift))
+        let local = try XCTUnwrap(SupportEditing.owner(of: contact,among: [object])).local
+        object.supports?.edits.removeSupport(at: local)
+        let after = tips(try plan(object))
+        XCTAssertEqual(all.filter { a in !after.contains { simd_distance(a,$0) < 0.001 } }.count,1)
+        XCTAssertLessThanOrEqual(after.count,all.count)
+    }
+    func testEveryLevelSupportsASteepWallToTheSameHeight() throws {
+        var reach: [Double] = [], counts: [Int] = []
+        for preset in SLASupports.Settings.Preset.allCases {
+            let (object,plan) = try automatic(rotation: SIMD3(0,19.4,0),preset: preset)
+            let world = SupportGeometry([object])
+            let wall = plan.pillars.map { $0.contactPoint-SIMD3(0,0,plan.lift) }.filter { -(world.surfaceNormal(near: $0)?.z ?? -1) < 0.7 }
+            reach.append(wall.map(\.z).max() ?? 0); counts.append(wall.count)
+            XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+        }
+        XCTAssertGreaterThan(reach[0],20,"Light goes well up the wall")
+        for height in reach { XCTAssertEqual(height,reach[0],accuracy: 2,"Thicker levels must reach as high as Light: \(reach)") }
+        XCTAssertLessThan(counts[0],counts[2],"Heavy is denser on the wall: \(counts)")
+    }
+    func testNearVerticalFacesDoNotGrowSupports() throws {
+        let (object,plan) = try automatic(rotation: SIMD3(0,5,0))
+        let world = SupportGeometry([object]), bottom = Double(object.worldBounds.minimum.z)
+        let contacts = plan.pillars.map { $0.contactPoint-SIMD3(0,0,plan.lift) }
+        XCTAssertLessThan(contacts.map(\.z).max() ?? 0,bottom+5,"A 5° tilt must not climb the walls")
+        XCTAssertLessThanOrEqual(contacts.filter { -(world.surfaceNormal(near: $0)?.z ?? -1) < 0.7 }.count,5)
+    }
+    func testAPlacedSupportStillWorksOnANearVerticalFace() throws {
+        var object = tall(rotation: SIMD3(0,5,0))
+        let local = wallPoint(object)
+        object.supports?.edits.addPin(local)
+        XCTAssertEqual(try plan(object).diagnostics?.rejectedPins,0)
     }
 }

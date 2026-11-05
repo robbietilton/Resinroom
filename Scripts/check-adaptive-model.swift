@@ -19,7 +19,7 @@ for input in [[first],[first,second]] {
  for p in plan.pillars {
   let radius=p.onPart ? (p.shaftRadius ?? s.pillarRadius):s.padRadius
   precondition(abs(p.x)+radius<=Double(BuildPlate.size.x/2)+0.001 && abs(p.y)+radius<=Double(BuildPlate.size.y/2)+0.001)
-  precondition(p.top<=Double(BuildPlate.size.z)+0.001 && p.top>(p.contactZ ?? 0))
+  precondition(p.top<=Double(BuildPlate.size.z)+0.001 && (p.head != nil || p.top>(p.contactZ ?? 0)))
  }
  for object in result.objects {precondition(BuildPlate.contains(object.worldBounds) && object.transform.scale==1)}
  print("PASS",input.count,"parts; generation seconds",Date().timeIntervalSince(started),"contacts",plan.pillars.count,"support ml",SLASupports.volume(plan))

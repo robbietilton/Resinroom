@@ -524,7 +524,14 @@ struct SupportGeometry {
     /// The outward direction of the surface closest to `point`.
     func surfaceNormal(near point: SIMD3<Double>) -> SIMD3<Double>? {
         var best = Double.infinity, normal: SIMD3<Double>?
-        for t in triangles {
+        // A point on a surface is inside that triangle's XY box, so only its own grid cell matters. The small
+        // margin covers a point sitting on a cell boundary.
+        var cells = Set<SIMD2<Int>>()
+        for dx in [-0.01,0.01] { for dy in [-0.01,0.01] {
+            cells.insert(SIMD2(Int(((point.x+dx)/cell).rounded(.down)),Int(((point.y+dy)/cell).rounded(.down))))
+        } }
+        for i in cells.flatMap({ buckets[$0] ?? [] }) {
+            let t = triangles[i]
             let lo = simd_min(simd_min(t.0,t.1),t.2), hi = simd_max(simd_max(t.0,t.1),t.2)
             guard simd_length(simd_max(simd_max(lo-point,point-hi),.zero)) < best else { continue }
             let n = simd_cross(t.1-t.0,t.2-t.0), length = simd_length(n)

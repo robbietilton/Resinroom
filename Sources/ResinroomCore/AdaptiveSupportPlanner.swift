@@ -70,22 +70,43 @@ enum AdaptiveSupportPlanner {
     }
     /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
     static let maximumTipLean=45.0 * .pi/180
+    /// Faces closer to vertical than this don't ask for automatic supports. Otherwise a part tilted a degree
+    /// or two would grow supports up its whole wall. An estimate until test prints say otherwise.
+    static let selfSupportingFromVertical=10.0 * .pi/180
+    /// Below this, a straight tip already meets the surface squarely enough.
+    static let minimumTipLean=10.0 * .pi/180
     /// A support the user placed: the tip leans toward the surface, as far as is printable and clear of the
     /// part, so it can reach sloped faces and side walls. A surface that faces up can't take one.
     static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
         guard let normal=world.surfaceNormal(near:p),normal.z<=0.05 else { return nil }
-        let offVertical=acos(min(1,max(-1,-normal.z))),ideal=min(offVertical,maximumTipLean),degree=Double.pi/180
-        if ideal>=5*degree {
-            let sideways=simd_normalize(SIMD2(normal.x,normal.y))
-            for lean in [ideal]+[30*degree,15*degree].filter({ $0<ideal-degree }) {
-                if let bent=bentPillar(at:p,toward:sideways,lean:lean,settings:s,world:world,thickness:thickness) { return bent }
-            }
-        }
-        return pillar(at:p,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
+        return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
+            ?? pillar(at:p,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
     }
-    private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,settings s:SLASupports.Settings,
-                                   world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
-        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:.stabilization,area:nil,settings:s)
+    /// An automatic support. The tip leans first, because a straight tip's width decides whether it fits a steep
+    /// face, and every level must reach the same surfaces. Starts and reinforcement carry the most load and
+    /// stay straight until a test print says otherwise.
+    private static func automaticPillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
+                                        world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+        guard role == .overhang || role == .stabilization,let normal=world.surfaceNormal(near:p),normal.z<=0.05 else {
+            return pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness)
+        }
+        return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,thickness:thickness)
+            ?? pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness)
+    }
+    /// Leans as far as the surface asks and the limit allows, then less if that's blocked. Nil means no lean fits or is needed.
+    private static func leaningPillar(at p:SIMD3<Double>,normal:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,
+                                      settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+        let offVertical=acos(min(1,max(-1,-normal.z))),ideal=min(offVertical,maximumTipLean),degree=Double.pi/180
+        guard ideal>=minimumTipLean else { return nil }
+        let sideways=simd_normalize(SIMD2(normal.x,normal.y))
+        for lean in [ideal]+[30*degree,15*degree].filter({ $0<ideal-degree }) {
+            if let bent=bentPillar(at:p,toward:sideways,lean:lean,role:role,area:area,settings:s,world:world,thickness:thickness) { return bent }
+        }
+        return nil
+    }
+    private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
+                                   settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:role,area:area,settings:s)
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
         let length=max(s.tipLength,stem*3),knee=p+out*length
         // The tip's shoulder must fit above the pad.
@@ -97,7 +118,7 @@ enum AdaptiveSupportPlanner {
         if hit != nil && top-bottom<0.15 { return nil }
         guard top>bottom+1e-4 else { return nil }
         var pillar=SLASupports.Pillar(x:knee.x,y:knee.y,top:top,bottom:bottom,onPart:hit != nil)
-        pillar.tipRadius=tip;pillar.shaftRadius=stem;pillar.role = .stabilization;pillar.contactZ=p.z+lift
+        pillar.tipRadius=tip;pillar.shaftRadius=stem;pillar.role=role;pillar.contactZ=p.z+lift
         let raised=SIMD3<Double>(0,0,lift)
         pillar.head = .init(knee:knee+raised,contact:p+raised,tip:p-out*min(0.1,thickness*1.5)+raised)
         if let hit {
@@ -162,7 +183,7 @@ enum AdaptiveSupportPlanner {
 
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world,thickness:thickness) : pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
+            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world,thickness:thickness) : automaticPillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
             pillars.append(pillar)
             return true
@@ -273,6 +294,7 @@ enum AdaptiveSupportPlanner {
             let p=candidate.point
             if let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
             // Samples under a deleted support stay in: coverage paths run through them to the surface beyond.
+            if candidate.downward<sin(selfSupportingFromVertical) {continue}
             let painted=edits.noSupports.contains(p)
             if painted || edits.removedReach.contains(p) { exempted.append(candidate) }
             if !painted { eligible.append(candidate) }
