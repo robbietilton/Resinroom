@@ -1961,3 +1961,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Floating card fills use 90% opacity; transform/readout/support number input fills use 80%. Theme tokens remain shared across light/dark.
 - Validation: native arm64 Release `bash Scripts/build.sh` passed, `/private/tmp/resinroom-floating-layout-build.log`; `git diff --check` passed. Reviewed removal of obsolete Prepare panels/rails and retention of import, overlays, busy/cancel/notification and object actions. No UI automation or screenshot inspection, no hardware access, no geometry changes requiring core retests.
 - Next manual review: select one/multiple objects; switch Move/Rotate/Scale and type/tab between X/Y/Z; use G/R/S twice and axis constraints; confirm support settings follow selection; paint/add holes; try the minimum window size and both appearances. User visual/interaction confirmation is pending. Rollback is available from the private backup branch; do not overwrite it.
+
+### Restore old Prepare UI (2026-11-05, Codex)
+
+- User rejected the floating Objects/Supports experiment after trying it. Reverted e3051b1; App/WorkspaceView.swift and AGENTS.md match `old-ui-2026-11-05` (a8342e2) exactly. Docked settings/Objects layout and collapsible lower-left transform panel restored. Panel backgrounds retain 90% opacity and transform inputs 80%.
+- Preserved experiment notes/history above as historical; the floating layout is no longer current. Backup branch remains untouched.
+- Validation: native Release `bash Scripts/build.sh` passed (`/private/tmp/resinroom-restore-old-ui-build.log`); `git diff --check HEAD` passed; comparison with backup for UI/instructions returned no differences. No UI automation/capture. Next: user feedback on restored layout; do not resume floating panel implementation without a new request.

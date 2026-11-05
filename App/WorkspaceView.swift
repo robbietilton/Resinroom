@@ -7,12 +7,15 @@ struct WorkspaceView: View {
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
+    @State private var objectsPanelExpanded = false
     @State private var renamingObject: UUID?
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
     @AppStorage("propertiesPanelWidth") private var propertiesWidth = 280.0
     @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
-    private var leftWidth: Double { min(360, max(280, propertiesWidth)) }
+    @AppStorage("objectsPanelWidth") private var objectsWidth = 220.0
+    private var leftWidth: Double { min(360, max(240, propertiesWidth)) }
+    private var rightWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
@@ -63,7 +66,84 @@ struct WorkspaceView: View {
             } else if workspace.tab == .preview {
                 PrintPreviewView(preview: preview,workspace: workspace)
             } else {
-                prepareWorkspace
+                ZStack {
+                    // The scene and docked controls share a stable canvas layout.
+                    // The inset content projection preserves camera framing and control positions.
+                    MetalViewport(workspace: workspace,
+                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth, bottom: 0, right: objectsPanelExpanded ? rightWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth))
+                        .id(workspace.documentRevision)
+                    HStack(spacing: 0) {
+                        DockedSidebar(width: $propertiesWidth, visible: $propertiesVisible, range: 240...360, trailing: false, title: "print settings") {
+                            inspector.frame(width: leftWidth).background(AppTheme.background)
+                        }
+                        VStack(spacing: 0) {
+                            toolStrip.background(AppTheme.background)
+                            Divider().frame(height: 1)
+                            ZStack {
+                                Color.clear.allowsHitTesting(false)
+                                if workspace.objects.isEmpty && workspace.busyMessage == nil {
+                                    VStack(spacing: 14) {
+                                        Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
+                                        Text("Start with a model").font(.system(size: 25, weight: .medium))
+                                        Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
+                                        HStack {
+                                            Button("Choose file…", action: workspace.chooseImport)
+                                            Button("Try a sample", action: workspace.sample)
+                                        }
+                                    }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                }
+                                if workspace.tool == .supports, workspace.busyMessage == nil {
+                                    SupportToolPanel(workspace:workspace)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                }
+                                if workspace.tool == .holes, workspace.busyMessage == nil {
+                                    HoleToolPanel(workspace:workspace)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                }
+                                if workspace.tool.isTransform,
+                                   !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                                    QuickTransformPanel(workspace:workspace,tool:workspace.tool)
+                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
+                                }
+                                if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                                    TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
+                                                      panelOpen:workspace.transformPanel != nil)
+                                        .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+                                        .allowsHitTesting(false)
+                                }
+                                if let summary = workspace.preparationSummary,
+                                   summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
+                                    preparationResult(summary)
+                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                }
+                                if let notice = workspace.operationNotice {
+                                    Text(notice.text).font(.system(size: 12))
+                                        .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
+                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                                        .onDisappear {
+                                            if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
+                                        }
+                                        .task(id: notice.id) {
+                                            try? await Task.sleep(for: .seconds(2.5))
+                                            if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
+                                        }
+                                }
+                                if let message = workspace.busyMessage {
+                                    HStack(spacing: 12) {
+                                        ProgressView().controlSize(.small)
+                                        Text(message)
+                                        if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
+                                    }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
+                                }
+                            }.frame(maxWidth: .infinity,maxHeight: .infinity)
+                        }
+                        DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded, range: 180...300, trailing: true, title: "objects") {
+                            sidebar.frame(width: rightWidth).background(AppTheme.background)
+                        }
+                    }
+                }
             }
         }
 
@@ -113,92 +193,6 @@ struct WorkspaceView: View {
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
-    }
-
-    /// A fixed transform row anchors the workspace; object-specific controls float over the scene.
-    private var prepareWorkspace: some View {
-        VStack(spacing:0) {
-            toolStrip.background(AppTheme.background)
-            Divider().frame(height:1)
-            GeometryReader { geometry in
-                ZStack {
-                    MetalViewport(workspace:workspace,
-                                  contentInsets:NSEdgeInsets(top:0,left:leftWidth + 32,bottom:0,right:0))
-                        .id(workspace.documentRevision)
-                    prepareOverlays
-                    floatingPanels(availableHeight:geometry.size.height)
-                }
-            }
-        }
-    }
-
-    private func floatingPanels(availableHeight: CGFloat) -> some View {
-        let available = max(0,availableHeight - 32)
-        let objectHeight = min(max(132,Double(workspace.objects.count) * 58 + 88),min(240,available * 0.33))
-        let settingsHeight = min(620,max(0,available - objectHeight - 12))
-        return VStack(alignment:.leading,spacing:0) {
-            if !workspace.selectedObjects.isEmpty {
-                inspector.frame(height:settingsHeight)
-                Spacer(minLength:12)
-            } else {
-                Spacer(minLength:0)
-            }
-            sidebar.frame(height:objectHeight)
-                .background(AppTheme.panelBackground.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
-                .clipShape(RoundedRectangle(cornerRadius:12))
-                .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
-        }
-        .frame(width:leftWidth)
-        .padding(16)
-        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
-    }
-
-    private var prepareOverlays: some View {
-        ZStack {
-            if workspace.objects.isEmpty && workspace.busyMessage == nil {
-                VStack(spacing: 14) {
-                    Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
-                    Text("Start with a model").font(.system(size: 25, weight: .medium))
-                    Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
-                    HStack {
-                        Button("Choose file…", action: workspace.chooseImport)
-                        Button("Try a sample", action: workspace.sample)
-                    }
-                }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
-                TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
-                                  panelOpen:workspace.transformPanel != nil)
-                    .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
-                    .allowsHitTesting(false)
-            }
-            if let summary = workspace.preparationSummary,
-               summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
-                preparationResult(summary)
-                    .padding(.leading,leftWidth + 32).padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            if let notice = workspace.operationNotice {
-                Text(notice.text).font(.system(size: 12))
-                    .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
-                    .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .onDisappear {
-                        if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
-                    }
-                    .task(id: notice.id) {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
-                    }
-            }
-            if let message = workspace.busyMessage {
-                HStack(spacing: 12) {
-                    ProgressView().controlSize(.small)
-                    Text(message)
-                    if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
-                }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
-            }
-        }
     }
 
     private var workspaceTabs: some View {
@@ -260,7 +254,7 @@ struct WorkspaceView: View {
         HStack(spacing: 12) {
             HStack(spacing:2) {
                 ForEach(TransformTool.allCases) { tool in
-                    Button { NSApp.keyWindow?.makeFirstResponder(nil); workspace.tool = tool } label: {
+                    Button { workspace.tool = tool } label: {
                         Image(systemName:tool.symbol).font(.system(size:13))
                             .frame(width:27,height:24)
                     }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
@@ -269,12 +263,6 @@ struct WorkspaceView: View {
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
-            if workspace.tool.isTransform, !workspace.selection.isEmpty {
-                Divider().frame(height:20)
-                TransformToolbarInputs(workspace:workspace,tool:workspace.tool)
-                    .fixedSize(horizontal:true,vertical:false)
-            }
-            Spacer(minLength:0)
             if !workspace.selection.isEmpty {
                 toolGroup {
                     stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
@@ -285,6 +273,7 @@ struct WorkspaceView: View {
                     }
                 }
             }
+            Spacer(minLength: 0)
             toolGroup {
                 ViewThatFits(in: .horizontal) {
                     autoPrepareButton(showsTitle:true).fixedSize()
@@ -343,9 +332,8 @@ struct WorkspaceView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Objects").font(.system(size:13,weight:.semibold))
+                Text("OBJECTS").font(.caption.bold()).tracking(1.5)
                 Spacer()
-                Text(workspace.objects.count.formatted()).font(.system(size:11)).foregroundStyle(.secondary)
             }.padding(.horizontal, 12).frame(height: 40)
             Divider()
             List(selection: $workspace.selection) {
@@ -364,7 +352,8 @@ struct WorkspaceView: View {
                                 Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
                                     .simultaneousGesture(TapGesture(count:2).onEnded { beginRename(object) })
                             }
-                            Text("\(object.mesh.triangleCount.formatted()) triangles · \(object.supports.map { $0.enabled ? $0.settings.displayName : "Supports off" } ?? "Supports off")")
+                            Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
+                            Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                         if object.isVisible && !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
@@ -407,31 +396,27 @@ struct WorkspaceView: View {
                         .accessibilityLabel("Delete step")
                         .disabled(workspace.deletableStep == nil || workspace.busyMessage != nil)
                 }.padding(12)
-                    .background(AppTheme.panelBackground.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
             }
         }
     }
 
     private var inspectorSettings: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment:.leading,spacing:12) {
-                    Color.clear.frame(height:0).id("prepare-settings-top")
-                    if !workspace.selectedObjects.isEmpty {
-                        // Keep active paint/hole controls reachable without a second floating dialog.
-                        if workspace.tool == .supports { SupportToolPanel(workspace:workspace) }
-                        if workspace.tool == .holes { HoleToolPanel(workspace:workspace) }
-                        SupportSettingsView(workspace:workspace)
-                        PartStepsView(workspace:workspace)
-                    }
-                }.padding(.bottom,2).disabled(workspace.busyMessage != nil)
-            }
-            .onChange(of:workspace.tool) { _,tool in
-                if tool.editsPart { scroll.scrollTo("prepare-settings-top",anchor:.top) }
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if workspace.tab == .prepare {
+                if !workspace.selectedObjects.isEmpty {
+                    SupportSettingsView(workspace: workspace)
+                    PartStepsView(workspace: workspace)
+                } else {
+                    Text("Select a part to see its settings.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.top, 20)
+                }
+                }
+
+
+            }.padding(12).disabled(workspace.busyMessage != nil)
         }
     }
-
 }
 
 private struct PrintSettingsCard<Header: View, Content: View>: View {
@@ -451,9 +436,8 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
         }
-        .background(AppTheme.panelBackground.opacity(0.9))
+        .background(AppTheme.panelBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
 }
 
@@ -743,52 +727,76 @@ private struct SupportToolPanel: View {
     }
 }
 
-/// Reuses the transform editor and modal readout; no second floating transform dialog.
-private struct TransformToolbarInputs: View {
+/// Non-modal tool controls; repeating its shortcut starts the existing modal transform.
+private struct QuickTransformPanel: View {
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
+    @State private var collapsed = false
     var body: some View {
-        Group {
-            if workspace.instantTransformActive {
-                HStack(spacing:8) {
+        VStack(alignment:.leading,spacing:14) {
+            Button {
+                // Commit a typed value before removing its field from the view.
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                collapsed.toggle()
+            } label: {
+                HStack {
+                    Text(tool.rawValue).font(.system(size:13,weight:.semibold))
+                    Spacer()
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.system(size:11,weight:.semibold))
+                        .foregroundStyle(.secondary)
+                }.frame(height:22).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(tool.rawValue) controls")
+            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            if !collapsed {
+                if workspace.instantTransformActive {
+                    Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
+                        .font(.system(size:11)).foregroundStyle(.secondary)
                     if let value = workspace.transformReadout {
                         switch value {
                         case .move(let delta):
-                            ForEach(0..<3) { axis in readout(delta[axis],axis:axis,unit:"mm") }
-                        case .rotate(let radians):
-                            Text(workspace.transformConstraint).font(.system(size:11)).foregroundStyle(.secondary)
-                            readout(radians*180 / .pi,unit:"°")
+                            HStack(spacing:8) {
+                                ForEach(0..<3) { axis in
+                                    VStack(alignment:.leading,spacing:4) {
+                                        readout(delta[axis],unit:"mm",axis:axis)
+                                    }
+                                }
+                            }
+                        case .rotate(let radians): readout(radians*180 / .pi,unit:"°")
                         case .scale(let factor):
                             let factors = SIMD3<Float>(repeating:1)+workspace.transformMask*(factor-1)
-                            ForEach(0..<3) { axis in readout(factors[axis]*100,axis:axis,unit:"%") }
+                            HStack(spacing:8) {
+                                ForEach(0..<3) { axis in
+                                    VStack(alignment:.leading,spacing:4) {
+                                        readout(factors[axis],unit:"×",axis:axis)
+                                    }
+                                }
+                            }
                         }
-                    } else {
-                        Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary)
-                    }
+                    } else { Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary) }
+                } else if let object = workspace.selected {
+                    Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
+                        .font(.system(size:11)).foregroundStyle(.secondary)
+                    TransformBar(object:object,tool:tool,apply:workspace.apply,insetAxisMarkers:true).id(object.id)
+                } else {
+                    Text("\(workspace.selection.count) parts selected").font(.system(size:12))
+
                 }
-                .accessibilityLabel("Live \(tool.rawValue) transform")
-            } else if let object = workspace.selected {
-                TransformBar(object:object,tool:tool,apply:workspace.apply)
-                    .id(object.id)
-            } else {
-                Text("\(workspace.selectedObjects.count) objects selected")
-                    .font(.system(size:12)).foregroundStyle(.secondary)
             }
-        }
+        }.padding(14).frame(width:320,alignment:.leading)
+            .background(AppTheme.panelBackground.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
+            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
     }
-    private func readout(_ number: Float,axis: Int? = nil,unit: String) -> some View {
-        HStack(spacing:5) {
-            if let axis {
-                Text(["X","Y","Z"][axis]).font(.system(size:10,weight:.bold))
-                    .foregroundStyle([Color.red,.green,.blue][axis]).frame(width:12)
-            }
-            Text(number.formatted(.number.precision(.fractionLength(0...2))))
-                .font(.system(size:12,design:.monospaced)).monospacedDigit()
-                .frame(minWidth:48,alignment:.trailing).padding(.horizontal,6).frame(height:26)
-                .background(AppTheme.panelInputBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:7))
-            if axis == nil || axis == 2 { Text(unit).font(.caption).foregroundStyle(.secondary) }
-        }
+    private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
+        Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
+            .font(.system(size:12,weight:.medium,design:.monospaced)).monospacedDigit()
+            .frame(maxWidth:.infinity,alignment:.trailing).padding(.horizontal,8).padding(.vertical,7)
+            .background(AppTheme.panelInputBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:7))
+            .modifier(AxisInputMarker(axis:axis))
     }
+
 }
 
 private struct AxisInputMarker: ViewModifier {
@@ -857,7 +865,7 @@ struct TransformBar: View {
         }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
             .frame(width:insetAxisMarkers ? nil : 64,height:insetAxisMarkers ? 26 : 22)
             .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
-            .modifier(PanelInputSurface(backgroundOpacity:0.8))
+            .modifier(PanelInputSurface(backgroundOpacity:insetAxisMarkers ? 0.8 : 1))
             .modifier(AxisInputMarker(axis:insetAxisMarkers ? axis : nil))
     }
 }
@@ -1190,7 +1198,7 @@ private struct SupportNumberInput: View {
             Text(unit).font(.system(size:10)).foregroundStyle(.secondary)
                 .frame(width:20,alignment:.trailing).allowsHitTesting(false)
         }.padding(.horizontal,8).frame(width:104,height:26)
-            .modifier(PanelInputSurface(focused:focused,backgroundOpacity:0.8))
+            .modifier(PanelInputSurface(focused:focused))
     }
 }
 
