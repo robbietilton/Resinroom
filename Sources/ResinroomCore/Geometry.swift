@@ -230,6 +230,25 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public var worldBounds: Bounds {
         boundsCache.bounds(mesh:mesh,transform:transform)
     }
+    /// Where the part is, as people see it: X and Y of its centre, and Z of its lowest point above the plate.
+    /// The stored position is the imported mesh's origin, which can be anywhere relative to the part.
+    public var placement: SIMD3<Float> {
+        let b = worldBounds
+        return SIMD3(b.center.x,b.center.y,b.minimum.z)
+    }
+    /// The transform that puts `placement` at this value.
+    public func transform(placedAt target: SIMD3<Float>) -> Transform {
+        var next = transform
+        next.position += target-placement
+        return next
+    }
+    /// The transform with these rotation angles, turning the part about its own centre.
+    public func transform(rotatedTo rotation: SIMD3<Float>) -> Transform {
+        var copy = self
+        copy.transform.rotation = rotation
+        copy.transform.position += worldBounds.center-copy.worldBounds.center
+        return copy.transform
+    }
     public mutating func centerOnPlate() {
         let b = worldBounds; transform.position -= SIMD3(b.center.x,b.center.y,b.minimum.z)
     }

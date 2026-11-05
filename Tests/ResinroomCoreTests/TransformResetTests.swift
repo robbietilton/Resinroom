@@ -74,4 +74,30 @@ final class TransformResetTests: XCTestCase {
         XCTAssertEqual(result[1].transform,hidden.transform); XCTAssertEqual(result[2].transform,b.transform)
         XCTAssertGreaterThanOrEqual(result[0].worldBounds.minimum.z,-0.001)
     }
+    func testPlacementDescribesThePartNotItsMeshOrigin() {
+        // The block's origin is at the centre of its bottom face, so turning it moves its centre away from the origin.
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(90,0,0)
+        object.centerOnPlate()
+        XCTAssertNotEqual(object.transform.position.y,0,accuracy: 1,"The stored position isn't the part's centre")
+        XCTAssertEqual(object.placement.x,0,accuracy: 0.001)
+        XCTAssertEqual(object.placement.y,0,accuracy: 0.001)
+        XCTAssertEqual(object.placement.z,0,accuracy: 0.001)
+    }
+    func testPlacingMovesThePartToThoseValues() {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(35,20,0)
+        object.transform = object.transform(placedAt: SIMD3(12,-7,3))
+        XCTAssertEqual(object.placement.x,12,accuracy: 0.001)
+        XCTAssertEqual(object.placement.y,-7,accuracy: 0.001)
+        XCTAssertEqual(object.placement.z,3,accuracy: 0.001)
+    }
+    func testTypedRotationTurnsAboutThePartCentre() {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.position = SIMD3(30,10,5)
+        let center = object.worldBounds.center
+        object.transform = object.transform(rotatedTo: SIMD3(40,0,25))
+        XCTAssertEqual(simd_distance(object.worldBounds.center,center),0,accuracy: 0.001)
+        XCTAssertEqual(object.transform.rotation.x,40)
+    }
 }

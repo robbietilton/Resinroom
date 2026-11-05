@@ -817,8 +817,10 @@ struct TransformBar: View {
     var body: some View {
         HStack(spacing: 8) {
             switch tool {
-            case .select, .move, .supports, .holes: vector(\.position, unit: "mm")
-            case .rotate: vector(\.rotation, unit: "°")
+            case .select, .move, .supports, .holes:
+                vector(object.placement,unit:"mm") { apply(object.transform(placedAt:$0)) }
+            case .rotate:
+                vector(object.transform.rotation,unit:"°") { apply(object.transform(rotatedTo:$0)) }
             case .scale:
                 HStack(spacing:8) {
                     ForEach(0..<3) { axis in
@@ -837,13 +839,13 @@ struct TransformBar: View {
             }
         }
     }
-    private func vector(_ path: WritableKeyPath<Transform, SIMD3<Float>>, unit: String) -> some View {
+    private func vector(_ current: SIMD3<Float>, unit: String, commit: @escaping (SIMD3<Float>) -> Void) -> some View {
         HStack(spacing: 8) {
             ForEach(0..<3) { axis in
                 HStack(spacing: 6) {
                     if !insetAxisMarkers { axisLabel(axis) }
-                    field(object.transform[keyPath: path][axis],axis:axis,unit:insetAxisMarkers ? unit : nil) { value in
-                        var next = object.transform; next[keyPath: path][axis] = value; apply(next)
+                    field(current[axis],axis:axis,unit:insetAxisMarkers ? unit : nil) { value in
+                        var next = current; next[axis] = value; commit(next)
                     }
                 }
             }
