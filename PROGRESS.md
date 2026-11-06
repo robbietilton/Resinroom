@@ -1993,3 +1993,6 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Moved the completion card to the bottom center of the Prepare viewport. A result with zero issues shows the completion title and counts. Results needing review link to Preview. Removed the inline Undo action and fixed singular counts. Short operation notices take the shared slot briefly.
 - Validation: arm64 Release `bash Scripts/build.sh` passed (`/private/tmp/resinroom-prepare-result-build.log`) and `git diff --check` passed. Manual follow-up: check the success state and the conditional Review issues action.
+
+- The Auto-Prepare result and processing message now share a 50 pt bottom inset. A 2 pt edge timer drains over 1 second for a clean result or 4 seconds when review is needed, followed by a 0.2 second fade. The timer is canceled with the view and guarded by result ID. Review issues consumes the toast and opens Preview.
+- Validation: arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log: `/private/tmp/resinroom-prepare-toast-timer-build.log`.

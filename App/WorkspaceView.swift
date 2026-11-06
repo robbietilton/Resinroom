@@ -17,6 +17,7 @@ struct WorkspaceView: View {
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
+    private let prepareMessageBottomInset: CGFloat = 50
 
     var body: some View {
         VStack(spacing: 0) {
@@ -144,8 +145,14 @@ struct WorkspaceView: View {
                        summary.revision == workspace.plateRevision,
                        workspace.busyMessage == nil, workspace.operationNotice == nil {
                         preparationResult(summary)
-                            .padding(16)
+                            .modifier(PreparationCountdown(duration: summary.reviewCount > 0 ? 4 : 1) {
+                                guard workspace.preparationSummary?.id == summary.id else { return }
+                                workspace.dismissPreparationSummary()
+                            })
+                            .id(summary.id)
+                            .padding(.bottom, prepareMessageBottomInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .transition(.opacity)
                     } else if let notice = workspace.operationNotice {
                         Text(notice.text).font(.system(size: 12))
                             .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
@@ -164,7 +171,8 @@ struct WorkspaceView: View {
                             Text(message)
                             if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
                         }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
+                            .padding(.bottom, prepareMessageBottomInset)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -279,6 +287,7 @@ struct WorkspaceView: View {
                 Text(summary.reviewCount == 1 ? "1 check needs review" : "\(summary.reviewCount) checks need review")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 Button("Review issues") {
+                    workspace.dismissPreparationSummary()
                     propertiesVisible = true
                     workspace.tab = .preview
                 }
@@ -422,6 +431,38 @@ struct WorkspaceView: View {
         }
     }
 
+}
+
+private struct PreparationCountdown: ViewModifier {
+    let duration: Double
+    let onExpire: () -> Void
+    @State private var remaining = 1.0
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                GeometryReader { geometry in
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.32))
+                        .frame(width: geometry.size.width * remaining)
+                }
+                .frame(height: 2)
+                .clipShape(RoundedRectangle(cornerRadius: 1))
+                .padding(.horizontal, 7)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .task {
+                withAnimation(.linear(duration: duration)) { remaining = 0 }
+                do {
+                    try await Task.sleep(for: .seconds(duration))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.2), onExpire)
+            }
+    }
 }
 
 private enum PartInspectorPanel: String, CaseIterable, Identifiable {
