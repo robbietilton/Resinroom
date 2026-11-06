@@ -45,9 +45,10 @@ final class SliceAnalysisTests: XCTestCase {
     }
     func testVolumeAndUserPriceUnits() {
         XCTAssertEqual(PrintEstimate.millilitres(raster([6,7]),pitchX: 2,pitchY: 3,thickness: 0.5),0.006,accuracy: 0.000001)
-        XCTAssertEqual(PrintEstimate.cost(millilitres: 50,pricePerLitre: 40),2)
-        XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerLitre: 0))
-        XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerLitre: -.infinity))
+        // 50 mL at 1.1 g/mL is 55 g, at $20 per kg.
+        XCTAssertEqual(PrintEstimate.cost(millilitres: 50,pricePerKilogram: 20)!,1.1,accuracy: 1e-9)
+        XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerKilogram: 0))
+        XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerKilogram: -.infinity))
     }
     func testQuickResinEstimateAccountsForScaleAndVisibility() throws {
         let block = Mesh.calibrationBlock()
@@ -65,5 +66,11 @@ final class SliceAnalysisTests: XCTestCase {
         XCTAssertEqual(PrintEstimate.seconds(layers: 0,material: nil),0)
         XCTAssertGreaterThan(PrintEstimate.seconds(layers: 1,material: nil),25)
         XCTAssertGreaterThan(PrintEstimate.seconds(layers: 100,material: nil),PrintEstimate.seconds(layers: 10,material: nil))
+    }
+    func testEveryP1ResinHasAStorePrice() throws {
+        let url = URL(fileURLWithPath: "/Applications/AnycubicPhotonWorkshop.app/Contents/MacOS/machines/type/Anycubic Photon P1.pwsp")
+        guard FileManager.default.fileExists(atPath: url.path) else { throw XCTSkip("Photon Workshop is not installed") }
+        let resins = Set(try WorkshopProfiles.read(Data(contentsOf: url), version: "test").map(\.resin))
+        XCTAssertEqual(resins.subtracting(ResinPrices.perKilogram.keys), [], "Every P1 resin needs a price")
     }
 }

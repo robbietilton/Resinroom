@@ -23,6 +23,37 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+/// What a 1 kg bottle of each Photon P1 resin costs on Anycubic's US store, by the resin names the P1 profiles use.
+/// The current price as listed (the store nearly always shows a sale price). Prices drift: update about twice a year.
+public enum ResinPrices {
+    public static let checked = "6 Nov 2026"
+    /// Anycubic lists 1.05 to 1.25 g/mL for its resins; 1.1 is typical.
+    public static let density = 1.1
+    public static let perKilogram: [String: Double] = [
+        "Standard Resin": 21.99,
+        "Standard Resin V2": 23.99,
+        "Standard Resin+": 21.99,          // No longer sold; Standard Resin's price.
+        "16K Standard Resin": 23.99,
+        "ABS-Like Resin 2.0": 22.99,
+        "Abs Like Resin V2": 22.99,        // ABS-Like Resin 2.0 under its older name.
+        "ABS-Like Resin 3.0": 23.99,
+        "ABS-Like Resin Pro 2": 28.99,
+        "Water Wash Resin 2.0": 25.99,
+        "Water Wash Resin+": 34.00,        // Only sold as 5 kg for $170.
+        "Water Wash Abs-Like Resin 3.0": 29.99,
+        "Plant Based Resin 2.0": 24.99,
+        "Bio Resin": 24.29,
+        "High Speed Resin 2.0": 28.99,
+        "Tough Resin 2.0": 39.99,
+        "Tough Resin Ultra": 31.99,
+        "High Clear Resin": 39.99,
+        "Texture Resin": 30.99,
+        "Bjd Wear Resistant Resin": 40.99,
+        "Dlp Craftsman Resin": 32.99,
+        "Diy Color Mixing Resin": 28.18,   // Only listed at the EU price.
+    ]
+}
+
 public enum WorkshopProfiles {
     public static func read(_ data: Data, version: String) throws -> [MaterialProfile] {
         guard data.count <= 16*1024*1024 else { throw ModelError.invalid("Profile file exceeds 16 MB.") }

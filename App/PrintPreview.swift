@@ -316,7 +316,9 @@ struct PrintPreviewView: View {
         var model: UUID?
         var needsPrepare = false
     }
-    @AppStorage("resinPricePerLitre") private var pricePerLitre: Double = 0
+    /// Prices you've entered yourself, per resin, in USD per 1 kg bottle. They win over the store prices.
+    @AppStorage("resinPriceOverrides") private var priceOverridesJSON = "{}"
+    @State private var priceText = ""
     @State private var editingPrice = false
     @State private var detailsExpanded = false
     @Environment(\.interfaceSize) private var interfaceSize
@@ -536,36 +538,95 @@ struct PrintPreviewView: View {
     }
 
     /// Time, resin and cost side by side. Cost opens a small field for the resin price.
+    /// The resin being priced: the plate's chosen resin, or the one recorded in an opened print file.
+    private var pricedResin: String? {
+        if let file = preview.file {
+            return workspace.materials.first { $0.id == file.activeResin }?.resin
+        }
+        return workspace.material?.resin
+    }
+    private var priceOverrides: [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: Data(priceOverridesJSON.utf8))) ?? [:]
+    }
+    private func setOverride(_ price: Double?, for resin: String) {
+        var all = priceOverrides
+        all[resin] = price
+        priceOverridesJSON = (try? String(data: JSONEncoder().encode(all), encoding: .utf8)) ?? "{}"
+    }
+    /// USD per 1 kg bottle: yours if you've set one, otherwise Anycubic's store price.
+    private var pricePerKilogram: Double? {
+        guard let resin = pricedResin else { return nil }
+        return priceOverrides[resin] ?? ResinPrices.perKilogram[resin]
+    }
+
+    /// Time, resin and cost side by side. Cost uses the resin's store price; click it to correct the price.
     private var estimateMetrics: some View {
         let time = preview.estimatedSeconds.map { seconds -> String in
             let minutes = max(0, Int((seconds / 60).rounded()))
             return "\(minutes / 60)h \(String(format: "%02d", minutes % 60))m"
         }
         let resin = preview.estimatedVolume.map { "\($0.formatted(.number.precision(.fractionLength($0 < 10 ? 2 : $0 < 100 ? 1 : 0)))) mL" }
-        let cost = preview.estimatedVolume.flatMap { PrintEstimate.cost(millilitres: $0, pricePerLitre: pricePerLitre) }
+        let cost = preview.estimatedVolume.flatMap { volume in pricePerKilogram.flatMap { PrintEstimate.cost(millilitres: volume, pricePerKilogram: $0) } }
+        let costText = cost.map { $0.formatted(.currency(code: "USD")) }
+            ?? (pricedResin == nil ? "No resin" : preview.estimatedVolume == nil ? "–" : "Set price")
         return HStack(spacing: 1) {
             metric("Time", time ?? (preview.isChecking ? "…" : "–"))
             metric("Resin", resin ?? (preview.isChecking ? "…" : "–"))
-            Button { editingPrice = true } label: {
-                metric("Cost", cost.map { $0.formatted(.currency(code: "USD")) } ?? "Set price", dim: cost == nil)
+            Button {
+                priceText = pricePerKilogram.map { $0.formatted(.number.precision(.fractionLength(2))) } ?? ""
+                editingPrice = true
+            } label: {
+                metric("Cost", costText, dim: cost == nil)
             }
             .buttonStyle(.plain)
-            .help("Material cost from the resin price per litre. Click to set the price.")
-            .popover(isPresented: $editingPrice, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Resin price per litre (USD)").interfaceFont(12)
-                    TextField("Price", value: $pricePerLitre, format: .number)
-                        .textFieldStyle(.plain).padding(.horizontal, 8).frame(width: 120, height: 26)
-                        .modifier(PanelInputSurface())
-                        .onSubmit { editingPrice = false }
-                    Text("Approximate volume and preset motion timing. Warmup and handling are excluded.")
-                        .interfaceFont(11).foregroundStyle(.secondary).frame(width: 200, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }.padding(12).background(AppTheme.panelBackground)
-            }
+            .disabled(pricedResin == nil)
+            .help(pricedResin == nil ? "Choose a resin to see the cost." : "Cost of the resin used, from the price of a 1 kg bottle. Click to correct the price.")
+            .popover(isPresented: $editingPrice, arrowEdge: .bottom) { pricePopover }
         }
         .background(AppTheme.propertySeparator)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    @ViewBuilder private var pricePopover: some View {
+        if let resin = pricedResin {
+            let store = ResinPrices.perKilogram[resin]
+            let mine = priceOverrides[resin]
+            VStack(alignment: .leading, spacing: 8) {
+                Text(resin).interfaceFont(12, weight: .medium)
+                HStack(spacing: 6) {
+                    Text("$").interfaceFont(12).foregroundStyle(.secondary)
+                    TextField("Price", text: $priceText)
+                        .textFieldStyle(.plain).padding(.horizontal, 8).frame(width: 80, height: 26)
+                        .modifier(PanelInputSurface())
+                        .onSubmit {
+                            if let value = Double(priceText.filter { $0.isNumber || $0 == "." }), value > 0 {
+                                setOverride(value == store ? nil : value, for: resin)
+                            }
+                            editingPrice = false
+                        }
+                    Text("per 1 kg bottle").interfaceFont(12).foregroundStyle(.secondary)
+                }
+                Group {
+                    if mine != nil {
+                        HStack(spacing: 8) {
+                            Text("Your price.")
+                            if let store {
+                                Button("Use store price (\(store.formatted(.currency(code: "USD"))))") {
+                                    setOverride(nil, for: resin); priceText = store.formatted(.number.precision(.fractionLength(2)))
+                                }.buttonStyle(.link)
+                            }
+                        }
+                    } else if store != nil {
+                        Text("Anycubic store price, checked \(ResinPrices.checked).")
+                    } else {
+                        Text("No store price for this resin. Enter what you paid.")
+                    }
+                }.interfaceFont(11).foregroundStyle(.secondary)
+                Text("Assumes \(ResinPrices.density.formatted()) g/mL. Time is approximate: volume and preset motion timing, without warmup and handling.")
+                    .interfaceFont(11).foregroundStyle(.tertiary).frame(width: 230, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.padding(12).background(AppTheme.panelBackground)
+        }
     }
     private func metric(_ label: String, _ value: String, dim: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {

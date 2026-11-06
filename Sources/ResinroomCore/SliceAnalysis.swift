@@ -112,8 +112,10 @@ public enum PrintEstimate {
     public static func millilitres(_ raster: LayerRaster, pitchX: Double, pitchY: Double, thickness: Double) -> Double {
         raster.coveredPixels*pitchX*pitchY*thickness/1000
     }
-    public static func cost(millilitres: Double, pricePerLitre: Double) -> Double? {
-        guard millilitres.isFinite, millilitres >= 0, pricePerLitre.isFinite, pricePerLitre > 0 else { return nil }
-        return millilitres*pricePerLitre/1000
+    /// Resin is sold by weight, so a printed volume costs its weight at the bottle's price per kilogram.
+    public static func cost(millilitres: Double, pricePerKilogram: Double, density: Double = ResinPrices.density) -> Double? {
+        guard millilitres.isFinite, millilitres >= 0, pricePerKilogram.isFinite, pricePerKilogram > 0,
+              density.isFinite, density > 0 else { return nil }
+        return millilitres*density/1000*pricePerKilogram
     }
 }
