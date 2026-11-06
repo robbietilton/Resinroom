@@ -2098,3 +2098,7 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - An open part panel follows its rail during a drag. It slides inward across the viewport midpoint, stays within the viewport, and animates to its final dock position with the rail. Panel controls ignore hits during the drag. Reduce Motion disables the transitions.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-live-part-panel-drag-build.log`. Relaunched for manual review.
+
+### Transform reset button (2026-11-06, Claude)
+
+- One small reset icon sits just after the Z field in the top bar, for all three values of the current tool: Move centers on the plate and drops, Rotate goes back to 0°, Scale back to 100%. It shows only when there's something to reset and stays dim until hovered. User asked for it to be small and subtle. It's outside the fixed-width field area, so appearing doesn't shift anything. Uses the existing `resetTransform`. Glyph: an arc landing on a line, drawn as a SwiftUI shape. Not seen on screen by me.

@@ -594,6 +594,10 @@ struct WorkspaceView: View {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
                     .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
             }
+            if workspace.tool.isTransform, !workspace.instantTransformActive, canResetTransform {
+                TransformResetButton(tool: workspace.tool) { workspace.resetTransform(workspace.tool) }
+                    .padding(.leading, -6)
+            }
             Spacer(minLength: 0)
             if !workspace.selection.isEmpty {
                 HStack(spacing: 8) {
@@ -611,6 +615,11 @@ struct WorkspaceView: View {
         .padding(.leading, 12)
         .padding(.trailing, 22)
         .frame(height: prepareToolbarHeight)
+    }
+
+    private var canResetTransform: Bool {
+        let component: TransformReset.Component = workspace.tool == .scale ? .scale : (workspace.tool == .rotate ? .rotate : .move)
+        return TransformReset.canApply(to: workspace.objects, selection: workspace.selection, component: component)
     }
 
     private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
@@ -1331,6 +1340,45 @@ private struct SupportToolPanel: View {
 }
 
 /// The fixed row shares the existing numeric editor and G/R/S readout.
+/// Puts all three values of the current transform back. Kept small and quiet: it only appears when there's
+/// something to reset, and only brightens on hover.
+private struct TransformResetButton: View {
+    @Environment(\.interfaceSize) private var interfaceSize
+    let tool: TransformTool
+    let action: () -> Void
+    @State private var hovered = false
+    private var help: String {
+        switch tool {
+        case .rotate: "Reset rotation to 0°"
+        case .scale: "Reset size to 100%"
+        default: "Center on plate and drop"
+        }
+    }
+    var body: some View {
+        Button(action: action) {
+            ResetGlyph().stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                .frame(width: 12 + interfaceSize.extra, height: 12 + interfaceSize.extra)
+                .frame(width: 20 + interfaceSize.extra, height: 20 + interfaceSize.extra)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .foregroundStyle(hovered ? Color.primary : Color.secondary.opacity(0.7))
+            .onHover { hovered = $0 }
+            .help(help).accessibilityLabel(help)
+    }
+}
+
+/// An arrow that arcs round and lands on a line: back to where it started.
+private struct ResetGlyph: Shape {
+    func path(in r: CGRect) -> Path {
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x/24*r.width, y: r.minY + y/24*r.height) }
+        var path = Path()
+        path.addArc(center: p(12,11.5), radius: r.width*5.5/24, startAngle: .degrees(20), endAngle: .degrees(140), clockwise: true)
+        path.move(to: p(5.6,14.3)); path.addLine(to: p(8.3,17)); path.addLine(to: p(11,14.3))
+        path.move(to: p(4,20.5)); path.addLine(to: p(20,20.5))
+        return path
+    }
+}
+
 private struct TransformToolbarInputs: View {
     @Environment(\.interfaceSize) private var interfaceSize
     @ObservedObject var workspace: Workspace
