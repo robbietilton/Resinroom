@@ -1591,15 +1591,6 @@ struct TransformBar: View {
     }
 }
 
-extension NSWindow {
-    /// Ends any field editing and hands keys back to the viewport, so its shortcuts work straight away.
-    /// The viewport is the window's initial responder; without it on screen, focus simply clears.
-    func focusViewport() {
-        makeFirstResponder(nil)
-        if let viewport = initialFirstResponder, viewport.window === self { makeFirstResponder(viewport) }
-    }
-}
-
 /// Commit a complete number when editing ends, including Tab/click focus changes.
 private struct CommitTransformField: NSViewRepresentable {
     @Environment(\.interfaceSize) private var interfaceSize
@@ -1691,6 +1682,15 @@ private struct CommitTransformField: NSViewRepresentable {
             field.window?.focusViewport()
             return true
         }
+    }
+}
+
+extension NSWindow {
+    /// Ends any field editing and hands keys back to the viewport, so its shortcuts work straight away.
+    /// The viewport is the window's initial responder; without it on screen, focus simply clears.
+    func focusViewport() {
+        makeFirstResponder(nil)
+        if let viewport = initialFirstResponder, viewport.window === self { makeFirstResponder(viewport) }
     }
 }
 

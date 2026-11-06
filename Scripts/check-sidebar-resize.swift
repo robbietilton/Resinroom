@@ -2,7 +2,8 @@
 import Foundation
 let source = try String(contentsOfFile: "App/ResinroomApp.swift", encoding: .utf8)
 let start = source.range(of: "struct SidebarResizeDrag {")!.lowerBound
-let end = source.range(of: "\n/// A sidebar and its edge.", range: start..<source.endIndex)!.lowerBound
+// Just the model: it ends at its own closing brace, at the start of a line.
+let end = source.range(of: "\n}\n", range: start..<source.endIndex)!.upperBound
 let model = String(source[start..<end])
 let checks = #"""
 func close(_ value: Double, _ expected: Double) {
