@@ -32,6 +32,9 @@ public struct PartAdjustments: Codable, Equatable, Sendable {
 /// A hole as a straight cylinder, in the same coordinates as the part it's measured from.
 public struct HoleCylinder: Sendable, Equatable {
     public var start, end: SIMD3<Float>, radius: Float
+    /// Where the hole comes out into open space. The cut runs a little past it so the opening is clean,
+    /// but the hole's wall is drawn only this far, or the wall looks thicker than it is.
+    public var opening: SIMD3<Float>
 }
 
 extension SceneObject {
@@ -71,7 +74,8 @@ extension SceneObject {
             }
             // Nothing beyond the surface means an open mesh. Cut a modest depth rather than the whole plate.
             let depth = nearest.isFinite ? nearest+1/scale : 5/scale
-            return HoleCylinder(start: world(hole.point),end: world(hole.point+hole.axis*depth),radius: hole.diameter/2)
+            return HoleCylinder(start: world(hole.point),end: world(hole.point+hole.axis*depth),radius: hole.diameter/2,
+                                opening: world(hole.point+hole.axis*(nearest.isFinite ? nearest : depth)))
         }
     }
 }

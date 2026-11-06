@@ -706,6 +706,7 @@ final class SupportEditsTests: XCTestCase {
         let object = holed(mesh,.init(point: SIMD3(0,0,mesh.bounds.minimum.z),axis: SIMD3(0,0,1),diameter: 3))
         let c = try XCTUnwrap(object.holeCylinders().first)
         XCTAssertEqual(simd_distance(c.start,c.end),5,accuracy: 0.01,"4 mm floor plus 1 mm margin")
+        XCTAssertEqual(simd_distance(c.start,c.opening),4,accuracy: 0.01,"Its wall is drawn only through the floor")
     }
     func testAdjustmentsSaveAndCacheProperly() throws {
         var object = SceneObject(name: "Part",mesh: .calibrationBlock())
@@ -750,6 +751,17 @@ final class SupportEditsTests: XCTestCase {
         // A 30 x 20 mm section with a 3 mm wall leaves (24 x 14)/(30 x 20) open.
         XCTAssertEqual(Double(hollowLit)/Double(solidLit),1-24.0*14/(30*20),accuracy: 0.04)
         XCTAssertEqual(try a.layer(5).litPixels,try b.layer(5).litPixels,accuracy: 5,"The floor stays solid")
+    }
+    func testOneMillimetreWallPrintsOneMillimetreThick() throws {
+        let object = try hollowed(wall: 1)
+        var solid = object; solid.adjustments.hollow = nil; solid.resolvedShell = nil
+        // Hard edges at 20 µm, finer than the printer, so the count is the shape and not edge pixels.
+        let raster = PlateRaster(width: 4000, height: 2000, pitchX: 0.02, pitchY: 0.02)
+        func lit(_ o: SceneObject) throws -> Double {
+            Double(try MeshSlicer(objects: [o]).layer(400, thickness: 0.05, raster: raster).litPixels)
+        }
+        // A 1 mm wall around a 30 x 20 mm section leaves 28 x 18 open; 1.1 mm would leave 27.8 x 17.8.
+        XCTAssertEqual(try lit(object)/lit(solid),1-28.0*18/(30*20),accuracy: 0.003)
     }
     func testHollowPendingStopsSlicingAndTurningOffRestoresIt() throws {
         var object = SceneObject(name: "Part",mesh: .calibrationBlock())

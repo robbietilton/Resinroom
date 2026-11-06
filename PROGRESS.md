@@ -2114,3 +2114,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## Transform key guide on one line (Claude, 2026-11-06)
 
 - The bottom-left key guide was 5 rows idle and 8 during a keyboard transform, and pushed the left part panel up. It is now one line: idle shows only the tool key and "Transform" (pressed twice unless the panel is open); during a keyboard transform it shows XYZ Axis, ⇧ Plane, the tool key, 0–9 Value, ↵ Confirm, Esc Cancel, with auto-width key caps and faint separators.
+
+## Steps toggles, hole depth drawing, field focus (Claude, 2026-11-06)
+
+- Hollow and Holes shared one `PartStepsView`, so switching tabs animated the same switch between values. Each panel now has its own view identity (`.id(panel)`), so each toggle belongs to its own panel.
+- User thought a 1 mm hollow wall looked 2–3 mm. Measured: the inner shell is exactly 1.00 mm on boxes from 30 to 200 mm, and the print raster (hard edges, 20 µm) agrees (`testOneMillimetreWallPrintsOneMillimetreThick`). The cause was drawing: each hole cuts 1 mm past where it opens into the cavity (a clean-cut margin), and the viewport drew the hole wall that whole length. `HoleCylinder.opening` now marks where the hole meets open space; the drawn wall stops there while the cut keeps its margin. Note: the slice preview (`PlateSlice`, ~0.13 mm anti-aliased pixels counted lit if any coverage) adds about a pixel per edge, so do not measure walls with it.
+- Return or Esc in a transform field cleared focus to the window, not the viewport, so viewport-only shortcuts (F, Delete, Duplicate, camera views) did nothing until a click. `NSWindow.focusViewport()` hands focus back to the viewport (the window initial responder) and replaces the bare `makeFirstResponder(nil)` in the toolbar and tab buttons too.

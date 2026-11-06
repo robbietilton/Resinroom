@@ -441,7 +441,7 @@ struct WorkspaceView: View {
 
             ForEach(PartInspectorPanel.allCases) { panel in
                 Button {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    NSApp.keyWindow?.focusViewport()
                     if workspace.tool.editsPart { workspace.confirmSupportEdits() }
                     partPanel = partPanel == panel ? nil : panel
                     if partPanel == .holes, enabledHoleTarget != nil { workspace.tool = .holes }
@@ -508,7 +508,7 @@ struct WorkspaceView: View {
                 SupportSettingsView(workspace: workspace)
             }
         case .hollow, .holes:
-            PartStepsView(workspace: workspace, step: panel == .hollow ? .hollow : .holes)
+            PartStepsView(workspace: workspace, step: panel == .hollow ? .hollow : .holes).id(panel)
         }
     }
 
@@ -523,7 +523,7 @@ struct WorkspaceView: View {
             ForEach(WorkspaceTab.allCases) { tab in
                 Button {
                     // Finish native field editing before Prepare's controls are removed.
-                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    NSApp.keyWindow?.focusViewport()
                     workspace.tab = tab
                 } label: {
                     Text(tab.rawValue)
@@ -579,7 +579,7 @@ struct WorkspaceView: View {
             HStack(spacing:2) {
                 ForEach(TransformTool.allCases) { tool in
                     Button {
-                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        NSApp.keyWindow?.focusViewport()
                         workspace.tool = tool
                     } label: {
                         Image(systemName:tool.symbol).interfaceFont(13)
@@ -641,7 +641,7 @@ struct WorkspaceView: View {
     }
     private var autoPrepareButton: some View {
         Button {
-            NSApp.keyWindow?.makeFirstResponder(nil)
+            NSApp.keyWindow?.focusViewport()
             workspace.autoPrepare()
         } label: {
             Label("Auto-Prepare", systemImage: "wand.and.stars")
@@ -1528,6 +1528,15 @@ struct TransformBar: View {
     }
 }
 
+extension NSWindow {
+    /// Ends any field editing and hands keys back to the viewport, so its shortcuts work straight away.
+    /// The viewport is the window's initial responder; without it on screen, focus simply clears.
+    func focusViewport() {
+        makeFirstResponder(nil)
+        if let viewport = initialFirstResponder, viewport.window === self { makeFirstResponder(viewport) }
+    }
+}
+
 /// Commit a complete number when editing ends, including Tab/click focus changes.
 private struct CommitTransformField: NSViewRepresentable {
     @Environment(\.interfaceSize) private var interfaceSize
@@ -1610,13 +1619,13 @@ private struct CommitTransformField: NSViewRepresentable {
         }
         @objc func submit(_ field: NSTextField) {
             finish(field)
-            field.window?.makeFirstResponder(nil)
+            field.window?.focusViewport()
         }
         func control(_ control: NSControl,textView: NSTextView,doCommandBy command: Selector) -> Bool {
             guard command == #selector(NSResponder.cancelOperation(_:)), let field = control as? NSTextField else { return false }
             dirty = false
             field.stringValue = parent.value.formatted(.number.precision(.fractionLength(0...2)))
-            field.window?.makeFirstResponder(nil)
+            field.window?.focusViewport()
             return true
         }
     }
@@ -1757,7 +1766,7 @@ struct SupportSettingsView: View {
                 presetPicker.disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
                 groupDivider
                 disclosure("Advanced settings", expanded: advancedExpanded) {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    NSApp.keyWindow?.focusViewport()
                     advancedExpanded.toggle()
                 }
                 if advancedExpanded {
@@ -1769,7 +1778,7 @@ struct SupportSettingsView: View {
                 }
                 groupDivider
                 disclosure("Edit Supports", expanded: workspace.tool == .supports) {
-                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    NSApp.keyWindow?.focusViewport()
                     if workspace.tool == .supports {
                         workspace.confirmSupportEdits()
                     } else {
@@ -1863,7 +1872,7 @@ struct SupportSettingsView: View {
             Spacer()
             NeutralDropdown(selection: Binding(get: { presetLabel }, set: { value in
                 guard let preset = SLASupports.Settings.Preset(rawValue: value) else { return }
-                NSApp.keyWindow?.makeFirstResponder(nil)
+                NSApp.keyWindow?.focusViewport()
                 var settings = SLASupports.Settings(preset: preset)
                 settings.padBevel = workspace.editedSupportSettings.padBevel
                 settings.bundling = workspace.editedSupportSettings.bundling

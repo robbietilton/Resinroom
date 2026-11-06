@@ -1668,7 +1668,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                             let angle = Float(i)/24*2 * .pi, out = side*cos(angle)+other*sin(angle)
                             return Vertex(position: end+out*cylinder.radius,normal: -out)
                         }
-                        wall += [rim(k,cylinder.start),rim(k+1,cylinder.start),rim(k+1,cylinder.end),rim(k,cylinder.start),rim(k+1,cylinder.end),rim(k,cylinder.end)]
+                        wall += [rim(k,cylinder.start),rim(k+1,cylinder.start),rim(k+1,cylinder.opening),rim(k,cylinder.start),rim(k+1,cylinder.opening),rim(k,cylinder.opening)]
                     }
                 }
                 if let buffer = device.makeBuffer(bytes: wall,length: wall.count*MemoryLayout<Vertex>.stride) {
