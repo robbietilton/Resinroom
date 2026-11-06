@@ -2134,3 +2134,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## Estimate readout and breakdown (Claude, 2026-11-06)
 
 - Bottom-right estimate was two big icons over small grey numbers, reading like two more camera buttons. Now a small two-row readout: icon column (secondary) with numbers in primary, flush right with the camera toolbar edge. Clicking opens a popover to the left: Parts and Supports resin, layers, height, layer thickness, and the resin profile. The quick Prepare estimate now always runs (it used to stop once a slice existed) so the breakdown is there after slicing; the headline numbers still prefer the sliced values.
+- Readout hover: 70% opacity at rest, full on hover or while the popover is open, matching the camera buttons (0.7 to 1, no fade).

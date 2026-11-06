@@ -36,6 +36,7 @@ struct WorkspaceView: View {
     @State private var prepareEstimate: PrepareEstimate?
     @State private var lastEstimateValues: EstimateValues?
     @State private var estimateDetailsOpen = false
+    @State private var estimateHovered = false
     private let viewportCornerInset: CGFloat = 20
 
     private struct EstimateRequest: Equatable {
@@ -355,8 +356,11 @@ struct WorkspaceView: View {
             .padding(.horizontal, 7).padding(.vertical, 5)
             .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
             .contentShape(RoundedRectangle(cornerRadius: 7))
+            // Dim at rest and full on hover, like the camera buttons, so it reads as clickable.
+            .opacity(estimateHovered || estimateDetailsOpen ? 1 : 0.7)
         }
         .buttonStyle(.plain)
+        .onHover { estimateHovered = $0 }
         .help("Resin and print time estimates. Click for the breakdown.")
         .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating")")
         .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
