@@ -936,30 +936,32 @@ private struct TransformKeyGuide: View {
     let panelOpen: Bool
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     var body: some View {
-        HStack(spacing:6) {
+        VStack(alignment:.leading,spacing:5) {
             if instant {
                 hint(["X","Y","Z"],"Axis")
-                if tool != .rotate { separator; hint(["⇧"],"Plane") }
+                if tool != .rotate { hint(["⇧"],"Plane") }
                 if let binding = shortcuts.binding(tool.shortcutAction) {
-                    separator; hint([binding.display],tool == .scale ? "Uniform" : "Screen space")
+                    hint([binding.display],tool == .scale ? "Uniform" : "Screen space")
                 }
-                separator; hint(["0–9"],"Value")
-                separator; hint(["↵"],"Confirm")
-                separator; hint(["Esc"],"Cancel")
+                hint(["0–9"],"Value")
+                hint(["↵"],"Confirm")
+                hint(["Esc"],"Cancel")
             } else if let binding = shortcuts.binding(tool.shortcutAction) {
                 hint(panelOpen ? [binding.display] : [binding.display,binding.display],"Transform")
             }
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
-    private var separator: some View { Text("·").foregroundStyle(.tertiary) }
+    /// Key caps share one column width, so the labels line up down the stack.
     private func hint(_ keys: [String],_ title: String) -> some View {
-        HStack(spacing:3) {
-            ForEach(Array(keys.enumerated()),id:\.offset) { _,key in
-                Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
-                    .padding(.horizontal,4).frame(minWidth:16,minHeight:16)
-                    .background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
-            }
-            Text(title).padding(.leading,2)
+        HStack(spacing:8) {
+            HStack(spacing:3) {
+                ForEach(Array(keys.enumerated()),id:\.offset) { _,key in
+                    Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
+                        .padding(.horizontal,4).frame(minWidth:16,minHeight:16)
+                        .background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
+                }
+            }.frame(minWidth:instant ? 54 : nil,alignment:.leading)
+            Text(title)
         }
     }
 }
