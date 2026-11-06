@@ -936,26 +936,30 @@ private struct TransformKeyGuide: View {
     let panelOpen: Bool
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     var body: some View {
-        VStack(alignment:.leading,spacing:7) {
-            hint("X","X axis")
-            hint("Y","Y axis")
-            hint("Z","Z axis")
-            if tool != .rotate { hint("⇧ XYZ","Plane constraint") }
-            if let binding = shortcuts.binding(tool.shortcutAction) {
-                hint(binding.display,instant ? (tool == .scale ? "Uniform scale" : "Screen space") : (panelOpen ? "Start transform" : "Press twice to transform"))
-            }
+        HStack(spacing:6) {
             if instant {
-                hint("0–9","Enter value")
-                hint("↵","Confirm")
+                hint(["X","Y","Z"],"Axis")
+                if tool != .rotate { separator; hint(["⇧"],"Plane") }
+                if let binding = shortcuts.binding(tool.shortcutAction) {
+                    separator; hint([binding.display],tool == .scale ? "Uniform" : "Screen space")
+                }
+                separator; hint(["0–9"],"Value")
+                separator; hint(["↵"],"Confirm")
+                separator; hint(["Esc"],"Cancel")
+            } else if let binding = shortcuts.binding(tool.shortcutAction) {
+                hint(panelOpen ? [binding.display] : [binding.display,binding.display],"Transform")
             }
-            if instant { hint("Esc","Cancel") }
-        }.interfaceFont(11).foregroundStyle(.secondary)
+        }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
-    private func hint(_ key: String,_ title: String) -> some View {
-        HStack(spacing:8) {
-            Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
-                .frame(width:42,height:20).background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:5))
-            Text(title)
+    private var separator: some View { Text("·").foregroundStyle(.tertiary) }
+    private func hint(_ keys: [String],_ title: String) -> some View {
+        HStack(spacing:3) {
+            ForEach(Array(keys.enumerated()),id:\.offset) { _,key in
+                Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
+                    .padding(.horizontal,4).frame(minWidth:16,minHeight:16)
+                    .background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
+            }
+            Text(title).padding(.leading,2)
         }
     }
 }
