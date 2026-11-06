@@ -35,6 +35,7 @@ struct WorkspaceView: View {
     @State private var estimateHeight: CGFloat = 0
     @State private var prepareEstimate: PrepareEstimate?
     @State private var lastEstimateValues: EstimateValues?
+    @State private var estimateDetailsOpen = false
     private let viewportCornerInset: CGFloat = 20
 
     private struct EstimateRequest: Equatable {
@@ -46,6 +47,9 @@ struct WorkspaceView: View {
         let revision: UUID
         let seconds: Double
         let volume: Double?
+        /// The breakdown behind the totals, for the details popover.
+        let parts: Double, supports: Double?
+        let layers: Int, height: Double, thickness: Double
     }
 
     private struct EstimateValues: Equatable {
@@ -198,7 +202,8 @@ struct WorkspaceView: View {
                     if !workspace.visibleObjects.isEmpty {
                         prepareEstimateView
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { estimateHeight = $0 }
-                            .frame(width: 2 * ViewportView.cameraButtonCenterFromRight)
+                            // Flush with the camera toolbar's right edge.
+                            .padding(.trailing, ViewportView.cameraButtonCenterFromRight - partRailMetrics.width / 2)
                             .padding(.bottom, viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
@@ -281,8 +286,6 @@ struct WorkspaceView: View {
         let material = workspace.material
         let plans = !workspace.showSupports || workspace.supportEstimateRevision == revision
             ? workspace.supportPlacements.map(\.plan) : nil
-        let sliced = preview.estimates(for: revision)
-        guard sliced.volume == nil || sliced.seconds == nil else { return }
         do {
             try await Task.sleep(for: .milliseconds(180))
             let worker = Task.detached(priority: .utility) { () throws -> PrepareEstimate? in
@@ -296,12 +299,12 @@ struct WorkspaceView: View {
                     height = max(height, Double(bounds.maximum.z) + SupportScene.lift(for: object, defaults: nil))
                 }
                 guard height.isFinite, height <= Double(BuildPlate.size.z) + 0.001 else { return nil }
-                let seconds = PrintEstimate.seconds(layers: max(1, Int(ceil(height / thickness))), material: material)
-                let volume = try plans.map { plans in
-                    let modelVolume = try PrintEstimate.modelMillilitres(objects)
-                    return modelVolume + plans.reduce(0) { $0 + SLASupports.volume($1) }
-                }
-                return PrepareEstimate(revision: revision, seconds: seconds, volume: volume)
+                let layers = max(1, Int(ceil(height / thickness)))
+                let seconds = PrintEstimate.seconds(layers: layers, material: material)
+                let parts = try PrintEstimate.modelMillilitres(objects)
+                let supports = plans.map { $0.reduce(0) { $0 + SLASupports.volume($1) } }
+                return PrepareEstimate(revision: revision, seconds: seconds, volume: supports.map { parts + $0 },
+                                       parts: parts, supports: supports, layers: layers, height: height, thickness: thickness)
             }
             let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, workspace.plateRevision == revision else { return }
@@ -332,27 +335,66 @@ struct WorkspaceView: View {
 
     private var prepareEstimateView: some View {
         let values = estimateValues(retaining: currentEstimateValues)
-        let volume = values?.volume.map { "\($0.formatted(.number.precision(.fractionLength(0...2)))) mL" }
+        let volume = values?.volume.map(millilitres)
         let time = values?.seconds.map {
             Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
         }
-        return VStack(spacing: 20) {
-            estimateMetric("Resin estimate", symbol: "drop", value: volume)
-                .help("Approximate resin use including supports. Preview accounts for overlapping parts and drain holes when slicing.")
-            estimateMetric("Print time estimate", symbol: "clock", value: time)
-                .help("Approximate print time from layer count and resin settings.")
+        return Button { estimateDetailsOpen.toggle() } label: {
+            // Icons in their own column so they line up; numbers flush right against the edge.
+            Grid(horizontalSpacing: 7, verticalSpacing: 5) {
+                GridRow {
+                    Image(systemName: "drop").foregroundStyle(.secondary)
+                    Text(volume ?? "–").gridColumnAlignment(.trailing)
+                }
+                GridRow {
+                    Image(systemName: "clock").foregroundStyle(.secondary)
+                    Text(time ?? "–")
+                }
+            }
+            .interfaceFont(12).monospacedDigit().lineLimit(1)
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .help("Resin and print time estimates. Click for the breakdown.")
+        .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating")")
+        .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
+            estimateDetails.background(AppTheme.panelBackground)
         }
     }
 
-    private func estimateMetric(_ label: String, symbol: String, value: String?) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: symbol).interfaceFont(16)
-            Text(value ?? " ").interfaceFont(11).monospacedDigit().foregroundStyle(.secondary)
-                .lineLimit(1)
+    private func millilitres(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(value < 10 ? 2 : 1)))) mL"
+    }
+
+    private var estimateDetails: some View {
+        let quick = prepareEstimate?.revision == workspace.plateRevision ? prepareEstimate : nil
+        func row(_ label: String, _ value: String) -> some View {
+            GridRow {
+                Text(label).foregroundStyle(.secondary)
+                Text(value).monospacedDigit().gridColumnAlignment(.trailing)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(value ?? "Calculating")
+        return Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
+            if let quick {
+                row("Parts", millilitres(quick.parts))
+                row("Supports", workspace.showSupports ? quick.supports.map(millilitres) ?? "Calculating…" : "Off")
+                Divider().gridCellUnsizedAxes(.horizontal)
+                row("Layers", quick.layers.formatted())
+                row("Height", "\(quick.height.formatted(.number.precision(.fractionLength(1)))) mm")
+                row("Layer", "\(quick.thickness.formatted(.number.precision(.fractionLength(2...3)))) mm")
+            } else {
+                Text("Calculating…").foregroundStyle(.secondary)
+            }
+            if let material = workspace.material {
+                Divider().gridCellUnsizedAxes(.horizontal)
+                row("Resin", material.label)
+            }
+        }
+        .interfaceFont(12).lineLimit(1)
+        .padding(12)
+        .frame(minWidth: 180)
     }
 
     private let partRailMargin: CGFloat = 12
