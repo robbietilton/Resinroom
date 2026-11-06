@@ -1986,3 +1986,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Newly imported objects and the sample block start with supports enabled and the Light preset, even after editing another object's preset. Existing saved per-object recipes and duplicated recipes remain intact. Last-used support settings still provide the Auto-Prepare starting point.
 - Validation: arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log: `/private/tmp/resinroom-light-supports-build.log`. Manual check: change one part to Heavy, import another, and confirm the new part shows Light and enabled.
+
+- User clarified that the Supports card should start closed. The part rail appears on first selection and opens a card on click. Release build and `git diff --check` passed. Build log: `/private/tmp/resinroom-closed-supports-panel-build.log`.

@@ -8,7 +8,7 @@ struct WorkspaceView: View {
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = true
-    @State private var partPanel: PartInspectorPanel? = .supports
+    @State private var partPanel: PartInspectorPanel?
     @State private var renamingObject: UUID?
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
