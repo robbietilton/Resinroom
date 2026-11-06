@@ -29,6 +29,9 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var thumbnail: NSImage?
     @Published var layerIndex = 0 { didSet { if layerIndex != oldValue { requestRender() } } }
     @Published private(set) var image: CGImage?
+    /// The part of the plate with anything on it, as fractions of the slice image (x across, y by row).
+    /// The slice view frames this instead of the whole plate. Nil until known.
+    @Published private(set) var contentRect: CGRect?
     @Published private(set) var renderedIndex: Int?
     @Published private(set) var litPixels: Int?
     @Published private(set) var isOpening = false
@@ -59,7 +62,7 @@ final class PrintPreview: ObservableObject {
         guard plateRevision != revision || (plate == nil && !isOpening) else { return }
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
-        plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil
+        plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil; contentRect = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
         renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
@@ -74,10 +77,14 @@ final class PrintPreview: ObservableObject {
                 let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard generation == token, !Task.isCancelled else { return }
                 plate = result; isOpening = false
+                let footprint = objects.filter(\.isVisible).map(\.worldBounds)
+                contentRect = Self.plateFraction(footprint)
                 estimatedSeconds = PrintEstimate.seconds(layers: result.count, material: material)
                 if let plan = result.supports {
                     sliceSupportMesh = try await Task.detached(priority: .utility) { try plan.mesh() }.value
                     guard generation == token else { return }
+                    // Pads and leaning supports can reach past the parts.
+                    if let supports = sliceSupportMesh { contentRect = Self.plateFraction(footprint + [supports.bounds]) }
                 }
                 checkLayers(plate: result, revision: token)
                 layerIndex = max(result.count-1,0); requestRender()
@@ -86,6 +93,15 @@ final class PrintPreview: ObservableObject {
                 isOpening = false; plateError = error.localizedDescription
             }
         }
+    }
+
+    /// World XY boxes as fractions of the plate image: the image spans the plate, centred on the origin.
+    private static func plateFraction(_ boxes: [Bounds]) -> CGRect? {
+        guard !boxes.isEmpty else { return nil }
+        let w = Double(BuildPlate.size.x), h = Double(BuildPlate.size.y)
+        let x0 = boxes.map { Double($0.minimum.x) }.min()!, x1 = boxes.map { Double($0.maximum.x) }.max()!
+        let y0 = boxes.map { Double($0.minimum.y) }.min()!, y1 = boxes.map { Double($0.maximum.y) }.max()!
+        return CGRect(x: x0 / w + 0.5, y: y0 / h + 0.5, width: (x1 - x0) / w, height: (y1 - y0) / h)
     }
 
     func choose() -> Bool {
@@ -97,7 +113,7 @@ final class PrintPreview: ObservableObject {
     }
 
     func open(_ url: URL) {
-        plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil
+        plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil; contentRect = nil
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
@@ -141,6 +157,8 @@ final class PrintPreview: ObservableObject {
                 var issues: [Issue] = [], total = 0, volume = 0.0
                 var warningLayers: [Int: Bool] = [:]
                 var previous: LayerRaster?
+                // An opened file has no parts to measure, so frame its slice on the pixels it lights.
+                var lit: (x0: Int, y0: Int, x1: Int, y1: Int)?, litSize = (1, 1)
                 for i in 0..<count {
                     try Task.checkCancellation()
                     var messages: [String] = []
@@ -151,6 +169,16 @@ final class PrintPreview: ObservableObject {
                         else if let file { raster = try file.layer(i).downsampled(factor: 8) }
                         else { throw CancellationError() }
                         messages = raster.basicIssues
+                        if plate == nil {
+                            litSize = (raster.width, raster.height)
+                            for row in 0..<raster.height {
+                                let start = row * raster.width
+                                guard let first = raster.pixels[start..<start+raster.width].firstIndex(where: { $0 > 0 }) else { continue }
+                                let last = raster.pixels[start..<start+raster.width].lastIndex(where: { $0 > 0 })!
+                                let a = first - start, b = last - start
+                                lit = lit.map { (min($0.x0, a), min($0.y0, row), max($0.x1, b), max($0.y1, row)) } ?? (a, row, b, row)
+                            }
+                        }
                         let islands = try IslandAnalysis.inspect(raster, previous: previous)
                         if islands.count > 0 {
                             messages.append("\(islands.count) unsupported island region(s)")
@@ -174,8 +202,12 @@ final class PrintPreview: ObservableObject {
                     }
                     if i % 8 == 0 || i == count-1 {
                         let found = issues, foundCount = total, marks = warningLayers
+                        let area = lit.map { CGRect(x: Double($0.x0) / Double(litSize.0), y: Double($0.y0) / Double(litSize.1),
+                                                    width: Double($0.x1 - $0.x0 + 1) / Double(litSize.0),
+                                                    height: Double($0.y1 - $0.y0 + 1) / Double(litSize.1)) }
                         Task { @MainActor [weak self] in
                             guard let self, self.generation == revision, self.isChecking, self.checkedLayers <= i+1 else { return }
+                            if self.plate == nil, let area { self.contentRect = area }
                             self.checkedLayers = i+1
                             self.issues = found; self.issueCount = foundCount; self.warningLayers = marks
                         }
@@ -256,10 +288,12 @@ struct PrintPreviewView: View {
     @ObservedObject var preview: PrintPreview
     @ObservedObject var workspace: Workspace
     enum Mode: String, CaseIterable {
-        case split = "Split", slice = "Slice", model = "3D Slice"
+        // Two splits for now, to compare; one goes once you've chosen.
+        case split = "Split, stacked", sideBySide = "Split, side by side", slice = "Slice", model = "3D Slice"
         var icon: String {
             switch self {
-            case .split: "rectangle.split.2x1"
+            case .split: "rectangle.split.1x2"
+            case .sideBySide: "rectangle.split.2x1"
             case .slice: "square.stack"
             case .model: "cube"
             }
@@ -293,14 +327,18 @@ struct PrintPreviewView: View {
                 details.frame(width: min(360, max(240, sidebarWidth)))
             }
             VStack(spacing: 0) {
-                toolStrip
                 HStack(spacing: 0) {
                     Group {
                     if mode == .split && preview.plate != nil {
+                        // Stacked: the plate is wide, so each view gets the full width.
+                        VSplitView { modelView; sliceView }
+                    } else if mode == .sideBySide && preview.plate != nil {
                         HSplitView { modelView; sliceView }
                     } else if mode == .model && preview.plate != nil { modelView }
                     else { sliceView }
                     }
+                    // Floats over the views, like Prepare's controls, so the views run to the top.
+                    .overlay(alignment: .top) { toolStrip }
                     LayerRail(preview: preview, marks: sliderMarks)
                 }
                 .overlay(alignment: .bottom) {
@@ -351,7 +389,7 @@ struct PrintPreviewView: View {
                 HStack(spacing: 2) {
                     stripButton("chevron.up", "Previous issue") { navigateIssue(-1) }
                     stripButton("chevron.down", "Next issue") { navigateIssue(1) }
-                }
+                }.padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
                 Button { showIssueLocations.toggle() } label: {
                     Label("Issue marks", systemImage: showIssueLocations ? "eye" : "eye.slash").interfaceFont(12)
                         .padding(.horizontal, 8).frame(height: 24 + 2 * interfaceSize.extra)
@@ -359,6 +397,7 @@ struct PrintPreviewView: View {
                 .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, selected: showIssueLocations))
                 .help(showIssueLocations ? "Hide issue marks on the slice" : "Show issue marks on the slice")
                 .accessibilityValue(showIssueLocations ? "Shown" : "Hidden")
+                .padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
             }
         }
         .padding(.horizontal, 12)
@@ -382,42 +421,61 @@ struct PrintPreviewView: View {
             .frame(minWidth: 180,minHeight: 200)
 
     }
+    /// Where the whole slice image sits so that what's on the plate fills the view, with some room around it.
+    private struct SliceFrame {
+        let size: CGSize, origin: CGPoint
+        /// A point given as fractions of the image, x across and y by row (row 0 at the bottom on screen).
+        func point(_ location: SIMD2<Double>) -> CGPoint {
+            CGPoint(x: origin.x + location.x * size.width, y: origin.y + (1 - location.y) * size.height)
+        }
+        var center: CGPoint { CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2) }
+    }
+    private func sliceFrame(in view: CGSize) -> SliceFrame {
+        let plate = preview.aspect, inset: CGFloat = 12
+        let room = CGSize(width: max(1, view.width - 2 * inset), height: max(1, view.height - 2 * inset))
+        var crop = CGRect(x: 0, y: 0, width: 1, height: 1) // fractions of the image, y down as shown
+        if let content = preview.contentRect {
+            let shown = CGRect(x: content.minX, y: 1 - content.maxY, width: content.width, height: content.height)
+            let margin = max(4, max(shown.width * plate.width, shown.height * plate.height) * 0.12) // mm
+            let padded = shown.insetBy(dx: -margin / plate.width, dy: -margin / plate.height)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            if !padded.isNull, padded.width > 0.005, padded.height > 0.005 { crop = padded }
+        }
+        let scale = min(room.width / (crop.width * plate.width), room.height / (crop.height * plate.height)) // points per mm
+        let size = CGSize(width: plate.width * scale, height: plate.height * scale)
+        return SliceFrame(size: size, origin: CGPoint(x: view.width / 2 - crop.midX * size.width,
+                                                      y: view.height / 2 - crop.midY * size.height))
+    }
     private var sliceView: some View {
         ZStack {
             Color.black
             if let image = preview.image {
-                Image(decorative:image,scale:1).resizable().interpolation(.none)
-                    .aspectRatio(preview.aspect,contentMode:.fit)
-                    .scaleEffect(x:1,y:-1).padding(12)
-                if preview.renderedIndex == preview.layerIndex {
-                    GeometryReader { geometry in
-                        let aspect = preview.aspect.width/preview.aspect.height
-                        let w = min(max(1,geometry.size.width-24),max(1,geometry.size.height-24)*aspect)
-                        let h = w/aspect
-                        if preview.currentIssues.contains(where: { $0.contains("screen edge") }) {
-                            Rectangle().stroke(AppTheme.warning,lineWidth:1.5).frame(width:w,height:h)
-                                .position(x:geometry.size.width/2,y:geometry.size.height/2)
-                        }
-                    }.allowsHitTesting(false)
-                }
-                if showIssueLocations, preview.renderedIndex == preview.layerIndex {
-                    Canvas { context, size in
-                        let aspect = preview.aspect.width / preview.aspect.height
-                        let width = min(max(1, size.width - 24), max(1, size.height - 24) * aspect)
-                        let height = width / aspect
-                        var crosses = Path()
-                        for location in currentLayerLocations {
-                            let x = (size.width - width) / 2 + location.x * width
-                            let y = (size.height - height) / 2 + (1 - location.y) * height
-                            crosses.move(to: CGPoint(x: x - 4, y: y - 4))
-                            crosses.addLine(to: CGPoint(x: x + 4, y: y + 4))
-                            crosses.move(to: CGPoint(x: x - 4, y: y + 4))
-                            crosses.addLine(to: CGPoint(x: x + 4, y: y - 4))
-                        }
-                        context.stroke(crosses, with: .color(.black), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
-                        context.stroke(crosses, with: .color(.yellow), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    }.allowsHitTesting(false).accessibilityHidden(true)
-                }
+                GeometryReader { geometry in
+                    let frame = sliceFrame(in: geometry.size)
+                    Image(decorative:image,scale:1).resizable().interpolation(.none)
+                        .frame(width: frame.size.width, height: frame.size.height)
+                        .scaleEffect(x:1,y:-1).position(frame.center)
+                    if preview.renderedIndex == preview.layerIndex,
+                       preview.currentIssues.contains(where: { $0.contains("screen edge") }) {
+                        Rectangle().stroke(AppTheme.warning,lineWidth:1.5)
+                            .frame(width: frame.size.width, height: frame.size.height).position(frame.center)
+                            .allowsHitTesting(false)
+                    }
+                    if showIssueLocations, preview.renderedIndex == preview.layerIndex {
+                        Canvas { context, _ in
+                            var crosses = Path()
+                            for location in currentLayerLocations {
+                                let p = frame.point(location)
+                                crosses.move(to: CGPoint(x: p.x - 4, y: p.y - 4))
+                                crosses.addLine(to: CGPoint(x: p.x + 4, y: p.y + 4))
+                                crosses.move(to: CGPoint(x: p.x - 4, y: p.y + 4))
+                                crosses.addLine(to: CGPoint(x: p.x + 4, y: p.y - 4))
+                            }
+                            context.stroke(crosses, with: .color(.black), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                            context.stroke(crosses, with: .color(.yellow), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        }.allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }.clipped()
             } else if preview.isOpening || preview.layerCount>0 { ProgressView("Slicing plate…") }
             else {
                 Text(preview.plateError ?? preview.currentIssues.first ?? "Add models in Prepare to preview layers.")
@@ -769,7 +827,7 @@ private struct PreviewIssueRow: View {
 }
 
 /// The layer slider, standing up like the print: higher layers are higher. Issue marks sit beside the track,
-/// and the label riding the handle shows the layer and its height; click it to type a layer.
+/// and the label riding the handle shows the layer number; click it to type a layer.
 struct LayerRail: View {
     @ObservedObject var preview: PrintPreview
     let marks: [Int: Bool]
@@ -824,20 +882,9 @@ struct LayerRail: View {
         }
     }
 
-    private var height: String? {
-        if let file = preview.file, preview.layerIndex < file.layers.count {
-            return "\(file.layers[preview.layerIndex].height.formatted(.number.precision(.fractionLength(2)))) mm"
-        }
-        guard let plate = preview.plate else { return nil }
-        return "\((Double(preview.layerIndex + 1) * plate.thickness).formatted(.number.precision(.fractionLength(2)))) mm"
-    }
-
     private var chip: some View {
         Button { typed = "\(preview.layerIndex + 1)"; typing = true } label: {
-            HStack(spacing: 4) {
-                Text((preview.layerIndex + 1).formatted())
-                Text("/ \(preview.layerCount.formatted())\(height.map { " · \($0)" } ?? "")").foregroundStyle(.secondary)
-            }
+            Text((preview.layerIndex + 1).formatted())
             .interfaceFont(11.5).monospacedDigit()
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))

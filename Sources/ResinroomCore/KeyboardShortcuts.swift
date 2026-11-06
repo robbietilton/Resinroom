@@ -39,7 +39,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .move: .init("g"); case .rotate: .init("r"); case .scale: .init("s"); case .cycleTool: .init("tab")
         case .frame: .init("."); case .cameraFront: .init("1"); case .cameraRight: .init("3"); case .cameraTop: .init("7"); case .projection: .init("5")
         case .xray: .init("z",4)
-        case .duplicate: .init("d",1); case .deleteSelection: .init("delete"); case .previousLayer: .init("left"); case .nextLayer: .init("right")
+        case .duplicate: .init("d",1); case .deleteSelection: .init("delete"); case .previousLayer: .init("down"); case .nextLayer: .init("up")
         case .importModel: .init("i",1); case .openProject: .init("o",1); case .saveProject: .init("s",1); case .saveAs: .init("s",9)
         case .exportPrint: .init("e",1); case .openPrint: .init("o",9); case .undo: .init("z",1); case .redo: .init("z",9)
         }
