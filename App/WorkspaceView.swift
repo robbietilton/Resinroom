@@ -337,9 +337,7 @@ struct WorkspaceView: View {
     private var prepareEstimateView: some View {
         let values = estimateValues(retaining: currentEstimateValues)
         let volume = values?.volume.map(millilitres)
-        let time = values?.seconds.map {
-            Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
-        }
+        let time = values?.seconds.map(hoursAndMinutes)
         return Button { estimateDetailsOpen.toggle() } label: {
             // Icons in their own column so they line up; numbers flush right against the edge.
             Grid(horizontalSpacing: 7, verticalSpacing: 5) {
@@ -372,7 +370,13 @@ struct WorkspaceView: View {
     private let estimateBackingInset: CGFloat = 5
 
     private func millilitres(_ value: Double) -> String {
-        "\(value.formatted(.number.precision(.fractionLength(value < 10 ? 2 : 1)))) mL"
+        "\(value.formatted(.number.precision(.fractionLength(value < 10 ? 2 : value < 100 ? 1 : 0)))) mL"
+    }
+
+    /// Always hours and two-digit minutes ("0h 45m", "2h 00m"), so the readout keeps its width as the estimate changes.
+    private func hoursAndMinutes(_ seconds: Double) -> String {
+        let minutes = max(0, Int((seconds / 60).rounded()))
+        return "\(minutes / 60)h \(String(format: "%02d", minutes % 60))m"
     }
 
     private var estimateDetails: some View {
