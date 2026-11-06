@@ -2103,3 +2103,11 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - One small reset icon sits just after the Z field in the top bar, for all three values of the current tool: Move centers on the plate and drops, Rotate goes back to 0°, Scale back to 100%. It shows only when there's something to reset and stays dim until hovered. User asked for it to be small and subtle. It's outside the fixed-width field area, so appearing doesn't shift anything. Uses the existing `resetTransform`. Glyph: an arc landing on a line, drawn as a SwiftUI shape. Not seen on screen by me.
 - Reset icon redrawn (2026-11-06, user picked from mocks): thinner line (1.1 units on a 24-unit grid, about 0.55 pt at 12 pt; the first version was 1.6 pt, far heavier), more space between arc and base line, and a solid point turned about 46° to follow the arc, which runs a little further round first.
+
+### One pad under shared pillars (2026-11-06, Claude)
+
+- User saw separate feet under a raised block. Shared-pillar trunks stand on a hex grid at 2 × spacing (8 mm on Light) while pad discs are spacing × 1.5 across (6 mm), so the pad split. My bundling comparison measured pad area, not whether it stayed one piece. Raised flat block on Light: 8 pad pieces at 10 mm or more.
+- `SupportRaft.bridged` joins pieces with rows of discs along the shortest links, like a spanning tree. Discs closer than 0.75 of a diameter count as joined; anything further, up to 4 diameters, gets a bridge, so barely-touching discs don't meet at a thin neck. Pieces further apart stay separate, as different parts' pads should.
+- Every compared case is now one pad (block 35° and 19.4°, AirPods 35°, keyboard flat and 35°, raised block at 10, 20 and 35 mm, all levels). Resin change at most +0.03 ml in those cases (block 19.4° Light 1.72 to 1.75 ml).
+- Reasoning: small separate feet hold the plate less well and can tip under peel forces; PreForm's own text warns that mini rafts on large jobs raise failure risk.
+

@@ -816,4 +816,29 @@ final class SupportEditsTests: XCTestCase {
         let bottom = Double(object.worldBounds.minimum.z)
         XCTAssertTrue(tips(plan).allSatisfy { abs($0.z-bottom) < 0.01 },"Only the underside")
     }
+    // MARK: One pad
+    func testPadIsOneSlabUnderSharedTrunks() throws {
+        for preset in SLASupports.Settings.Preset.allCases {
+            let (_,plan) = try bundled(preset: preset)
+            XCTAssertFalse(plan.trunks.isEmpty)
+            XCTAssertEqual(plan.pad?.pieces.count,1,"\(preset): one pad, not separate feet")
+        }
+    }
+    func testRaisedPartKeepsOnePad() throws {
+        for preset in SLASupports.Settings.Preset.allCases {
+            var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+            object.centerOnPlate(); object.transform.position.z += 20
+            let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
+            XCTAssertFalse(plan.trunks.isEmpty)
+            XCTAssertEqual(plan.pad?.pieces.count,1,"\(preset)")
+        }
+    }
+    func testDistantPadPiecesStaySeparate() {
+        let near = SupportRaft.bridged([SIMD2(0,0),SIMD2(9,0)],radius: 3)
+        XCTAssertGreaterThan(near.count,2,"A short gap gets bridged")
+        let far = SupportRaft.bridged([SIMD2(0,0),SIMD2(60,0)],radius: 3)
+        XCTAssertEqual(far.count,2,"Parts far apart keep their own pads")
+        XCTAssertEqual(SupportRaft.bridged([SIMD2(0,0),SIMD2(4,0)],radius: 3).count,2,"Well-overlapping discs need nothing")
+        XCTAssertGreaterThan(SupportRaft.bridged([SIMD2(0,0),SIMD2(5.8,0)],radius: 3).count,2,"Discs that barely touch get a bridge")
+    }
 }

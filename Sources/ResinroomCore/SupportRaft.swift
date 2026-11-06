@@ -48,7 +48,7 @@ enum SupportRaft {
     /// taper center, so remote parts never pull each other's raft footprint sideways.
     static func layout(centers: [SIMD2<Double>],radius: Double,height: Double,pillarRadius: Double,beveled: Bool,
                        isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
-        let points = Set(centers).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        let points = Set(bridged(centers,radius: radius)).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
         var parent = Array(points.indices), cells: [SIMD2<Int>: [Int]] = [:]
         func root(_ index: Int) -> Int {
             var i = index
@@ -84,6 +84,45 @@ enum SupportRaft {
             pieces.append(Piece(centers: centers,edges: edges,pivot: pivot,bottomScale: scale,area: area))
         }
         return Layout(pieces: pieces,radius: radius,height: height)
+    }
+    /// Shafts can stand further apart than one pad disc reaches, notably shared trunks. Separate small feet hold the
+    /// plate less well and can tip during peeling, so nearby pieces are joined into one slab by a row of discs along
+    /// the shortest links between them. Pieces further apart than `reach` diameters stay separate.
+    static func bridged(_ centers: [SIMD2<Double>], radius: Double, reach: Double = 4) -> [SIMD2<Double>] {
+        let points = Set(centers).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        guard points.count > 1, radius > 0 else { return points }
+        var parent = Array(points.indices)
+        func root(_ index: Int) -> Int {
+            var i = index
+            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
+            return i
+        }
+        let diameter = radius*2, longest = diameter*reach
+        var cells: [SIMD2<Int>: [Int]] = [:]
+        for (i,p) in points.enumerated() { cells[SIMD2(Int(floor(p.x/longest)),Int(floor(p.y/longest))),default: []].append(i) }
+        var links: [(Double,Int,Int)] = []
+        for (i,p) in points.enumerated() {
+            let cell = SIMD2(Int(floor(p.x/longest)),Int(floor(p.y/longest)))
+            for dx in -1...1 { for dy in -1...1 {
+                for j in cells[cell &+ SIMD2(dx,dy)] ?? [] where j > i {
+                    let d = simd_distance(p,points[j])
+                    if d < longest { links.append((d,i,j)) }
+                }
+            } }
+        }
+        // Overlapping discs are one piece; the shortest remaining links join pieces, like a spanning tree.
+        links.sort { ($0.0,$0.1,$0.2) < ($1.0,$1.1,$1.2) }
+        var added: [SIMD2<Double>] = []
+        for (d,i,j) in links {
+            let a = root(i), b = root(j)
+            guard a != b else { continue }
+            parent[max(a,b)] = min(a,b)
+            // Discs that only just touch meet at a thin neck, which is weak, so those get a bridge too.
+            guard d >= diameter*0.75 else { continue }
+            let steps = Int(ceil(d/(radius*0.8)))
+            for k in 1..<steps { added.append(points[i]+(points[j]-points[i])*(Double(k)/Double(steps))) }
+        }
+        return points+added
     }
     /// Irregular contact spacing can leave small enclosed gaps between pad discs. Add a disc over each one so
     /// the pad is a solid slab. Gaps open to the outside are left alone: they're part of the pad's outline.
