@@ -445,13 +445,21 @@ struct WorkspaceView: View {
     }
 
     private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        Button(action:action) {
-            Image(systemName:symbol).font(.system(size: 13))
+        stripButton(help, action: action) { Image(systemName: symbol) }
+    }
+
+    private func stripButton<Label: View>(
+        _ help: String, accessibilityLabel: String? = nil, action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .font(.system(size: 13))
                 .frame(width: 27, height: 24)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
         .help(help)
-        .accessibilityLabel(help)
+        .accessibilityLabel(accessibilityLabel ?? help)
     }
     private var autoPrepareButton: some View {
         Button {
@@ -502,14 +510,16 @@ struct WorkspaceView: View {
             Color.clear.frame(height: 1)
             objectsList
             AppTheme.propertySeparator.frame(height: 1)
-            HStack {
-                Button(action: workspace.chooseImport) { ImportTrayIcon() }
-                    .help("Import a model (\(shortcuts.title(.importModel)))").accessibilityLabel("Import model")
-                    .disabled(workspace.busyMessage != nil)
-                Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
+            HStack(spacing: 8) {
+                stripButton("Import a model (\(shortcuts.title(.importModel)))", accessibilityLabel: "Import model",
+                            action: workspace.chooseImport) {
+                    ImportTrayIcon().scaleEffect(0.83)
+                }
+                .disabled(workspace.busyMessage != nil)
+                stripButton("plus.square.on.square", "Duplicate selected into nearby free space (⌘D)", action: workspace.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
                 Spacer()
-                Button(action: workspace.deleteSelection) { Image(systemName: "trash") }.help("Delete selected (Delete / Backspace)")
+                stripButton("trash", "Delete selected (Delete / Backspace)", action: workspace.deleteSelection)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
             }.padding(12)
         }

@@ -2033,3 +2033,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Camera controls use bare, theme-aware icons with opacity-only hover feedback. Their hit targets, size, and placement stay the same.
 - The Objects footer uses a rounded tray outline with a downward arrow entering the gap at the top, following the second reference.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-floating-camera-import-build.log`. Relaunched for visual review.
+
+### Matching Objects footer buttons (2026-11-05, Codex)
+
+- Import, Duplicate, and Delete share the top toolbar action button style and 27 × 24 pt frame. The custom import glyph was scaled to match the adjacent symbols.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-footer-toolbar-buttons-build.log`. Relaunched for visual review.
