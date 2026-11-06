@@ -439,7 +439,7 @@ struct ResinroomApp: App {
         Settings {
             TabView {
                 PrinterSettingsView(store:printers,printer:printers.link)
-                    .tabItem { Label("Printers",systemImage:"printer") }
+                    .tabItem { Label { Text("Printers") } icon: { Image(nsImage: .resinPrinter(size: 24)) } }
                 KeyboardSettingsView().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
                 AppearanceSettingsView(settings: appearance)
                     .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
@@ -561,6 +561,39 @@ struct SidebarResizeDrag {
         let value = min(range.upperBound, max(range.lowerBound, proposedWidth(at: pointerX)))
         let scale = max(1, displayScale)
         return min(range.upperBound, max(range.lowerBound, (value * scale).rounded() / scale))
+    }
+}
+
+/// A resin printer: a tinted hood over a short base, with the build plate and vat inside.
+/// Drawn on a 24-unit grid like the system symbols, as a template so it takes the surrounding colour.
+extension NSImage {
+    static func resinPrinter(size: CGFloat, lineWidth: CGFloat = 1.6) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
+            let unit = size / 24
+            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
+                NSRect(x: x * unit, y: y * unit, width: w * unit, height: h * unit)
+            }
+            let path = NSBezierPath(roundedRect: rect(5.5, 3.5, 13, 12.5), xRadius: 2 * unit, yRadius: 2 * unit) // Hood
+            path.append(NSBezierPath(roundedRect: rect(3, 16, 18, 4.5), xRadius: 1.4 * unit, yRadius: 1.4 * unit)) // Base
+            for (a, b) in [((9.0, 9.5), (15.0, 9.5)), ((12.0, 6.5), (12.0, 9.5)), ((8.0, 14.0), (16.0, 14.0))] { // Plate, rod, vat
+                path.move(to: NSPoint(x: a.0 * unit, y: a.1 * unit)); path.line(to: NSPoint(x: b.0 * unit, y: b.1 * unit))
+            }
+            path.lineWidth = lineWidth * unit; path.lineCapStyle = .round; path.lineJoinStyle = .round
+            NSColor.black.setStroke(); path.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}
+
+/// The resin printer icon in SwiftUI, following the interface size setting.
+struct ResinPrinterIcon: View {
+    var size: CGFloat
+    var lineWidth: CGFloat = 1.6
+    @Environment(\.interfaceSize) private var interfaceSize
+    var body: some View {
+        Image(nsImage: .resinPrinter(size: size + interfaceSize.extra, lineWidth: lineWidth)).renderingMode(.template)
     }
 }
 

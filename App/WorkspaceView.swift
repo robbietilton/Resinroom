@@ -1743,7 +1743,7 @@ struct PrinterSheet: View {
             Text(editing == nil ? "Add a printer" : "Edit printer").font(.title2.bold())
             if let model {
                 HStack(spacing: 10) {
-                    Image(systemName: "printer").font(.title2).foregroundStyle(.secondary)
+                    ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
                     VStack(alignment: .leading) { Text(model.rawValue).font(.headline); Text(model.details).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
                     if editing == nil { Button("Change") { self.model = nil } }
@@ -1763,7 +1763,7 @@ struct PrinterSheet: View {
                 ForEach(PrinterModel.allCases) { candidate in
                     Button { model = candidate; if name.isEmpty { name = candidate.defaultName } } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "printer").font(.title2).foregroundStyle(.secondary)
+                            ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
                             VStack(alignment: .leading) { Text(candidate.rawValue).font(.headline); Text(candidate.details).font(.caption).foregroundStyle(.secondary) }
                             Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())

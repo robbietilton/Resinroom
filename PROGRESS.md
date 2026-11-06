@@ -2142,3 +2142,7 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Top-bar picker: drop icon before the name, 70% opacity at rest and full with a faint backing on hover or while open (matches camera buttons and the estimate readout). With no resin it reads "Choose resin" in the warning colour on a faint tint, with a tooltip explaining that layer and exposure settings then come from the template print file.
 - Removed the "/" between printer and resin in the top bar; the resin's drop icon and padding now separate them.
+
+## Resin printer icon (Claude, 2026-11-06)
+
+- Replaced the paper-printer SF Symbol everywhere (Settings tab, Printers empty state and rows, add-printer model list) with our own resin printer: a hood over a short base with plate, rod and vat inside, on a 24-unit grid. `NSImage.resinPrinter(size:lineWidth:)` draws it as a template image (needed for the Settings tab item); `ResinPrinterIcon` wraps it for SwiftUI and follows the interface size.

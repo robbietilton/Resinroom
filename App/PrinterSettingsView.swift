@@ -21,7 +21,7 @@ struct PrinterSettingsView: View {
                 VStack(spacing:10) {
                     if store.printers.isEmpty {
                         VStack(spacing:12) {
-                            Image(systemName:"printer").interfaceFont(32, weight: .light)
+                            ResinPrinterIcon(size: 40, lineWidth: 1.2)
                             Text("No printers added").interfaceFont(14, weight: .semibold)
                             Text("Add a printer using its LAN IP address to get started.")
                                 .interfaceFont(12).foregroundStyle(.secondary)
@@ -47,7 +47,7 @@ struct PrinterSettingsView: View {
     private func printerRow(_ config: PrinterConfig) -> some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(alignment:.top,spacing:12) {
-                Image(systemName:"printer").interfaceFont(22).foregroundStyle(.secondary)
+                ResinPrinterIcon(size: 28).foregroundStyle(.secondary)
                 VStack(alignment:.leading,spacing:5) {
                     HStack(spacing:8) {
                         Text(config.name).interfaceFont(14, weight: .semibold)
