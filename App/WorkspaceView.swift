@@ -1357,7 +1357,7 @@ private struct TransformResetButton: View {
     var body: some View {
         Button(action: action) {
             ResetGlyph()
-                .frame(width: 12 + interfaceSize.extra, height: 12 + interfaceSize.extra)
+                .frame(width: 14 + interfaceSize.extra, height: 14 + interfaceSize.extra)
                 .frame(width: 20 + interfaceSize.extra, height: 20 + interfaceSize.extra)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
