@@ -1373,7 +1373,7 @@ private struct ResetGlyph: View {
         GeometryReader { g in
             let unit = g.size.width/24
             ZStack {
-                ResetGlyphLines().stroke(style: StrokeStyle(lineWidth: 1.1*unit, lineCap: .round, lineJoin: .round))
+                ResetGlyphLines().stroke(style: StrokeStyle(lineWidth: 1.5*unit, lineCap: .round, lineJoin: .round))
                 ResetGlyphPoint().fill()
             }
         }
