@@ -2003,3 +2003,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Right-click the rail and choose Toolbar Appearance to preview the background, shadow strength (zero turns it off), and optional stroke color. Settings persist, and Reset Appearance restores the theme background with shadow and stroke off.
 - The Auto-Prepare result timer now drains over 3 seconds for success or 6 seconds for results needing review, followed by the existing fade.
 - Validation via arm64 Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Build log at `/private/tmp/resinroom-part-rail-build.log`. Manual check pending for drag and docking, live appearance changes, and toast timing.
+
+### Part toolbar drag refinement (2026-11-05, Codex)
+
+- The grip shows an open-hand cursor on hover. Dropping the rail eases to its dock and respects Reduce Motion. The settings card uses its measured height to shift upward near the bottom and scrolls when taller than the available viewport.
+- The two icon size treatments are mockups for review. The app retains the existing sizes.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-rail-interaction-build.log`. Manual check pending for cursor, docking on both sides, and expanded settings near the bottom edge.

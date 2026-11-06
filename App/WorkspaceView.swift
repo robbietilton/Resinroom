@@ -10,6 +10,8 @@ struct WorkspaceView: View {
     @State private var objectsPanelExpanded = true
     @State private var partPanel: PartInspectorPanel?
     @GestureState private var partRailDrag: DragGesture.Value?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var partRailGripHovered = false
     @State private var showingPartRailAppearance = false
     @AppStorage("partRailDockRight") private var partRailDockRight = false
     @AppStorage("partRailTop") private var partRailTop = 12.0
@@ -236,19 +238,24 @@ struct WorkspaceView: View {
 
             ZStack(alignment: .topLeading) {
                 if let partPanel {
-                    ViewThatFits(in: .vertical) {
-                        partSettings(partPanel).fixedSize(horizontal: false, vertical: true)
-                        ScrollView { partSettings(partPanel) }
+                    PartCardLayout(
+                        viewport: size,
+                        origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailWidth + 8,
+                                        y: origin.y),
+                        cardWidth: cardWidth, margin: partRailMargin
+                    ) {
+                        ViewThatFits(in: .vertical) {
+                            partSettings(partPanel).fixedSize(horizontal: false, vertical: true)
+                            ScrollView { partSettings(partPanel) }
+                        }
                     }
-                    .frame(width: cardWidth)
-                    .frame(maxHeight: max(1, size.height - origin.y - partRailMargin), alignment: .top)
-                    .offset(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailWidth + 8,
-                            y: origin.y)
                     .opacity(partRailDrag == nil ? 1 : 0)
                     .allowsHitTesting(partRailDrag == nil)
                 }
                 partToolRail(size: size, origin: origin, onRight: onRight)
                     .offset(x: x, y: y)
+                    .animation(partRailDrag == nil && !reduceMotion ? .easeOut(duration: 0.22) : nil,
+                               value: partRailDrag == nil)
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
         }
@@ -321,6 +328,17 @@ struct WorkspaceView: View {
         .foregroundStyle(partRailForeground.opacity(0.55))
         .frame(width: partRailWidth - 2 * partRailPadding, height: partRailGripHeight)
         .contentShape(Rectangle())
+        .onHover { hovering in
+            guard hovering != partRailGripHovered else { return }
+            partRailGripHovered = hovering
+            if hovering { NSCursor.openHand.push() } else { NSCursor.pop() }
+        }
+        .onDisappear {
+            if partRailGripHovered {
+                NSCursor.pop()
+                partRailGripHovered = false
+            }
+        }
         .help("Drag to move the toolbar. Right-click for appearance.")
         .accessibilityLabel("Move part toolbar")
     }
@@ -582,6 +600,26 @@ struct WorkspaceView: View {
         }
     }
 
+}
+
+private struct PartCardLayout: Layout {
+    let viewport: CGSize
+    let origin: CGPoint
+    let cardWidth: CGFloat
+    let margin: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        viewport
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let card = subviews.first else { return }
+        let available = ProposedViewSize(width: cardWidth, height: max(1, bounds.height - 2 * margin))
+        let height = card.sizeThatFits(available).height
+        let top = max(margin, min(origin.y, bounds.height - height - margin))
+        card.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + top),
+                   anchor: .topLeading, proposal: available)
+    }
 }
 
 private struct PreparationCountdown: ViewModifier {
