@@ -29,37 +29,8 @@ final class Workspace: ObservableObject {
     let xrayBlur = false
     let xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]
-    /// Display-space greys, decoded to linear light for Metal's sRGB drawable.
-    func viewportColor(_ key:String) -> SIMD4<Float> {
-        if AppTheme.isLight {
-            let shades: [String: Float] = ["top": 0.96, "bottom": 0.84, "plate": 0.78, "grid": 0.59, "outline": 0.42]
-            let value = shades[key] ?? 0.9
-            let linear = value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-            return SIMD4(linear, linear, linear, 1)
-        }
-        if AppTheme.isNerv {
-            // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
-            let nerv: [String: (Float, Float, Float)] = ["top": (0, 0, 0), "bottom": (0.09, 0.04, 0.01),
-                                                       "plate": (0.03, 0.015, 0.005), "grid": (0.12, 0.62, 0.3),
-                                                       "outline": (1.0, 0.5, 0.08)]
-            let c = nerv[key] ?? (0.1, 0.05, 0.15)
-            func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
-            return SIMD4(linear(c.0), linear(c.1), linear(c.2), 1)
-        }
-        let fixed:[String:Float] = ["plate":0.06,"grid":0.20,"outline":0.30]
-        if let x = fixed[key] {
-            let v = x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
-            return SIMD4(v,v,v,1)
-        }
-        // Keep the previously chosen background gradient when retiring the palette UI.
-        let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]
-        let n = UInt32(saved?[key] ?? (key == "bottom" ? "1D1D1D":"000000"),radix:16) ?? 0
-        func linear(_ v:UInt32) -> Float {
-            let x = Float(v)/255
-            return x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4)
-        }
-        return SIMD4(linear((n>>16)&255),linear((n>>8)&255),linear(n&255),1)
-    }
+    /// The 3D view's colours for the current mode, worked out when the mode changes, not while drawing.
+    func viewportColor(_ key:String) -> SIMD4<Float> { AppTheme.viewportPalette[key] ?? SIMD4(0,0,0,1) }
     struct PreparationSummary: Identifiable {
         let id = UUID()
         let revision: UUID

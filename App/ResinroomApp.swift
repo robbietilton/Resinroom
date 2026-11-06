@@ -79,6 +79,7 @@ final class AppearanceSettings: ObservableObject {
     @Published var mode: AppAppearance {
         didSet {
             UserDefaults.standard.set(mode.rawValue, forKey: "appearanceMode")
+            AppTheme.setMode(mode)
             apply()
         }
     }
@@ -93,6 +94,7 @@ final class AppearanceSettings: ObservableObject {
         interfaceSize = defaults.string(forKey: "interfaceSize").flatMap(InterfaceSize.init(rawValue:)) ?? .small
         defaults.removeObject(forKey: "interfaceAccent") // The accent now comes with the colour mode.
         mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
+        AppTheme.setMode(mode)
         apply()
     }
 
@@ -118,8 +120,38 @@ enum AppTheme {
         let linear = linearAccent(rgba)
         return linear.x * 0.2126 + linear.y * 0.7152 + linear.z * 0.0722 > 0.32 ? .black : .white
     }
-    static var isLight: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "light" }
-    static var isNerv: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "nerv" }
+    /// The colour mode, stored when it's chosen so drawing never has to look it up.
+    private(set) static var mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
+    /// The 3D view's colours (top, bottom, plate, grid, outline) in linear light, built once per mode.
+    private(set) static var viewportPalette = makeViewportPalette(mode)
+    static var isLight: Bool { mode == .light }
+    static var isNerv: Bool { mode == .nerv }
+    static func setMode(_ newMode: AppAppearance) {
+        mode = newMode
+        viewportPalette = makeViewportPalette(newMode)
+    }
+    private static func makeViewportPalette(_ mode: AppAppearance) -> [String: SIMD4<Float>] {
+        func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
+        func rgb(_ r: Float, _ g: Float, _ b: Float) -> SIMD4<Float> { SIMD4(linear(r), linear(g), linear(b), 1) }
+        switch mode {
+        case .light:
+            return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0.78,0.78,0.78),
+                    "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42)]
+        case .nerv:
+            // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
+            return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
+                    "grid": rgb(0.12,0.62,0.3), "outline": rgb(1.0,0.5,0.08)]
+        case .dark:
+            // Keep the previously chosen background gradient when retiring the palette UI.
+            let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]
+            func hex(_ key: String, _ fallback: String) -> SIMD4<Float> {
+                let n = UInt32(saved?[key] ?? fallback, radix: 16) ?? 0
+                return rgb(Float((n>>16)&255)/255, Float((n>>8)&255)/255, Float(n&255)/255)
+            }
+            return ["top": hex("top","000000"), "bottom": hex("bottom","1D1D1D"), "plate": rgb(0.06,0.06,0.06),
+                    "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3)]
+        }
+    }
     static let background = surface(light: 246, dark: 0)
     static let panelHeader = surface(light: 231, dark: 26)
     static let panelBackground = surface(light: 255, dark: 21)
