@@ -2152,3 +2152,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## Neutral workspace tabs (Claude, 2026-11-06)
 
 - The selected Prepare/Preview/Monitor tab is neutral now (the shared selected grey, white text) instead of the accent. The accent is kept for the main action on a tab; "Send to printer" stays as it is until it works, since a disabled accent button would look broken. Names and sizes unchanged.
+
+## Eva colour mode (Claude, 2026-11-06)
+
+- Third colour mode "Eva" (Settings > Appearance and the View menu), colours only, after the NERV screens in Evangelion. It uses the dark system appearance; `AppTheme.evaSurface` turns each dark grey into an amber of similar brightness (black stays black, selected/hover/separators glow orange), and `Workspace.viewportColor` gives the 3D view a black sky with a faint amber floor, near-black plate, green grid and orange plate edge. Text, accent (user setting) and warning colours are unchanged.
+- Dynamic NSColors resolve once per view and Eva shares Dark's appearance, so the window and Settings rebuild their views when switching into or out of Eva (`.id(mode == .eva)`). Camera survives (kept in `Workspace.cameraState`); open panels reset.
