@@ -7,15 +7,14 @@ struct WorkspaceView: View {
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
     @State private var importUnit: ImportUnit = .millimeters
-    @State private var objectsPanelExpanded = false
+    @State private var objectsPanelExpanded = true
+    @State private var partPanel: PartInspectorPanel? = .supports
     @State private var renamingObject: UUID?
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
-    @AppStorage("propertiesPanelWidth") private var propertiesWidth = 280.0
     @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
-    @AppStorage("objectsPanelWidth") private var objectsWidth = 220.0
-    private var leftWidth: Double { min(360, max(240, propertiesWidth)) }
-    private var rightWidth: Double { min(300, max(180, objectsWidth)) }
+    @AppStorage("objectsPanelWidth") private var objectsWidth = 238.0
+    private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let accent = AppTheme.accent
@@ -31,17 +30,7 @@ struct WorkspaceView: View {
                 }.padding(.leading,60)
                 Spacer()
                 if workspace.tab == .prepare {
-                Button(action: workspace.chooseImport) {
-                    Label("Import model", systemImage: "plus")
-                        .font(.system(size:13))
-                        .padding(.horizontal, 16)
-                        .frame(height:HeaderControlMetrics.height)
-                        .foregroundStyle(.primary)
-                        .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-                }
-                    .buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
-                    .opacity(workspace.busyMessage == nil ? 1 : 0.5)
-                    .disabled(workspace.busyMessage != nil)
+                    autoPrepareButton
                 }
                 if workspace.tab == .device {
                     HeaderCameraControl(printer:printers.link)
@@ -66,84 +55,7 @@ struct WorkspaceView: View {
             } else if workspace.tab == .preview {
                 PrintPreviewView(preview: preview,workspace: workspace)
             } else {
-                ZStack {
-                    // The scene and docked controls share a stable canvas layout.
-                    // The inset content projection preserves camera framing and control positions.
-                    MetalViewport(workspace: workspace,
-                                  contentInsets: NSEdgeInsets(top: 41, left: propertiesVisible ? leftWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth, bottom: 0, right: objectsPanelExpanded ? rightWidth + SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth))
-                        .id(workspace.documentRevision)
-                    HStack(spacing: 0) {
-                        DockedSidebar(width: $propertiesWidth, visible: $propertiesVisible, range: 240...360, trailing: false, title: "print settings") {
-                            inspector.frame(width: leftWidth).background(AppTheme.background)
-                        }
-                        VStack(spacing: 0) {
-                            toolStrip.background(AppTheme.background)
-                            Divider().frame(height: 1)
-                            ZStack {
-                                Color.clear.allowsHitTesting(false)
-                                if workspace.objects.isEmpty && workspace.busyMessage == nil {
-                                    VStack(spacing: 14) {
-                                        Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
-                                        Text("Start with a model").font(.system(size: 25, weight: .medium))
-                                        Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
-                                        HStack {
-                                            Button("Choose file…", action: workspace.chooseImport)
-                                            Button("Try a sample", action: workspace.sample)
-                                        }
-                                    }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                }
-                                if workspace.tool == .supports, workspace.busyMessage == nil {
-                                    SupportToolPanel(workspace:workspace)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                                }
-                                if workspace.tool == .holes, workspace.busyMessage == nil {
-                                    HoleToolPanel(workspace:workspace)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                                }
-                                if workspace.tool.isTransform,
-                                   !workspace.selection.isEmpty, workspace.busyMessage == nil {
-                                    QuickTransformPanel(workspace:workspace,tool:workspace.tool)
-                                        .padding(16).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomLeading)
-                                }
-                                if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
-                                    TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
-                                                      panelOpen:workspace.transformPanel != nil)
-                                        .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
-                                        .allowsHitTesting(false)
-                                }
-                                if let summary = workspace.preparationSummary,
-                                   summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
-                                    preparationResult(summary)
-                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                }
-                                if let notice = workspace.operationNotice {
-                                    Text(notice.text).font(.system(size: 12))
-                                        .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
-                                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                                        .onDisappear {
-                                            if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
-                                        }
-                                        .task(id: notice.id) {
-                                            try? await Task.sleep(for: .seconds(2.5))
-                                            if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
-                                        }
-                                }
-                                if let message = workspace.busyMessage {
-                                    HStack(spacing: 12) {
-                                        ProgressView().controlSize(.small)
-                                        Text(message)
-                                        if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
-                                    }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
-                                }
-                            }.frame(maxWidth: .infinity,maxHeight: .infinity)
-                        }
-                        DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded, range: 180...300, trailing: true, title: "objects") {
-                            sidebar.frame(width: rightWidth).background(AppTheme.background)
-                        }
-                    }
-                }
+                prepareWorkspace
             }
         }
 
@@ -193,6 +105,131 @@ struct WorkspaceView: View {
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
+    }
+
+    private var prepareWorkspace: some View {
+        HStack(spacing: 0) {
+            DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded,
+                          range: 180...300, trailing: false, title: "objects") {
+                sidebar.frame(width: objectSidebarWidth).background(AppTheme.background)
+            }
+            VStack(spacing: 0) {
+                toolStrip.background(AppTheme.background)
+                Divider()
+                ZStack {
+                    MetalViewport(workspace: workspace).id(workspace.documentRevision)
+                    if workspace.objects.isEmpty && workspace.busyMessage == nil {
+                        VStack(spacing: 14) {
+                            Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
+                            Text("Start with a model").font(.system(size: 25, weight: .medium))
+                            Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
+                            HStack {
+                                Button("Choose file…", action: workspace.chooseImport)
+                                Button("Try a sample", action: workspace.sample)
+                            }
+                        }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
+                        partInspector
+                            .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                    if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
+                        TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
+                                          panelOpen:workspace.transformPanel != nil)
+                            .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+                            .allowsHitTesting(false)
+                    }
+                    if let summary = workspace.preparationSummary,
+                       summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
+                        preparationResult(summary)
+                            .padding(.trailing, 64).padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    }
+                    if let notice = workspace.operationNotice {
+                        Text(notice.text).font(.system(size: 12))
+                            .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
+                            .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .onDisappear {
+                                if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
+                            }
+                            .task(id: notice.id) {
+                                try? await Task.sleep(for: .seconds(2.5))
+                                if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
+                            }
+                    }
+                    if let message = workspace.busyMessage {
+                        HStack(spacing: 12) {
+                            ProgressView().controlSize(.small)
+                            Text(message)
+                            if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
+                        }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 50)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onChange(of: workspace.tool) { _, tool in
+            if tool == .supports { partPanel = .supports }
+            if tool == .holes { partPanel = .holes }
+        }
+        .onChange(of: workspace.selectedStep) { _, step in
+            if step == .hollow {
+                if workspace.tool.editsPart { workspace.confirmSupportEdits() }
+                partPanel = .hollow
+            }
+            if step == .holes { partPanel = .holes }
+        }
+    }
+
+    private var partInspector: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(spacing: 3) {
+                ForEach(PartInspectorPanel.allCases) { panel in
+                    Button {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        if workspace.tool.editsPart { workspace.confirmSupportEdits() }
+                        partPanel = partPanel == panel ? nil : panel
+                    } label: {
+                        Image(systemName: panel.symbol)
+                            .font(.system(size: 13))
+                            .frame(width: 30, height: 29)
+                    }
+                    .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, hoverBackground: AppTheme.controlPressed))
+                    .background(partPanel == panel ? AppTheme.controlPressed : .clear,
+                                in: RoundedRectangle(cornerRadius: 6))
+                    .help(panel.rawValue)
+                    .accessibilityLabel(panel.rawValue)
+                    .accessibilityAddTraits(partPanel == panel ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(AppTheme.panelBackground.opacity(0.9), in: RoundedRectangle(cornerRadius: 10))
+
+            if let partPanel {
+                ViewThatFits(in: .vertical) {
+                    partSettings(partPanel).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { partSettings(partPanel) }
+                }
+                .frame(width: 244)
+            }
+        }
+    }
+
+    @ViewBuilder private func partSettings(_ panel: PartInspectorPanel) -> some View {
+        switch panel {
+        case .supports:
+            if workspace.selectedObjects.isEmpty {
+                PrintSettingsCard { Text("Supports") } content: {
+                    SupportToolPanel(workspace: workspace)
+                }
+            } else {
+                SupportSettingsView(workspace: workspace)
+            }
+        case .hollow, .holes:
+            PartStepsView(workspace: workspace, step: panel == .hollow ? .hollow : .holes)
+        }
     }
 
     private var workspaceTabs: some View {
@@ -254,7 +291,10 @@ struct WorkspaceView: View {
         HStack(spacing: 12) {
             HStack(spacing:2) {
                 ForEach(TransformTool.allCases) { tool in
-                    Button { workspace.tool = tool } label: {
+                    Button {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        workspace.tool = tool
+                    } label: {
                         Image(systemName:tool.symbol).font(.system(size:13))
                             .frame(width:27,height:24)
                     }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
@@ -263,23 +303,22 @@ struct WorkspaceView: View {
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
+            if workspace.tool.isTransform && !workspace.selectedObjects.isEmpty {
+                TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
+                    .frame(width: 284, alignment: .leading)
+            }
+            Spacer(minLength: 0)
             if !workspace.selection.isEmpty {
                 toolGroup {
                     stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
                     stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
-                    if workspace.selectedObjects.count > 1 {
-                        stripButton("square.grid.3x3","Arrange all visible parts with support clearance. Preserve print tilt; turn parts around Z only when needed to fit.",action:workspace.arrange)
-                            .disabled(workspace.visibleObjects.isEmpty)
-                    }
+                    stripButton("square.grid.3x3",
+                                "Arrange all visible parts with support clearance. Select multiple objects to enable.",
+                                action: workspace.arrange)
+                        .disabled(workspace.selectedObjects.count < 2)
                 }
             }
-            Spacer(minLength: 0)
-            toolGroup {
-                ViewThatFits(in: .horizontal) {
-                    autoPrepareButton(showsTitle:true).fixedSize()
-                    autoPrepareButton(showsTitle:false)
-                }
-            }.disabled(workspace.visibleObjects.isEmpty)
+
         }
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, 12).frame(height: 40)
@@ -294,15 +333,20 @@ struct WorkspaceView: View {
             Image(systemName:symbol).font(.system(size:13)).frame(width:27,height:24)
         }.buttonStyle(SurfaceButtonStyle(cornerRadius:6)).help(help).accessibilityLabel(help)
     }
-    private func autoPrepareButton(showsTitle: Bool) -> some View {
-        Button(action: workspace.autoPrepare) {
-            HStack(spacing:6) {
-                Image(systemName:"wand.and.stars").font(.system(size:13))
-                if showsTitle { Text("Auto-prepare").font(.system(size:12)) }
-            }.padding(.horizontal,showsTitle ? 8:6).frame(height:24)
-        }.buttonStyle(SurfaceButtonStyle(cornerRadius:6))
-            .help("Auto-prepare all visible objects: choose orientations, arrange, and replace their support overrides with an adaptive plate recipe. Undo restores the previous plate.")
-            .accessibilityLabel("Auto-prepare")
+    private var autoPrepareButton: some View {
+        Button {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            workspace.autoPrepare()
+        } label: {
+            Label("Auto-Prepare", systemImage: "wand.and.stars")
+                .font(.system(size: 13))
+                .padding(.horizontal, 16)
+                .frame(height: HeaderControlMetrics.height)
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.subtleSurface,
+                                        cornerRadius: HeaderControlMetrics.cornerRadius))
+        .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
+        .help("Choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.")
     }
 
     private func beginRename(_ object: SceneObject) { renameDraft = object.name; renamingObject = object.id }
@@ -363,7 +407,7 @@ struct WorkspaceView: View {
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
                     Divider()
             HStack {
-                Button(action: workspace.chooseImport) { Image(systemName: "square.and.arrow.down") }
+                Button(action: workspace.chooseImport) { Image(systemName: "plus") }
                     .help("Import a model (\(shortcuts.title(.importModel)))").accessibilityLabel("Import model")
                     .disabled(workspace.busyMessage != nil)
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
@@ -375,46 +419,20 @@ struct WorkspaceView: View {
         }
     }
 
-    private var inspector: some View {
-        VStack(spacing: 0) {
-            inspectorSettings
-            if workspace.tab == .prepare, !workspace.selectedObjects.isEmpty {
-                Divider()
-                HStack {
-                    Menu {
-                        if workspace.supportEditTarget?.adjustments.hollow == nil { Button("Hollow",action: workspace.addHollow) }
-                        if workspace.supportEditTarget?.adjustments.holes == nil { Button("Holes",action: workspace.addHoles) }
-                    } label: { Image(systemName: "plus") }
-                        .menuIndicator(.hidden).fixedSize()
-                        .help("Add a step to this part: hollow it, or cut holes")
-                        .accessibilityLabel("Add step")
-                        .disabled(workspace.busyMessage != nil || workspace.supportEditTarget == nil
-                                  || (workspace.supportEditTarget?.adjustments.hollow != nil && workspace.supportEditTarget?.adjustments.holes != nil))
-                    Spacer()
-                    Button(action: workspace.deleteSelectedStep) { Image(systemName: "trash") }
-                        .help("Delete the selected step. Click a step to select it.")
-                        .accessibilityLabel("Delete step")
-                        .disabled(workspace.deletableStep == nil || workspace.busyMessage != nil)
-                }.padding(12)
-            }
-        }
-    }
+}
 
-    private var inspectorSettings: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if workspace.tab == .prepare {
-                if !workspace.selectedObjects.isEmpty {
-                    SupportSettingsView(workspace: workspace)
-                    PartStepsView(workspace: workspace)
-                } else {
-                    Text("Select a part to see its settings.").font(.system(size: 11)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity).padding(.top, 20)
-                }
-                }
+private enum PartInspectorPanel: String, CaseIterable, Identifiable {
+    case supports = "Supports"
+    case hollow = "Hollow"
+    case holes = "Holes"
 
+    var id: Self { self }
 
-            }.padding(12).disabled(workspace.busyMessage != nil)
+    var symbol: String {
+        switch self {
+        case .supports: "pin"
+        case .hollow: "cube"
+        case .holes: "circle.dashed"
         }
     }
 }
@@ -431,13 +449,16 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
             header
                 .font(.system(size: 13, weight: .semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal,12).padding(.top,14).padding(.bottom,6)
+                .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 2)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
         }
-        .background(AppTheme.panelBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(AppTheme.panelBackground.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.propertySeparator)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -510,66 +531,109 @@ private struct HoleToolPanel: View {
                     .font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
             EditToolConfirmation(workspace:workspace)
-        }.padding(14).frame(width:280,alignment:.leading)
-            .background(AppTheme.panelBackground.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
-            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
+        }
     }
 }
 
-/// Hollow, Holes and whatever else a part has added below its Supports. Add and delete are in the panel's bottom bar.
+/// Hollowing and holes share the inspector slot beside the part tool rail.
 private struct PartStepsView: View {
     @ObservedObject var workspace: Workspace
-    private var part: SceneObject? { workspace.supportEditTarget }
+    let step: Workspace.PartStep
+
+    private var title: String { step == .hollow ? "Hollow" : "Holes" }
+
     var body: some View {
-        if let part {
-            if let hollow = part.adjustments.hollow { selectable(.hollow,hollowCard(part,hollow)) }
-            if let holes = part.adjustments.holes { selectable(.holes,holesCard(part,holes)) }
-        }
-    }
-    private func header(_ title: String, step: Workspace.PartStep, enabled: Bool, set: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing:8) {
-            Text(title)
-            Spacer()
-            Toggle(title,isOn:Binding(get: { enabled },set:set)).labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
-        }.contentShape(Rectangle()).onTapGesture { workspace.selectedStep = step }
-    }
-    /// Shows which step the panel's delete button would remove.
-    private func selectable<Content: View>(_ step: Workspace.PartStep, _ content: Content) -> some View {
-        content.overlay {
-            if workspace.selectedStep == step {
-                RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(AppTheme.accent,lineWidth:1).allowsHitTesting(false)
-            }
-        }
-    }
-    private func hollowCard(_ part: SceneObject, _ hollow: PartAdjustments.Hollow) -> some View {
         PrintSettingsCard {
-            header("Hollow",step:.hollow,enabled:hollow.enabled,set: { on in workspace.editAdjustments(of:part.id) { $0.hollow?.enabled = on } })
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                if let part = workspace.supportEditTarget {
+                    Text(part.name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
         } content: {
-            VStack(alignment:.leading,spacing:8) {
-                HStack(spacing:8) {
-                    Text("Wall").font(.system(size:11))
-                    Slider(value:Binding(get: { hollow.wall },set: { value in workspace.editAdjustments(of:part.id) { $0.hollow?.wall = value } }),
-                           in:1...6,step:0.5).controlSize(.small).labelsHidden()
-                    Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
-                        .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
-                }.disabled(!hollow.enabled)
-                if part.hollowIsPending || workspace.hollowCalculating && hollow.enabled {
-                    Text("Calculating…").font(.system(size:11)).foregroundStyle(.secondary)
-                } else if hollow.enabled, part.resolvedShell?.mesh == nil {
-                    Text("Too thin to hollow at this wall.").font(.system(size:11)).foregroundStyle(AppTheme.warning)
+            VStack(alignment: .leading, spacing: 10) {
+                if let part = workspace.supportEditTarget {
+                    switch step {
+                    case .hollow:
+                        if let hollow = part.adjustments.hollow {
+                            stepToggle(isOn: hollow.enabled, part: part)
+                            hollowSettings(part, hollow)
+                            removeStep
+                        } else {
+                            stepButton("Add Hollow", action: workspace.addHollow)
+                        }
+                    case .holes:
+                        if let holes = part.adjustments.holes {
+                            stepToggle(isOn: holes.enabled, part: part)
+                            if workspace.tool == .holes {
+                                HoleToolPanel(workspace: workspace)
+                            } else {
+                                stepButton("Edit Holes") { workspace.tool = .holes }
+                                    .disabled(!holes.enabled)
+                                removeStep
+                            }
+                        } else {
+                            stepButton("Add Holes", action: workspace.addHoles)
+                        }
+                    }
+                } else if step == .holes, workspace.tool == .holes {
+                    HoleToolPanel(workspace: workspace)
+                } else {
+                    Text("Select one object to edit this step.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
     }
-    private func holesCard(_ part: SceneObject, _ holes: PartAdjustments.Holes) -> some View {
-        PrintSettingsCard {
-            header(holes.items.isEmpty ? "Holes" : "Holes · \(holes.items.count)",step:.holes,enabled:holes.enabled,
-                   set: { on in workspace.editAdjustments(of:part.id) { $0.holes?.enabled = on } })
-        } content: {
-            Button { workspace.tool = workspace.tool == .holes ? .move : .holes } label: {
-                Text("Edit Holes").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
-            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground,selected:workspace.tool == .holes))
-                .disabled(!holes.enabled)
+
+    private func stepToggle(isOn: Bool, part: SceneObject) -> some View {
+        Toggle("Enabled", isOn: Binding(get: { isOn }, set: { enabled in
+            workspace.editAdjustments(of: part.id) { adjustments in
+                switch step {
+                case .hollow: adjustments.hollow?.enabled = enabled
+                case .holes: adjustments.holes?.enabled = enabled
+                }
+            }
+            if !enabled, step == .holes, workspace.tool == .holes {
+                workspace.confirmSupportEdits()
+            }
+        }))
+        .font(.caption)
+        .toggleStyle(SwitchToggleStyle())
+        .controlSize(.mini)
+    }
+
+    private var removeStep: some View {
+        Button("Remove \(title)") {
+            workspace.selectedStep = step
+            workspace.deleteSelectedStep()
+        }
+        .buttonStyle(.plain)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private func stepButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.system(size: 12)).frame(maxWidth: .infinity, minHeight: 28)
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground))
+    }
+
+    private func hollowSettings(_ part: SceneObject, _ hollow: PartAdjustments.Hollow) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack(spacing:8) {
+                Text("Wall").font(.system(size:11))
+                Slider(value:Binding(get: { hollow.wall },set: { value in workspace.editAdjustments(of:part.id) { $0.hollow?.wall = value } }),
+                       in:1...6,step:0.5).controlSize(.small).labelsHidden()
+                Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
+                    .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
+            }.disabled(!hollow.enabled)
+            if part.hollowIsPending || workspace.hollowCalculating && hollow.enabled {
+                Text("Calculating…").font(.system(size:11)).foregroundStyle(.secondary)
+            } else if hollow.enabled, part.resolvedShell?.mesh == nil {
+                Text("Too thin to hollow at this wall.").font(.system(size:11)).foregroundStyle(AppTheme.warning)
+            }
         }
     }
 }
@@ -684,9 +748,7 @@ private struct SupportToolPanel: View {
                 note(workspace.selection.isEmpty ? "Click a part to edit its supports." : "Select just one part to edit its supports.",warn:false)
             }
             confirmation
-        }.padding(14).frame(width:280,alignment:.leading)
-            .background(AppTheme.panelBackground.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
-            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
+        }
     }
     private var actions: some View {
         HStack(spacing:6) {
@@ -727,76 +789,49 @@ private struct SupportToolPanel: View {
     }
 }
 
-/// Non-modal tool controls; repeating its shortcut starts the existing modal transform.
-private struct QuickTransformPanel: View {
+/// The fixed row shares the existing numeric editor and G/R/S readout.
+private struct TransformToolbarInputs: View {
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
-    @State private var collapsed = false
-    var body: some View {
-        VStack(alignment:.leading,spacing:14) {
-            Button {
-                // Commit a typed value before removing its field from the view.
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                collapsed.toggle()
-            } label: {
-                HStack {
-                    Text(tool.rawValue).font(.system(size:13,weight:.semibold))
-                    Spacer()
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                        .font(.system(size:11,weight:.semibold))
-                        .foregroundStyle(.secondary)
-                }.frame(height:22).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(tool.rawValue) controls")
-            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
-            if !collapsed {
-                if workspace.instantTransformActive {
-                    Text("\(tool == .move ? "Distance" : (tool == .rotate ? "Angle" : "Scale factor")) · \(workspace.transformConstraint)")
-                        .font(.system(size:11)).foregroundStyle(.secondary)
-                    if let value = workspace.transformReadout {
-                        switch value {
-                        case .move(let delta):
-                            HStack(spacing:8) {
-                                ForEach(0..<3) { axis in
-                                    VStack(alignment:.leading,spacing:4) {
-                                        readout(delta[axis],unit:"mm",axis:axis)
-                                    }
-                                }
-                            }
-                        case .rotate(let radians): readout(radians*180 / .pi,unit:"°")
-                        case .scale(let factor):
-                            let factors = SIMD3<Float>(repeating:1)+workspace.transformMask*(factor-1)
-                            HStack(spacing:8) {
-                                ForEach(0..<3) { axis in
-                                    VStack(alignment:.leading,spacing:4) {
-                                        readout(factors[axis],unit:"×",axis:axis)
-                                    }
-                                }
-                            }
-                        }
-                    } else { Text("Enter a valid value").font(.system(size:12)).foregroundStyle(.secondary) }
-                } else if let object = workspace.selected {
-                    Text(tool == .move ? "Position · mm" : (tool == .rotate ? "Rotation · degrees" : "Scale · percent"))
-                        .font(.system(size:11)).foregroundStyle(.secondary)
-                    TransformBar(object:object,tool:tool,apply:workspace.apply,insetAxisMarkers:true).id(object.id)
-                } else {
-                    Text("\(workspace.selection.count) parts selected").font(.system(size:12))
 
+    var body: some View {
+        if workspace.instantTransformActive {
+            HStack(spacing: 8) {
+                if let value = workspace.transformReadout {
+                    switch value {
+                    case .move(let delta):
+                        ForEach(0..<3) { axis in readout(delta[axis], unit: "mm", axis: axis) }
+                    case .rotate(let radians):
+                        Text(workspace.transformConstraint).font(.caption).foregroundStyle(.secondary)
+                        readout(radians * 180 / .pi, unit: "°")
+                    case .scale(let factor):
+                        let factors = SIMD3<Float>(repeating: 1) + workspace.transformMask * (factor - 1)
+                        ForEach(0..<3) { axis in readout(factors[axis] * 100, unit: "%", axis: axis) }
+                    }
+                } else {
+                    Text("Enter a valid value").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.padding(14).frame(width:320,alignment:.leading)
-            .background(AppTheme.panelBackground.opacity(0.9),in:RoundedRectangle(cornerRadius:12))
-            .overlay { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.propertySeparator,lineWidth:1).allowsHitTesting(false) }
-    }
-    private func readout(_ number: Float,unit: String,axis: Int? = nil) -> some View {
-        Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
-            .font(.system(size:12,weight:.medium,design:.monospaced)).monospacedDigit()
-            .frame(maxWidth:.infinity,alignment:.trailing).padding(.horizontal,8).padding(.vertical,7)
-            .background(AppTheme.panelInputBackground.opacity(0.8),in:RoundedRectangle(cornerRadius:7))
-            .modifier(AxisInputMarker(axis:axis))
+            .accessibilityLabel("Live \(tool.rawValue) transform")
+        } else if let object = workspace.selected {
+            TransformBar(object: object, tool: tool, apply: workspace.apply, insetAxisMarkers: true)
+                .id(object.id)
+        } else {
+            Text("\(workspace.selectedObjects.count) parts selected")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
+    private func readout(_ number: Float, unit: String, axis: Int? = nil) -> some View {
+        Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
+            .font(.system(size: 11, design: .monospaced))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(AppTheme.panelInputBackground.opacity(0.8), in: RoundedRectangle(cornerRadius: 7))
+            .modifier(AxisInputMarker(axis: axis))
+    }
 }
 
 private struct AxisInputMarker: ViewModifier {
@@ -1044,97 +1079,128 @@ struct PrinterSheet: View {
 /// One support switch controls both the viewport and print output. Diameters are shown; radii are stored.
 struct SupportSettingsView: View {
     @ObservedObject var workspace: Workspace
-    private func editButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 12)).frame(maxWidth: .infinity,minHeight: 26).contentShape(Rectangle())
-        }.buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground,selected: selected))
-    }
+    @State private var advancedExpanded = false
+
     var body: some View {
         PrintSettingsCard {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Supports")
-                    Text(selectionTitle).font(.system(size: 10, weight: .regular)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(selectionTitle).font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled }, set: workspace.setEditedSupportsEnabled))
-                    .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.small)
-                    .disabled(workspace.busyMessage != nil)
-                    .tint(AppTheme.accent)
+                Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled },
+                                                 set: workspace.setEditedSupportsEnabled))
+                    .labelsHidden()
+                    .toggleStyle(AccentSwitchStyle())
+                    .controlSize(.mini)
             }
         } content: {
-            VStack(alignment: .leading, spacing: 14) {
-            if workspace.selectedSupportsMixed {
-                Text("Mixed settings · A change applies to that value on every selected object.")
-                    .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                presetPicker
+            VStack(alignment: .leading, spacing: 8) {
+                presetPicker.disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
                 groupDivider
-                VStack(spacing: 8) {
-                    field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
-                        .help("Baseline contact diameter. Contacts that carry more load get larger tips; ordinary coverage gets smaller ones.")
-                    field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-                    field("Spacing", \.spacing, unit: "mm")
-                    field("Lift above pad", \.elevation, unit: "mm")
-                    field("Overhang angle", \.overhangAngle, unit: "°")
-                        .help("Downward faces up to this angle use full support density. Steeper faces retain more widely spaced contacts.")
-                    HStack {
-                        Text("Share pillars")
-                        Spacer()
-                        Toggle("Share pillars", isOn: supportBinding(\.bundling))
-                            .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
-                    }.help("Lets nearby tall supports join one thicker pillar, using less resin and a smaller pad.")
-                    HStack {
-                        Text("Brace tall pillars")
-                        Spacer()
-                        Toggle("Brace tall pillars", isOn: supportBinding(\.bracing))
-                            .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                disclosure("Advanced settings", expanded: advancedExpanded) {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    advancedExpanded.toggle()
+                }
+                if advancedExpanded {
+                    advancedSettings
+                    if workspace.selectionHasSupportEdits {
+                        Button("Clear Custom Edits", action: workspace.clearSupportEdits)
+                            .buttonStyle(NeutralButtonStyle())
                     }
-                    HStack {
-                        Text("Scraper edge")
-                        Spacer()
-                        Toggle("Scraper edge",isOn: supportBinding(\.padBevel))
-                            .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
-                    }.help("Tapers the solid pad toward its bottom to provide a small removal lip. Preserves the upper support footprint and the footing under each pillar.")
                 }
-            }.disabled((!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed) || workspace.busyMessage != nil)
-            groupDivider
-            VStack(spacing: 6) {
-                editButton("Edit Supports",selected: workspace.tool == .supports) {
-                    workspace.tool = workspace.tool == .supports ? .move : .supports
+                groupDivider
+                disclosure("Edit Supports", expanded: workspace.tool == .supports) {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    if workspace.tool == .supports {
+                        workspace.confirmSupportEdits()
+                    } else {
+                        workspace.tool = .supports
+                    }
                 }
-                .disabled(workspace.supportEditTarget?.supports?.enabled != true || workspace.busyMessage != nil)
-                .help(workspace.supportEditTarget == nil ? "Select just one part to edit its supports" : "Add, remove or paint where supports go")
-                .accessibilityAddTraits(workspace.tool == .supports ? .isSelected : [])
-                if workspace.selectionHasSupportEdits {
-                    editButton("Clear Custom Edits",selected: false,action: workspace.clearSupportEdits)
-                        .disabled(workspace.busyMessage != nil)
-                        .help("Remove your added, removed and painted supports from the selection")
+                .disabled(workspace.tool != .supports && workspace.supportEditTarget?.supports?.enabled != true)
+                .help(workspace.supportEditTarget == nil ? "Select one object to edit its supports" : "Add, remove, or paint supports")
+                if workspace.tool == .supports {
+                    SupportToolPanel(workspace: workspace)
+                }
+                if let report = workspace.selectedSupportReport {
+                    SupportWarningList(warnings: report.warnings)
+                }
+                if !workspace.supportPlanning, let message = workspace.supportMessage {
+                    Text(message).font(.system(size: 11)).foregroundStyle(AppTheme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            let report = workspace.selectedSupportReport
-            if let report {
-                Text(report.summary).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                SupportWarningList(warnings: report.warnings)
-            }
-            // Planning only needs a mention when there are no numbers to show yet.
-            if let message = workspace.supportMessage, report == nil || !workspace.supportPlanning {
-                Text(message).font(.system(size: 11))
-                    .foregroundStyle(workspace.supportPlanning ? Color.secondary : Color.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            }.font(.caption)
+            .font(.caption)
         }
     }
+
+    private func disclosure(_ title: String, expanded: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 4)
+            .frame(minHeight: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+    }
+
+    private var advancedSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if workspace.selectedSupportsMixed {
+                Text("Mixed settings · Edits apply to the selected objects.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+                .help("Baseline contact diameter. Contacts that carry more load get larger tips.")
+            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
+            field("Spacing", \.spacing, unit: "mm")
+            field("Lift above pad", \.elevation, unit: "mm")
+            field("Overhang angle", \.overhangAngle, unit: "°")
+                .help("Downward faces up to this angle use full support density.")
+            supportToggle("Share pillars", \.bundling)
+                .help("Lets nearby tall supports join one thicker pillar.")
+            supportToggle("Brace tall pillars", \.bracing)
+            supportToggle("Scraper edge", \.padBevel)
+                .help("Tapers the solid pad to provide a removal lip.")
+            if let report = workspace.selectedSupportReport {
+                Text(report.summary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if workspace.supportPlanning {
+                Text("Planning supports…").foregroundStyle(.secondary)
+            }
+        }
+        .disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
+    }
+
+    private func supportToggle(_ title: String, _ key: WritableKeyPath<SLASupports.Settings, Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: supportBinding(key))
+                .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+        }
+    }
+
     private var selectionTitle: String {
         let selected = workspace.selectedObjects
         return selected.count == 1 ? selected[0].name : "\(selected.count) objects selected"
     }
     /// Light, Medium and Heavy change contact density and sizing. Edited values appear as Custom.
     private var presetPicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 2) {
+        HStack {
+            Text("Preset").foregroundStyle(.secondary)
+            Spacer()
+            Menu {
                 ForEach(SLASupports.Settings.Preset.allCases) { preset in
                     Button {
                         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -1143,17 +1209,32 @@ struct SupportSettingsView: View {
                         settings.bundling = workspace.editedSupportSettings.bundling
                         workspace.editSupportSettings { $0 = settings }
                     } label: {
-                        Text(preset.rawValue).font(.system(size: 11)).frame(maxWidth: .infinity).frame(height: 24).contentShape(Rectangle())
+                        if preset.rawValue == presetLabel {
+                            Label(preset.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(preset.rawValue)
+                        }
                     }
-                    .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, selected: presetLabel == preset.rawValue))
-                    .accessibilityAddTraits(presetLabel == preset.rawValue ? .isSelected : [])
                 }
-            }.padding(2).background(AppTheme.panelInputBackground, in: RoundedRectangle(cornerRadius: 7))
-            if SLASupports.Settings.Preset(rawValue: presetLabel) == nil {
-                Text(presetLabel == "Mixed" ? "Mixed levels" : "Custom values").font(.system(size: 10)).foregroundStyle(.secondary)
+            } label: {
+                HStack(spacing: 8) {
+                    Text(presetLabel)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .frame(minHeight: 26)
             }
+            .menuIndicator(.hidden)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .background(AppTheme.panelInputBackground, in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityLabel("Support preset")
+            .accessibilityValue(presetLabel)
         }
+        .font(.system(size: 12))
     }
+
     private var presetLabel: String {
         let names = Set(workspace.selectedObjects.compactMap { $0.supports?.settings.displayName })
         return names.count > 1 ? "Mixed" : workspace.editedSupportSettings.displayName
