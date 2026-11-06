@@ -502,18 +502,77 @@ struct ResinroomApp: App {
             }
         }
         Settings {
-            TabView {
-                PrinterSettingsView(store:printers,printer:printers.link).themedText()
-                    .tabItem { Label { Text("Printers") } icon: { Image(nsImage: .resinPrinter(size: 24)) } }
-                KeyboardSettingsView().themedText().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
-                AppearanceSettingsView(settings: appearance).themedText()
-                    .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
-                UpdatesSettingsView().themedText().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
-            }.frame(width:760,height:560)
+            SettingsRootView(printers: printers, appearance: appearance)
+                .frame(width:760,height:560)
                 .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode == .nerv).tint(AppTheme.controlTint)
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .buttonStyle(NeutralButtonStyle())
+        }
+    }
+}
+
+/// Settings with our own tab row. The native toolbar always draws its selection in the system accent;
+/// this one uses the colour mode's accent, and otherwise looks the same: icon over label, rounded backing.
+struct SettingsRootView: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case printers = "Printers", keyboard = "Keyboard Shortcuts", appearance = "Appearance", updates = "Updates"
+        var id: Self { self }
+    }
+    @ObservedObject var printers: PrinterStore
+    @ObservedObject var appearance: AppearanceSettings
+    @AppStorage("settingsTab") private var tab: Tab = .printers
+    @State private var hovered: Tab?
+    @Environment(\.interfaceAccent) private var accent
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(Tab.allCases) { item in tabButton(item) }
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            Divider()
+            Group {
+                switch tab {
+                case .printers: PrinterSettingsView(store: printers, printer: printers.link)
+                case .keyboard: KeyboardSettingsView()
+                case .appearance: AppearanceSettingsView(settings: appearance)
+                case .updates: UpdatesSettingsView()
+                }
+            }
+            .themedText()
+            .buttonStyle(NeutralButtonStyle())
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(AppTheme.background)
+        .navigationTitle(tab.rawValue)
+    }
+
+    private func tabButton(_ item: Tab) -> some View {
+        let selected = tab == item
+        return Button { tab = item } label: {
+            VStack(spacing: 3) {
+                icon(item).frame(width: 28, height: 26)
+                Text(item.rawValue).font(.system(size: 13))
+            }
+            .foregroundStyle(selected ? AppTheme.accentColor(accent) : AppTheme.secondaryLabel)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.primary.opacity(selected ? 0.1 : hovered == item ? 0.05 : 0),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func icon(_ item: Tab) -> some View {
+        switch item {
+        case .printers: Image(nsImage: .resinPrinter(size: 26)).renderingMode(.template)
+        case .keyboard: Image(systemName: "keyboard").font(.system(size: 20))
+        case .appearance: Image(systemName: "circle.lefthalf.filled").font(.system(size: 20))
+        case .updates: Image(systemName: "arrow.down.circle").font(.system(size: 20))
         }
     }
 }

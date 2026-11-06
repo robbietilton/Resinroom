@@ -2174,3 +2174,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Shifted the NERV model and support lighting toward deeper orange to match the view cube more closely, with a small reduction in brightness. Dark and Light retain their neutral lighting.
 - The offscreen Metal shader check, arm64 Release `bash Scripts/build.sh`, and `git diff --check` passed. Relaunched for visual comparison. Logs at `/private/tmp/resinroom-nerv-orange-shader.log` and `/private/tmp/resinroom-nerv-orange-build.log`.
+- Settings tabs: the native Settings toolbar always draws its selection in the system accent, so Settings now has its own tab row (`SettingsRootView`): icon over label, rounded backing, selected tab in the colour mode's accent. Remembers the last tab (`settingsTab`); the window title follows the tab.
