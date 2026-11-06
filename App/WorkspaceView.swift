@@ -1152,6 +1152,7 @@ struct HeaderMaterialControl: View {
     @State private var isOpen = false
     @State private var showingDetails = false
     @State private var query = ""
+    @State private var hovered = false
     @FocusState private var searchFocused: Bool
 
     private var savedMaterial: MaterialProfile? {
@@ -1174,18 +1175,27 @@ struct HeaderMaterialControl: View {
             showingDetails = false
             isOpen.toggle()
         } label: {
-            HStack(spacing: 4) {
-                Text(workspace.material?.label ?? "Select material")
+            // Quiet once a resin is chosen. Without one, a template file's settings are used, so it asks for attention.
+            let missing = workspace.material == nil
+            HStack(spacing: 5) {
+                Image(systemName: "drop").interfaceFont(12)
+                Text(workspace.material?.label ?? "Choose resin")
                     .interfaceFont(13).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
             }
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: 240, alignment: .leading)
+            .foregroundStyle(missing ? AppTheme.warning : Color.primary)
+            .opacity(missing || hovered || isOpen ? 1 : 0.7)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(missing ? AppTheme.warning.opacity(0.12) : Color.primary.opacity(hovered || isOpen ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .frame(maxWidth: 256, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 }
         .fixedSize(horizontal: false, vertical: true)
-        .help("Resin for this plate")
+        .help(workspace.material == nil ? "No resin chosen, so layer and exposure settings come from the template print file. Choose a resin."
+                                          : "Resin for this plate")
         .disabled(workspace.busyMessage != nil)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             Group {

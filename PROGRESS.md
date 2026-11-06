@@ -2137,3 +2137,7 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Readout hover: 70% opacity at rest, full on hover or while the popover is open, matching the camera buttons (0.7 to 1, no fade).
 - Breakdown always shows a Resin row ("None selected" when no profile is chosen; it was hidden then), and the popover sizes to its content.
 - Readout bottom row now shares the key guide line: rows 16 pt like the key caps, 5 pt row spacing like the guide, and the hover backing reaches 5 pt below the 20 pt corner inset instead of lifting the text.
+
+## Resin picker look (Claude, 2026-11-06)
+
+- Top-bar picker: drop icon before the name, 70% opacity at rest and full with a faint backing on hover or while open (matches camera buttons and the estimate readout). With no resin it reads "Choose resin" in the warning colour on a faint tint, with a tooltip explaining that layer and exposure settings then come from the template print file.
