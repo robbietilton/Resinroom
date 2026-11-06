@@ -2146,3 +2146,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## Resin printer icon (Claude, 2026-11-06)
 
 - Replaced the paper-printer SF Symbol everywhere (Settings tab, Printers empty state and rows, add-printer model list) with our own resin printer: a hood over a short base with plate, rod and vat inside, on a 24-unit grid. `NSImage.resinPrinter(size:lineWidth:)` draws it as a template image (needed for the Settings tab item); `ResinPrinterIcon` wraps it for SwiftUI and follows the interface size.
+- Printer icon line 0.5 pt lighter to sit with the system symbols in Settings: 1.1 units on the 24 grid (1.1 pt in the Settings tab), and 0.9 units for the large empty-state icon.

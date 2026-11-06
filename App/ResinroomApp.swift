@@ -567,7 +567,7 @@ struct SidebarResizeDrag {
 /// A resin printer: a tinted hood over a short base, with the build plate and vat inside.
 /// Drawn on a 24-unit grid like the system symbols, as a template so it takes the surrounding colour.
 extension NSImage {
-    static func resinPrinter(size: CGFloat, lineWidth: CGFloat = 1.6) -> NSImage {
+    static func resinPrinter(size: CGFloat, lineWidth: CGFloat = 1.1) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
             let unit = size / 24
             func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
@@ -590,7 +590,7 @@ extension NSImage {
 /// The resin printer icon in SwiftUI, following the interface size setting.
 struct ResinPrinterIcon: View {
     var size: CGFloat
-    var lineWidth: CGFloat = 1.6
+    var lineWidth: CGFloat = 1.1
     @Environment(\.interfaceSize) private var interfaceSize
     var body: some View {
         Image(nsImage: .resinPrinter(size: size + interfaceSize.extra, lineWidth: lineWidth)).renderingMode(.template)

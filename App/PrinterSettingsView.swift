@@ -21,7 +21,7 @@ struct PrinterSettingsView: View {
                 VStack(spacing:10) {
                     if store.printers.isEmpty {
                         VStack(spacing:12) {
-                            ResinPrinterIcon(size: 40, lineWidth: 1.2)
+                            ResinPrinterIcon(size: 40, lineWidth: 0.9)
                             Text("No printers added").interfaceFont(14, weight: .semibold)
                             Text("Add a printer using its LAN IP address to get started.")
                                 .interfaceFont(12).foregroundStyle(.secondary)
