@@ -936,8 +936,9 @@ private struct TransformKeyGuide: View {
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
             if instant {
-                hint(["X","Y","Z"],"Axis")
-                if tool != .rotate { hint(["⇧"],"Plane") }
+                hint(["X","Y","Z"],"One axis")
+                if tool != .rotate { hint(["⇧X/Y/Z"],"Other two axes") }
+                hint(["⇧"],"Hold for fine control")
                 if let binding = shortcuts.binding(tool.shortcutAction) {
                     hint([binding.display],tool == .scale ? "Uniform" : "Screen space")
                 }
