@@ -1380,6 +1380,7 @@ private struct AxisInputMarker: ViewModifier {
 }
 struct TransformBar: View {
     @Environment(\.interfaceSize) private var interfaceSize
+    @State private var focusedAxis: Int?
     let object: SceneObject
     let tool: TransformTool
     let apply: (Transform) -> Void
@@ -1429,13 +1430,16 @@ struct TransformBar: View {
     }
     private func field(_ value: Float,axis: Int,unit: String?,commit: @escaping (Float) -> Void) -> some View {
         HStack(spacing:3) {
-            CommitTransformField(value:value,commit:commit)
+            CommitTransformField(value: value, commit: commit, focusChanged: { focused in
+                if focused { focusedAxis = axis }
+                else if focusedAxis == axis { focusedAxis = nil }
+            })
             if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
         }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
             .frame(width: insetAxisMarkers ? nil : 64 + 4 * interfaceSize.extra,
                    height: (insetAxisMarkers ? 26 : 22) + 2 * interfaceSize.extra)
             .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
-            .modifier(PanelInputSurface(backgroundOpacity:insetAxisMarkers ? 0.8 : 1))
+            .modifier(PanelInputSurface(focused: focusedAxis == axis, backgroundOpacity: insetAxisMarkers ? 0.8 : 1))
             .modifier(AxisInputMarker(axis:insetAxisMarkers ? axis : nil))
     }
 }
@@ -1444,14 +1448,16 @@ struct TransformBar: View {
 private struct CommitTransformField: NSViewRepresentable {
     @Environment(\.interfaceSize) private var interfaceSize
     private var fontSize: CGFloat { NSFont.smallSystemFontSize + interfaceSize.extra }
-    let value: Float
+    var value: Float
     let commit: (Float) -> Void
+    var focusChanged: (Bool) -> Void = { _ in }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = Editor()
+        field.didFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focusChanged(true) }
         field.isBezeled = false; field.drawsBackground = false
         field.font = .systemFont(ofSize: fontSize)
-        field.textColor = .labelColor; field.focusRingType = .exterior
+        field.textColor = .labelColor; field.focusRingType = .none
         field.delegate = context.coordinator
         field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
         field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
@@ -1471,6 +1477,30 @@ private struct CommitTransformField: NSViewRepresentable {
             field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
         }
     }
+    /// Report focus even when the user has clicked or tabbed in without typing yet.
+    private final class Editor: NSTextField {
+        var didFocus: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted { reportFocus() }
+            return accepted
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            super.mouseDown(with: event)
+            reportFocus()
+        }
+
+        private func reportFocus() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let editor = self.currentEditor(),
+                      self.window?.firstResponder === editor else { return }
+                self.didFocus?()
+            }
+        }
+    }
+
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: CommitTransformField
         var dirty = false
@@ -1486,11 +1516,12 @@ private struct CommitTransformField: NSViewRepresentable {
             }
             guard number != parent.value else { return }
             // Set the local value first so Enter followed by focus loss commits only once.
-            let commit = parent.commit
-            parent = CommitTransformField(value: number,commit: commit)
-            commit(number)
+            parent.value = number
+            parent.commit(number)
         }
+        func controlTextDidBeginEditing(_ notification: Notification) { parent.focusChanged(true) }
         func controlTextDidEndEditing(_ notification: Notification) {
+            parent.focusChanged(false)
             if let field = notification.object as? NSTextField { finish(field) }
         }
         @objc func submit(_ field: NSTextField) {

@@ -2068,3 +2068,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Prepare retains the most recent resin and time estimates per open plate during recalculation. A plate with no prior result leaves the values blank. The icons stay on the camera controls' centerline regardless of label width.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-stable-corner-estimates-build.log`. Relaunched for visual review.
+
+### Outer transform field focus outline (2026-11-05, Codex)
+
+- Move, Rotate, and Scale inputs use the shared rounded focus outline on the whole gray field. Native AppKit focus rings on the inner editor are suppressed. The field reports focus on click or keyboard entry before typing.
+- `swift Scripts/check-transform-fields.swift`, arm64 Release `bash Scripts/build.sh`, and `git diff --check` passed. Relaunched for visual confirmation. Build log at `/private/tmp/resinroom-transform-focus-build.log`.
