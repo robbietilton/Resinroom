@@ -27,15 +27,19 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var name = ""
     @Published private(set) var sourceURL: URL?
     @Published private(set) var thumbnail: NSImage?
-    @Published var layerIndex = 0 { didSet { if layerIndex != oldValue { requestRender() } } }
+    /// Changing layer draws the coarse slice straight away; islands and the sharp area follow once you pause.
+    @Published var layerIndex = 0 { didSet { if layerIndex != oldValue { settledIndex = nil; requestRender(); scheduleSettle() } } }
     @Published private(set) var image: CGImage?
     /// The part of the plate with anything on it, as fractions of the slice image (x across, y by row).
     /// The slice view frames this instead of the whole plate. Nil until known.
-    @Published private(set) var contentRect: CGRect? { didSet { if contentRect != oldValue { requestRender() } } }
+    @Published private(set) var contentRect: CGRect? { didSet { if contentRect != oldValue { scheduleSettle() } } }
     /// The shown layer again, sharp, for just the zoomed area. The plate-wide `image` is coarse so slicing and
     /// checks stay fast; this one is drawn on top of it. `detailRect` is where it sits, like `contentRect`.
     @Published private(set) var detailImage: CGImage?
     @Published private(set) var detailRect: CGRect?
+    /// The layer the sharp image and island marks belong to; they only show while that layer is shown.
+    @Published private(set) var settledIndex: Int?
+    private var settleTask: Task<Void, Never>?
     @Published private(set) var renderedIndex: Int?
     @Published private(set) var litPixels: Int?
     @Published private(set) var isOpening = false
@@ -67,7 +71,7 @@ final class PrintPreview: ObservableObject {
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
         plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil; contentRect = nil
-        detailImage = nil; detailRect = nil
+        detailImage = nil; detailRect = nil; settledIndex = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
         renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
@@ -92,7 +96,7 @@ final class PrintPreview: ObservableObject {
                     if let supports = sliceSupportMesh { contentRect = Self.plateFraction(footprint + [supports.bounds]) }
                 }
                 checkLayers(plate: result, revision: token)
-                layerIndex = max(result.count-1,0); requestRender()
+                layerIndex = max(result.count-1,0); requestRender(); scheduleSettle()
             } catch {
                 guard generation == token else { return }
                 isOpening = false; plateError = error.localizedDescription
@@ -119,7 +123,7 @@ final class PrintPreview: ObservableObject {
 
     func open(_ url: URL) {
         plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil; contentRect = nil
-        detailImage = nil; detailRect = nil
+        detailImage = nil; detailRect = nil; settledIndex = nil
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
@@ -137,7 +141,7 @@ final class PrintPreview: ObservableObject {
                 estimatedVolume = file.summary?.volume; estimatedSeconds = file.summary?.printTime
                 self.file = file; thumbnail = preview.flatMap(NSImage.init(data:)); isOpening = false
                 checkLayers(file: file, revision: revision)
-                layerIndex = max(file.layers.count-1,0); requestRender()
+                layerIndex = max(file.layers.count-1,0); requestRender(); scheduleSettle()
             } catch {
                 guard generation == revision else { return }
                 isOpening = false; errorMessage = error.localizedDescription
@@ -148,7 +152,7 @@ final class PrintPreview: ObservableObject {
     func showIssue(_ issue:Issue) {
         NSApp.keyWindow?.makeFirstResponder(nil)
         layerIndex = min(max(issue.layer,0),max(layerCount-1,0))
-        requestRender()
+        requestRender(); scheduleSettle()
     }
     func step(_ delta: Int) {
         guard layerCount > 0 else { return }
@@ -244,66 +248,28 @@ final class PrintPreview: ObservableObject {
         return area.isNull || area.width <= 0 || area.height <= 0 ? nil : area
     }
 
+    /// The coarse, plate-wide layer only. Cheap enough to follow a scroll or a drag on every step.
     private func requestRender() {
         guard !rendering, layerCount > 0, (0..<layerCount).contains(layerIndex) else { return }
-        let file = file, plate = plate, area = detailArea, plateSize = aspect
+        let file = file, plate = plate
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], [SIMD2<Double>], CGImage?, CGRect?), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String]), Error> in
                 Result {
-                    let raster: LayerRaster
-                    var full: LayerRaster?
-                    if let plate { raster = try plate.layer(index) }
-                    else if let file { full = try file.layer(index); raster = full!.downsampled(factor: 8) }
-                    else { throw CancellationError() }
-                    let previous: LayerRaster?
-                    if index == 0 { previous = nil }
-                    else if let plate { previous = try plate.layer(index-1) }
-                    else if let file { previous = try file.layer(index-1).downsampled(factor: 8) }
-                    else { previous = nil }
-                    let islands = try IslandAnalysis.inspect(raster, previous: previous)
-                    let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
-                    let locations = islands.regions.map { SIMD2((Double($0.sampleX) + 0.5) / Double(raster.width),
-                                                               (Double($0.sampleY) + 0.5) / Double(raster.height)) }
-                    var detail: CGImage?
-                    if let area {
-                        // Sharp pixels for the zoomed area: re-sliced finely for a plate, cut from the full
-                        // layer for an opened file. Islands found on the coarse layer stay red.
-                        let sharp: LayerRaster
-                        if let plate {
-                            let w = Double(plateSize.width), h = Double(plateSize.height)
-                            sharp = try plate.detail(index, region: PlateRect(x0: (area.minX - 0.5) * w, y0: (area.minY - 0.5) * h,
-                                                                              x1: (area.maxX - 0.5) * w, y1: (area.maxY - 0.5) * h))
-                        } else if let full {
-                            let columns = Int(area.minX * Double(full.width))..<Int((area.maxX * Double(full.width)).rounded(.up))
-                            let rows = Int(area.minY * Double(full.height))..<Int((area.maxY * Double(full.height)).rounded(.up))
-                            sharp = full.region(columns: columns, rows: rows, factor: max(1, (max(columns.count, rows.count) + 2399) / 2400))
-                        } else { throw CancellationError() }
-                        var mask: [UInt8] = []
-                        if !islands.mask.isEmpty {
-                            mask = [UInt8](repeating: 0, count: sharp.width * sharp.height)
-                            for y in 0..<sharp.height {
-                                let cy = min(Int((area.minY + (Double(y) + 0.5) / Double(sharp.height) * area.height) * Double(raster.height)), raster.height - 1)
-                                for x in 0..<sharp.width {
-                                    let cx = min(Int((area.minX + (Double(x) + 0.5) / Double(sharp.width) * area.width) * Double(raster.width)), raster.width - 1)
-                                    mask[y * sharp.width + x] = islands.mask[cy * raster.width + cx]
-                                }
-                            }
-                        }
-                        detail = Self.image(sharp, islands: mask)
-                    }
-                    return (Self.image(raster, islands:islands.mask),raster.litPixels,warnings,locations,detail,detail == nil ? nil : area)
+                    let raster = try Self.coarseLayer(index, plate: plate, file: file)
+                    return (Self.image(raster), raster.litPixels, raster.basicIssues)
                 }
             }.value
             rendering = false
             guard generation == revision else { requestRender(); return }
             switch result {
-            case .success(let (image,lit,warnings,location,detail,detailArea)):
+            case .success(let (image, lit, warnings)):
                 guard layerIndex == index else { requestRender(); return }
-                currentIslandLocations = location
-                self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
-                detailImage = detail; detailRect = detailArea
+                if settledIndex != index { // A settled pass for this layer already drew more.
+                    self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
+                    currentIslandLocations = []
+                }
             case .failure(let error):
                 image = nil; detailImage = nil; detailRect = nil; currentIslandLocations = []; renderedIndex = index
                 currentIssues = ["Layer cannot be analyzed: "+error.localizedDescription]
@@ -313,13 +279,99 @@ final class PrintPreview: ObservableObject {
         }
     }
 
-    nonisolated private static func image(_ raster: LayerRaster, islands: [UInt8]) -> CGImage? {
+    /// Once the layer stops changing: islands (red, with marks) and the sharp image of the zoomed area.
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        guard layerCount > 0 else { return }
+        let index = layerIndex, revision = generation
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self, !Task.isCancelled else { return }
+            await self.settle(index, revision: revision)
+        }
+    }
+
+    private func settle(_ index: Int, revision: UUID) async {
+        guard (0..<layerCount).contains(index) else { return }
+        let file = file, plate = plate, area = detailArea, plateSize = aspect
+        let worker = Task.detached(priority: .userInitiated) { () -> (CGImage?, Int, [String], [SIMD2<Double>], CGImage?, CGRect?)? in
+            var full: LayerRaster?
+            let raster: LayerRaster
+            if let plate { raster = try plate.layer(index) }
+            else if let file { full = try file.layer(index); raster = full!.downsampled(factor: 8) }
+            else { return nil }
+            try Task.checkCancellation()
+            let previous = index == 0 ? nil : try Self.coarseLayer(index - 1, plate: plate, file: file)
+            let islands = try IslandAnalysis.inspect(raster, previous: previous)
+            let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
+            let locations = islands.regions.map { SIMD2((Double($0.sampleX) + 0.5) / Double(raster.width),
+                                                       (Double($0.sampleY) + 0.5) / Double(raster.height)) }
+            try Task.checkCancellation()
+            var detail: CGImage?
+            if let area {
+                // Re-sliced finely for a plate, cut from the full layer for an opened file.
+                let sharp: LayerRaster
+                if let plate {
+                    let w = Double(plateSize.width), h = Double(plateSize.height)
+                    sharp = try plate.detail(index, region: PlateRect(x0: (area.minX - 0.5) * w, y0: (area.minY - 0.5) * h,
+                                                                      x1: (area.maxX - 0.5) * w, y1: (area.maxY - 0.5) * h))
+                } else if let full {
+                    let columns = Int(area.minX * Double(full.width))..<Int((area.maxX * Double(full.width)).rounded(.up))
+                    let rows = Int(area.minY * Double(full.height))..<Int((area.maxY * Double(full.height)).rounded(.up))
+                    sharp = full.region(columns: columns, rows: rows, factor: max(1, (max(columns.count, rows.count) + 2399) / 2400))
+                } else { return nil }
+                if islands.count == 0 {
+                    detail = Self.opaqueImage(sharp)
+                } else {
+                    // Islands were found on the coarse layer; carry them over so they stay red here too.
+                    let columnMap = (0..<sharp.width).map { min(Int((area.minX + (Double($0) + 0.5) / Double(sharp.width) * area.width) * Double(raster.width)), raster.width - 1) }
+                    var mask = [UInt8](repeating: 0, count: sharp.width * sharp.height)
+                    for y in 0..<sharp.height {
+                        let cy = min(Int((area.minY + (Double(y) + 0.5) / Double(sharp.height) * area.height) * Double(raster.height)), raster.height - 1)
+                        let coarseRow = cy * raster.width, row = y * sharp.width
+                        for x in 0..<sharp.width { mask[row + x] = islands.mask[coarseRow + columnMap[x]] }
+                    }
+                    detail = Self.image(sharp, islands: mask, opaque: true)
+                }
+            }
+            return (islands.count > 0 ? Self.image(raster, islands: islands.mask) : nil, raster.litPixels,
+                    warnings, locations, detail, detail == nil ? nil : area)
+        }
+        let result = await withTaskCancellationHandler { try? await worker.value } onCancel: { worker.cancel() }
+        guard generation == revision, layerIndex == index, !Task.isCancelled, let result else { return }
+        if let tinted = result.0 { image = tinted }
+        litPixels = result.1; currentIssues = result.2; currentIslandLocations = result.3
+        detailImage = result.4; detailRect = result.5
+        renderedIndex = index; settledIndex = index
+    }
+
+    nonisolated private static func coarseLayer(_ index: Int, plate: PlateSlice?, file: PP1File?) throws -> LayerRaster {
+        if let plate { return try plate.layer(index) }
+        if let file { return try file.layer(index).downsampled(factor: 8) }
+        throw CancellationError()
+    }
+
+    /// Grey, straight from the layer's bytes with no per-pixel work. Unlit is black, which is fine where
+    /// nothing shows through: the sharp image covers the coarse one across its whole area.
+    nonisolated private static func opaqueImage(_ raster: LayerRaster) -> CGImage? {
+        guard let provider = CGDataProvider(data: Data(raster.pixels) as CFData) else { return nil }
+        return CGImage(width: raster.width, height: raster.height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: raster.width,
+                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    /// Unlit pixels are transparent: the 3D view's cut face uses that to leave out empty areas.
+    nonisolated private static func image(_ raster: LayerRaster, islands: [UInt8] = [], opaque: Bool = false) -> CGImage? {
         var pixels = [UInt8](repeating: 0,count: raster.pixels.count*4)
-        for i in raster.pixels.indices {
-            let value = raster.pixels[i]
-            let red = !islands.isEmpty && islands[i] > 0 && value > 0
-            pixels[i*4] = red ? 255 : value; pixels[i*4+1] = red ? 45 : value
-            pixels[i*4+2] = red ? 55 : value; pixels[i*4+3] = value > 0 ? 255 : 0
+        raster.pixels.withUnsafeBufferPointer { source in
+            pixels.withUnsafeMutableBufferPointer { out in
+                for i in source.indices {
+                    let value = source[i]
+                    let red = !islands.isEmpty && islands[i] > 0 && value > 0
+                    out[i*4] = red ? 255 : value; out[i*4+1] = red ? 45 : value
+                    out[i*4+2] = red ? 55 : value; out[i*4+3] = opaque || value > 0 ? 255 : 0
+                }
+            }
         }
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
         return CGImage(width: raster.width,height: raster.height,bitsPerComponent: 8,bitsPerPixel: 32,bytesPerRow: raster.width*4,
@@ -333,12 +385,10 @@ struct PrintPreviewView: View {
     @ObservedObject var preview: PrintPreview
     @ObservedObject var workspace: Workspace
     enum Mode: String, CaseIterable {
-        // Two splits for now, to compare; one goes once you've chosen.
-        case split = "Split, stacked", sideBySide = "Split, side by side", slice = "Slice", model = "3D Slice"
+        case split = "Split", slice = "Slice", model = "3D Slice"
         var icon: String {
             switch self {
-            case .split: "rectangle.split.1x2"
-            case .sideBySide: "rectangle.split.2x1"
+            case .split: "rectangle.split.2x1"
             case .slice: "square.stack"
             case .model: "cube"
             }
@@ -377,9 +427,6 @@ struct PrintPreviewView: View {
                 HStack(spacing: 0) {
                     Group {
                     if mode == .split && preview.plate != nil {
-                        // Stacked: the plate is wide, so each view gets the full width.
-                        VSplitView { modelView; sliceView }
-                    } else if mode == .sideBySide && preview.plate != nil {
                         HSplitView { modelView; sliceView }
                     } else if mode == .model && preview.plate != nil { modelView }
                     else { sliceView }
@@ -502,7 +549,8 @@ struct PrintPreviewView: View {
                     Image(decorative:image,scale:1).resizable().interpolation(.none)
                         .frame(width: frame.size.width, height: frame.size.height)
                         .scaleEffect(x:1,y:-1).position(frame.center)
-                    if let detail = preview.detailImage, let area = preview.detailRect {
+                    if let detail = preview.detailImage, let area = preview.detailRect,
+                       preview.settledIndex != nil, preview.settledIndex == preview.renderedIndex {
                         Image(decorative: detail, scale: 1).resizable().interpolation(.medium)
                             .frame(width: area.width * frame.size.width, height: area.height * frame.size.height)
                             .scaleEffect(x:1,y:-1)
