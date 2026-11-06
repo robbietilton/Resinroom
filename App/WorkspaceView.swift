@@ -9,21 +9,18 @@ struct WorkspaceView: View {
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = true
     @State private var partPanel: PartInspectorPanel?
-    @State private var largerPrepareTools = false
     private let prepareToolbarHeight: CGFloat = 40
     @GestureState private var partRailDrag: DragGesture.Value?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var partRailGripHovered = false
-    @State private var showingPartRailAppearance = false
     @AppStorage("partRailDockRight") private var partRailDockRight = false
     @AppStorage("partRailTop") private var partRailTop = 12.0
-    @AppStorage("prepareRailBackground") private var partRailBackground = ""
-    @AppStorage("partRailShadow") private var partRailShadow = 0.0
-    @AppStorage("prepareRailStrokeEnabled") private var partRailStrokeEnabled = true
-    @AppStorage("prepareRailStroke") private var partRailStroke = ""
     @State private var renamingObject: UUID?
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
+    @FocusState private var objectListFocused: Bool
+    @State private var objectSelectionAnchor: UUID?
+    @State private var objectSelectionCursor: UUID?
     @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
     @AppStorage("objectsPanelWidth") private var objectsWidth = 260.0
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
@@ -122,15 +119,14 @@ struct WorkspaceView: View {
     private var prepareWorkspace: some View {
         HStack(spacing: 0) {
             DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded,
-                          range: 180...300, trailing: false, title: "objects") {
+                          range: 180...300, trailing: false, title: "objects", flushEdge: true) {
                 sidebar.frame(width: objectSidebarWidth).background(AppTheme.background)
             }
             VStack(spacing: 0) {
                 toolStrip.background(AppTheme.background)
                 Color.clear.frame(height: 1)
                 ZStack {
-                    MetalViewport(workspace: workspace, compactCameraControls: !largerPrepareTools,
-                                  toggleControlSizes: { largerPrepareTools.toggle() })
+                    MetalViewport(workspace: workspace)
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
@@ -159,7 +155,7 @@ struct WorkspaceView: View {
                        summary.revision == workspace.plateRevision,
                        workspace.busyMessage == nil, workspace.operationNotice == nil {
                         preparationResult(summary)
-                            .modifier(PreparationCountdown(duration: summary.reviewCount > 0 ? 6 : 3) {
+                            .modifier(PreparationCountdown(duration: summary.reviewCount > 0 ? 8 : 4) {
                                 guard workspace.preparationSummary?.id == summary.id else { return }
                                 workspace.dismissPreparationSummary()
                             })
@@ -212,25 +208,20 @@ struct WorkspaceView: View {
     }
 
     private let partRailMargin: CGFloat = 12
-    private var partRailWidth: CGFloat { largerPrepareTools ? 40 : 38 }
-    private var partRailButtonHeight: CGFloat { largerPrepareTools ? 32 : 29 }
-    private var cameraControlsBottom: CGFloat { ViewportView.cameraControlsBottom(compact: !largerPrepareTools) }
     private let partRailGripHeight: CGFloat = 18
-    private let partRailSpacing: CGFloat = 3
-    private let partRailPadding: CGFloat = 4
     private var partRailHeight: CGFloat {
-        partRailGripHeight + CGFloat(PartInspectorPanel.allCases.count) * (partRailButtonHeight + partRailSpacing)
-            + 2 * partRailPadding
+        partRailGripHeight + ViewportToolbarMetrics.spacing
+            + ViewportToolbarMetrics.height(for: PartInspectorPanel.allCases.count)
     }
 
     private func canDockRailOnRight(in size: CGSize) -> Bool {
-        size.height >= cameraControlsBottom + partRailHeight + 2 * partRailMargin
+        size.height >= ViewportView.cameraControlsBottom + partRailHeight + 2 * partRailMargin
     }
 
     private func railOrigin(in size: CGSize, onRight: Bool, top: CGFloat) -> CGPoint {
-        let minimumY = onRight ? cameraControlsBottom + partRailMargin : partRailMargin
+        let minimumY = onRight ? ViewportView.cameraControlsBottom + partRailMargin : partRailMargin
         let maximumY = max(minimumY, size.height - partRailHeight - partRailMargin)
-        let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - partRailWidth / 2 : partRailMargin
+        let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - ViewportToolbarMetrics.width / 2 : partRailMargin
         return CGPoint(x: x, y: min(maximumY, max(minimumY, top)))
     }
 
@@ -250,7 +241,7 @@ struct WorkspaceView: View {
                 if let partPanel {
                     PartCardLayout(
                         viewport: size,
-                        origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailWidth + 8,
+                        origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + ViewportToolbarMetrics.width + 8,
                                         y: origin.y),
                         cardWidth: cardWidth, margin: partRailMargin
                     ) {
@@ -272,9 +263,9 @@ struct WorkspaceView: View {
     }
 
     private func partToolRail(size: CGSize, origin: CGPoint, onRight: Bool) -> some View {
-        let foreground = partRailForeground
-        let shape = RoundedRectangle(cornerRadius: 10)
-        return VStack(spacing: partRailSpacing) {
+        let foreground = Color.primary
+        let shape = RoundedRectangle(cornerRadius: ViewportToolbarMetrics.cornerRadius)
+        return VStack(spacing: ViewportToolbarMetrics.spacing) {
             partRailGrip
                 .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("prepareViewport"))
                     .updating($partRailDrag) { value, state, _ in state = value }
@@ -294,9 +285,9 @@ struct WorkspaceView: View {
                     Image(panel.iconName)
                         .renderingMode(.template)
                         .resizable()
-                        .frame(width: largerPrepareTools ? 18 : 16, height: largerPrepareTools ? 18 : 16)
+                        .frame(width: 16, height: 16)
                         .foregroundStyle(foreground)
-                        .frame(width: partRailWidth - 2 * partRailPadding, height: partRailButtonHeight)
+                        .frame(width: ViewportToolbarMetrics.buttonWidth, height: ViewportToolbarMetrics.buttonHeight)
                 }
                 .buttonStyle(SurfaceButtonStyle(
                     background: partPanel == panel ? foreground.opacity(0.17) : .clear,
@@ -306,24 +297,13 @@ struct WorkspaceView: View {
                 .accessibilityAddTraits(partPanel == panel ? .isSelected : [])
             }
         }
-        .padding(partRailPadding)
-        .background(railColor(partRailBackground, fallback: AppTheme.background), in: shape)
-        .overlay {
-            if partRailStrokeEnabled {
-                shape.strokeBorder(railColor(partRailStroke, fallback: AppTheme.propertySeparator))
-                    .allowsHitTesting(false)
-            }
-        }
-        .shadow(color: .black.opacity(partRailShadow * 0.65), radius: partRailShadow * 14,
-                x: 0, y: partRailShadow * 5)
+        .padding(ViewportToolbarMetrics.padding)
+        .background(AppTheme.background, in: shape)
+        .overlay { shape.strokeBorder(AppTheme.propertySeparator).allowsHitTesting(false) }
         .contextMenu {
-            Button("Toolbar Appearance…") { showingPartRailAppearance = true }
             Button("Dock on Left") { partRailDockRight = false }.disabled(!onRight)
             Button("Dock on Right") { partRailDockRight = true }
                 .disabled(onRight || !canDockRailOnRight(in: size))
-        }
-        .popover(isPresented: $showingPartRailAppearance, arrowEdge: onRight ? .trailing : .leading) {
-            partRailAppearance
         }
     }
 
@@ -335,8 +315,8 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .foregroundStyle(partRailForeground.opacity(0.55))
-        .frame(width: partRailWidth - 2 * partRailPadding, height: partRailGripHeight)
+        .foregroundStyle(Color.primary.opacity(0.55))
+        .frame(width: ViewportToolbarMetrics.buttonWidth, height: partRailGripHeight)
         .contentShape(Rectangle())
         .onHover { hovering in
             guard hovering != partRailGripHovered else { return }
@@ -349,60 +329,8 @@ struct WorkspaceView: View {
                 partRailGripHovered = false
             }
         }
-        .help("Drag to move the toolbar. Right-click for appearance.")
+        .help("Drag to move the toolbar.")
         .accessibilityLabel("Move part toolbar")
-    }
-
-    private var partRailAppearance: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Toolbar Appearance").font(.headline)
-            ColorPicker("Background", selection: railColorBinding($partRailBackground, fallback: AppTheme.background),
-                        supportsOpacity: false)
-            HStack {
-                Text("Shadow")
-                Slider(value: $partRailShadow, in: 0...1).accessibilityLabel("Shadow strength")
-                Text(partRailShadow == 0 ? "None" : partRailShadow.formatted(.percent.precision(.fractionLength(0))))
-                    .monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
-            }
-            Toggle("Stroke", isOn: $partRailStrokeEnabled)
-            if partRailStrokeEnabled {
-                ColorPicker("Stroke color", selection: railColorBinding($partRailStroke, fallback: AppTheme.propertySeparator),
-                            supportsOpacity: false)
-            }
-            Divider()
-            Button("Reset Appearance") {
-                partRailBackground = ""
-                partRailShadow = 0
-                partRailStrokeEnabled = true
-                partRailStroke = ""
-            }
-        }
-        .padding(16)
-        .frame(width: 254)
-    }
-
-    private var partRailForeground: Color {
-        guard let rgb = UInt32(partRailBackground, radix: 16) else { return .primary }
-        let lightness = 0.2126 * Double((rgb >> 16) & 255)
-            + 0.7152 * Double((rgb >> 8) & 255) + 0.0722 * Double(rgb & 255)
-        return lightness > 150 ? .black : .white
-    }
-
-    private func railColor(_ hex: String, fallback: Color) -> Color {
-        guard let rgb = UInt32(hex, radix: 16) else { return fallback }
-        return Color(red: Double((rgb >> 16) & 255) / 255,
-                     green: Double((rgb >> 8) & 255) / 255,
-                     blue: Double(rgb & 255) / 255)
-    }
-
-    private func railColorBinding(_ hex: Binding<String>, fallback: Color) -> Binding<Color> {
-        Binding(get: { railColor(hex.wrappedValue, fallback: fallback) }, set: { color in
-            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-            let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
-                Int((min(1, max(0, $0)) * 255).rounded())
-            }
-            hex.wrappedValue = String(format: "%02X%02X%02X", channels[0], channels[1], channels[2])
-        })
     }
 
     @ViewBuilder private func partSettings(_ panel: PartInspectorPanel) -> some View {
@@ -485,8 +413,8 @@ struct WorkspaceView: View {
                         NSApp.keyWindow?.makeFirstResponder(nil)
                         workspace.tool = tool
                     } label: {
-                        Image(systemName:tool.symbol).font(.system(size: largerPrepareTools ? 17 : 13))
-                            .frame(width: largerPrepareTools ? 32 : 27, height: largerPrepareTools ? 32 : 24)
+                        Image(systemName:tool.symbol).font(.system(size: 13))
+                            .frame(width: 27, height: 24)
                     }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
                         .help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools")
                         .accessibilityLabel(tool.rawValue)
@@ -518,8 +446,8 @@ struct WorkspaceView: View {
 
     private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action:action) {
-            Image(systemName:symbol).font(.system(size: largerPrepareTools ? 17 : 13))
-                .frame(width: largerPrepareTools ? 32 : 27, height: largerPrepareTools ? 32 : 24)
+            Image(systemName:symbol).font(.system(size: 13))
+                .frame(width: 27, height: 24)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
         .help(help)
@@ -572,34 +500,10 @@ struct WorkspaceView: View {
                 Spacer()
             }.padding(.horizontal, 12).frame(height: prepareToolbarHeight)
             Color.clear.frame(height: 1)
-            List(selection: $workspace.selection) {
-                ForEach(workspace.objects) { object in
-                    HStack(spacing: 10) {
-                        ObjectVisibilityEye(workspace:workspace,object:object)
-                            .frame(width:22,height:24)
-                        VStack(alignment: .leading, spacing: 4) {
-                            if renamingObject == object.id {
-                                TextField("Name",text:$renameDraft).textFieldStyle(.plain).focused($renameFocused)
-                                    .onAppear { renameFocused = true }
-                                    .onSubmit { finishRename(object.id) }
-                                    .onExitCommand { renamingObject = nil }
-                                    .onChange(of:renameFocused) { _,focused in if !focused { finishRename(object.id) } }
-                            } else {
-                                Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
-                                    .simultaneousGesture(TapGesture(count:2).onEnded { beginRename(object) })
-                            }
-                            Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
-                            Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
-                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        if object.isVisible && !BuildPlate.contains(object.worldBounds) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume") }
-                    }.padding(.vertical, 5).tag(object.id)
-                        .contextMenu { objectMenu(object) }
-                }
-            }.listStyle(.sidebar).scrollContentBackground(.hidden)
+            objectsList
             AppTheme.propertySeparator.frame(height: 1)
             HStack {
-                Button(action: workspace.chooseImport) { Image(systemName: "plus") }
+                Button(action: workspace.chooseImport) { Image(systemName: "tray.and.arrow.down") }
                     .help("Import a model (\(shortcuts.title(.importModel)))").accessibilityLabel("Import model")
                     .disabled(workspace.busyMessage != nil)
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
@@ -609,6 +513,106 @@ struct WorkspaceView: View {
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
             }.padding(12)
         }
+    }
+
+    private var objectsList: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    ForEach(workspace.objects) { object in
+                        objectRow(object).id(object.id)
+                    }
+                }
+                .padding(10)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($objectListFocused)
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard objectListFocused, !renameFocused, !workspace.objects.isEmpty else { return .ignored }
+                let ids = workspace.objects.map(\.id)
+                let direction = press.key == .upArrow ? -1 : 1
+                let current = objectSelectionCursor.flatMap { workspace.selection.contains($0) ? ids.firstIndex(of: $0) : nil }
+                    ?? ids.firstIndex(where: { workspace.selection.contains($0) })
+                let index = current.map { min(ids.count - 1, max(0, $0 + direction)) }
+                    ?? (direction == 1 ? 0 : ids.count - 1)
+                selectObjectRow(ids[index], extendRange: press.modifiers.contains(.shift))
+                scroll.scrollTo(ids[index])
+                return .handled
+            }
+            .onKeyPress(keys: ["a"]) { press in
+                guard objectListFocused, !renameFocused, press.modifiers == .command else { return .ignored }
+                workspace.selection = Set(workspace.objects.map(\.id))
+                return .handled
+            }
+        }
+    }
+
+    private func objectRow(_ object: SceneObject) -> some View {
+        let selected = workspace.selection.contains(object.id)
+        return HStack(spacing: 10) {
+            ObjectVisibilityEye(workspace: workspace, object: object)
+                .frame(width: 22, height: 24)
+            VStack(alignment: .leading, spacing: 4) {
+                if renamingObject == object.id {
+                    TextField("Name", text: $renameDraft).textFieldStyle(.plain).focused($renameFocused)
+                        .onAppear { renameFocused = true }
+                        .onSubmit { finishRename(object.id) }
+                        .onExitCommand { renamingObject = nil }
+                        .onChange(of: renameFocused) { _, focused in if !focused { finishRename(object.id) } }
+                } else {
+                    Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
+                }
+                Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
+                Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if object.isVisible && !BuildPlate.contains(object.worldBounds) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume")
+            }
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .background(selected ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            guard renamingObject != object.id else { return }
+            selectObjectRow(object.id)
+            beginRename(object)
+        }
+        .onTapGesture {
+            guard renamingObject != object.id else { return }
+            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            objectListFocused = true
+            selectObjectRow(object.id, extendRange: modifiers.contains(.shift), toggle: modifiers.contains(.command))
+        }
+        .contextMenu { objectMenu(object) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: "Select") { selectObjectRow(object.id) }
+    }
+
+    private func selectObjectRow(_ id: UUID, extendRange: Bool = false, toggle: Bool = false) {
+        if extendRange {
+            let ids = workspace.objects.map(\.id)
+            let anchor = objectSelectionAnchor.flatMap { workspace.selection.contains($0) ? $0 : nil }
+                ?? ids.first(where: { workspace.selection.contains($0) }) ?? id
+            if let start = ids.firstIndex(of: anchor), let end = ids.firstIndex(of: id) {
+                workspace.selection = Set(ids[min(start, end)...max(start, end)])
+                objectSelectionAnchor = anchor
+                objectSelectionCursor = id
+                return
+            }
+        }
+        if toggle {
+            if workspace.selection.contains(id) { workspace.selection.remove(id) }
+            else { workspace.selection.insert(id) }
+        } else {
+            workspace.selection = [id]
+        }
+        objectSelectionAnchor = id
+        objectSelectionCursor = id
     }
 
 }

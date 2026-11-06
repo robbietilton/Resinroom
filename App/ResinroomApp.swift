@@ -469,6 +469,19 @@ struct SidebarResizeDrag {
     }
 }
 
+enum ViewportToolbarMetrics {
+    static let width: CGFloat = 38
+    static let padding: CGFloat = 4
+    static let spacing: CGFloat = 3
+    static let buttonWidth = width - 2 * padding
+    static let buttonHeight: CGFloat = 29
+    static let cornerRadius: CGFloat = 10
+
+    static func height(for buttonCount: Int) -> CGFloat {
+        CGFloat(buttonCount) * buttonHeight + CGFloat(max(0, buttonCount - 1)) * spacing + 2 * padding
+    }
+}
+
 /// A sidebar and its edge. The edge stays the same view whether the panel is open or collapsed, so one drag can
 /// collapse and reopen the panel live; swapping views would destroy the gesture in progress.
 struct DockedSidebar<Content: View>: View {
@@ -477,14 +490,21 @@ struct DockedSidebar<Content: View>: View {
     let range: ClosedRange<Double>
     let trailing: Bool
     let title: String
+    var flushEdge = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         HStack(spacing: 0) {
             if !trailing && visible { content() }
-            SidebarEdge(width: $width, visible: $visible, range: range, trailing: trailing, title: title)
+            edge.padding(trailing ? .trailing : .leading,
+                         flushEdge && visible ? -SidebarResizeDrag.handleWidth : 0)
             if trailing && visible { content() }
         }
+    }
+
+    private var edge: some View {
+        SidebarEdge(width: $width, visible: $visible, range: range, trailing: trailing,
+                    title: title, flushEdge: flushEdge)
     }
 }
 
@@ -495,6 +515,7 @@ private struct SidebarEdge: View {
     let range: ClosedRange<Double>
     let trailing: Bool
     let title: String
+    let flushEdge: Bool
     @Environment(\.displayScale) private var displayScale
     @GestureState private var pressed = false
     @State private var drag: SidebarResizeDrag?
@@ -527,7 +548,7 @@ private struct SidebarEdge: View {
             Rectangle()
                 .fill(grabbing ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
                 .frame(width: 1)
-                .frame(maxWidth: .infinity, alignment: visible ? .center : (trailing ? .leading : .trailing))
+                .frame(maxWidth: .infinity, alignment: visible && !flushEdge ? .center : (trailing ? .leading : .trailing))
         }
         .frame(width: visible ? SidebarResizeDrag.handleWidth : SidebarResizeDrag.railWidth)
         .frame(maxHeight: .infinity)

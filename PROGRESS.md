@@ -2015,3 +2015,10 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Prepare uses a continuous horizontal divider across the Objects resize handle and tool strip. The header and floating rail use the same theme separator, and the rail starts black in dark mode. The earlier background and stroke experiments give way to these new defaults. Appearance controls remain available.
 - Press backtick in Prepare to compare smaller camera controls (the launch default) with larger transform, arrangement, and floating toolbar buttons. The orientation cube keeps its size. Backtick is available outside text edits and modal transforms.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-prepare-icon-comparison-build.log`. The app was relaunched for manual comparison.
+
+### Final toolbar styling and Objects selection (2026-11-05, Codex)
+
+- Kept the smaller camera icons and grouped the camera buttons in a fixed rail with the same surface and border as the draggable part toolbar. Removed the backtick comparison and Toolbar Appearance controls.
+- The Objects resize hit area overlaps the panel edge so the right border sits flush with the viewport and the footer line meets it. Import uses a tray-and-arrow icon.
+- The Objects list draws its own neutral selection with single click, Command-click, Shift-range selection, arrow navigation, and Command-A. Visibility painting and renaming remain available. Auto-Prepare toasts stay up for 4 seconds on success or 8 seconds when review is needed, followed by the existing fade.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-toolbar-final-build.log`. Manual check pending for the border joins, camera controls, and focused list interactions.
