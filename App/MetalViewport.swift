@@ -14,6 +14,8 @@ struct MetalViewport: NSViewRepresentable {
     var previewLift: Float = 0
     var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
+    var compactCameraControls = false
+    var toggleControlSizes: (() -> Void)?
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
@@ -28,6 +30,8 @@ struct MetalViewport: NSViewRepresentable {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
         view.contentInsets = contentInsets
+        view.compactCameraControls = compactCameraControls
+        view.toggleControlSizes = toggleControlSizes
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
         view.renderer?.update(objects: workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
@@ -73,10 +77,20 @@ final class ViewportView: MTKView {
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
     private static let firstCameraButtonBottom: CGFloat = 126
-    private static let cameraButtonStride: CGFloat = 38
     static let cameraButtonCenterFromRight: CGFloat = 54
-    static var cameraControlsBottom: CGFloat {
-        firstCameraButtonBottom + CGFloat(CameraNavigationButton.Action.allCases.count - 1) * cameraButtonStride
+    private static func cameraButtonSize(compact: Bool) -> CGFloat { compact ? 28 : 32 }
+    static func cameraControlsBottom(compact: Bool) -> CGFloat {
+        let size = cameraButtonSize(compact: compact)
+        return firstCameraButtonBottom - (32 - size) / 2
+            + CGFloat(CameraNavigationButton.Action.allCases.count - 1) * (size + 6)
+    }
+    var toggleControlSizes: (() -> Void)?
+    var compactCameraControls = false {
+        didSet {
+            guard oldValue != compactCameraControls else { return }
+            navigationButtons.forEach { $0.setCompact(compactCameraControls) }
+            needsLayout = true
+        }
     }
     func installOrientationCube() {
         transformOverlay.wantsLayer = true
@@ -100,12 +114,15 @@ final class ViewportView: MTKView {
         selectionMarquee.frame = bounds
         let content = interactionRect
         orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
+        let size = Self.cameraButtonSize(compact: compactCameraControls)
+        let firstBottom = Self.firstCameraButtonBottom - (32 - size) / 2
         for (index, button) in navigationButtons.enumerated() {
             button.frame = NSRect(
-                x: max(content.minX, content.maxX - Self.cameraButtonCenterFromRight - 16),
-                y: content.maxY - Self.firstCameraButtonBottom - CGFloat(index) * Self.cameraButtonStride,
-                width: 32, height: 32
+                x: max(content.minX, content.maxX - Self.cameraButtonCenterFromRight - size / 2),
+                y: content.maxY - firstBottom - CGFloat(index) * (size + 6),
+                width: size, height: size
             )
+            button.layer?.cornerRadius = size / 2
         }
     }
     func updateCameraControls() {
@@ -145,6 +162,11 @@ final class ViewportView: MTKView {
             let handled = MainActor.assumeIsolated {
                 guard let self, self.modal == nil, event.window === self.window,
                       !(self.window?.firstResponder is NSTextView) else { return false }
+                if let toggle = self.toggleControlSizes, event.charactersIgnoringModifiers == "`",
+                   event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                    if !event.isARepeat { toggle() }
+                    return true
+                }
                 if self.handleToolShortcut(event) { return true }
                 return self.handleTransformShortcut(event)
             }
@@ -849,6 +871,8 @@ private final class CameraNavigationButton: NSButton {
     private weak var viewport: ViewportView?
     private var hoverArea: NSTrackingArea?
     private var hovered = false
+    private var standardIcon: NSImage?
+    private var compact = false
 
     init(action: Action, viewport: ViewportView) {
         navigationAction = action
@@ -897,6 +921,7 @@ private final class CameraNavigationButton: NSButton {
             focused.isTemplate = true
             image = focused
         }
+        standardIcon = action == .zoom ? image?.withSymbolConfiguration(symbolConfiguration!) : image
         toolTip = label
         setAccessibilityLabel(label)
         target = self
@@ -941,10 +966,34 @@ private final class CameraNavigationButton: NSButton {
         }
         image.isTemplate = true; return image
     }
+    func setCompact(_ compact: Bool) {
+        self.compact = compact
+        refreshIconSize()
+    }
+
+    private func refreshIconSize() {
+        guard compact, let source = standardIcon else {
+            image = standardIcon
+            return
+        }
+        let ratio: CGFloat = 14.0 / 17.0
+        let size = NSSize(width: source.size.width * ratio, height: source.size.height * ratio)
+        let scaled = NSImage(size: size, flipped: false) { rect in
+            source.draw(in: rect)
+            return true
+        }
+        scaled.isTemplate = source.isTemplate
+        image = scaled
+    }
+
     private var xrayActive = false
     func updateXRay(enabled:Bool) {
         guard navigationAction == .xray else { return }
-        if xrayActive != enabled { xrayActive = enabled; image = Self.xrayIcon(active:enabled) }
+        if xrayActive != enabled {
+            xrayActive = enabled
+            standardIcon = Self.xrayIcon(active: enabled)
+            refreshIconSize()
+        }
         contentTintColor = AppTheme.textColor.withAlphaComponent(hovered ? 1:0.7)
         setAccessibilityValue(enabled ? "On":"Off")
     }
@@ -952,7 +1001,8 @@ private final class CameraNavigationButton: NSButton {
         guard navigationAction == .projection else { return }
         let label = orthographic ? "Switch to perspective view" : "Switch to orthographic view"
         guard toolTip != label else { return }
-        image = Self.projectionIcon(orthographic: orthographic)
+        standardIcon = Self.projectionIcon(orthographic: orthographic)
+        refreshIconSize()
         toolTip = label
         setAccessibilityLabel(label)
     }

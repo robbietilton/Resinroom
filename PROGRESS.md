@@ -2009,3 +2009,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - The grip shows an open-hand cursor on hover. Dropping the rail eases to its dock and respects Reduce Motion. The settings card uses its measured height to shift upward near the bottom and scrolls when taller than the available viewport.
 - The two icon size treatments are mockups for review. The app retains the existing sizes.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-rail-interaction-build.log`. Manual check pending for cursor, docking on both sides, and expanded settings near the bottom edge.
+
+### Prepare icon size comparison and connected borders (2026-11-05, Codex)
+
+- Prepare uses a continuous horizontal divider across the Objects resize handle and tool strip. The header and floating rail use the same theme separator, and the rail starts black in dark mode. The earlier background and stroke experiments give way to these new defaults. Appearance controls remain available.
+- Press backtick in Prepare to compare smaller camera controls (the launch default) with larger transform, arrangement, and floating toolbar buttons. The orientation cube keeps its size. Backtick is available outside text edits and modal transforms.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-prepare-icon-comparison-build.log`. The app was relaunched for manual comparison.

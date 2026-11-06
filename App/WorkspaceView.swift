@@ -9,16 +9,18 @@ struct WorkspaceView: View {
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = true
     @State private var partPanel: PartInspectorPanel?
+    @State private var largerPrepareTools = false
+    private let prepareToolbarHeight: CGFloat = 40
     @GestureState private var partRailDrag: DragGesture.Value?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var partRailGripHovered = false
     @State private var showingPartRailAppearance = false
     @AppStorage("partRailDockRight") private var partRailDockRight = false
     @AppStorage("partRailTop") private var partRailTop = 12.0
-    @AppStorage("partRailBackground") private var partRailBackground = ""
+    @AppStorage("prepareRailBackground") private var partRailBackground = ""
     @AppStorage("partRailShadow") private var partRailShadow = 0.0
-    @AppStorage("partRailStrokeEnabled") private var partRailStrokeEnabled = false
-    @AppStorage("partRailStroke") private var partRailStroke = ""
+    @AppStorage("prepareRailStrokeEnabled") private var partRailStrokeEnabled = true
+    @AppStorage("prepareRailStroke") private var partRailStroke = ""
     @State private var renamingObject: UUID?
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
@@ -59,7 +61,7 @@ struct WorkspaceView: View {
                 workspaceTabs
             }.padding(.horizontal, 22).frame(height: 56)
                 .background(WindowDragArea())
-            Divider()
+            AppTheme.propertySeparator.frame(height: 1)
             if workspace.tab == .device {
                 DeviceView(store:printers,printer:printers.link)
             } else if workspace.tab == .preview {
@@ -125,9 +127,11 @@ struct WorkspaceView: View {
             }
             VStack(spacing: 0) {
                 toolStrip.background(AppTheme.background)
-                Divider()
+                Color.clear.frame(height: 1)
                 ZStack {
-                    MetalViewport(workspace: workspace).id(workspace.documentRevision)
+                    MetalViewport(workspace: workspace, compactCameraControls: !largerPrepareTools,
+                                  toggleControlSizes: { largerPrepareTools.toggle() })
+                        .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
                             Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(.secondary)
@@ -189,6 +193,11 @@ struct WorkspaceView: View {
                 .coordinateSpace(name: "prepareViewport")
             }
         }
+        .overlay(alignment: .top) {
+            AppTheme.propertySeparator.frame(height: 1)
+                .padding(.top, prepareToolbarHeight)
+                .allowsHitTesting(false)
+        }
         .onChange(of: workspace.tool) { _, tool in
             if tool == .supports { partPanel = .supports }
             if tool == .holes { partPanel = .holes }
@@ -203,8 +212,9 @@ struct WorkspaceView: View {
     }
 
     private let partRailMargin: CGFloat = 12
-    private let partRailWidth: CGFloat = 38
-    private let partRailButtonHeight: CGFloat = 29
+    private var partRailWidth: CGFloat { largerPrepareTools ? 40 : 38 }
+    private var partRailButtonHeight: CGFloat { largerPrepareTools ? 32 : 29 }
+    private var cameraControlsBottom: CGFloat { ViewportView.cameraControlsBottom(compact: !largerPrepareTools) }
     private let partRailGripHeight: CGFloat = 18
     private let partRailSpacing: CGFloat = 3
     private let partRailPadding: CGFloat = 4
@@ -214,11 +224,11 @@ struct WorkspaceView: View {
     }
 
     private func canDockRailOnRight(in size: CGSize) -> Bool {
-        size.height >= ViewportView.cameraControlsBottom + partRailHeight + 2 * partRailMargin
+        size.height >= cameraControlsBottom + partRailHeight + 2 * partRailMargin
     }
 
     private func railOrigin(in size: CGSize, onRight: Bool, top: CGFloat) -> CGPoint {
-        let minimumY = onRight ? ViewportView.cameraControlsBottom + partRailMargin : partRailMargin
+        let minimumY = onRight ? cameraControlsBottom + partRailMargin : partRailMargin
         let maximumY = max(minimumY, size.height - partRailHeight - partRailMargin)
         let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - partRailWidth / 2 : partRailMargin
         return CGPoint(x: x, y: min(maximumY, max(minimumY, top)))
@@ -284,7 +294,7 @@ struct WorkspaceView: View {
                     Image(panel.iconName)
                         .renderingMode(.template)
                         .resizable()
-                        .frame(width: 16, height: 16)
+                        .frame(width: largerPrepareTools ? 18 : 16, height: largerPrepareTools ? 18 : 16)
                         .foregroundStyle(foreground)
                         .frame(width: partRailWidth - 2 * partRailPadding, height: partRailButtonHeight)
                 }
@@ -297,10 +307,10 @@ struct WorkspaceView: View {
             }
         }
         .padding(partRailPadding)
-        .background(railColor(partRailBackground, fallback: AppTheme.panelBackground.opacity(0.9)), in: shape)
+        .background(railColor(partRailBackground, fallback: AppTheme.background), in: shape)
         .overlay {
             if partRailStrokeEnabled {
-                shape.strokeBorder(railColor(partRailStroke, fallback: AppTheme.propertySeparatorHover))
+                shape.strokeBorder(railColor(partRailStroke, fallback: AppTheme.propertySeparator))
                     .allowsHitTesting(false)
             }
         }
@@ -346,7 +356,7 @@ struct WorkspaceView: View {
     private var partRailAppearance: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Toolbar Appearance").font(.headline)
-            ColorPicker("Background", selection: railColorBinding($partRailBackground, fallback: AppTheme.panelBackground),
+            ColorPicker("Background", selection: railColorBinding($partRailBackground, fallback: AppTheme.background),
                         supportsOpacity: false)
             HStack {
                 Text("Shadow")
@@ -356,14 +366,14 @@ struct WorkspaceView: View {
             }
             Toggle("Stroke", isOn: $partRailStrokeEnabled)
             if partRailStrokeEnabled {
-                ColorPicker("Stroke color", selection: railColorBinding($partRailStroke, fallback: AppTheme.propertySeparatorHover),
+                ColorPicker("Stroke color", selection: railColorBinding($partRailStroke, fallback: AppTheme.propertySeparator),
                             supportsOpacity: false)
             }
             Divider()
             Button("Reset Appearance") {
                 partRailBackground = ""
                 partRailShadow = 0
-                partRailStrokeEnabled = false
+                partRailStrokeEnabled = true
                 partRailStroke = ""
             }
         }
@@ -475,8 +485,8 @@ struct WorkspaceView: View {
                         NSApp.keyWindow?.makeFirstResponder(nil)
                         workspace.tool = tool
                     } label: {
-                        Image(systemName:tool.symbol).font(.system(size:13))
-                            .frame(width:27,height:24)
+                        Image(systemName:tool.symbol).font(.system(size: largerPrepareTools ? 17 : 13))
+                            .frame(width: largerPrepareTools ? 32 : 27, height: largerPrepareTools ? 32 : 24)
                     }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
                         .help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools")
                         .accessibilityLabel(tool.rawValue)
@@ -503,12 +513,13 @@ struct WorkspaceView: View {
         .disabled(workspace.busyMessage != nil)
         .padding(.leading, 12)
         .padding(.trailing, 22)
-        .frame(height: 40)
+        .frame(height: prepareToolbarHeight)
     }
 
     private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action:action) {
-            Image(systemName:symbol).font(.system(size:13)).frame(width:27,height:24)
+            Image(systemName:symbol).font(.system(size: largerPrepareTools ? 17 : 13))
+                .frame(width: largerPrepareTools ? 32 : 27, height: largerPrepareTools ? 32 : 24)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
         .help(help)
@@ -559,8 +570,8 @@ struct WorkspaceView: View {
             HStack {
                 Text("OBJECTS").font(.caption.bold()).tracking(1.5)
                 Spacer()
-            }.padding(.horizontal, 12).frame(height: 40)
-            Divider()
+            }.padding(.horizontal, 12).frame(height: prepareToolbarHeight)
+            Color.clear.frame(height: 1)
             List(selection: $workspace.selection) {
                 ForEach(workspace.objects) { object in
                     HStack(spacing: 10) {
@@ -586,7 +597,7 @@ struct WorkspaceView: View {
                         .contextMenu { objectMenu(object) }
                 }
             }.listStyle(.sidebar).scrollContentBackground(.hidden)
-                    Divider()
+            AppTheme.propertySeparator.frame(height: 1)
             HStack {
                 Button(action: workspace.chooseImport) { Image(systemName: "plus") }
                     .help("Import a model (\(shortcuts.title(.importModel)))").accessibilityLabel("Import model")
