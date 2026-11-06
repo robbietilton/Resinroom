@@ -1356,7 +1356,7 @@ private struct TransformResetButton: View {
     }
     var body: some View {
         Button(action: action) {
-            ResetGlyph().stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            ResetGlyph()
                 .frame(width: 12 + interfaceSize.extra, height: 12 + interfaceSize.extra)
                 .frame(width: 20 + interfaceSize.extra, height: 20 + interfaceSize.extra)
                 .contentShape(Rectangle())
@@ -1367,14 +1367,36 @@ private struct TransformResetButton: View {
     }
 }
 
-/// An arrow that arcs round and lands on a line: back to where it started.
-private struct ResetGlyph: Shape {
+/// An arrow that arcs round and lands above a line: back to where it started. Drawn on a 24-unit grid.
+private struct ResetGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let unit = g.size.width/24
+            ZStack {
+                ResetGlyphLines().stroke(style: StrokeStyle(lineWidth: 1.1*unit, lineCap: .round, lineJoin: .round))
+                ResetGlyphPoint().fill()
+            }
+        }
+    }
+}
+private struct ResetGlyphLines: Shape {
     func path(in r: CGRect) -> Path {
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x/24*r.width, y: r.minY + y/24*r.height) }
+        let u = r.width/24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX+x*u, y: r.minY+y*u) }
         var path = Path()
-        path.addArc(center: p(12,11.5), radius: r.width*5.5/24, startAngle: .degrees(20), endAngle: .degrees(140), clockwise: true)
-        path.move(to: p(5.6,14.3)); path.addLine(to: p(8.3,17)); path.addLine(to: p(11,14.3))
-        path.move(to: p(4,20.5)); path.addLine(to: p(20,20.5))
+        // Over the top from the right, ending low on the left where the point takes over.
+        path.addArc(center: p(12.09,9.49), radius: 5.5*u, startAngle: .degrees(10.6), endAngle: .degrees(123), clockwise: true)
+        path.move(to: p(4,21)); path.addLine(to: p(20,21))
+        return path
+    }
+}
+/// A solid point turned to follow the arc, so it reads as an arrow even at 12 pt.
+private struct ResetGlyphPoint: Shape {
+    func path(in r: CGRect) -> Path {
+        let u = r.width/24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX+x*u, y: r.minY+y*u) }
+        var path = Path()
+        path.move(to: p(6.2,15.6)); path.addLine(to: p(9.9,11.3)); path.addLine(to: p(10.9,16.2)); path.closeSubpath()
         return path
     }
 }
