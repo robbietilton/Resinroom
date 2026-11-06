@@ -2148,3 +2148,7 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Replaced the paper-printer SF Symbol everywhere (Settings tab, Printers empty state and rows, add-printer model list) with our own resin printer: a hood over a short base with plate, rod and vat inside, on a 24-unit grid. `NSImage.resinPrinter(size:lineWidth:)` draws it as a template image (needed for the Settings tab item); `ResinPrinterIcon` wraps it for SwiftUI and follows the interface size.
 - Printer icon line 0.5 pt lighter to sit with the system symbols in Settings: 1.1 units on the 24 grid (1.1 pt in the Settings tab), and 0.9 units for the large empty-state icon.
 - Readout time is always hours plus two-digit minutes ("0h 45m", "2h 00m", "16h 45m") so its width holds as the estimate changes; resin shows no decimal at 100 mL and above.
+
+## Neutral workspace tabs (Claude, 2026-11-06)
+
+- The selected Prepare/Preview/Monitor tab is neutral now (the shared selected grey, white text) instead of the accent. The accent is kept for the main action on a tab; "Send to printer" stays as it is until it works, since a disabled accent button would look broken. Names and sizes unchanged.

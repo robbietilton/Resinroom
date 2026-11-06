@@ -10,7 +10,6 @@ struct WorkspaceView: View {
     @State private var objectsPanelExpanded = true
     @State private var partPanel: PartInspectorPanel?
     @Environment(\.interfaceSize) private var interfaceSize
-    @Environment(\.interfaceAccent) private var accent
     private var prepareToolbarHeight: CGFloat { 40 + 2 * interfaceSize.extra }
     private var toolbarButtonWidth: CGFloat { 27 + 2 * interfaceSize.extra }
     private var toolbarButtonHeight: CGFloat { 24 + 2 * interfaceSize.extra }
@@ -581,10 +580,11 @@ struct WorkspaceView: View {
                         .interfaceFont(13, weight: .semibold)
                         .frame(width: workspaceTabWidth)
                         .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab ? AppTheme.accentForeground(accent) : (hoveredTab == tab ? Color.primary : Color.secondary))
+                        .foregroundStyle(workspace.tab == tab || hoveredTab == tab ? Color.primary : Color.secondary)
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator,accented:true))
+                // Neutral: the accent is kept for the main action, not for where you are.
+                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator))
                 .onHover { hoveredTab = $0 ? tab : nil }
                 .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
             }
