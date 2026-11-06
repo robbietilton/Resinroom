@@ -141,12 +141,12 @@ struct WorkspaceView: View {
                             .allowsHitTesting(false)
                     }
                     if let summary = workspace.preparationSummary,
-                       summary.revision == workspace.plateRevision, workspace.busyMessage == nil {
+                       summary.revision == workspace.plateRevision,
+                       workspace.busyMessage == nil, workspace.operationNotice == nil {
                         preparationResult(summary)
-                            .padding(.trailing, 64).padding(12)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    }
-                    if let notice = workspace.operationNotice {
+                            .padding(16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    } else if let notice = workspace.operationNotice {
                         Text(notice.text).font(.system(size: 12))
                             .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
                             .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -262,7 +262,9 @@ struct WorkspaceView: View {
     }
 
     private func preparationResult(_ summary: Workspace.PreparationSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let partLabel = summary.reorientedParts == 1 ? "part" : "parts"
+        let supportLabel = summary.supportCount == 1 ? "support" : "supports"
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Auto-prepare complete", systemImage: summary.reviewCount > 0 ? "exclamationmark.triangle" : "checkmark.circle")
                     .font(.system(size: 12, weight: .semibold))
@@ -271,16 +273,15 @@ struct WorkspaceView: View {
                 Button(action: workspace.dismissPreparationSummary) { Image(systemName: "xmark") }
                     .buttonStyle(.plain).accessibilityLabel("Dismiss preparation result")
             }
-            Text("\(summary.reorientedParts) parts reoriented · \(summary.supportCount) supports")
+            Text("\(summary.reorientedParts) \(partLabel) reoriented · \(summary.supportCount) \(supportLabel)")
                 .font(.system(size: 12))
-            Text(summary.reviewCount > 0 ? "\(summary.reviewCount) checks need review" : "Review layer checks in Preview")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            HStack {
+            if summary.reviewCount > 0 {
+                Text(summary.reviewCount == 1 ? "1 check needs review" : "\(summary.reviewCount) checks need review")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
                 Button("Review issues") {
                     propertiesVisible = true
                     workspace.tab = .preview
                 }
-                Button("Undo", action: workspace.undoPreparation).disabled(!workspace.canUndo)
             }
         }
         .padding(12).frame(width: 300)

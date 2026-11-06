@@ -67,12 +67,6 @@ final class Workspace: ObservableObject {
 
     func dismissPreparationSummary() { preparationSummary = nil }
 
-    func undoPreparation() {
-        guard preparationSummary?.revision == plateRevision, canUndo else { return }
-        undo()
-        preparationSummary = nil
-    }
-
     @Published var pendingImport: URL?
     @Published var errorMessage: String? {
         didSet { if errorMessage == nil { DispatchQueue.main.async { [weak self] in self?.advanceImportQueue() } } }

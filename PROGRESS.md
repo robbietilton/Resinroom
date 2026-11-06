@@ -1988,3 +1988,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Validation: arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log: `/private/tmp/resinroom-light-supports-build.log`. Manual check: change one part to Heavy, import another, and confirm the new part shows Light and enabled.
 
 - User clarified that the Supports card should start closed. The part rail appears on first selection and opens a card on click. Release build and `git diff --check` passed. Build log: `/private/tmp/resinroom-closed-supports-panel-build.log`.
+
+### Auto-Prepare result card (2026-11-05, Codex)
+
+- Moved the completion card to the bottom center of the Prepare viewport. A result with zero issues shows the completion title and counts. Results needing review link to Preview. Removed the inline Undo action and fixed singular counts. Short operation notices take the shared slot briefly.
+- Validation: arm64 Release `bash Scripts/build.sh` passed (`/private/tmp/resinroom-prepare-result-build.log`) and `git diff --check` passed. Manual follow-up: check the success state and the conditional Review issues action.
