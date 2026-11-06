@@ -393,6 +393,9 @@ struct WorkspaceView: View {
             let y = min(max(partRailMargin, size.height - partRailHeight - partRailMargin),
                         max(partRailMargin, origin.y + translation.height))
             let cardWidth: CGFloat = 244
+            let dragging = partRailDrag != nil
+            let cardOnLeft = partRailDrag.map { $0.location.x >= size.width / 2 } ?? onRight
+            let dockAnimation: Animation? = !dragging && !reduceMotion ? .easeOut(duration: 0.22) : nil
 
             ZStack(alignment: .topLeading) {
                 if let partPanel {
@@ -401,8 +404,8 @@ struct WorkspaceView: View {
                         + CGFloat(index) * (partRailMetrics.buttonHeight + partRailMetrics.spacing)
                     PartCardLayout(
                         viewport: size,
-                        origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailMetrics.width + 8,
-                                        y: origin.y + buttonTop),
+                        origin: CGPoint(x: cardOnLeft ? x - cardWidth - 8 : x + partRailMetrics.width + 8,
+                                        y: y + buttonTop),
                         cardWidth: cardWidth, margin: partRailMargin
                     ) {
                         ViewThatFits(in: .vertical) {
@@ -410,13 +413,13 @@ struct WorkspaceView: View {
                             ScrollView { partSettings(partPanel) }
                         }
                     }
-                    .opacity(partRailDrag == nil ? 1 : 0)
-                    .allowsHitTesting(partRailDrag == nil)
+                    .allowsHitTesting(!dragging)
+                    .animation(dragging && !reduceMotion ? .easeOut(duration: 0.18) : nil, value: cardOnLeft)
+                    .animation(dockAnimation, value: dragging)
                 }
                 partToolRail(size: size, origin: origin, onRight: onRight)
                     .offset(x: x, y: y)
-                    .animation(partRailDrag == nil && !reduceMotion ? .easeOut(duration: 0.22) : nil,
-                               value: partRailDrag == nil)
+                    .animation(dockAnimation, value: dragging)
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
         }
@@ -820,9 +823,14 @@ private struct ImportTrayIcon: View {
 
 private struct PartCardLayout: Layout {
     let viewport: CGSize
-    let origin: CGPoint
+    var origin: CGPoint
     let cardWidth: CGFloat
     let margin: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(origin.x, origin.y) }
+        set { origin = CGPoint(x: newValue.first, y: newValue.second) }
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         viewport
@@ -833,7 +841,8 @@ private struct PartCardLayout: Layout {
         let available = ProposedViewSize(width: cardWidth, height: max(1, bounds.height - 2 * margin))
         let height = card.sizeThatFits(available).height
         let top = max(margin, min(origin.y, bounds.height - height - margin))
-        card.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + top),
+        let left = max(margin, min(origin.x, bounds.width - cardWidth - margin))
+        card.place(at: CGPoint(x: bounds.minX + left, y: bounds.minY + top),
                    anchor: .topLeading, proposal: available)
     }
 }

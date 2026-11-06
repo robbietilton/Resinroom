@@ -2093,3 +2093,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - The Supports, Hollow, and Holes panels open level with the top of the corresponding toolbar button. Their existing viewport-fit layout still shifts them upward when space is tight.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-part-panel-alignment-build.log`. Relaunched for visual review.
+
+### Keep part panels visible during dragging (2026-11-06, Codex)
+
+- An open part panel follows its rail during a drag. It slides inward across the viewport midpoint, stays within the viewport, and animates to its final dock position with the rail. Panel controls ignore hits during the drag. Reduce Motion disables the transitions.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-live-part-panel-drag-build.log`. Relaunched for manual review.
