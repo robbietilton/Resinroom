@@ -2110,4 +2110,3 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - `SupportRaft.bridged` joins pieces with rows of discs along the shortest links, like a spanning tree. Discs closer than 0.75 of a diameter count as joined; anything further, up to 4 diameters, gets a bridge, so barely-touching discs don't meet at a thin neck. Pieces further apart stay separate, as different parts' pads should.
 - Every compared case is now one pad (block 35° and 19.4°, AirPods 35°, keyboard flat and 35°, raised block at 10, 20 and 35 mm, all levels). Resin change at most +0.03 ml in those cases (block 19.4° Light 1.72 to 1.75 ml).
 - Reasoning: small separate feet hold the plate less well and can tip under peel forces; PreForm's own text warns that mini rafts on large jobs raise failure risk.
-
