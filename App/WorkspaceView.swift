@@ -54,6 +54,11 @@ struct WorkspaceView: View {
         var volume: Double?
     }
 
+    private var enabledHoleTarget: UUID? {
+        guard let part = workspace.supportEditTarget, part.adjustments.holes?.enabled == true else { return nil }
+        return part.id
+    }
+
     private var showsTransformGuide: Bool {
         workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil
     }
@@ -251,9 +256,15 @@ struct WorkspaceView: View {
         .onChange(of: currentEstimateValues, initial: true) { _, values in
             lastEstimateValues = estimateValues(retaining: values)
         }
-        .onChange(of: workspace.tool) { _, tool in
+        .onChange(of: workspace.tool) { previous, tool in
             if tool == .supports { partPanel = .supports }
-            if tool == .holes { partPanel = .holes }
+            else if tool == .holes { partPanel = .holes }
+            else if previous == .holes, partPanel == .holes, enabledHoleTarget != nil { partPanel = nil }
+        }
+        .onChange(of: enabledHoleTarget) { previous, target in
+            guard partPanel == .holes else { return }
+            if previous != nil, workspace.tool == .holes { workspace.confirmSupportEdits() }
+            if target != nil { workspace.tool = .holes }
         }
         .onChange(of: workspace.selectedStep) { _, step in
             if step == .hollow {
@@ -427,6 +438,7 @@ struct WorkspaceView: View {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                     if workspace.tool.editsPart { workspace.confirmSupportEdits() }
                     partPanel = partPanel == panel ? nil : panel
+                    if partPanel == .holes, enabledHoleTarget != nil { workspace.tool = .holes }
                 } label: {
                     Image(panel.iconName)
                         .renderingMode(.template)
@@ -647,8 +659,8 @@ struct WorkspaceView: View {
         Button("Center on Plate") { selecting(object) { workspace.center() } }
         Button("Drop to Plate") { selecting(object) { workspace.drop() } }
         Divider()
-        Button("Add Hollow") { workspace.selection = [object.id]; workspace.addHollow() }.disabled(object.adjustments.hollow != nil || !object.isVisible)
-        Button("Add Holes") { workspace.selection = [object.id]; workspace.addHoles() }.disabled(object.adjustments.holes != nil || !object.isVisible)
+        Button("Add Hollow") { workspace.selection = [object.id]; workspace.addHollow() }.disabled(object.adjustments.hollow?.enabled == true || !object.isVisible)
+        Button("Add Holes") { workspace.selection = [object.id]; workspace.addHoles() }.disabled(object.adjustments.holes?.enabled == true || !object.isVisible)
         Divider()
         Button("Delete") { selecting(object) { workspace.deleteSelection() } }
     }
@@ -944,31 +956,6 @@ private struct EditToolConfirmation: View {
     }
 }
 
-/// Click to place a hole. Holes are cut when the part is sliced, so the mesh itself never changes.
-private struct HoleToolPanel: View {
-    @ObservedObject var workspace: Workspace
-    var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            if let part = workspace.supportEditTarget {
-                Text("Edit holes · \(part.name)").interfaceFont(12, weight: .semibold).lineLimit(1).truncationMode(.middle)
-                HStack(spacing:8) {
-                    Text("Size").interfaceFont(11).foregroundStyle(.secondary)
-                    Slider(value:$workspace.holeDiameter,in:1...10,step:0.5).controlSize(.small).labelsHidden()
-                    Text("\(workspace.holeDiameter.formatted(.number.precision(.fractionLength(1)))) mm")
-                        .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
-                }
-                Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
-                    .fixedSize(horizontal:false,vertical:true)
-            } else {
-                Text("Edit holes").interfaceFont(12, weight: .semibold)
-                Text(workspace.selection.isEmpty ? "Click a part to edit its holes." : "Select just one part to edit its holes.")
-                    .interfaceFont(11).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            }
-            EditToolConfirmation(workspace:workspace)
-        }
-    }
-}
-
 /// Hollowing and holes share the inspector slot beside the part tool rail.
 private struct PartStepsView: View {
     @ObservedObject var workspace: Workspace
@@ -977,41 +964,29 @@ private struct PartStepsView: View {
     private var title: String { step == .hollow ? "Hollow" : "Holes" }
 
     var body: some View {
+        let part = workspace.supportEditTarget
         PrintSettingsCard {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                if let part = workspace.supportEditTarget {
-                    Text(part.name).interfaceFont(10).foregroundStyle(.secondary).lineLimit(1)
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                    if let part {
+                        Text(part.name).interfaceFont(10, weight: .regular).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
+                Spacer()
+                stepToggle(part)
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
-                if let part = workspace.supportEditTarget {
+                if let part {
                     switch step {
                     case .hollow:
-                        if let hollow = part.adjustments.hollow {
-                            stepToggle(isOn: hollow.enabled, part: part)
-                            hollowSettings(part, hollow)
-                            removeStep
-                        } else {
-                            stepButton("Add Hollow", action: workspace.addHollow)
-                        }
+                        hollowSettings(part)
+                        if part.adjustments.hollow != nil { removeStep }
                     case .holes:
-                        if let holes = part.adjustments.holes {
-                            stepToggle(isOn: holes.enabled, part: part)
-                            if workspace.tool == .holes {
-                                HoleToolPanel(workspace: workspace)
-                            } else {
-                                stepButton("Edit Holes") { workspace.tool = .holes }
-                                    .disabled(!holes.enabled)
-                                removeStep
-                            }
-                        } else {
-                            stepButton("Add Holes", action: workspace.addHoles)
-                        }
+                        holeSettings(enabled: part.adjustments.holes?.enabled == true)
+                        if part.adjustments.holes != nil { removeStep }
                     }
-                } else if step == .holes, workspace.tool == .holes {
-                    HoleToolPanel(workspace: workspace)
                 } else {
                     Text("Select one object to edit this step.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -1020,21 +995,33 @@ private struct PartStepsView: View {
         }
     }
 
-    private func stepToggle(isOn: Bool, part: SceneObject) -> some View {
-        Toggle("Enabled", isOn: Binding(get: { isOn }, set: { enabled in
-            workspace.editAdjustments(of: part.id) { adjustments in
-                switch step {
-                case .hollow: adjustments.hollow?.enabled = enabled
-                case .holes: adjustments.holes?.enabled = enabled
-                }
+    private func stepToggle(_ part: SceneObject?) -> some View {
+        Toggle(title, isOn: Binding(get: {
+            switch step {
+            case .hollow: part?.adjustments.hollow?.enabled == true
+            case .holes: part?.adjustments.holes?.enabled == true
             }
-            if !enabled, step == .holes, workspace.tool == .holes {
-                workspace.confirmSupportEdits()
+        }, set: { enabled in
+            guard let part else { return }
+            if enabled {
+                switch step {
+                case .hollow: workspace.addHollow()
+                case .holes: workspace.addHoles()
+                }
+            } else {
+                workspace.editAdjustments(of: part.id) { adjustments in
+                    switch step {
+                    case .hollow: adjustments.hollow?.enabled = false
+                    case .holes: adjustments.holes?.enabled = false
+                    }
+                }
+                if step == .holes, workspace.tool == .holes { workspace.confirmSupportEdits() }
             }
         }))
-        .font(.caption)
-        .toggleStyle(SwitchToggleStyle())
+        .labelsHidden()
+        .toggleStyle(NeutralSwitchStyle())
         .controlSize(.mini)
+        .disabled(part == nil)
     }
 
     private var removeStep: some View {
@@ -1047,26 +1034,39 @@ private struct PartStepsView: View {
         .foregroundStyle(.secondary)
     }
 
-    private func stepButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label).interfaceFont(12).frame(maxWidth: .infinity, minHeight: 28)
+    private func hollowSettings(_ part: SceneObject) -> some View {
+        let hollow = part.adjustments.hollow ?? PartAdjustments.Hollow()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Wall").interfaceFont(11)
+                Slider(value: Binding(get: { hollow.wall }, set: { value in
+                    workspace.editAdjustments(of: part.id) { $0.hollow?.wall = value }
+                }), in: 1...6, step: 0.5).controlSize(.small).labelsHidden()
+                Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
+                    .font(.system(size: 11, design: .monospaced)).monospacedDigit().frame(width: 52, alignment: .trailing)
+            }
+            .disabled(part.adjustments.hollow?.enabled != true)
+            if part.hollowIsPending || workspace.hollowCalculating && part.adjustments.hollow?.enabled == true {
+                Text("Calculating…").interfaceFont(11).foregroundStyle(.secondary)
+            } else if part.adjustments.hollow?.enabled == true, part.resolvedShell?.mesh == nil {
+                Text("Too thin to hollow at this wall.").interfaceFont(11).foregroundStyle(AppTheme.warning)
+            }
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground))
     }
 
-    private func hollowSettings(_ part: SceneObject, _ hollow: PartAdjustments.Hollow) -> some View {
-        VStack(alignment:.leading,spacing:8) {
-            HStack(spacing:8) {
-                Text("Wall").interfaceFont(11)
-                Slider(value:Binding(get: { hollow.wall },set: { value in workspace.editAdjustments(of:part.id) { $0.hollow?.wall = value } }),
-                       in:1...6,step:0.5).controlSize(.small).labelsHidden()
-                Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
-                    .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
-            }.disabled(!hollow.enabled)
-            if part.hollowIsPending || workspace.hollowCalculating && hollow.enabled {
-                Text("Calculating…").interfaceFont(11).foregroundStyle(.secondary)
-            } else if hollow.enabled, part.resolvedShell?.mesh == nil {
-                Text("Too thin to hollow at this wall.").interfaceFont(11).foregroundStyle(AppTheme.warning)
+    private func holeSettings(enabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Size").interfaceFont(11).foregroundStyle(.secondary)
+                Slider(value: $workspace.holeDiameter, in: 1...10, step: 0.5).controlSize(.small).labelsHidden()
+                Text("\(workspace.holeDiameter.formatted(.number.precision(.fractionLength(1)))) mm")
+                    .font(.system(size: 11, design: .monospaced)).monospacedDigit().frame(width: 52, alignment: .trailing)
+            }
+            .disabled(!enabled)
+            if enabled, workspace.tool == .holes {
+                Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                EditToolConfirmation(workspace: workspace)
             }
         }
     }

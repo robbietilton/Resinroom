@@ -2078,3 +2078,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Open Supports, Hollow, and Holes panels now layer above the viewport's shortcut tips and estimate readouts. The panels keep their existing translucency.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-viewport-overlay-order-build.log`. Relaunched for visual confirmation.
+
+### Direct Hollow and Holes controls (2026-11-05, Codex)
+
+- Both inspectors now show a Supports-style header switch and their controls immediately. New steps start off. Turning a step off retains its wall setting or hole placements. Enabling Holes or opening its enabled panel starts placement directly. OK or Escape exits placement and closes the panel.
+- Arm64 Release `bash Scripts/build.sh`, the focused MeshSlicer XCTest suite, and `git diff --check` passed. Build log at `/private/tmp/resinroom-hollow-hole-switches-build.log`. Relaunched for manual checking of toggle, placement, and reopen behavior.

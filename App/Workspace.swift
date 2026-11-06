@@ -260,12 +260,21 @@ final class Workspace: ObservableObject {
     }
     func addHollow() {
         guard let id = supportEditTarget?.id else { return }
-        editAdjustments(of: id) { $0.hollow = .init() }
-        selectedStep = .hollow
+        editAdjustments(of: id) {
+            var hollow = $0.hollow ?? .init()
+            hollow.enabled = true
+            $0.hollow = hollow
+        }
+        if supportEditTarget?.adjustments.hollow?.enabled == true { selectedStep = .hollow }
     }
     func addHoles() {
         guard let id = supportEditTarget?.id else { return }
-        editAdjustments(of: id) { if $0.holes == nil { $0.holes = .init() } }
+        editAdjustments(of: id) {
+            var holes = $0.holes ?? .init()
+            holes.enabled = true
+            $0.holes = holes
+        }
+        guard supportEditTarget?.adjustments.holes?.enabled == true else { return }
         selectedStep = .holes
         tool = .holes
     }
@@ -279,21 +288,22 @@ final class Workspace: ObservableObject {
     }
     func deleteSelectedStep() {
         guard let step = deletableStep, let id = supportEditTarget?.id else { return }
-        if step == .holes, tool == .holes { tool = .move }
         editAdjustments(of: id) { adjustments in
             switch step {
             case .hollow: adjustments.hollow = nil
             case .holes: adjustments.holes = nil
             }
         }
+        if step == .holes, tool == .holes { confirmSupportEdits() }
         selectedStep = nil
     }
     /// Adds a hole where the part was clicked, or removes one that was clicked on.
     func toggleHole(on id: UUID, at local: SIMD3<Float>, outward: SIMD3<Float>) {
-        guard let object = objects.first(where: { $0.id == id }) else { return }
+        guard tool == .holes, let object = supportEditTarget, object.id == id,
+              let active = object.adjustments.holes, active.enabled else { return }
         let scale = max(object.transform.scale,1e-4), diameter = holeDiameter
         editAdjustments(of: id) { adjustments in
-            var holes = adjustments.holes ?? .init()
+            var holes = active
             if let i = holes.items.firstIndex(where: { simd_distance($0.point,local)*scale < $0.diameter/2 }) { holes.items.remove(at: i) }
             else { holes.items.append(.init(point: local,axis: -outward,diameter: diameter)) }
             adjustments.holes = holes

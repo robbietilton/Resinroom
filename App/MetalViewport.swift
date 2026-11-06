@@ -467,7 +467,7 @@ final class ViewportView: MTKView {
                 let worker = Task.detached(priority: .userInitiated) { try SupportEditing.surface(objects: objects,origin: ray.0,direction: ray.1) }
                 do {
                     let hit = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, workspace.tool == .holes, workspace.supportEditTarget?.id == target else { return }
                     guard let hit else { workspace.select(nil); return }
                     guard hit.objectID == target else { workspace.select(hit.objectID); return }
                     workspace.toggleHole(on: hit.objectID,at: hit.local,outward: hit.localNormal)
@@ -511,7 +511,8 @@ final class ViewportView: MTKView {
             requestFrame(); return
         }
         renderer.hoveredSupport = nil
-        guard let target = workspace.supportEditTarget, workspace.tool == .holes || target.supports?.enabled == true,
+        guard let target = workspace.supportEditTarget,
+              workspace.tool == .holes ? target.adjustments.holes?.enabled == true : target.supports?.enabled == true,
               let object = workspace.displayObjects.first(where: { $0.id == target.id }) else {
             renderer.supportBrush = nil; requestFrame(); return
         }
@@ -536,6 +537,10 @@ final class ViewportView: MTKView {
         guard let renderer, let workspace, workspace.tool.editsPart else { return }
         guard let hit else { renderer.supportBrush = nil; requestFrame(); return }
         if workspace.tool == .holes {
+            guard let target = workspace.supportEditTarget, target.id == hit.objectID,
+                  target.adjustments.holes?.enabled == true else {
+                renderer.supportBrush = nil; requestFrame(); return
+            }
             renderer.supportBrush = SIMD4(hit.world,workspace.holeDiameter/2)
             renderer.supportBrushColor = SIMD3(0.1,0.75,1)
             requestFrame(); return
