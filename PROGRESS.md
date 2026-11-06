@@ -2073,3 +2073,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Move, Rotate, and Scale inputs use the shared rounded focus outline on the whole gray field. Native AppKit focus rings on the inner editor are suppressed. The field reports focus on click or keyboard entry before typing.
 - `swift Scripts/check-transform-fields.swift`, arm64 Release `bash Scripts/build.sh`, and `git diff --check` passed. Relaunched for visual confirmation. Build log at `/private/tmp/resinroom-transform-focus-build.log`.
+
+### Floating panel stacking order (2026-11-05, Codex)
+
+- Open Supports, Hollow, and Holes panels now layer above the viewport's shortcut tips and estimate readouts. The panels keep their existing translucency.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-viewport-overlay-order-build.log`. Relaunched for visual confirmation.

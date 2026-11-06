@@ -183,9 +183,6 @@ struct WorkspaceView: View {
                         }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
-                        partInspector
-                    }
                     if showsTransformGuide {
                         TransformKeyGuide(tool: workspace.tool, instant: workspace.instantTransformActive,
                                           panelOpen: workspace.transformPanel != nil)
@@ -200,6 +197,9 @@ struct WorkspaceView: View {
                             .frame(width: 2 * ViewportView.cameraButtonCenterFromRight)
                             .padding(.bottom, viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    }
+                    if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
+                        partInspector
                     }
                     if let summary = workspace.preparationSummary,
                        summary.revision == workspace.plateRevision,
