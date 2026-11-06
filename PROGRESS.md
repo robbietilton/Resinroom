@@ -2175,3 +2175,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Shifted the NERV model and support lighting toward deeper orange to match the view cube more closely, with a small reduction in brightness. Dark and Light retain their neutral lighting.
 - The offscreen Metal shader check, arm64 Release `bash Scripts/build.sh`, and `git diff --check` passed. Relaunched for visual comparison. Logs at `/private/tmp/resinroom-nerv-orange-shader.log` and `/private/tmp/resinroom-nerv-orange-build.log`.
 - Settings tabs: the native Settings toolbar always draws its selection in the system accent, so Settings now has its own tab row (`SettingsRootView`): icon over label, rounded backing, selected tab in the colour mode's accent. Remembers the last tab (`settingsTab`); the window title follows the tab.
+
+## Preview redesign (Claude, 2026-11-06)
+
+- Preview now matches Prepare. Left panel is flat with small uppercase headers (no cards): ESTIMATE as three side-by-side numbers (time, resin, cost; cost opens a small resin-price field), ISSUES with a count and flat rows, LAYER n for the current layer, and Job and screen details folded at the bottom for opened print files. View modes sit in a Prepare-style tool strip above the views, with previous/next issue and an Issue marks toggle on its right (replacing the floating pill and the Show/Hide issues button).
+- The bottom scrubber is replaced by `LayerRail`, a vertical slider on the right edge: up is higher, accent fill below the handle, issue ticks beside the track, up/down buttons carry the next/previous layer shortcuts, and a label on the handle shows layer, total and height; clicking it opens a field to type a layer. Removed `PreviewDetailsSection`.
+- `check-preview-issues` still fails, as before this change: it tests `showIssues`, `islandRegions` and `binaryImage`, removed in a80eb50. Needs rewriting against the current Preview.

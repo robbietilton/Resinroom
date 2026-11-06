@@ -283,6 +283,9 @@ struct PrintPreviewView: View {
         var needsPrepare = false
     }
     @AppStorage("resinPricePerLitre") private var pricePerLitre: Double = 0
+    @State private var editingPrice = false
+    @State private var detailsExpanded = false
+    @Environment(\.interfaceSize) private var interfaceSize
 
     var body: some View {
         HStack(spacing: 0) {
@@ -290,16 +293,15 @@ struct PrintPreviewView: View {
                 details.frame(width: min(360, max(240, sidebarWidth)))
             }
             VStack(spacing: 0) {
-                Group {
-                if mode == .split && preview.plate != nil {
-                    HSplitView { modelView; sliceView }
-                } else if mode == .model && preview.plate != nil { modelView }
-                else { sliceView }
-                }
-                .overlay(alignment: .topLeading) {
-                    HStack(spacing: 8) {
-                        viewModes
-                    }.padding(12)
+                toolStrip
+                HStack(spacing: 0) {
+                    Group {
+                    if mode == .split && preview.plate != nil {
+                        HSplitView { modelView; sliceView }
+                    } else if mode == .model && preview.plate != nil { modelView }
+                    else { sliceView }
+                    }
+                    LayerRail(preview: preview, marks: sliderMarks)
                 }
                 .overlay(alignment: .bottom) {
                     if let message = workspace.busyMessage {
@@ -310,8 +312,6 @@ struct PrintPreviewView: View {
                         }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).padding(12)
                     }
                 }
-                Divider()
-                scrubber.padding(.horizontal,16).padding(.vertical,10)
             }
         }
         .background(AppTheme.background)
@@ -333,19 +333,42 @@ struct PrintPreviewView: View {
         } message: { Text(preview.errorMessage ?? "") }
     }
 
-    private var viewModes: some View {
-        HStack(spacing: 4) {
-            ForEach(Mode.allCases, id: \.self) { option in
-                Button { mode = option } label: {
-                    Image(systemName: option.icon).interfaceFont(14, weight: .medium)
-                        .frame(width: 32, height: 30)
-                        .foregroundStyle(mode == option ? Color.white : AppTheme.label)
-                        .contentShape(RoundedRectangle(cornerRadius: 8))
-                }.buttonStyle(SurfaceButtonStyle(cornerRadius: 8, selected: mode == option)).help(option.rawValue)
-                    .accessibilityLabel(option.rawValue)
-                    .accessibilityAddTraits(mode == option ? .isSelected : [])
+    /// Like Prepare's tool strip: view modes on the left, issue navigation and marks on the right.
+    private var toolStrip: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 2) {
+                ForEach(Mode.allCases, id: \.self) { option in
+                    Button { mode = option } label: {
+                        Image(systemName: option.icon).interfaceFont(13)
+                            .frame(width: 27 + 2 * interfaceSize.extra, height: 24 + 2 * interfaceSize.extra)
+                    }.buttonStyle(SurfaceButtonStyle(cornerRadius: 6, selected: mode == option)).help(option.rawValue)
+                        .accessibilityLabel(option.rawValue)
+                        .accessibilityAddTraits(mode == option ? .isSelected : [])
+                }
+            }.padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
+            Spacer(minLength: 0)
+            if !reviewIssues.isEmpty {
+                HStack(spacing: 2) {
+                    stripButton("chevron.up", "Previous issue") { navigateIssue(-1) }
+                    stripButton("chevron.down", "Next issue") { navigateIssue(1) }
+                }
+                Button { showIssueLocations.toggle() } label: {
+                    Label("Issue marks", systemImage: showIssueLocations ? "eye" : "eye.slash").interfaceFont(12)
+                        .padding(.horizontal, 8).frame(height: 24 + 2 * interfaceSize.extra)
+                }
+                .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, selected: showIssueLocations))
+                .help(showIssueLocations ? "Hide issue marks on the slice" : "Show issue marks on the slice")
+                .accessibilityValue(showIssueLocations ? "Shown" : "Hidden")
             }
-        }.padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40 + 2 * interfaceSize.extra)
+    }
+    private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).interfaceFont(12)
+                .frame(width: 27 + 2 * interfaceSize.extra, height: 24 + 2 * interfaceSize.extra)
+        }.buttonStyle(SurfaceButtonStyle(cornerRadius: 6)).help(help).accessibilityLabel(help)
     }
 
     private var reviewedModelID: UUID? {
@@ -400,26 +423,8 @@ struct PrintPreviewView: View {
                 Text(preview.plateError ?? preview.currentIssues.first ?? "Add models in Prepare to preview layers.")
                     .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:AppTheme.secondaryLabel).padding()
             }
-        }.padding(.bottom, 46).background(Color.black)
+        }.background(Color.black)
         .frame(minWidth:180,minHeight:200)
-        .overlay {
-            GeometryReader { geometry in
-                if preview.image != nil, currentLayerHasIssues {
-                    let canvasHeight = max(1, geometry.size.height - 46)
-                    let aspect = preview.aspect.width / preview.aspect.height
-                    let imageHeight = min(max(1, geometry.size.width - 24) / aspect, max(1, canvasHeight - 24))
-                    let plateBottom = (canvasHeight + imageHeight) / 2
-                    Button { showIssueLocations.toggle() } label: {
-                        Text(showIssueLocations ? "Hide issues" : "Show issues")
-                            .interfaceFont(12, weight: .medium)
-                            .padding(.horizontal, 12).frame(height: 30)
-                    }
-                    .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 10))
-                    .accessibilityValue(showIssueLocations ? "Shown" : "Hidden")
-                    .position(x: geometry.size.width / 2, y: plateBottom + 12 + 15)
-                }
-            }
-        }
         .environment(\.colorScheme, .dark)
     }
     private func jumpToIssue(_ issue:PrintPreview.Issue) {
@@ -427,100 +432,127 @@ struct PrintPreviewView: View {
         preview.showIssue(issue)
     }
 
-    private var scrubber: some View {
-        HStack(spacing: 12) {
-            Button { preview.step(-1) } label: { Image(systemName: "chevron.left") }.configuredShortcut(.previousLayer)
-            Button { preview.step(1) } label: { Image(systemName: "chevron.right") }.configuredShortcut(.nextLayer)
-            if preview.layerCount > 0 {
-                VStack(spacing: 0) {
-                    Slider(value: Binding(get: { Double(preview.layerIndex) }, set: { preview.layerIndex = Int($0.rounded()) }),
-                           in: 0...Double(max(preview.layerCount - 1, 1))).disabled(preview.layerCount < 2)
-                        .accessibilityLabel("Layer")
-                    Canvas { context, size in
-                        for (layer, error) in sliderMarks {
-                            let x = 8 + Double(layer) / Double(max(preview.layerCount - 1, 1)) * max(size.width - 16, 1)
-                            context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: 5)),
-                                         with: .color(error ? .red : AppTheme.warning))
-                        }
-                    }.frame(height: 5).allowsHitTesting(false).accessibilityHidden(true)
-                }
-                HStack(spacing: 3) {
-                    Button { navigateIssue(-1) } label: { Image(systemName: "backward.end") }
-                        .help("Previous issue").accessibilityLabel("Previous issue")
-                    Button { navigateIssue(1) } label: { Image(systemName: "forward.end") }
-                        .help("Next issue").accessibilityLabel("Next issue")
-                }.disabled(reviewIssues.isEmpty)
-                Text("Layer")
-                TextField("Layer", value: Binding(get: { preview.layerIndex+1 }, set: { preview.layerIndex = min(max($0-1,0),preview.layerCount-1) }), format: .number)
-                    .textFieldStyle(.roundedBorder).frame(width: 65)
-                Text("/ \(preview.layerCount)").monospacedDigit()
-            } else { Spacer() }
-        }.disabled(preview.layerCount == 0)
-    }
-
+    /// Flat like Prepare's Objects panel: small headers, plain rows. What you act on comes first.
     private var details: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
                 if preview.file != nil {
-                    Text(preview.name).interfaceFont(14, weight: .semibold).lineLimit(2)
+                    header("PRINT FILE")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(preview.name).interfaceFont(13, weight: .medium).lineLimit(2)
+                        if let thumbnail = preview.thumbnail {
+                            Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }.padding(.horizontal, 12).padding(.bottom, 6)
                 }
-                if let thumbnail = preview.thumbnail {
-                    Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                section("Print estimate") {
-                    if let seconds = preview.estimatedSeconds { row("Time",Duration.seconds(seconds).formatted(.units(allowed: [.hours,.minutes],width: .abbreviated))) }
-                    if let volume = preview.estimatedVolume { row("Resin", "\(volume.formatted(.number.precision(.fractionLength(2)))) ml") }
-                    else { row("Resin",preview.isChecking ? "Calculating…" : "Unavailable") }
-                    HStack {
-                        Text("Price / litre")
-                        TextField("Price",value: $pricePerLitre,format: .number).textFieldStyle(.roundedBorder).frame(width: 72)
-                    }.interfaceFont(11)
-                    if let volume = preview.estimatedVolume, let cost = PrintEstimate.cost(millilitres: volume,pricePerLitre: pricePerLitre) {
-                        row("Material cost",cost.formatted(.currency(code: "USD")))
-                    } else { row("Material cost","Enter resin price") }
-                    if let plate = preview.plate {
-                        Divider().overlay(AppTheme.propertySeparator)
-                        row("Total layers",plate.count.formatted())
-                        row("Layer height","\(plate.thickness.formatted()) mm")
-                        row("Current Z","\((Double(preview.layerIndex+1)*plate.thickness).formatted()) mm")
-                    }
-                    DisclosureGroup("Estimate details") {
-                        Text("Approximate volume and preset motion timing. Warmup and handling are excluded. Price is USD/litre.")
-                            .interfaceFont(11).foregroundStyle(.secondary).padding(.top, 6)
-                    }.interfaceFont(11)
-                }
+                header("ESTIMATE")
+                estimateMetrics.padding(.horizontal, 12)
+                header(reviewIssues.isEmpty ? "ISSUES" : "ISSUES · \(reviewIssues.count)")
                 issueSection
-                if let file = preview.file {
-                    section("Job") {
-                        if let resin = file.activeResin { row("Resin", resin.split(separator: "@").dropFirst().joined(separator: " · ")) }
-                        row("Layers", file.layers.count.formatted())
-                        if let last = file.layers.last { row("Height", "\((last.height + last.thickness).formatted(.number.precision(.fractionLength(2)))) mm") }
-                        if let summary = file.summary {
-                            row("Print time", Duration.seconds(summary.printTime).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
-                            row("Volume", "\(summary.volume.formatted(.number.precision(.fractionLength(1)))) ml")
-                        }
-                        if let version = file.softwareVersion { row("Exported by", "Workshop \(version.prefix(5))") }
-                    }
-                    let layer = file.layers[preview.layerIndex]
-                    section("Layer \(preview.layerIndex + 1)") {
-                        row("Z", "\(layer.height.formatted(.number.precision(.fractionLength(3)))) mm")
-                        row("Thickness", "\(layer.thickness.formatted(.number.precision(.fractionLength(3)))) mm")
-                        row("Exposure", "\(layer.exposure.formatted()) s")
-                        row("Lift", "\(layer.liftHeight.formatted()) mm @ \(layer.liftSpeed.formatted())")
-                        if let lit = preview.litPixels, preview.renderedIndex == preview.layerIndex {
-                            let area = Double(lit) * file.machine.pixelX * file.machine.pixelY / 1_000_000
-                            row("Exposed area", "\(area.formatted(.number.precision(.fractionLength(1)))) mm²")
-                        }
-                    }
-                    section("Screen") {
-                        row("Resolution", "\(file.machine.resolutionX) × \(file.machine.resolutionY)")
-                        row("Pixel", "\(file.machine.pixelX.formatted(.number.precision(.fractionLength(1)))) × \(file.machine.pixelY.formatted(.number.precision(.fractionLength(1)))) µm")
-                    }
-                    Text("Raw LCD image as stored in the file, before the printer's \(Int(file.machine.rotateZ))° rotation. The Y pixel size is as declared and not yet physically verified.")
-                        .interfaceFont(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if preview.layerCount > 0 {
+                    header("LAYER \((preview.layerIndex + 1).formatted())")
+                    layerRows.padding(.horizontal, 12)
                 }
-            }.interfaceFont(12).tint(.primary).padding(12)
+                if let file = preview.file {
+                    disclosure("Job and screen details", isExpanded: $detailsExpanded).padding(.top, 14)
+                    if detailsExpanded {
+                        VStack(alignment: .leading, spacing: 7) {
+                            if let resin = file.activeResin { row("Resin", resin.split(separator: "@").dropFirst().joined(separator: " · ")) }
+                            row("Layers", file.layers.count.formatted())
+                            if let last = file.layers.last { row("Height", "\((last.height + last.thickness).formatted(.number.precision(.fractionLength(2)))) mm") }
+                            if let summary = file.summary {
+                                row("Print time", Duration.seconds(summary.printTime).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))
+                                row("Volume", "\(summary.volume.formatted(.number.precision(.fractionLength(1)))) mL")
+                            }
+                            if let version = file.softwareVersion { row("Exported by", "Workshop \(version.prefix(5))") }
+                            row("Resolution", "\(file.machine.resolutionX) × \(file.machine.resolutionY)")
+                            row("Pixel", "\(file.machine.pixelX.formatted(.number.precision(.fractionLength(1)))) × \(file.machine.pixelY.formatted(.number.precision(.fractionLength(1)))) µm")
+                            Text("Raw LCD image as stored in the file, before the printer's \(Int(file.machine.rotateZ))° rotation. The Y pixel size is as declared and not yet physically verified.")
+                                .interfaceFont(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }.padding(.horizontal, 12).padding(.top, 4)
+                    }
+                }
+            }.interfaceFont(12).tint(.primary).padding(.bottom, 14)
         }
+    }
+
+    /// Time, resin and cost side by side. Cost opens a small field for the resin price.
+    private var estimateMetrics: some View {
+        let time = preview.estimatedSeconds.map { seconds -> String in
+            let minutes = max(0, Int((seconds / 60).rounded()))
+            return "\(minutes / 60)h \(String(format: "%02d", minutes % 60))m"
+        }
+        let resin = preview.estimatedVolume.map { "\($0.formatted(.number.precision(.fractionLength($0 < 10 ? 2 : $0 < 100 ? 1 : 0)))) mL" }
+        let cost = preview.estimatedVolume.flatMap { PrintEstimate.cost(millilitres: $0, pricePerLitre: pricePerLitre) }
+        return HStack(spacing: 1) {
+            metric("Time", time ?? (preview.isChecking ? "…" : "–"))
+            metric("Resin", resin ?? (preview.isChecking ? "…" : "–"))
+            Button { editingPrice = true } label: {
+                metric("Cost", cost.map { $0.formatted(.currency(code: "USD")) } ?? "Set price", dim: cost == nil)
+            }
+            .buttonStyle(.plain)
+            .help("Material cost from the resin price per litre. Click to set the price.")
+            .popover(isPresented: $editingPrice, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Resin price per litre (USD)").interfaceFont(12)
+                    TextField("Price", value: $pricePerLitre, format: .number)
+                        .textFieldStyle(.plain).padding(.horizontal, 8).frame(width: 120, height: 26)
+                        .modifier(PanelInputSurface())
+                        .onSubmit { editingPrice = false }
+                    Text("Approximate volume and preset motion timing. Warmup and handling are excluded.")
+                        .interfaceFont(11).foregroundStyle(.secondary).frame(width: 200, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.padding(12).background(AppTheme.panelBackground)
+            }
+        }
+        .background(AppTheme.propertySeparator)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+    private func metric(_ label: String, _ value: String, dim: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).interfaceFont(10).foregroundStyle(.secondary)
+            Text(value).interfaceFont(13).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(dim ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.panelBackground)
+    }
+
+    @ViewBuilder private var layerRows: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let file = preview.file {
+                let layer = file.layers[preview.layerIndex]
+                row("Z", "\(layer.height.formatted(.number.precision(.fractionLength(2)))) mm")
+                row("Thickness", "\(layer.thickness.formatted(.number.precision(.fractionLength(3)))) mm")
+                row("Exposure", "\(layer.exposure.formatted()) s")
+                row("Lift", "\(layer.liftHeight.formatted()) mm @ \(layer.liftSpeed.formatted())")
+                if let lit = preview.litPixels, preview.renderedIndex == preview.layerIndex {
+                    let area = Double(lit) * file.machine.pixelX * file.machine.pixelY / 1_000_000
+                    row("Exposed area", "\(area.formatted(.number.precision(.fractionLength(1)))) mm²")
+                }
+            } else if let plate = preview.plate {
+                row("Z", "\((Double(preview.layerIndex + 1) * plate.thickness).formatted(.number.precision(.fractionLength(2)))) mm")
+                row("Layer height", "\(plate.thickness.formatted()) mm")
+                row("Layers", plate.count.formatted())
+            }
+        }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title).font(.caption.bold()).tracking(1.5).foregroundStyle(.secondary)
+            .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 8)
+    }
+    private func disclosure(_ title: String, isExpanded: Binding<Bool>) -> some View {
+        Button { isExpanded.wrappedValue.toggle() } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
+                    .rotationEffect(.degrees(isExpanded.wrappedValue ? 0 : -90))
+                Spacer(minLength: 0)
+            }.interfaceFont(11).foregroundStyle(.secondary).contentShape(Rectangle())
+        }.buttonStyle(.plain).padding(.horizontal, 12)
     }
 
     private var reviewIssues: [ReviewIssue] {
@@ -580,9 +612,6 @@ struct PrintPreviewView: View {
         }
         return LayerIssueGroup.grouped(findings)
     }
-    private var currentLayerHasIssues: Bool {
-        layerIssueGroups.contains { $0.layer == preview.layerIndex }
-    }
     private var currentLayerLocations: [SIMD2<Double>] {
         let reported = layerIssueGroups.first { $0.layer == preview.layerIndex }?.locations ?? []
         return Array(Set(reported + preview.currentIslandLocations)).filter {
@@ -599,7 +628,7 @@ struct PrintPreviewView: View {
     }
 
     private var issueSection: some View {
-        section("Issues") {
+        VStack(alignment: .leading, spacing: 8) {
             let items = reviewIssues
             let checkingMeshes = preview.file == nil && workspace.visibleObjects.contains {
                 workspace.inspections[$0.mesh.id] == nil &&
@@ -620,12 +649,11 @@ struct PrintPreviewView: View {
                     Text("Checks appear after slicing.").interfaceFont(11).foregroundStyle(.secondary)
                 }
             } else if !items.isEmpty {
-                Text("\(items.count) issues shown").interfaceFont(12, weight: .semibold)
                 ForEach(["Plate", "Models", "Layers"], id: \.self) { group in
                     let grouped = items.filter { $0.group == group }
                     if !grouped.isEmpty {
                         Text(group).interfaceFont(11, weight: .semibold).foregroundStyle(.secondary)
-                        LazyVStack(spacing: 8) {
+                        LazyVStack(spacing: 2) {
                             ForEach(grouped) { issue in
                                 PreviewIssueRow(title: issue.title, detail: issue.detail, isError: issue.isError,
                                                 selected: focusedIssueID == issue.id) { activate(issue) }
@@ -638,7 +666,8 @@ struct PrintPreviewView: View {
                 Text("Detailed scan messages are limited to 200; all affected layers remain listed and marked on the slider.")
                     .interfaceFont(11).foregroundStyle(.secondary)
             }
-            DisclosureGroup("Passed checks", isExpanded: $passedChecksExpanded) {
+            disclosure("Passed checks", isExpanded: $passedChecksExpanded).padding(.horizontal, -12)
+            if passedChecksExpanded {
                 VStack(alignment: .leading, spacing: 8) {
                     if preview.file == nil {
                         ForEach(workspace.visibleObjects.filter {
@@ -656,13 +685,11 @@ struct PrintPreviewView: View {
                         Label("\(preview.checkedLayers) layers checked", systemImage: "checkmark.circle")
                     }
                 }.interfaceFont(11).foregroundStyle(.green)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-            }.interfaceFont(11)
-            DisclosureGroup("What is checked?") {
-                Text("Mesh edges, sampled support reach and layer islands are checked. Thin features, resin traps and printing forces still need review.")
-                    .interfaceFont(11).foregroundStyle(.secondary).padding(.top, 6)
-            }.interfaceFont(11)
-        }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text("Checks cover mesh edges, sampled support reach and layer islands. Thin features, resin traps and printing forces still need review.")
+                .interfaceFont(11).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+        }.padding(.horizontal, 12)
     }
 
     private func activate(_ issue: ReviewIssue) {
@@ -700,9 +727,6 @@ struct PrintPreviewView: View {
         }
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        PreviewDetailsSection(title,content: content)
-    }
     private func row(_ label: String, _ value: String) -> some View {
         LabeledContent(label, value: value).interfaceFont(12).monospacedDigit()
     }
@@ -732,38 +756,115 @@ private struct PreviewIssueRow: View {
                     .foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.leading)
-            .padding(10)
+            .padding(.horizontal, 8).padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelInputBackground, cornerRadius: 8))
-        .overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(
-                selected ? (isError ? Color.red : AppTheme.warning) : Color.clear, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
+        // Flat rows like Prepare's lists; the selected one gets the row selection grey.
+        .buttonStyle(SurfaceButtonStyle(cornerRadius: 7, selected: selected))
+        .padding(.horizontal, -8)
         .accessibilityLabel(title + ", " + detail)
         .accessibilityHint("Review this issue")
     }
 }
 
-/// Consistent neutral hierarchy for Preview's docked diagnostics panel.
-struct PreviewDetailsSection<Content: View>: View {
-    let title: String
-    let content: Content
-    init(_ title: String,@ViewBuilder content: () -> Content) {
-        self.title = title; self.content = content()
-    }
+/// The layer slider, standing up like the print: higher layers are higher. Issue marks sit beside the track,
+/// and the label riding the handle shows the layer and its height; click it to type a layer.
+struct LayerRail: View {
+    @ObservedObject var preview: PrintPreview
+    let marks: [Int: Bool]
+    @Environment(\.interfaceAccent) private var accent
+    @Environment(\.interfaceSize) private var interfaceSize
+    @State private var typing = false
+    @State private var typed = ""
+    private let inset: CGFloat = 9
+
     var body: some View {
-        VStack(alignment: .leading,spacing: 0) {
-            Text(title).interfaceFont(13, weight: .semibold)
-                .frame(maxWidth: .infinity,alignment: .leading)
-                .padding(.horizontal,12).padding(.top,14).padding(.bottom,6)
-            VStack(alignment: .leading,spacing: 9) { content }
-                .interfaceFont(12).frame(maxWidth: .infinity,alignment: .leading)
-                .padding(12)
-        }.background(AppTheme.panelBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 12,style: .continuous))
+        let count = preview.layerCount
+        VStack(spacing: 6) {
+            stepButton("chevron.up", "Next layer") { preview.step(1) }.configuredShortcut(.nextLayer)
+            GeometryReader { geometry in
+                let span = max(geometry.size.height - 2 * inset, 1)
+                let fraction = count > 1 ? CGFloat(preview.layerIndex) / CGFloat(count - 1) : 0
+                let y = inset + (1 - fraction) * span
+                let x = geometry.size.width / 2
+                ZStack(alignment: .topLeading) {
+                    Capsule().fill(AppTheme.controlBackground)
+                        .frame(width: 4, height: span).position(x: x, y: inset + span / 2)
+                    Capsule().fill(AppTheme.accentColor(accent))
+                        .frame(width: 4, height: max(0, inset + span - y)).position(x: x, y: (y + inset + span) / 2)
+                    Canvas { context, _ in
+                        for (layer, error) in marks where count > 1 {
+                            let my = inset + (1 - CGFloat(layer) / CGFloat(count - 1)) * span
+                            context.fill(Path(CGRect(x: x - 11, y: my - 1, width: 6, height: 2)),
+                                         with: .color(error ? .red : AppTheme.warning))
+                        }
+                    }.allowsHitTesting(false)
+                    Circle().fill(Color(white: 0.95)).frame(width: 14, height: 14).position(x: x, y: y)
+                    if count > 0 { chip.fixedSize().frame(width: 0, height: 0, alignment: .trailing).position(x: -6, y: y) }
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    guard count > 1 else { return }
+                    let f = 1 - min(max((value.location.y - inset) / span, 0), 1)
+                    preview.layerIndex = Int((f * CGFloat(count - 1)).rounded())
+                })
+            }
+            stepButton("chevron.down", "Previous layer") { preview.step(-1) }.configuredShortcut(.previousLayer)
+        }
+        .padding(.vertical, 8)
+        .frame(width: 40)
+        .background(AppTheme.background)
+        .disabled(count == 0)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Layer")
+        .accessibilityValue("\(preview.layerIndex + 1) of \(count)")
+        .accessibilityAdjustableAction { direction in
+            preview.step(direction == .increment ? 1 : -1)
+        }
+    }
+
+    private var height: String? {
+        if let file = preview.file, preview.layerIndex < file.layers.count {
+            return "\(file.layers[preview.layerIndex].height.formatted(.number.precision(.fractionLength(2)))) mm"
+        }
+        guard let plate = preview.plate else { return nil }
+        return "\((Double(preview.layerIndex + 1) * plate.thickness).formatted(.number.precision(.fractionLength(2)))) mm"
+    }
+
+    private var chip: some View {
+        Button { typed = "\(preview.layerIndex + 1)"; typing = true } label: {
+            HStack(spacing: 4) {
+                Text((preview.layerIndex + 1).formatted())
+                Text("/ \(preview.layerCount.formatted())\(height.map { " · \($0)" } ?? "")").foregroundStyle(.secondary)
+            }
+            .interfaceFont(11.5).monospacedDigit()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("Click to go to a layer")
+        .popover(isPresented: $typing, arrowEdge: .leading) {
+            HStack(spacing: 6) {
+                Text("Layer").interfaceFont(12)
+                TextField("Layer", text: $typed)
+                    .textFieldStyle(.plain).padding(.horizontal, 8).frame(width: 70, height: 26)
+                    .modifier(PanelInputSurface())
+                    .onSubmit {
+                        if let n = Int(typed.filter(\.isNumber)) {
+                            preview.layerIndex = min(max(n - 1, 0), max(preview.layerCount - 1, 0))
+                        }
+                        typing = false
+                    }
+                Text("/ \(preview.layerCount.formatted())").interfaceFont(12).foregroundStyle(.secondary)
+            }.padding(10).background(AppTheme.panelBackground)
+        }
+    }
+
+    private func stepButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).interfaceFont(12).frame(width: 28, height: 22)
+        }.buttonStyle(SurfaceButtonStyle(cornerRadius: 6)).help(help).accessibilityLabel(help)
     }
 }
 
