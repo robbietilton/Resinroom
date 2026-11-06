@@ -357,6 +357,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var supportMeshes: [SupportPreviewCache.MeshInstance] = []
     /// The current plans and where they are displayed, so a click can find a support.
     @Published private(set) var supportPlacements: [SupportEditing.PlacedPlan] = []
+    @Published private(set) var supportEstimateRevision: UUID?
     /// What's on screen now, which can be slightly ahead of or behind the finished plans.
     private var supportEntries: [SupportPreviewCache.Entry] = []
     private var instantEdit: Task<Void,Never>?
@@ -632,6 +633,7 @@ final class Workspace: ObservableObject {
                 lastUsedSupportSettings = result.supports.settings
                 for entry in entries { supportCache.insert(entry) }
                 presentSupports(entries)
+                supportEstimateRevision = plateRevision
                 installingAutoPrepare = false
                 busyMessage = nil
                 let adjusted = zip(snapshot, result.objects).filter {
@@ -882,6 +884,7 @@ final class Workspace: ObservableObject {
         guard !installingAutoPrepare,!installingProject else { return }
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
+        supportEstimateRevision = nil
         supportCache.retain(objects:objects)
         // A part still hollowing has no final shape to plan for. This runs again as soon as it does.
         if visibleObjects.contains(where: \.hollowIsPending) { supportMessage = "Planning supports…"; return }
@@ -892,7 +895,7 @@ final class Workspace: ObservableObject {
         // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
         presentSupports(shownEntries(requests))
         let missing = requests.filter { supportCache.entry(for:$0) == nil }
-        guard !missing.isEmpty else { return }
+        guard !missing.isEmpty else { supportEstimateRevision = plateRevision; return }
         // A hand edit starts at once. Other changes wait a moment, in case more follow straight away.
         let handEditOnly = missing.allSatisfy { request in supportEntries.contains { SupportPreviewCache.carried($0,to:request) != nil } }
         let work = DispatchWorkItem { [weak self] in
@@ -915,6 +918,7 @@ final class Workspace: ObservableObject {
                     supportCache.insert(entry)
                     presentSupports(shownEntries(requests))
                 }
+                supportEstimateRevision = plateRevision
             } catch {
                 guard supportGeneration == revision,!Task.isCancelled else { return }
                 // Keep unaffected cached groups on a failure rather than clearing the entire plate.

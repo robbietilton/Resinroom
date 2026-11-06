@@ -2057,3 +2057,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Reduced the X-Ray glyph by about 11% at every interface size. The camera button keeps its existing hit target and position.
 - Use Small (the default) as the reference for future visual feedback unless the user specifies another size.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-xray-icon-size-build.log`. Relaunched for visual review.
+
+### Prepare viewport corner estimates (2026-11-05, Codex)
+
+- Resin and time appear as two icon-and-value stacks in the bottom-right viewport corner when the plate has visible parts. Values use 11 pt in Small and display without a tilde. Transform keyboard tips sit in the bottom-left corner. The floating toolbar settles above the content on its docked side.
+- Prepare computes a debounced estimate off the main thread. The quick geometry volume includes generated supports and hollow shells. Preview replaces it with the matching plate's slice-based values as they become available, including drain holes and overlap.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Eight focused SliceAnalysis tests and two focused AutoPreparer tests passed using XCTest. The full debug suite was stopped after the focused checks. Build log at `/private/tmp/resinroom-prepare-corner-estimate-build.log`. Relaunched for manual review.

@@ -31,6 +31,26 @@ struct WorkspaceView: View {
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
+    @State private var guideHeight: CGFloat = 0
+    @State private var estimateHeight: CGFloat = 0
+    @State private var prepareEstimate: PrepareEstimate?
+    private let viewportCornerInset: CGFloat = 20
+
+    private struct EstimateRequest: Equatable {
+        let revision: UUID
+        let supportsReady: Bool
+    }
+
+    private struct PrepareEstimate {
+        let revision: UUID
+        let seconds: Double
+        let volume: Double?
+    }
+
+    private var showsTransformGuide: Bool {
+        workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil
+    }
+
     private let prepareMessageBottomInset: CGFloat = 50
 
     var body: some View {
@@ -159,13 +179,19 @@ struct WorkspaceView: View {
                     if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
                         partInspector
                     }
-                    if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
-                        TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
-                                          panelOpen:workspace.transformPanel != nil)
-                            .padding(20)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                                   alignment: partRailDockRight ? .bottomLeading : .bottomTrailing)
+                    if showsTransformGuide {
+                        TransformKeyGuide(tool: workspace.tool, instant: workspace.instantTransformActive,
+                                          panelOpen: workspace.transformPanel != nil)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
+                            .padding(viewportCornerInset)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             .allowsHitTesting(false)
+                    }
+                    if !workspace.visibleObjects.isEmpty {
+                        prepareEstimateView
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { estimateHeight = $0 }
+                            .padding(viewportCornerInset)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
                     if let summary = workspace.preparationSummary,
                        summary.revision == workspace.plateRevision,
@@ -210,6 +236,10 @@ struct WorkspaceView: View {
                 .padding(.top, prepareToolbarHeight)
                 .allowsHitTesting(false)
         }
+        .task(id: EstimateRequest(revision: workspace.plateRevision,
+                                  supportsReady: !workspace.showSupports || workspace.supportEstimateRevision == workspace.plateRevision)) {
+            await refreshPrepareEstimate()
+        }
         .onChange(of: workspace.tool) { _, tool in
             if tool == .supports { partPanel = .supports }
             if tool == .holes { partPanel = .holes }
@@ -223,6 +253,71 @@ struct WorkspaceView: View {
         }
     }
 
+    private func refreshPrepareEstimate() async {
+        let revision = workspace.plateRevision
+        let objects = workspace.visibleObjects
+        guard !objects.isEmpty, !objects.contains(where: \.hollowIsPending) else { return }
+        let material = workspace.material
+        let plans = !workspace.showSupports || workspace.supportEstimateRevision == revision
+            ? workspace.supportPlacements.map(\.plan) : nil
+        let sliced = preview.estimates(for: revision)
+        guard sliced.volume == nil || sliced.seconds == nil else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(180))
+            let worker = Task.detached(priority: .utility) { () throws -> PrepareEstimate? in
+                let thickness = material?.layerHeight ?? 0.05
+                guard thickness.isFinite, (0.01...0.2).contains(thickness) else { return nil }
+                var height = 0.0
+                for object in objects {
+                    try Task.checkCancellation()
+                    let bounds = object.worldBounds
+                    guard BuildPlate.contains(bounds) else { return nil }
+                    height = max(height, Double(bounds.maximum.z) + SupportScene.lift(for: object, defaults: nil))
+                }
+                guard height.isFinite, height <= Double(BuildPlate.size.z) + 0.001 else { return nil }
+                let seconds = PrintEstimate.seconds(layers: max(1, Int(ceil(height / thickness))), material: material)
+                let volume = try plans.map { plans in
+                    let modelVolume = try PrintEstimate.modelMillilitres(objects)
+                    return modelVolume + plans.reduce(0) { $0 + SLASupports.volume($1) }
+                }
+                return PrepareEstimate(revision: revision, seconds: seconds, volume: volume)
+            }
+            let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, workspace.plateRevision == revision else { return }
+            prepareEstimate = result
+        } catch {
+            // A newer plate or a tab switch cancels the old estimate.
+        }
+    }
+
+    private var prepareEstimateView: some View {
+        let revision = workspace.plateRevision
+        let sliced = preview.estimates(for: revision)
+        let quick = prepareEstimate?.revision == revision ? prepareEstimate : nil
+        let volume = (sliced.volume ?? quick?.volume).map {
+            "\($0.formatted(.number.precision(.fractionLength(0...2)))) mL"
+        } ?? "—"
+        let time = (sliced.seconds ?? quick?.seconds).map {
+            Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
+        } ?? "—"
+        return VStack(spacing: 20) {
+            estimateMetric("Resin estimate", symbol: "drop", value: volume)
+                .help("Approximate resin use including supports. Preview accounts for overlapping parts and drain holes when slicing.")
+            estimateMetric("Print time estimate", symbol: "clock", value: time)
+                .help("Approximate print time from layer count and resin settings.")
+        }
+    }
+
+    private func estimateMetric(_ label: String, symbol: String, value: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol).interfaceFont(16)
+            Text(value).interfaceFont(11).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+    }
+
     private let partRailMargin: CGFloat = 12
     private var partRailMetrics: ViewportToolbarMetrics { .init(interfaceSize: interfaceSize) }
     private var partRailGripHeight: CGFloat { 18 + interfaceSize.extra }
@@ -232,13 +327,19 @@ struct WorkspaceView: View {
             + partRailMetrics.height(for: PartInspectorPanel.allCases.count)
     }
 
+    private func bottomOverlayClearance(onRight: Bool) -> CGFloat {
+        let height = onRight ? (workspace.visibleObjects.isEmpty ? 0 : estimateHeight)
+                             : (showsTransformGuide ? guideHeight : 0)
+        return height > 0 ? height + viewportCornerInset : 0
+    }
+
     private func canDockRailOnRight(in size: CGSize) -> Bool {
-        size.height >= cameraControlsBottom + partRailHeight + 2 * partRailMargin
+        size.height >= cameraControlsBottom + partRailHeight + 2 * partRailMargin + bottomOverlayClearance(onRight: true)
     }
 
     private func railOrigin(in size: CGSize, onRight: Bool, top: CGFloat) -> CGPoint {
         let minimumY = onRight ? cameraControlsBottom + partRailMargin : partRailMargin
-        let maximumY = max(minimumY, size.height - partRailHeight - partRailMargin)
+        let maximumY = max(minimumY, size.height - partRailHeight - partRailMargin - bottomOverlayClearance(onRight: onRight))
         let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - partRailMetrics.width / 2 : partRailMargin
         return CGPoint(x: x, y: min(maximumY, max(minimumY, top)))
     }
@@ -250,9 +351,9 @@ struct WorkspaceView: View {
             let origin = railOrigin(in: size, onRight: onRight, top: partRailTop)
             let rightEdge = railOrigin(in: size, onRight: true, top: partRailTop).x
             let translation = partRailDrag?.translation ?? .zero
-            let dragOrigin = railOrigin(in: size, onRight: false, top: origin.y + translation.height)
             let x = min(max(partRailMargin, rightEdge), max(partRailMargin, origin.x + translation.width))
-            let y = partRailDrag == nil ? origin.y : dragOrigin.y
+            let y = min(max(partRailMargin, size.height - partRailHeight - partRailMargin),
+                        max(partRailMargin, origin.y + translation.height))
             let cardWidth: CGFloat = 244
 
             ZStack(alignment: .topLeading) {

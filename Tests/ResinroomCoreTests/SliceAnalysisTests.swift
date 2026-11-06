@@ -49,6 +49,18 @@ final class SliceAnalysisTests: XCTestCase {
         XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerLitre: 0))
         XCTAssertNil(PrintEstimate.cost(millilitres: 50,pricePerLitre: -.infinity))
     }
+    func testQuickResinEstimateAccountsForScaleAndVisibility() throws {
+        let block = Mesh.calibrationBlock()
+        let original = SceneObject(name: "Original", mesh: block)
+        var scaled = SceneObject(name: "Scaled copy", mesh: block)
+        scaled.transform.position = [60, 0, 25]
+        scaled.transform.scale = 0.5
+        var hidden = SceneObject(name: "Hidden", mesh: block)
+        hidden.isVisible = false
+
+        XCTAssertEqual(try PrintEstimate.modelMillilitres([original, scaled, hidden]), 27, accuracy: 0.00001)
+    }
+
     func testTimingHasBottomExposureAndScalesWithLayers() {
         XCTAssertEqual(PrintEstimate.seconds(layers: 0,material: nil),0)
         XCTAssertGreaterThan(PrintEstimate.seconds(layers: 1,material: nil),25)

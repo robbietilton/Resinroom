@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 public struct IslandAnalysis: Sendable {
     public let count: Int
@@ -77,6 +78,37 @@ public enum PrintEstimate {
         let bottom = (material?.bottomExposure ?? 25) + value("bott_off_time",2) + motion
         return Double(bottomCount)*bottom + Double(layers-bottomCount)*normal
     }
+    /// A quick geometry estimate before slicing. Drain holes and overlapping solids are resolved by the slicer.
+    public static func modelMillilitres(_ objects: [SceneObject]) throws -> Double {
+        var volumes: [UUID: Double] = [:]
+        func volume(_ mesh: Mesh) throws -> Double {
+            if let cached = volumes[mesh.id] { return cached }
+            let result = try enclosedMillimetresCubed(mesh, checkCancellation: { try Task.checkCancellation() })
+            volumes[mesh.id] = result
+            return result
+        }
+        var total = 0.0
+        for object in objects where object.isVisible {
+            try Task.checkCancellation()
+            let outer = try volume(object.mesh)
+            let inner = try object.innerShell.map(volume) ?? 0
+            total += max(0, outer - inner) * Double(abs(simd_determinant(object.transform.matrix))) / 1000
+        }
+        return total
+    }
+
+    /// Source-local coordinates keep the signed tetrahedron sum stable for far-from-origin CAD meshes.
+    static func enclosedMillimetresCubed(_ mesh: Mesh, checkCancellation: () throws -> Void) throws -> Double {
+        let center = SIMD3<Double>(mesh.bounds.center)
+        func vertex(_ i: Int) -> SIMD3<Double> { SIMD3<Double>(mesh.positions[Int(mesh.indices[i])]) - center }
+        var sixVolume = 0.0
+        for i in stride(from: 0, to: mesh.indices.count, by: 3) {
+            if i.isMultiple(of: 12_288) { try checkCancellation() }
+            sixVolume += simd_dot(vertex(i), simd_cross(vertex(i + 1), vertex(i + 2)))
+        }
+        return abs(sixVolume) / 6
+    }
+
     public static func millilitres(_ raster: LayerRaster, pitchX: Double, pitchY: Double, thickness: Double) -> Double {
         raster.coveredPixels*pitchX*pitchY*thickness/1000
     }

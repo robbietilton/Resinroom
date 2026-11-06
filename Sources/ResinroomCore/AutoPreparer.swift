@@ -92,19 +92,9 @@ public enum AutoPreparer {
         }
         var prepared:([SceneObject],SLASupports.Plan)?
         var bestScore=Double.infinity
-        // Stable signed-volume proxy, computed in source-local coordinates to
-        // avoid precision loss for CAD models far from their source origin.
-        let modelVolume=max(1,objects.reduce(0.0) { total,object in
-            let mesh=object.mesh,center=mesh.bounds.center
-            var sixVolume=0.0
-            for i in stride(from:0,to:mesh.indices.count,by:3) {
-                let p=(0..<3).map { k -> SIMD3<Double> in
-                    let v=mesh.positions[Int(mesh.indices[i+k])]-center
-                    return SIMD3(Double(v.x),Double(v.y),Double(v.z))
-                }
-                sixVolume += simd_dot(p[0],simd_cross(p[1],p[2]))
-            }
-            return total+abs(sixVolume)/6000*Double(abs(simd_determinant(object.transform.matrix)))
+        let modelVolume = max(1, try objects.reduce(0.0) { total, object in
+            let volume = try PrintEstimate.enclosedMillimetresCubed(object.mesh, checkCancellation: check)
+            return total + volume * Double(abs(simd_determinant(object.transform.matrix))) / 1000
         })
         var lastFailure="No fitting orientation produced complete support contacts."
         var bestHasCoverage=false,completeLayouts=0

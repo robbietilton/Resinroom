@@ -50,6 +50,11 @@ final class PrintPreview: ObservableObject {
     private var rendering = false
     private var generation = UUID()
 
+    func estimates(for revision: UUID) -> (seconds: Double?, volume: Double?) {
+        guard plateRevision == revision, plate != nil else { return (nil, nil) }
+        return (estimatedSeconds, estimatedVolume)
+    }
+
     func slicePlate(objects: [SceneObject], material: MaterialProfile?, settings: SLASupports.Settings?, revision: UUID) {
         guard plateRevision != revision || (plate == nil && !isOpening) else { return }
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
