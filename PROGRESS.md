@@ -2045,3 +2045,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Dark-mode Objects selection uses sRGB #1B1B1B. Updates has a fixed header on the shared Settings background.
 - The header material picker opens a bounded popover with a pinned search field and a scrolling list. Search is case-insensitive, matches terms across the profile label, and supports Enter to choose the first match. Project-saved materials and Material Details remain available.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-appearance-material-build.log`. Relaunched for manual verification of Appearance at all sizes, material search, and Updates header styling.
+
+### Interface size coverage and material alignment (2026-11-05, Codex)
+
+- Small, Medium, and Large now size the floating part and camera icons and their hit targets. Right docking accounts for the camera stack height. The orientation cube geometry remains fixed.
+- The top transform fields scale their native editor text, dimensions, units, axis marks, and live readouts. The material selector aligns directly after the slash at all sizes.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-interface-control-sizing-build.log`. Relaunched for manual review of size switching and docking.

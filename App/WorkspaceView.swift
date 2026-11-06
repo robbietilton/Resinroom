@@ -224,20 +224,22 @@ struct WorkspaceView: View {
     }
 
     private let partRailMargin: CGFloat = 12
-    private let partRailGripHeight: CGFloat = 18
+    private var partRailMetrics: ViewportToolbarMetrics { .init(interfaceSize: interfaceSize) }
+    private var partRailGripHeight: CGFloat { 18 + interfaceSize.extra }
+    private var cameraControlsBottom: CGFloat { ViewportView.cameraControlsBottom(metrics: partRailMetrics) }
     private var partRailHeight: CGFloat {
-        partRailGripHeight + ViewportToolbarMetrics.spacing
-            + ViewportToolbarMetrics.height(for: PartInspectorPanel.allCases.count)
+        partRailGripHeight + partRailMetrics.spacing
+            + partRailMetrics.height(for: PartInspectorPanel.allCases.count)
     }
 
     private func canDockRailOnRight(in size: CGSize) -> Bool {
-        size.height >= ViewportView.cameraControlsBottom + partRailHeight + 2 * partRailMargin
+        size.height >= cameraControlsBottom + partRailHeight + 2 * partRailMargin
     }
 
     private func railOrigin(in size: CGSize, onRight: Bool, top: CGFloat) -> CGPoint {
-        let minimumY = onRight ? ViewportView.cameraControlsBottom + partRailMargin : partRailMargin
+        let minimumY = onRight ? cameraControlsBottom + partRailMargin : partRailMargin
         let maximumY = max(minimumY, size.height - partRailHeight - partRailMargin)
-        let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - ViewportToolbarMetrics.width / 2 : partRailMargin
+        let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - partRailMetrics.width / 2 : partRailMargin
         return CGPoint(x: x, y: min(maximumY, max(minimumY, top)))
     }
 
@@ -257,7 +259,7 @@ struct WorkspaceView: View {
                 if let partPanel {
                     PartCardLayout(
                         viewport: size,
-                        origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + ViewportToolbarMetrics.width + 8,
+                        origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailMetrics.width + 8,
                                         y: origin.y),
                         cardWidth: cardWidth, margin: partRailMargin
                     ) {
@@ -280,8 +282,8 @@ struct WorkspaceView: View {
 
     private func partToolRail(size: CGSize, origin: CGPoint, onRight: Bool) -> some View {
         let foreground = Color.primary
-        let shape = RoundedRectangle(cornerRadius: ViewportToolbarMetrics.cornerRadius)
-        return VStack(spacing: ViewportToolbarMetrics.spacing) {
+        let shape = RoundedRectangle(cornerRadius: partRailMetrics.cornerRadius)
+        return VStack(spacing: partRailMetrics.spacing) {
             partRailGrip
                 .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("prepareViewport"))
                     .updating($partRailDrag) { value, state, _ in state = value }
@@ -301,9 +303,9 @@ struct WorkspaceView: View {
                     Image(panel.iconName)
                         .renderingMode(.template)
                         .resizable()
-                        .frame(width: 16, height: 16)
+                        .frame(width: 16 + interfaceSize.extra, height: 16 + interfaceSize.extra)
                         .foregroundStyle(foreground)
-                        .frame(width: ViewportToolbarMetrics.buttonWidth, height: ViewportToolbarMetrics.buttonHeight)
+                        .frame(width: partRailMetrics.buttonWidth, height: partRailMetrics.buttonHeight)
                 }
                 .buttonStyle(SurfaceButtonStyle(
                     background: partPanel == panel ? foreground.opacity(0.17) : .clear,
@@ -313,7 +315,7 @@ struct WorkspaceView: View {
                 .accessibilityAddTraits(partPanel == panel ? .isSelected : [])
             }
         }
-        .padding(ViewportToolbarMetrics.padding)
+        .padding(partRailMetrics.padding)
         .background(AppTheme.background, in: shape)
         .overlay { shape.strokeBorder(AppTheme.propertySeparator).allowsHitTesting(false) }
         .contextMenu {
@@ -332,7 +334,7 @@ struct WorkspaceView: View {
             }
         }
         .foregroundStyle(Color.primary.opacity(0.55))
-        .frame(width: ViewportToolbarMetrics.buttonWidth, height: partRailGripHeight)
+        .frame(width: partRailMetrics.buttonWidth, height: partRailGripHeight)
         .contentShape(Rectangle())
         .onHover { hovering in
             guard hovering != partRailGripHovered else { return }
@@ -444,7 +446,7 @@ struct WorkspaceView: View {
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
             if workspace.tool.isTransform && !workspace.selectedObjects.isEmpty {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
-                    .frame(width: 284, alignment: .leading)
+                    .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
             }
             Spacer(minLength: 0)
             if !workspace.selection.isEmpty {
@@ -977,7 +979,7 @@ struct HeaderMaterialControl: View {
                 Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
             }
             .foregroundStyle(.secondary)
-            .frame(maxWidth: 240)
+            .frame(maxWidth: 240, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1192,6 +1194,7 @@ private struct SupportToolPanel: View {
 
 /// The fixed row shares the existing numeric editor and G/R/S readout.
 private struct TransformToolbarInputs: View {
+    @Environment(\.interfaceSize) private var interfaceSize
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
 
@@ -1203,14 +1206,14 @@ private struct TransformToolbarInputs: View {
                     case .move(let delta):
                         ForEach(0..<3) { axis in readout(delta[axis], unit: "mm", axis: axis) }
                     case .rotate(let radians):
-                        Text(workspace.transformConstraint).font(.caption).foregroundStyle(.secondary)
+                        Text(workspace.transformConstraint).interfaceFont(11).foregroundStyle(.secondary)
                         readout(radians * 180 / .pi, unit: "°")
                     case .scale(let factor):
                         let factors = SIMD3<Float>(repeating: 1) + workspace.transformMask * (factor - 1)
                         ForEach(0..<3) { axis in readout(factors[axis] * 100, unit: "%", axis: axis) }
                     }
                 } else {
-                    Text("Enter a valid value").font(.caption).foregroundStyle(.secondary)
+                    Text("Enter a valid value").interfaceFont(11).foregroundStyle(.secondary)
                 }
             }
             .accessibilityLabel("Live \(tool.rawValue) transform")
@@ -1219,34 +1222,36 @@ private struct TransformToolbarInputs: View {
                 .id(object.id)
         } else {
             Text("\(workspace.selectedObjects.count) parts selected")
-                .font(.caption).foregroundStyle(.secondary)
+                .interfaceFont(11).foregroundStyle(.secondary)
         }
     }
 
     private func readout(_ number: Float, unit: String, axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
-            .font(.system(size: 11, design: .monospaced))
+            .font(.system(size: 11 + interfaceSize.extra, design: .monospaced))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 8)
-            .frame(height: 26)
+            .frame(height: 26 + 2 * interfaceSize.extra)
             .background(AppTheme.panelInputBackground.opacity(0.8), in: RoundedRectangle(cornerRadius: 7))
             .modifier(AxisInputMarker(axis: axis))
     }
 }
 
 private struct AxisInputMarker: ViewModifier {
+    @Environment(\.interfaceSize) private var interfaceSize
     let axis: Int?
     func body(content: Content) -> some View {
         content.overlay(alignment:.leading) {
             if let axis {
                 RoundedRectangle(cornerRadius:1).fill([Color.red,.green,.blue][axis])
-                    .frame(width:2,height:12).padding(.leading,2).allowsHitTesting(false)
+                    .frame(width: 2, height: 12 + interfaceSize.extra).padding(.leading,2).allowsHitTesting(false)
             }
         }
     }
 }
 struct TransformBar: View {
+    @Environment(\.interfaceSize) private var interfaceSize
     let object: SceneObject
     let tool: TransformTool
     let apply: (Transform) -> Void
@@ -1292,14 +1297,15 @@ struct TransformBar: View {
     private func axisLabel(_ axis: Int) -> some View {
         Text(["X","Y","Z"][axis]).interfaceFont(10, weight: .bold)
             .foregroundStyle([Color.red,.green,.blue][axis])
-            .fixedSize().frame(width:12).layoutPriority(1)
+            .fixedSize().frame(width: 12 + interfaceSize.extra).layoutPriority(1)
     }
     private func field(_ value: Float,axis: Int,unit: String?,commit: @escaping (Float) -> Void) -> some View {
         HStack(spacing:3) {
             CommitTransformField(value:value,commit:commit)
             if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
         }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
-            .frame(width:insetAxisMarkers ? nil : 64,height:insetAxisMarkers ? 26 : 22)
+            .frame(width: insetAxisMarkers ? nil : 64 + 4 * interfaceSize.extra,
+                   height: (insetAxisMarkers ? 26 : 22) + 2 * interfaceSize.extra)
             .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
             .modifier(PanelInputSurface(backgroundOpacity:insetAxisMarkers ? 0.8 : 1))
             .modifier(AxisInputMarker(axis:insetAxisMarkers ? axis : nil))
@@ -1308,13 +1314,15 @@ struct TransformBar: View {
 
 /// Commit a complete number when editing ends, including Tab/click focus changes.
 private struct CommitTransformField: NSViewRepresentable {
+    @Environment(\.interfaceSize) private var interfaceSize
+    private var fontSize: CGFloat { NSFont.smallSystemFontSize + interfaceSize.extra }
     let value: Float
     let commit: (Float) -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
         field.isBezeled = false; field.drawsBackground = false
-        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.font = .systemFont(ofSize: fontSize)
         field.textColor = .labelColor; field.focusRingType = .exterior
         field.delegate = context.coordinator
         field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
@@ -1329,6 +1337,7 @@ private struct CommitTransformField: NSViewRepresentable {
     }
     func updateNSView(_ field: NSTextField,context: Context) {
         context.coordinator.parent = self
+        if field.font?.pointSize != fontSize { field.font = .systemFont(ofSize: fontSize) }
         // Keep incomplete numbers (minus sign, decimal point, etc.) intact while typing.
         if field.currentEditor() == nil {
             field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))

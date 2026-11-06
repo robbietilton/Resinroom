@@ -564,15 +564,16 @@ struct SidebarResizeDrag {
     }
 }
 
-enum ViewportToolbarMetrics {
-    static let width: CGFloat = 38
-    static let padding: CGFloat = 4
-    static let spacing: CGFloat = 3
-    static let buttonWidth = width - 2 * padding
-    static let buttonHeight: CGFloat = 29
-    static let cornerRadius: CGFloat = 10
+struct ViewportToolbarMetrics {
+    let interfaceSize: InterfaceSize
+    let padding: CGFloat = 4
+    let spacing: CGFloat = 3
+    let cornerRadius: CGFloat = 10
+    var buttonWidth: CGFloat { 30 + 2 * interfaceSize.extra }
+    var buttonHeight: CGFloat { 29 + 2 * interfaceSize.extra }
+    var width: CGFloat { buttonWidth + 2 * padding }
 
-    static func height(for buttonCount: Int) -> CGFloat {
+    func height(for buttonCount: Int) -> CGFloat {
         CGFloat(buttonCount) * buttonHeight + CGFloat(max(0, buttonCount - 1)) * spacing + 2 * padding
     }
 }
