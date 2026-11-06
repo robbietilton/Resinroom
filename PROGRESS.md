@@ -2128,3 +2128,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## One press starts the active tool's keyboard transform (Claude, 2026-11-06)
 
 - The guide said "G G Transform" because a first press only opened the old floating transform panel, which no longer exists (inputs live in the toolbar). Now G/R/S for the tool already in use starts the keyboard transform at once; another tool's key still switches to that tool first. Guide reads "[G] Move", "[R] Rotate", "[S] Scale". `check-transform-shortcuts.swift` updated for the rule, and its stand-in workspace gained the stubs it was missing (it did not compile before).
+- G/R/S with nothing selected now pick the tool (no beep) and never start a transform; axis keys still need a selection.

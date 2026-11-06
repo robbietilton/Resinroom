@@ -613,7 +613,12 @@ final class ViewportView: MTKView {
             if !event.isARepeat { workspace.transformPanel = nil }
             return true
         }
-        guard !workspace.selectedObjects.isEmpty else { return false }
+        guard !workspace.selectedObjects.isEmpty else {
+            // With nothing selected the keys still pick the tool, ready for the next selection.
+            guard let operation = modalOperation(event) else { return false }
+            if !event.isARepeat { workspace.tool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale) }
+            return true
+        }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool.isTransform,
            event.modifierFlags.intersection([.command,.control,.option]).isEmpty {

@@ -114,7 +114,10 @@ ShortcutSettings.shared.preferences = .init()
 h.workspace!.transformPanel = nil
 precondition(!h.key("g",mods:.command) && h.workspace!.transformPanel == nil)
 h.workspace!.selection = []
-precondition(!h.key("g"))
+precondition(h.key("r") && h.workspace!.tool == .rotate && h.starts.isEmpty,"With nothing selected, a tool key picks the tool")
+precondition(h.key("r") && h.starts.isEmpty,"and never starts a transform")
+precondition(!h.key("x"),"Axis keys need a selection")
+h.workspace!.tool = .move
 h.workspace!.selection = [1]; h.workspace!.busyMessage = "Busy"
 precondition(!h.key("g"))
 h.workspace!.busyMessage = nil; h.isSlicePreview = true
