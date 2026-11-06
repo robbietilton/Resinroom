@@ -89,12 +89,6 @@ struct KeyboardSettingsView: View {
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
 
-    private var accentColor: Binding<Color> {
-        Binding(get: { AppTheme.accentColor(settings.accent) }, set: { color in
-            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-            settings.accent = SIMD4(Float(rgb.redComponent), Float(rgb.greenComponent), Float(rgb.blueComponent), 1)
-        })
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -112,14 +106,6 @@ struct AppearanceSettingsView: View {
                 }
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
-            }
-            SettingsSection(title: "Accent color") {
-                HStack {
-                    ColorPicker("Accent color", selection: accentColor, supportsOpacity: false)
-                        .labelsHidden()
-                    Button("Reset Accent") { settings.accent = AppTheme.defaultAccent }
-                        .disabled(settings.accent == AppTheme.defaultAccent)
-                }
             }
         }
         .interfaceFont(12)

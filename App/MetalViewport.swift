@@ -1545,9 +1545,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(plateLabel,index: 1)
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
-        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = []) {
+        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             u.accent = linearAccent
+            u.holes.y = warm ? 1 : 0 // NERV: parts and supports lit in yellow, orange and red.
             if !holes.isEmpty {
                 // Each hole hides the part inside it, so it looks cut without changing the mesh.
                 var values = holes.prefix(64).flatMap { [SIMD4($0.start,$0.radius),SIMD4($0.end,0)] }
@@ -1649,12 +1650,13 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         let objectColor = SIMD4<Float>(0.38,0.38,0.38,1)
+        let warmLight = AppTheme.isNerv
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
             var physical = object; physical.transform.position.z += plateDrop
             let color: SIMD4<Float> = !BuildPlate.contains(physical.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
             let holes = holeCylinders[object.id]?.cylinders ?? []
-            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes)
+            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && color == objectColor)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             // The cavity is only seen through a hole or an opening.
@@ -1689,7 +1691,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 guard let mesh = cache[supports.mesh.id] else { continue }
                 var placement = matrix_identity_float4x4
                 placement.columns.3 = SIMD4(supports.translation,1)
-                uniforms(placement,color)
+                uniforms(placement,color,warm: warmLight)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
@@ -2289,6 +2291,14 @@ final class Renderer: NSObject, MTKViewDelegate {
         if (more) albedo = mix(albedo,float3(0.18,0.62,0.30),0.7);
         if (none) albedo = mix(albedo,float3(0.85,0.18,0.16),0.7);
         float3 lit = albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w;
+        if (u.holes.y > 0.5 && !more && !none) {
+            // NERV: same brightness, coloured by it. Shadows red, mid-tones orange, lit faces yellow.
+            float3 w = float3(0.2126,0.7152,0.0722);
+            float g = dot(lit,w), t = clamp(g/0.42,0.0,1.0);
+            float3 hue = t < 0.5 ? mix(float3(0.6,0.02,0.0),float3(1.0,0.3,0.02),t*2.0)
+                                 : mix(float3(1.0,0.3,0.02),float3(1.0,0.78,0.1),t*2.0-1.0);
+            lit = hue*(g/max(dot(hue,w),0.001));
+        }
         if (u.brush.w > 0) {
             // Unlit, about 2.5 pixels wide, so it reads the same on a shadowed underside as on a bright wall.
             float d = distance(in.worldPosition,u.brush.xyz);
@@ -2305,6 +2315,15 @@ final class Renderer: NSObject, MTKViewDelegate {
 @MainActor
 final class OrientationCubeView: NSView {
     weak var viewport: ViewportView?
+    /// NERV: each face keeps its brightness and takes a hue from it, red when dark to yellow when bright.
+    static func warm(_ color: NSColor) -> NSColor {
+        guard let c = color.usingColorSpace(.sRGB) else { return color }
+        let g = 0.2126*c.redComponent + 0.7152*c.greenComponent + 0.0722*c.blueComponent
+        let t = min(1, max(0, (g-0.2)/0.5))
+        let r = 0.75+0.25*t, gr = 0.12+0.6*t*t, b = 0.02+0.06*t
+        let scale = g / max(0.2126*r + 0.7152*gr + 0.0722*b, 0.001)
+        return NSColor(srgbRed: min(1,r*scale), green: min(1,gr*scale), blue: min(1,b*scale), alpha: c.alphaComponent)
+    }
     private var yaw: Float = 0.65, pitch: Float = 0.65
     private var hovered: ViewCube.Face?
     private let scale: Float = 14
@@ -2367,7 +2386,7 @@ final class OrientationCubeView: NSView {
             case .left: color = NSColor(calibratedWhite: 0.40, alpha: 1)
             case .right: color = NSColor(calibratedWhite: 0.22, alpha: 1)
             }
-            color.setFill(); path.fill()
+            (AppTheme.isNerv ? Self.warm(color) : color).setFill(); path.fill()
             let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
             if projection.face == hovered {
                 let inset = NSBezierPath()
@@ -2375,7 +2394,8 @@ final class OrientationCubeView: NSView {
                 inset.move(to: corners[0])
                 for corner in corners.dropFirst() { inset.line(to: corner) }
                 inset.close()
-                NSColor(calibratedWhite: 0.65, alpha: 1).setFill(); inset.fill()
+                let highlight = NSColor(calibratedWhite: 0.65, alpha: 1)
+                (AppTheme.isNerv ? Self.warm(highlight) : highlight).setFill(); inset.fill()
             }
         }
         for marker in markers where marker.3 >= 0 { drawMarker(marker) }

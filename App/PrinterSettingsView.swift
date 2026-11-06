@@ -54,7 +54,7 @@ struct PrinterSettingsView: View {
                         if config.id == store.selectedID {
                             Text("Selected").interfaceFont(10, weight: .medium).foregroundStyle(.secondary)
                                 .padding(.horizontal,7).padding(.vertical,3)
-                                .background(AppTheme.label.opacity(0.07),in:Capsule())
+                                .background(Color.primary.opacity(0.07),in:Capsule())
                         }
                     }
                     Text(config.model.rawValue).interfaceFont(12).foregroundStyle(.secondary)

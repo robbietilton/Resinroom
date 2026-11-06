@@ -10,6 +10,14 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "NERV" } }
     var colorScheme: ColorScheme { self == .light ? .light : .dark }
+    /// Each mode has its own accent: orange in Dark, blue in Light, yellow in NERV.
+    var accent: SIMD4<Float> {
+        switch self {
+        case .dark: AppTheme.defaultAccent
+        case .light: SIMD4(0.0, 0.48, 1.0, 1)
+        case .nerv: SIMD4(1.0, 0.8, 0.0, 1)
+        }
+    }
 }
 
 enum InterfaceSize: String, CaseIterable, Identifiable {
@@ -68,19 +76,12 @@ final class AppearanceSettings: ObservableObject {
     @Published var interfaceSize: InterfaceSize {
         didSet { UserDefaults.standard.set(interfaceSize.rawValue, forKey: "interfaceSize") }
     }
-    @Published var accent: SIMD4<Float> {
-        didSet { UserDefaults.standard.set([Double(accent.x), Double(accent.y), Double(accent.z)], forKey: "interfaceAccent") }
-    }
+    var accent: SIMD4<Float> { mode.accent }
 
     init() {
         let defaults = UserDefaults.standard
         interfaceSize = defaults.string(forKey: "interfaceSize").flatMap(InterfaceSize.init(rawValue:)) ?? .small
-        if let channels = defaults.array(forKey: "interfaceAccent") as? [Double],
-           channels.count == 3, channels.allSatisfy({ (0...1).contains($0) }) {
-            accent = SIMD4(Float(channels[0]), Float(channels[1]), Float(channels[2]), 1)
-        } else {
-            accent = AppTheme.defaultAccent
-        }
+        defaults.removeObject(forKey: "interfaceAccent") // The accent now comes with the colour mode.
         mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
         apply()
     }
@@ -109,12 +110,6 @@ enum AppTheme {
     }
     static var isLight: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "light" }
     static var isNerv: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "nerv" }
-    /// NERV turns each dark grey into an amber of about the same brightness, so contrast between surfaces holds:
-    /// black stays black, and lighter greys (selected, hovered, separators) glow orange like the NERV screens.
-    static func nervSurface(_ grey: CGFloat) -> NSColor {
-        NSColor(srgbRed: min(1, grey * 1.3 / 255), green: min(1, grey * 0.72 / 255),
-                blue: min(1, grey * 0.28 / 255), alpha: 1)
-    }
     static let background = surface(light: 246, dark: 0)
     static let panelHeader = surface(light: 231, dark: 26)
     static let panelBackground = surface(light: 255, dark: 21)
@@ -126,7 +121,6 @@ enum AppTheme {
     static let controlTint = surface(light: 92, dark: 112)
     static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if dark, isNerv { return nervSurface(27) }
         let value: CGFloat = (dark ? 27 : 184) / 255
         return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
     })
@@ -134,7 +128,7 @@ enum AppTheme {
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     static let propertySeparatorHover = surface(light: 192, dark: 56)
     static let warning = Color(nsColor: .systemYellow)
-    static let subtleSurface = label.opacity(0.08)
+    static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor.white.withAlphaComponent(0.24)
@@ -163,7 +157,6 @@ enum AppTheme {
     private static func surface(light: CGFloat, dark: CGFloat) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            if isDark, isNerv { return nervSurface(dark) }
             return NSColor(calibratedWhite: (isDark ? dark : light) / 255, alpha: 1)
         })
     }

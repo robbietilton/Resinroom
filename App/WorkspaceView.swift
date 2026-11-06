@@ -917,7 +917,7 @@ private struct PreparationCountdown: ViewModifier {
             .overlay(alignment: .bottom) {
                 GeometryReader { geometry in
                     Rectangle()
-                        .fill(AppTheme.label.opacity(0.32))
+                        .fill(Color.primary.opacity(0.32))
                         .frame(width: geometry.size.width * remaining)
                 }
                 .frame(height: 2)
@@ -1009,7 +1009,7 @@ private struct TransformKeyGuide: View {
                 ForEach(Array(keys.enumerated()),id:\.offset) { _,key in
                     Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
                         .padding(.horizontal,4).frame(minWidth:16,minHeight:16)
-                        .background(AppTheme.label.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
+                        .background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
                 }
             }.frame(minWidth:instant ? 54 : nil,alignment:.leading)
             Text(title)
@@ -1189,7 +1189,7 @@ struct HeaderMaterialControl: View {
             .foregroundStyle(missing ? AppTheme.warning : AppTheme.label)
             .opacity(missing || hovered || isOpen ? 1 : 0.7)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(missing ? AppTheme.warning.opacity(0.12) : AppTheme.label.opacity(hovered || isOpen ? 0.08 : 0),
+            .background(missing ? AppTheme.warning.opacity(0.12) : Color.primary.opacity(hovered || isOpen ? 0.08 : 0),
                         in: RoundedRectangle(cornerRadius: 7))
             .frame(maxWidth: 256, alignment: .leading)
             .contentShape(Rectangle())
