@@ -574,7 +574,7 @@ struct WorkspaceView: View {
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 8)
-        .background(selected ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(selected ? AppTheme.objectSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             guard renamingObject != object.id else { return }

@@ -2022,3 +2022,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - The Objects resize hit area overlaps the panel edge so the right border sits flush with the viewport and the footer line meets it. Import uses a tray-and-arrow icon.
 - The Objects list draws its own neutral selection with single click, Command-click, Shift-range selection, arrow navigation, and Command-A. Visibility painting and renaming remain available. Auto-Prepare toasts stay up for 4 seconds on success or 8 seconds when review is needed, followed by the existing fade.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-toolbar-final-build.log`. Manual check pending for the border joins, camera controls, and focused list interactions.
+
+### Darker Objects selection and borders (2026-11-05, Codex)
+
+- Selected Objects rows use a dedicated dark-mode #2B2B2B fill. The shared border token is now #1E1E1E in dark mode, keeping the dividers and both viewport rails consistent. Light-mode equivalents were darkened slightly.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-darker-borders-build.log`. Relaunched for visual review.

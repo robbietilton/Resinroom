@@ -44,7 +44,8 @@ enum AppTheme {
     static let controlPressed = surface(light: 210, dark: 51)
     static let controlSelection = surface(light: 190, dark: 74)
     static let controlTint = surface(light: 92, dark: 112)
-    static let propertySeparator = surface(light: 214, dark: 36)
+    static let objectSelection = surface(light: 184, dark: 43)
+    static let propertySeparator = surface(light: 207, dark: 30)
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     static let propertySeparatorHover = surface(light: 192, dark: 56)
     static let warning = Color(nsColor: .systemYellow)
