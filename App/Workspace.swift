@@ -278,25 +278,6 @@ final class Workspace: ObservableObject {
         selectedStep = .holes
         tool = .holes
     }
-    /// The step the panel's delete button acts on, if the part still has it. Supports can't be deleted, only turned off.
-    var deletableStep: PartStep? {
-        guard let step = selectedStep, let part = supportEditTarget else { return nil }
-        switch step {
-        case .hollow: return part.adjustments.hollow == nil ? nil : step
-        case .holes: return part.adjustments.holes == nil ? nil : step
-        }
-    }
-    func deleteSelectedStep() {
-        guard let step = deletableStep, let id = supportEditTarget?.id else { return }
-        editAdjustments(of: id) { adjustments in
-            switch step {
-            case .hollow: adjustments.hollow = nil
-            case .holes: adjustments.holes = nil
-            }
-        }
-        if step == .holes, tool == .holes { confirmSupportEdits() }
-        selectedStep = nil
-    }
     /// Adds a hole where the part was clicked, or removes one that was clicked on.
     func toggleHole(on id: UUID, at local: SIMD3<Float>, outward: SIMD3<Float>) {
         guard tool == .holes, let object = supportEditTarget, object.id == id,

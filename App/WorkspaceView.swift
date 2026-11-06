@@ -982,10 +982,8 @@ private struct PartStepsView: View {
                     switch step {
                     case .hollow:
                         hollowSettings(part)
-                        if part.adjustments.hollow != nil { removeStep }
                     case .holes:
-                        holeSettings(enabled: part.adjustments.holes?.enabled == true)
-                        if part.adjustments.holes != nil { removeStep }
+                        holeSettings(part)
                     }
                 } else {
                     Text("Select one object to edit this step.")
@@ -1024,16 +1022,6 @@ private struct PartStepsView: View {
         .disabled(part == nil)
     }
 
-    private var removeStep: some View {
-        Button("Remove \(title)") {
-            workspace.selectedStep = step
-            workspace.deleteSelectedStep()
-        }
-        .buttonStyle(.plain)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
     private func hollowSettings(_ part: SceneObject) -> some View {
         let hollow = part.adjustments.hollow ?? PartAdjustments.Hollow()
         return VStack(alignment: .leading, spacing: 8) {
@@ -1054,8 +1042,9 @@ private struct PartStepsView: View {
         }
     }
 
-    private func holeSettings(enabled: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func holeSettings(_ part: SceneObject) -> some View {
+        let enabled = part.adjustments.holes?.enabled == true
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Size").interfaceFont(11).foregroundStyle(.secondary)
                 Slider(value: $workspace.holeDiameter, in: 1...10, step: 0.5).controlSize(.small).labelsHidden()
@@ -1067,6 +1056,15 @@ private struct PartStepsView: View {
                 Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 EditToolConfirmation(workspace: workspace)
+                if part.adjustments.holes?.items.isEmpty == false {
+                    Button {
+                        workspace.editAdjustments(of: part.id) { $0.holes?.items.removeAll() }
+                    } label: {
+                        Text("Clear holes").interfaceFont(12)
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                    }
+                    .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground))
+                }
             }
         }
     }
