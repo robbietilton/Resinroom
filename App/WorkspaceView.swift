@@ -34,6 +34,7 @@ struct WorkspaceView: View {
     @State private var guideHeight: CGFloat = 0
     @State private var estimateHeight: CGFloat = 0
     @State private var prepareEstimate: PrepareEstimate?
+    @State private var lastEstimateValues: EstimateValues?
     private let viewportCornerInset: CGFloat = 20
 
     private struct EstimateRequest: Equatable {
@@ -45,6 +46,12 @@ struct WorkspaceView: View {
         let revision: UUID
         let seconds: Double
         let volume: Double?
+    }
+
+    private struct EstimateValues: Equatable {
+        let document: UUID
+        var seconds: Double?
+        var volume: Double?
     }
 
     private var showsTransformGuide: Bool {
@@ -190,7 +197,8 @@ struct WorkspaceView: View {
                     if !workspace.visibleObjects.isEmpty {
                         prepareEstimateView
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { estimateHeight = $0 }
-                            .padding(viewportCornerInset)
+                            .frame(width: 2 * ViewportView.cameraButtonCenterFromRight)
+                            .padding(.bottom, viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
                     if let summary = workspace.preparationSummary,
@@ -239,6 +247,9 @@ struct WorkspaceView: View {
         .task(id: EstimateRequest(revision: workspace.plateRevision,
                                   supportsReady: !workspace.showSupports || workspace.supportEstimateRevision == workspace.plateRevision)) {
             await refreshPrepareEstimate()
+        }
+        .onChange(of: currentEstimateValues, initial: true) { _, values in
+            lastEstimateValues = estimateValues(retaining: values)
         }
         .onChange(of: workspace.tool) { _, tool in
             if tool == .supports { partPanel = .supports }
@@ -290,16 +301,31 @@ struct WorkspaceView: View {
         }
     }
 
-    private var prepareEstimateView: some View {
+    private var currentEstimateValues: EstimateValues? {
+        guard !workspace.visibleObjects.isEmpty else { return nil }
         let revision = workspace.plateRevision
         let sliced = preview.estimates(for: revision)
         let quick = prepareEstimate?.revision == revision ? prepareEstimate : nil
-        let volume = (sliced.volume ?? quick?.volume).map {
-            "\($0.formatted(.number.precision(.fractionLength(0...2)))) mL"
-        } ?? "—"
-        let time = (sliced.seconds ?? quick?.seconds).map {
+        return EstimateValues(document: workspace.documentRevision,
+                              seconds: sliced.seconds ?? quick?.seconds,
+                              volume: sliced.volume ?? quick?.volume)
+    }
+
+    private func estimateValues(retaining current: EstimateValues?) -> EstimateValues? {
+        guard var current else { return nil }
+        if let lastEstimateValues, lastEstimateValues.document == current.document {
+            current.seconds = current.seconds ?? lastEstimateValues.seconds
+            current.volume = current.volume ?? lastEstimateValues.volume
+        }
+        return current
+    }
+
+    private var prepareEstimateView: some View {
+        let values = estimateValues(retaining: currentEstimateValues)
+        let volume = values?.volume.map { "\($0.formatted(.number.precision(.fractionLength(0...2)))) mL" }
+        let time = values?.seconds.map {
             Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
-        } ?? "—"
+        }
         return VStack(spacing: 20) {
             estimateMetric("Resin estimate", symbol: "drop", value: volume)
                 .help("Approximate resin use including supports. Preview accounts for overlapping parts and drain holes when slicing.")
@@ -308,14 +334,15 @@ struct WorkspaceView: View {
         }
     }
 
-    private func estimateMetric(_ label: String, symbol: String, value: String) -> some View {
+    private func estimateMetric(_ label: String, symbol: String, value: String?) -> some View {
         VStack(spacing: 6) {
             Image(systemName: symbol).interfaceFont(16)
-            Text(value).interfaceFont(11).monospacedDigit().foregroundStyle(.secondary)
+            Text(value ?? " ").interfaceFont(11).monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
-        .accessibilityValue(value)
+        .accessibilityValue(value ?? "Calculating")
     }
 
     private let partRailMargin: CGFloat = 12
