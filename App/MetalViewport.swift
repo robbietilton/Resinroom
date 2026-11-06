@@ -956,7 +956,7 @@ private final class CameraNavigationButton: NSButton {
             NSColor.black.setFill(); glint.fill()
             return true
         }
-        return scaledIcon(image, by: 14.0 / 17.0)
+        return scaledIcon(image, by: 12.5 / 17.0)
     }
     private static func scaledIcon(_ source: NSImage, by ratio: CGFloat) -> NSImage {
         let size = NSSize(width: source.size.width * ratio, height: source.size.height * ratio)

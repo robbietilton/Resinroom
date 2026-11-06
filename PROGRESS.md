@@ -2051,3 +2051,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Small, Medium, and Large now size the floating part and camera icons and their hit targets. Right docking accounts for the camera stack height. The orientation cube geometry remains fixed.
 - The top transform fields scale their native editor text, dimensions, units, axis marks, and live readouts. The material selector aligns directly after the slash at all sizes.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-interface-control-sizing-build.log`. Relaunched for manual review of size switching and docking.
+
+### X-Ray icon optical sizing (2026-11-05, Codex)
+
+- Reduced the X-Ray glyph by about 11% at every interface size. The camera button keeps its existing hit target and position.
+- Use Small (the default) as the reference for future visual feedback unless the user specifies another size.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-xray-icon-size-build.log`. Relaunched for visual review.
