@@ -9,6 +9,14 @@ struct WorkspaceView: View {
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = true
     @State private var partPanel: PartInspectorPanel?
+    @GestureState private var partRailDrag: DragGesture.Value?
+    @State private var showingPartRailAppearance = false
+    @AppStorage("partRailDockRight") private var partRailDockRight = false
+    @AppStorage("partRailTop") private var partRailTop = 12.0
+    @AppStorage("partRailBackground") private var partRailBackground = ""
+    @AppStorage("partRailShadow") private var partRailShadow = 0.0
+    @AppStorage("partRailStrokeEnabled") private var partRailStrokeEnabled = false
+    @AppStorage("partRailStroke") private var partRailStroke = ""
     @State private var renamingObject: UUID?
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
@@ -132,20 +140,20 @@ struct WorkspaceView: View {
                     }
                     if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
                         partInspector
-                            .padding(12)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                     if workspace.tool.isTransform, !workspace.selection.isEmpty, workspace.busyMessage == nil {
                         TransformKeyGuide(tool:workspace.tool,instant:workspace.instantTransformActive,
                                           panelOpen:workspace.transformPanel != nil)
-                            .padding(20).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
+                            .padding(20)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                                   alignment: partRailDockRight ? .bottomLeading : .bottomTrailing)
                             .allowsHitTesting(false)
                     }
                     if let summary = workspace.preparationSummary,
                        summary.revision == workspace.plateRevision,
                        workspace.busyMessage == nil, workspace.operationNotice == nil {
                         preparationResult(summary)
-                            .modifier(PreparationCountdown(duration: summary.reviewCount > 0 ? 4 : 1) {
+                            .modifier(PreparationCountdown(duration: summary.reviewCount > 0 ? 6 : 3) {
                                 guard workspace.preparationSummary?.id == summary.id else { return }
                                 workspace.dismissPreparationSummary()
                             })
@@ -174,7 +182,9 @@ struct WorkspaceView: View {
                             .padding(.bottom, prepareMessageBottomInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .coordinateSpace(name: "prepareViewport")
             }
         }
         .onChange(of: workspace.tool) { _, tool in
@@ -190,40 +200,181 @@ struct WorkspaceView: View {
         }
     }
 
-    private var partInspector: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(spacing: 3) {
-                ForEach(PartInspectorPanel.allCases) { panel in
-                    Button {
-                        NSApp.keyWindow?.makeFirstResponder(nil)
-                        if workspace.tool.editsPart { workspace.confirmSupportEdits() }
-                        partPanel = partPanel == panel ? nil : panel
-                    } label: {
-                        Image(panel.iconName)
-                            .renderingMode(.template)
-                            .resizable()
-                            .frame(width: 16, height: 16)
-                            .frame(width: 30, height: 29)
-                    }
-                    .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, hoverBackground: AppTheme.controlPressed))
-                    .background(partPanel == panel ? AppTheme.controlPressed : .clear,
-                                in: RoundedRectangle(cornerRadius: 6))
-                    .help(panel.rawValue)
-                    .accessibilityLabel(panel.rawValue)
-                    .accessibilityAddTraits(partPanel == panel ? .isSelected : [])
-                }
-            }
-            .padding(4)
-            .background(AppTheme.panelBackground.opacity(0.9), in: RoundedRectangle(cornerRadius: 10))
+    private let partRailMargin: CGFloat = 12
+    private let partRailWidth: CGFloat = 38
+    private let partRailButtonHeight: CGFloat = 29
+    private let partRailGripHeight: CGFloat = 18
+    private let partRailSpacing: CGFloat = 3
+    private let partRailPadding: CGFloat = 4
+    private var partRailHeight: CGFloat {
+        partRailGripHeight + CGFloat(PartInspectorPanel.allCases.count) * (partRailButtonHeight + partRailSpacing)
+            + 2 * partRailPadding
+    }
 
-            if let partPanel {
-                ViewThatFits(in: .vertical) {
-                    partSettings(partPanel).fixedSize(horizontal: false, vertical: true)
-                    ScrollView { partSettings(partPanel) }
+    private func canDockRailOnRight(in size: CGSize) -> Bool {
+        size.height >= ViewportView.cameraControlsBottom + partRailHeight + 2 * partRailMargin
+    }
+
+    private func railOrigin(in size: CGSize, onRight: Bool, top: CGFloat) -> CGPoint {
+        let minimumY = onRight ? ViewportView.cameraControlsBottom + partRailMargin : partRailMargin
+        let maximumY = max(minimumY, size.height - partRailHeight - partRailMargin)
+        let x = onRight ? size.width - ViewportView.cameraButtonCenterFromRight - partRailWidth / 2 : partRailMargin
+        return CGPoint(x: x, y: min(maximumY, max(minimumY, top)))
+    }
+
+    private var partInspector: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let onRight = partRailDockRight && canDockRailOnRight(in: size)
+            let origin = railOrigin(in: size, onRight: onRight, top: partRailTop)
+            let rightEdge = railOrigin(in: size, onRight: true, top: partRailTop).x
+            let translation = partRailDrag?.translation ?? .zero
+            let dragOrigin = railOrigin(in: size, onRight: false, top: origin.y + translation.height)
+            let x = min(max(partRailMargin, rightEdge), max(partRailMargin, origin.x + translation.width))
+            let y = partRailDrag == nil ? origin.y : dragOrigin.y
+            let cardWidth: CGFloat = 244
+
+            ZStack(alignment: .topLeading) {
+                if let partPanel {
+                    ViewThatFits(in: .vertical) {
+                        partSettings(partPanel).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { partSettings(partPanel) }
+                    }
+                    .frame(width: cardWidth)
+                    .frame(maxHeight: max(1, size.height - origin.y - partRailMargin), alignment: .top)
+                    .offset(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailWidth + 8,
+                            y: origin.y)
+                    .opacity(partRailDrag == nil ? 1 : 0)
+                    .allowsHitTesting(partRailDrag == nil)
                 }
-                .frame(width: 244)
+                partToolRail(size: size, origin: origin, onRight: onRight)
+                    .offset(x: x, y: y)
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        }
+    }
+
+    private func partToolRail(size: CGSize, origin: CGPoint, onRight: Bool) -> some View {
+        let foreground = partRailForeground
+        let shape = RoundedRectangle(cornerRadius: 10)
+        return VStack(spacing: partRailSpacing) {
+            partRailGrip
+                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("prepareViewport"))
+                    .updating($partRailDrag) { value, state, _ in state = value }
+                    .onEnded { value in
+                        let dockRight = value.location.x >= size.width / 2 && canDockRailOnRight(in: size)
+                        partRailDockRight = dockRight
+                        partRailTop = railOrigin(in: size, onRight: dockRight,
+                                                 top: origin.y + value.translation.height).y
+                    })
+
+            ForEach(PartInspectorPanel.allCases) { panel in
+                Button {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    if workspace.tool.editsPart { workspace.confirmSupportEdits() }
+                    partPanel = partPanel == panel ? nil : panel
+                } label: {
+                    Image(panel.iconName)
+                        .renderingMode(.template)
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                        .foregroundStyle(foreground)
+                        .frame(width: partRailWidth - 2 * partRailPadding, height: partRailButtonHeight)
+                }
+                .buttonStyle(SurfaceButtonStyle(
+                    background: partPanel == panel ? foreground.opacity(0.17) : .clear,
+                    cornerRadius: 6, hoverBackground: foreground.opacity(0.24)))
+                .help(panel.rawValue)
+                .accessibilityLabel(panel.rawValue)
+                .accessibilityAddTraits(partPanel == panel ? .isSelected : [])
             }
         }
+        .padding(partRailPadding)
+        .background(railColor(partRailBackground, fallback: AppTheme.panelBackground.opacity(0.9)), in: shape)
+        .overlay {
+            if partRailStrokeEnabled {
+                shape.strokeBorder(railColor(partRailStroke, fallback: AppTheme.propertySeparatorHover))
+                    .allowsHitTesting(false)
+            }
+        }
+        .shadow(color: .black.opacity(partRailShadow * 0.65), radius: partRailShadow * 14,
+                x: 0, y: partRailShadow * 5)
+        .contextMenu {
+            Button("Toolbar Appearance…") { showingPartRailAppearance = true }
+            Button("Dock on Left") { partRailDockRight = false }.disabled(!onRight)
+            Button("Dock on Right") { partRailDockRight = true }
+                .disabled(onRight || !canDockRailOnRight(in: size))
+        }
+        .popover(isPresented: $showingPartRailAppearance, arrowEdge: onRight ? .trailing : .leading) {
+            partRailAppearance
+        }
+    }
+
+    private var partRailGrip: some View {
+        VStack(spacing: 2) {
+            ForEach(0..<2) { _ in
+                HStack(spacing: 2) {
+                    ForEach(0..<3) { _ in Circle().frame(width: 2, height: 2) }
+                }
+            }
+        }
+        .foregroundStyle(partRailForeground.opacity(0.55))
+        .frame(width: partRailWidth - 2 * partRailPadding, height: partRailGripHeight)
+        .contentShape(Rectangle())
+        .help("Drag to move the toolbar. Right-click for appearance.")
+        .accessibilityLabel("Move part toolbar")
+    }
+
+    private var partRailAppearance: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Toolbar Appearance").font(.headline)
+            ColorPicker("Background", selection: railColorBinding($partRailBackground, fallback: AppTheme.panelBackground),
+                        supportsOpacity: false)
+            HStack {
+                Text("Shadow")
+                Slider(value: $partRailShadow, in: 0...1).accessibilityLabel("Shadow strength")
+                Text(partRailShadow == 0 ? "None" : partRailShadow.formatted(.percent.precision(.fractionLength(0))))
+                    .monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+            }
+            Toggle("Stroke", isOn: $partRailStrokeEnabled)
+            if partRailStrokeEnabled {
+                ColorPicker("Stroke color", selection: railColorBinding($partRailStroke, fallback: AppTheme.propertySeparatorHover),
+                            supportsOpacity: false)
+            }
+            Divider()
+            Button("Reset Appearance") {
+                partRailBackground = ""
+                partRailShadow = 0
+                partRailStrokeEnabled = false
+                partRailStroke = ""
+            }
+        }
+        .padding(16)
+        .frame(width: 254)
+    }
+
+    private var partRailForeground: Color {
+        guard let rgb = UInt32(partRailBackground, radix: 16) else { return .primary }
+        let lightness = 0.2126 * Double((rgb >> 16) & 255)
+            + 0.7152 * Double((rgb >> 8) & 255) + 0.0722 * Double(rgb & 255)
+        return lightness > 150 ? .black : .white
+    }
+
+    private func railColor(_ hex: String, fallback: Color) -> Color {
+        guard let rgb = UInt32(hex, radix: 16) else { return fallback }
+        return Color(red: Double((rgb >> 16) & 255) / 255,
+                     green: Double((rgb >> 8) & 255) / 255,
+                     blue: Double(rgb & 255) / 255)
+    }
+
+    private func railColorBinding(_ hex: Binding<String>, fallback: Color) -> Binding<Color> {
+        Binding(get: { railColor(hex.wrappedValue, fallback: fallback) }, set: { color in
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+            let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map {
+                Int((min(1, max(0, $0)) * 255).rounded())
+            }
+            hex.wrappedValue = String(format: "%02X%02X%02X", channels[0], channels[1], channels[2])
+        })
     }
 
     @ViewBuilder private func partSettings(_ panel: PartInspectorPanel) -> some View {

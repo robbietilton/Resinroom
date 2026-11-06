@@ -72,6 +72,12 @@ final class ViewportView: MTKView {
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
+    private static let firstCameraButtonBottom: CGFloat = 126
+    private static let cameraButtonStride: CGFloat = 38
+    static let cameraButtonCenterFromRight: CGFloat = 54
+    static var cameraControlsBottom: CGFloat {
+        firstCameraButtonBottom + CGFloat(CameraNavigationButton.Action.allCases.count - 1) * cameraButtonStride
+    }
     func installOrientationCube() {
         transformOverlay.wantsLayer = true
         addSubview(transformOverlay)
@@ -95,7 +101,11 @@ final class ViewportView: MTKView {
         let content = interactionRect
         orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
         for (index, button) in navigationButtons.enumerated() {
-            button.frame = NSRect(x: max(content.minX,content.maxX-70),y: content.maxY-126-CGFloat(index)*38,width: 32,height: 32)
+            button.frame = NSRect(
+                x: max(content.minX, content.maxX - Self.cameraButtonCenterFromRight - 16),
+                y: content.maxY - Self.firstCameraButtonBottom - CGFloat(index) * Self.cameraButtonStride,
+                width: 32, height: 32
+            )
         }
     }
     func updateCameraControls() {

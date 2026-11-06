@@ -1996,3 +1996,10 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - The Auto-Prepare result and processing message now share a 50 pt bottom inset. A 2 pt edge timer drains over 1 second for a clean result or 4 seconds when review is needed, followed by a 0.2 second fade. The timer is canceled with the view and guarded by result ID. Review issues consumes the toast and opens Preview.
 - Validation: arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log: `/private/tmp/resinroom-prepare-toast-timer-build.log`.
+
+### Dockable part toolbar and live appearance controls (2026-11-05, Codex)
+
+- The Supports, Hollow, and Holes rail has a six-dot grip. Drag it vertically or across the viewport to dock below the camera controls. The dock side and height persist, and the settings card opens toward the viewport center.
+- Right-click the rail and choose Toolbar Appearance to preview the background, shadow strength (zero turns it off), and optional stroke color. Settings persist, and Reset Appearance restores the theme background with shadow and stroke off.
+- The Auto-Prepare result timer now drains over 3 seconds for success or 6 seconds for results needing review, followed by the existing fade.
+- Validation via arm64 Release build (`bash Scripts/build.sh`) and `git diff --check` passed. Build log at `/private/tmp/resinroom-part-rail-build.log`. Manual check pending for drag and docking, live appearance changes, and toast timing.
