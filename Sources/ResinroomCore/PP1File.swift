@@ -139,6 +139,17 @@ public struct LayerRaster: Sendable {
         }
         return maxX < 0 ? nil : (minX, minY, maxX, maxY)
     }
+    /// A piece of the layer, max-pooled by `factor` like `downsampled`. For showing a zoomed slice sharply.
+    public func region(columns: Range<Int>, rows: Range<Int>, factor: Int) -> LayerRaster {
+        let c = columns.clamped(to: 0..<width), r = rows.clamped(to: 0..<height), f = max(factor, 1)
+        let w = max((c.count + f - 1) / f, 1), h = max((r.count + f - 1) / f, 1)
+        var out = [UInt8](repeating: 0, count: w * h)
+        for y in r {
+            let row = y * width, outRow = ((y - r.lowerBound) / f) * w
+            for x in c where pixels[row + x] > out[outRow + (x - c.lowerBound) / f] { out[outRow + (x - c.lowerBound) / f] = pixels[row + x] }
+        }
+        return LayerRaster(width: w, height: h, pixels: out)
+    }
     /// Max-pooled reduction for display, so thin features stay visible. `factor` pixels collapse to one.
     public func downsampled(factor: Int) -> LayerRaster {
         let f = max(factor, 1), w = (width + f - 1) / f, h = (height + f - 1) / f

@@ -116,7 +116,7 @@ public struct MeshSlicer: Sendable {
     /// coverage mapped to 4-bit grey.
     static func rasterize(_ segments: [Segment], discs: [Disc], raster: PlateRaster, subrows n: Int) -> EncodedLayer {
         let lines = raster.height * n, pitch = raster.pitchY / Double(n)
-        let sub = PlateRaster(width: 1, height: lines, pitchX: 1, pitchY: pitch)
+        let sub = PlateRaster(width: 1, height: lines, pitchX: 1, pitchY: pitch, centerY: raster.centerY)
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: lines)
         for s in segments where s.p.y != s.q.y {
             let winding = s.weight // Downward edges are left boundaries of CCW outlines.
@@ -161,7 +161,8 @@ public struct MeshSlicer: Sendable {
             for k in 0..<n {
                 for (x0, x1) in filled(row * n + k) {
                     // Pixel-space coordinates; each sub-row contributes 1/n of a pixel's height.
-                    let a = max(x0 / raster.pitchX + half, 0), b = min(x1 / raster.pitchX + half, Double(raster.width))
+                    let a = max((x0 - raster.centerX) / raster.pitchX + half, 0)
+                    let b = min((x1 - raster.centerX) / raster.pitchX + half, Double(raster.width))
                     guard b > a else { continue }
                     let first = Int(a), last = min(Int(b.rounded(.up)) - 1, raster.width - 1)
                     for c in first...last { coverage[c] += (min(b, Double(c + 1)) - max(a, Double(c))) / Double(n) }

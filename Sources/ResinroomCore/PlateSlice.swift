@@ -41,6 +41,20 @@ public struct PlateSlice: Sendable {
         }
         count = layers
     }
+    /// One layer of just `region`, as sharp as `maxPixels` across the longer side allows (never finer than the
+    /// P1's own pixel). For showing a zoomed slice: the plate-wide `layer` stays coarse for speed.
+    public func detail(_ index: Int, region: PlateRect, maxPixels: Int = 2400) throws -> LayerRaster {
+        guard (0..<count).contains(index) else { throw ModelError.invalid("Layer is outside the sliced plate.") }
+        let w = max(region.x1 - region.x0, 0.1), h = max(region.y1 - region.y0, 0.1)
+        let pitch = max(w / Double(maxPixels), h / Double(maxPixels), 0.017)
+        let detail = PlateRaster(width: Int((w / pitch).rounded(.up)), height: Int((h / pitch).rounded(.up)),
+                                 pitchX: pitch, pitchY: pitch,
+                                 centerX: (region.x0 + region.x1) / 2, centerY: (region.y0 + region.y1) / 2)
+        let z = (Double(index)+0.5)*thickness
+        let encoded = slicer.layer(index, thickness: thickness, raster: detail, antialias: true,
+                                   lift: lift, discs: supports?.discs(at: z) ?? [])
+        return try PW0.decode(encoded.image, width: detail.width, height: detail.height)
+    }
     public func layer(_ index: Int) throws -> LayerRaster {
         guard (0..<count).contains(index) else { throw ModelError.invalid("Layer is outside the sliced plate.") }
         let z = (Double(index)+0.5)*thickness

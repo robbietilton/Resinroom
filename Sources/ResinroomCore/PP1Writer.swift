@@ -8,22 +8,27 @@ import ImageIO
 public struct PlateRaster: Sendable {
     public let width: Int, height: Int
     public let pitchX: Double, pitchY: Double // mm
+    /// The plate point at the image's centre, in mm. Zero for the LCD; a detail view centres on what it shows.
+    public let centerX: Double, centerY: Double
     public init(machine: PP1File.Machine) {
         width = machine.resolutionX; height = machine.resolutionY
         pitchX = machine.pixelX / 1000; pitchY = machine.pixelY / 1000
+        centerX = 0; centerY = 0
     }
-    public init(width: Int, height: Int, pitchX: Double, pitchY: Double) {
+    public init(width: Int, height: Int, pitchX: Double, pitchY: Double, centerX: Double = 0, centerY: Double = 0) {
         self.width = width; self.height = height; self.pitchX = pitchX; self.pitchY = pitchY
+        self.centerX = centerX; self.centerY = centerY
     }
     /// Pixels whose centres fall in [a, b) mm along one axis.
-    func span(_ a: Double, _ b: Double, pitch: Double, count: Int) -> Range<Int> {
-        let lo = Int((a / pitch + Double(count) / 2 - 0.5).rounded(.up)), hi = Int((b / pitch + Double(count) / 2 - 0.5).rounded(.up))
+    func span(_ a: Double, _ b: Double, pitch: Double, count: Int, center: Double) -> Range<Int> {
+        let lo = Int(((a - center) / pitch + Double(count) / 2 - 0.5).rounded(.up))
+        let hi = Int(((b - center) / pitch + Double(count) / 2 - 0.5).rounded(.up))
         return max(lo, 0)..<min(max(hi, 0), count)
     }
-    public func columns(_ x0: Double, _ x1: Double) -> Range<Int> { span(x0, x1, pitch: pitchX, count: width) }
-    public func rows(_ y0: Double, _ y1: Double) -> Range<Int> { span(y0, y1, pitch: pitchY, count: height) }
-    public func x(column: Int) -> Double { (Double(column) - Double(width) / 2) * pitchX }
-    public func y(row: Int) -> Double { (Double(row) - Double(height) / 2) * pitchY }
+    public func columns(_ x0: Double, _ x1: Double) -> Range<Int> { span(x0, x1, pitch: pitchX, count: width, center: centerX) }
+    public func rows(_ y0: Double, _ y1: Double) -> Range<Int> { span(y0, y1, pitch: pitchY, count: height, center: centerY) }
+    public func x(column: Int) -> Double { (Double(column) - Double(width) / 2) * pitchX + centerX }
+    public func y(row: Int) -> Double { (Double(row) - Double(height) / 2) * pitchY + centerY }
 }
 
 /// Axis-aligned rectangle on the build plate, in mm.

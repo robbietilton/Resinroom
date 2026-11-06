@@ -31,7 +31,11 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var image: CGImage?
     /// The part of the plate with anything on it, as fractions of the slice image (x across, y by row).
     /// The slice view frames this instead of the whole plate. Nil until known.
-    @Published private(set) var contentRect: CGRect?
+    @Published private(set) var contentRect: CGRect? { didSet { if contentRect != oldValue { requestRender() } } }
+    /// The shown layer again, sharp, for just the zoomed area. The plate-wide `image` is coarse so slicing and
+    /// checks stay fast; this one is drawn on top of it. `detailRect` is where it sits, like `contentRect`.
+    @Published private(set) var detailImage: CGImage?
+    @Published private(set) var detailRect: CGRect?
     @Published private(set) var renderedIndex: Int?
     @Published private(set) var litPixels: Int?
     @Published private(set) var isOpening = false
@@ -63,6 +67,7 @@ final class PrintPreview: ObservableObject {
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
         plate = nil; file = nil; image = nil; sourceURL = nil; thumbnail = nil; plateError = nil; contentRect = nil
+        detailImage = nil; detailRect = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
         renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
@@ -114,6 +119,7 @@ final class PrintPreview: ObservableObject {
 
     func open(_ url: URL) {
         plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil; contentRect = nil
+        detailImage = nil; detailRect = nil
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocations = []; issueCount = 0; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
@@ -228,17 +234,28 @@ final class PrintPreview: ObservableObject {
         }
     }
 
+    /// The zoomed area with room to spare, so the view's own margin stays inside the sharp part.
+    private var detailArea: CGRect? {
+        guard let content = contentRect else { return nil }
+        let plate = aspect
+        let margin = max(6, max(content.width * plate.width, content.height * plate.height) * 0.2) // mm
+        let area = content.insetBy(dx: -margin / plate.width, dy: -margin / plate.height)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return area.isNull || area.width <= 0 || area.height <= 0 ? nil : area
+    }
+
     private func requestRender() {
         guard !rendering, layerCount > 0, (0..<layerCount).contains(layerIndex) else { return }
-        let file = file, plate = plate
+        let file = file, plate = plate, area = detailArea, plateSize = aspect
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], [SIMD2<Double>]), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], [SIMD2<Double>], CGImage?, CGRect?), Error> in
                 Result {
                     let raster: LayerRaster
+                    var full: LayerRaster?
                     if let plate { raster = try plate.layer(index) }
-                    else if let file { raster = try file.layer(index).downsampled(factor: 8) }
+                    else if let file { full = try file.layer(index); raster = full!.downsampled(factor: 8) }
                     else { throw CancellationError() }
                     let previous: LayerRaster?
                     if index == 0 { previous = nil }
@@ -249,18 +266,46 @@ final class PrintPreview: ObservableObject {
                     let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
                     let locations = islands.regions.map { SIMD2((Double($0.sampleX) + 0.5) / Double(raster.width),
                                                                (Double($0.sampleY) + 0.5) / Double(raster.height)) }
-                    return (Self.image(raster, islands:islands.mask),raster.litPixels,warnings,locations)
+                    var detail: CGImage?
+                    if let area {
+                        // Sharp pixels for the zoomed area: re-sliced finely for a plate, cut from the full
+                        // layer for an opened file. Islands found on the coarse layer stay red.
+                        let sharp: LayerRaster
+                        if let plate {
+                            let w = Double(plateSize.width), h = Double(plateSize.height)
+                            sharp = try plate.detail(index, region: PlateRect(x0: (area.minX - 0.5) * w, y0: (area.minY - 0.5) * h,
+                                                                              x1: (area.maxX - 0.5) * w, y1: (area.maxY - 0.5) * h))
+                        } else if let full {
+                            let columns = Int(area.minX * Double(full.width))..<Int((area.maxX * Double(full.width)).rounded(.up))
+                            let rows = Int(area.minY * Double(full.height))..<Int((area.maxY * Double(full.height)).rounded(.up))
+                            sharp = full.region(columns: columns, rows: rows, factor: max(1, (max(columns.count, rows.count) + 2399) / 2400))
+                        } else { throw CancellationError() }
+                        var mask: [UInt8] = []
+                        if !islands.mask.isEmpty {
+                            mask = [UInt8](repeating: 0, count: sharp.width * sharp.height)
+                            for y in 0..<sharp.height {
+                                let cy = min(Int((area.minY + (Double(y) + 0.5) / Double(sharp.height) * area.height) * Double(raster.height)), raster.height - 1)
+                                for x in 0..<sharp.width {
+                                    let cx = min(Int((area.minX + (Double(x) + 0.5) / Double(sharp.width) * area.width) * Double(raster.width)), raster.width - 1)
+                                    mask[y * sharp.width + x] = islands.mask[cy * raster.width + cx]
+                                }
+                            }
+                        }
+                        detail = Self.image(sharp, islands: mask)
+                    }
+                    return (Self.image(raster, islands:islands.mask),raster.litPixels,warnings,locations,detail,detail == nil ? nil : area)
                 }
             }.value
             rendering = false
             guard generation == revision else { requestRender(); return }
             switch result {
-            case .success(let (image,lit,warnings,location)):
+            case .success(let (image,lit,warnings,location,detail,detailArea)):
                 guard layerIndex == index else { requestRender(); return }
                 currentIslandLocations = location
                 self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
+                detailImage = detail; detailRect = detailArea
             case .failure(let error):
-                image = nil; currentIslandLocations = []; renderedIndex = index
+                image = nil; detailImage = nil; detailRect = nil; currentIslandLocations = []; renderedIndex = index
                 currentIssues = ["Layer cannot be analyzed: "+error.localizedDescription]
                 errorMessage = error.localizedDescription
             }
@@ -457,6 +502,13 @@ struct PrintPreviewView: View {
                     Image(decorative:image,scale:1).resizable().interpolation(.none)
                         .frame(width: frame.size.width, height: frame.size.height)
                         .scaleEffect(x:1,y:-1).position(frame.center)
+                    if let detail = preview.detailImage, let area = preview.detailRect {
+                        Image(decorative: detail, scale: 1).resizable().interpolation(.medium)
+                            .frame(width: area.width * frame.size.width, height: area.height * frame.size.height)
+                            .scaleEffect(x:1,y:-1)
+                            .position(x: frame.origin.x + area.midX * frame.size.width,
+                                      y: frame.origin.y + (1 - area.midY) * frame.size.height)
+                    }
                     if preview.renderedIndex == preview.layerIndex,
                        preview.currentIssues.contains(where: { $0.contains("screen edge") }) {
                         Rectangle().stroke(AppTheme.warning,lineWidth:1.5)
@@ -485,6 +537,7 @@ struct PrintPreviewView: View {
             }
         }.background(Color.black)
         .frame(minWidth:180,minHeight:200)
+        .modifier(LayerScroll(preview: preview))
         .environment(\.colorScheme, .dark)
     }
     private func jumpToIssue(_ issue:PrintPreview.Issue) {
@@ -884,6 +937,30 @@ private struct PreviewIssueRow: View {
         .padding(.horizontal, -8)
         .accessibilityLabel(title + ", " + detail)
         .accessibilityHint("Review this issue")
+    }
+}
+
+/// Scrolling over the slice steps through layers, like dragging the layer slider. Small trackpad movements
+/// add up, so one layer moves for a short swipe rather than for every tiny event.
+private struct LayerScroll: ViewModifier {
+    let preview: PrintPreview
+    @State private var hovering = false
+    @State private var monitor: Any?
+    @State private var pending: CGFloat = 0
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering = $0; pending = 0 }
+            .onAppear {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+                    guard hovering else { return event }
+                    let step: CGFloat = event.hasPreciseScrollingDeltas ? 8 : 1
+                    pending += event.scrollingDeltaY
+                    let layers = Int(pending / step)
+                    if layers != 0 { preview.step(layers); pending -= CGFloat(layers) * step }
+                    return nil
+                }
+            }
+            .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
     }
 }
 

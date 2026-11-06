@@ -26,6 +26,20 @@ final class MeshSlicerTests: XCTestCase {
         XCTAssertEqual(slicer.layer(800, thickness: 0.05, raster: raster).litPixels, 0) // Above the part.
     }
 
+    func testOffCentreRasterShowsTheRightPartOfThePlate() throws {
+        // The block spans x -15...15 and y -10...10. A 20 mm wide raster centred on x 10 sees x 0...20.
+        let slicer = try MeshSlicer(objects: [SceneObject(name: "block", mesh: .calibrationBlock())])
+        let shifted = PlateRaster(width: 200, height: 300, pitchX: 0.1, pitchY: 0.1, centerX: 10, centerY: 0)
+        let layer = slicer.layer(10, thickness: 0.05, raster: shifted)
+        let b = try XCTUnwrap(layer.bounds)
+        XCTAssertEqual(b.x0, 0, accuracy: 1e-9, "Clipped at this view's left edge")
+        XCTAssertEqual(b.x1, 15, accuracy: 1e-9)
+        XCTAssertEqual(b.y0, -10, accuracy: 1e-9); XCTAssertEqual(b.y1, 10, accuracy: 1e-9)
+        XCTAssertEqual(layer.litPixels, 150 * 200)
+        let smooth = slicer.layer(10, thickness: 0.05, raster: shifted, antialias: true)
+        XCTAssertEqual(smooth.litPixels, 150 * 200, "Antialiased rows and columns use the same centre")
+    }
+
     func testHoleStaysOpenAndOverlapsMerge() throws {
         // Frame: 20 × 20 outer, 10 × 10 inward-wound inner (a correctly oriented through-hole).
         let outer = SceneObject(name: "outer", mesh: try box([20, 20, 5]))
