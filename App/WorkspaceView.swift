@@ -503,7 +503,7 @@ struct WorkspaceView: View {
             objectsList
             AppTheme.propertySeparator.frame(height: 1)
             HStack {
-                Button(action: workspace.chooseImport) { Image(systemName: "tray.and.arrow.down") }
+                Button(action: workspace.chooseImport) { ImportTrayIcon() }
                     .help("Import a model (\(shortcuts.title(.importModel)))").accessibilityLabel("Import model")
                     .disabled(workspace.busyMessage != nil)
                 Button(action: workspace.duplicate) { Image(systemName: "plus.square.on.square") }.help("Duplicate selected into nearby free space (⌘D)")
@@ -615,6 +615,31 @@ struct WorkspaceView: View {
         objectSelectionCursor = id
     }
 
+}
+
+private struct ImportTrayIcon: View {
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 6, y: 4))
+            path.addLine(to: CGPoint(x: 3, y: 4))
+            path.addQuadCurve(to: CGPoint(x: 1, y: 6), control: CGPoint(x: 1, y: 4))
+            path.addLine(to: CGPoint(x: 1, y: 14))
+            path.addQuadCurve(to: CGPoint(x: 3, y: 16), control: CGPoint(x: 1, y: 16))
+            path.addLine(to: CGPoint(x: 15, y: 16))
+            path.addQuadCurve(to: CGPoint(x: 17, y: 14), control: CGPoint(x: 17, y: 16))
+            path.addLine(to: CGPoint(x: 17, y: 6))
+            path.addQuadCurve(to: CGPoint(x: 15, y: 4), control: CGPoint(x: 17, y: 4))
+            path.addLine(to: CGPoint(x: 12, y: 4))
+
+            path.move(to: CGPoint(x: 9, y: 2))
+            path.addLine(to: CGPoint(x: 9, y: 12.5))
+            path.move(to: CGPoint(x: 5.5, y: 9))
+            path.addLine(to: CGPoint(x: 9, y: 12.5))
+            path.addLine(to: CGPoint(x: 12.5, y: 9))
+        }
+        .stroke(style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+        .frame(width: 18, height: 18)
+    }
 }
 
 private struct PartCardLayout: Layout {

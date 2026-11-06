@@ -72,7 +72,6 @@ final class ViewportView: MTKView {
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
-    private let cameraToolbar = CameraToolbarView(frame: .zero)
     private static let cameraToolbarTop: CGFloat = 92
     static let cameraButtonCenterFromRight: CGFloat = 54
     private static var cameraToolbarHeight: CGFloat {
@@ -89,11 +88,10 @@ final class ViewportView: MTKView {
         orientationCube.setAccessibilityRole(.group)
         orientationCube.setAccessibilityLabel("Camera orientation cube")
         addSubview(orientationCube)
-        addSubview(cameraToolbar)
         for action in CameraNavigationButton.Action.allCases {
             let button = CameraNavigationButton(action: action, viewport: self)
             navigationButtons.append(button)
-            cameraToolbar.addSubview(button)
+            addSubview(button)
         }
     }
     override func layout() {
@@ -103,15 +101,12 @@ final class ViewportView: MTKView {
         let content = interactionRect
         orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
         let metrics = ViewportToolbarMetrics.self
-        cameraToolbar.frame = NSRect(
-            x: max(content.minX, content.maxX - Self.cameraButtonCenterFromRight - metrics.width / 2),
-            y: content.maxY - Self.cameraControlsBottom,
-            width: metrics.width, height: Self.cameraToolbarHeight
-        )
+        let left = max(content.minX, content.maxX - Self.cameraButtonCenterFromRight - metrics.width / 2)
+        let top = content.maxY - Self.cameraToolbarTop - metrics.padding
         for (index, button) in navigationButtons.enumerated() {
             button.frame = NSRect(
-                x: metrics.padding,
-                y: metrics.padding + CGFloat(index) * (metrics.buttonHeight + metrics.spacing),
+                x: left + metrics.padding,
+                y: top - metrics.buttonHeight - CGFloat(index) * (metrics.buttonHeight + metrics.spacing),
                 width: metrics.buttonWidth, height: metrics.buttonHeight
             )
         }
@@ -848,27 +843,6 @@ fileprivate final class RelativeMouseDrag {
     }
 }
 // MARK: Camera navigation buttons
-@MainActor
-private final class CameraToolbarView: NSView {
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let radius = ViewportToolbarMetrics.cornerRadius
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                   xRadius: radius - 0.5, yRadius: radius - 0.5)
-        NSColor(AppTheme.background).setFill()
-        outline.fill()
-        NSColor(AppTheme.propertySeparator).setStroke()
-        outline.lineWidth = 1
-        outline.stroke()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-}
-
 /// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
 @MainActor
 private final class CameraNavigationButton: NSButton {
@@ -886,8 +860,6 @@ private final class CameraNavigationButton: NSButton {
         title = ""
         isBordered = false
         imagePosition = .imageOnly
-        wantsLayer = true
-        layer?.cornerRadius = 6
         contentTintColor = AppTheme.textColor.withAlphaComponent(0.7)
         let symbol: String
         let label: String
@@ -948,7 +920,6 @@ private final class CameraNavigationButton: NSButton {
     }
 
     private func updateIconTint() {
-        layer?.backgroundColor = AppTheme.textColor.withAlphaComponent(hovered ? 0.24 : 0).cgColor
         if navigationAction == .xray { updateXRay(enabled:viewport?.workspace?.xrayEnabled ?? false); return }
         contentTintColor = AppTheme.textColor.withAlphaComponent(hovered ? 1 : 0.7)
         needsDisplay = true

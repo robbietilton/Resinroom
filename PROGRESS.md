@@ -2027,3 +2027,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Selected Objects rows use a dedicated dark-mode #2B2B2B fill. The shared border token is now #1E1E1E in dark mode, keeping the dividers and both viewport rails consistent. Light-mode equivalents were darkened slightly.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-darker-borders-build.log`. Relaunched for visual review.
+
+### Floating camera icons and import glyph (2026-11-05, Codex)
+
+- Camera controls use bare, theme-aware icons with opacity-only hover feedback. Their hit targets, size, and placement stay the same.
+- The Objects footer uses a rounded tray outline with a downward arrow entering the gap at the top, following the second reference.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-floating-camera-import-build.log`. Relaunched for visual review.
