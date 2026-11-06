@@ -396,10 +396,13 @@ struct WorkspaceView: View {
 
             ZStack(alignment: .topLeading) {
                 if let partPanel {
+                    let index = PartInspectorPanel.allCases.firstIndex(of: partPanel) ?? 0
+                    let buttonTop = partRailMetrics.padding + partRailGripHeight + partRailMetrics.spacing
+                        + CGFloat(index) * (partRailMetrics.buttonHeight + partRailMetrics.spacing)
                     PartCardLayout(
                         viewport: size,
                         origin: CGPoint(x: onRight ? origin.x - cardWidth - 8 : origin.x + partRailMetrics.width + 8,
-                                        y: origin.y),
+                                        y: origin.y + buttonTop),
                         cardWidth: cardWidth, margin: partRailMargin
                     ) {
                         ViewThatFits(in: .vertical) {

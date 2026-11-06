@@ -2088,3 +2088,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Removed the redundant Hollow removal action. Holes shows a full-width Clear holes button below Cancel and OK once the active part has a hole. Clearing uses the normal undoable edit path and leaves placement enabled.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Relaunched for visual confirmation. Build log at `/private/tmp/resinroom-clear-holes-build.log`.
+
+### Align floating panels to their buttons (2026-11-06, Codex)
+
+- The Supports, Hollow, and Holes panels open level with the top of the corresponding toolbar button. Their existing viewport-fit layout still shifts them upward when space is tight.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-part-panel-alignment-build.log`. Relaunched for visual review.
