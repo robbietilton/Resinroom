@@ -61,8 +61,13 @@ private struct InterfaceFont: ViewModifier {
 extension View {
     /// Text and icons in the colour mode's colours. Set on content, not on a TabView: its toolbar icons
     /// would take the colour resolved for the wrong appearance and vanish in Light.
-    func themedText() -> some View {
-        foregroundStyle(AppTheme.label, AppTheme.secondaryLabel, AppTheme.tertiaryLabel)
+    @ViewBuilder func themedText() -> some View {
+        if AppTheme.isNerv {
+            foregroundStyle(Color(nsColor: AppTheme.nervText), Color(nsColor: AppTheme.nervSecondaryText),
+                            Color(nsColor: AppTheme.nervTertiaryText))
+        } else {
+            self // Dark and Light keep the system's own text styles untouched.
+        }
     }
     func interfaceFont(_ size: CGFloat, weight: Font.Weight? = nil) -> some View {
         modifier(InterfaceFont(size: size, weight: weight))
@@ -150,14 +155,13 @@ enum AppTheme {
     static let nervText = NSColor(srgbRed: 1, green: 0.6, blue: 0.18, alpha: 1)
     static let nervSecondaryText = NSColor(srgbRed: 0.8, green: 0.45, blue: 0.13, alpha: 1)
     static let nervTertiaryText = NSColor(srgbRed: 0.55, green: 0.3, blue: 0.09, alpha: 1)
-    /// Text and icon colours that follow the colour mode. Use these instead of `AppTheme.label` and `AppTheme.secondaryLabel`.
-    static let label = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua && isNerv ? nervText : .labelColor
-    })
-    static let secondaryLabel = Color(nsColor: secondaryTextColor)
-    static let tertiaryLabel = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua && isNerv ? nervTertiaryText : .tertiaryLabelColor
-    })
+    /// Text and icon colours that follow the colour mode: exactly SwiftUI's own `.primary`, `.secondary` and
+    /// `.tertiary` in Dark and Light, NERV orange in NERV. Read when a view is built; views are rebuilt when
+    /// switching into or out of NERV, so a computed value is enough.
+    static var label: Color { isNerv ? Color(nsColor: nervText) : .primary }
+    static var secondaryLabel: Color { isNerv ? Color(nsColor: nervSecondaryText) : .secondary }
+    /// For AppKit text fields: the system label colour, or NERV orange.
+    static var fieldTextColor: NSColor { isNerv ? nervText : .labelColor }
 
     private static func surface(light: CGFloat, dark: CGFloat) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in

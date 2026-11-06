@@ -1604,7 +1604,7 @@ private struct CommitTransformField: NSViewRepresentable {
         field.didFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focusChanged(true) }
         field.isBezeled = false; field.drawsBackground = false
         field.font = .systemFont(ofSize: fontSize)
-        field.textColor = AppTheme.textColor; field.focusRingType = .none
+        field.textColor = AppTheme.fieldTextColor; field.focusRingType = .none
         field.delegate = context.coordinator
         field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
         field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
