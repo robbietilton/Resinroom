@@ -1981,3 +1981,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Active workspace tabs retain the orange accent. Selected controls, switches, focus borders, and native UI tint use neutral theme surfaces. Status and diagnostic colors remain semantic.
 - Replaced the Supports, Hollow, and Holes SF Symbols with the exact SVG geometry from the editable Figma Part step icons. The compact preset uses the native dropdown with an 88 pt neutral field and one trailing chevron. Current custom and mixed labels remain representable.
 - Validation: arm64 Release `bash Scripts/build.sh` passed, `git diff --check` passed, and `assetutil --info` confirmed all three names in the compiled asset catalog. Log: `/private/tmp/resinroom-prepare-polish-build.log`. Next manual check: confirm dropdown rendering and toolbar alignment in the running app.
+
+### Default Light supports (2026-11-05, Codex)
+
+- Newly imported objects and the sample block start with supports enabled and the Light preset, even after editing another object's preset. Existing saved per-object recipes and duplicated recipes remain intact. Last-used support settings still provide the Auto-Prepare starting point.
+- Validation: arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log: `/private/tmp/resinroom-light-supports-build.log`. Manual check: change one part to Heavy, import another, and confirm the new part shows Light and enabled.

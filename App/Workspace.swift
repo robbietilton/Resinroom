@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] {
         didSet {
-            // Every object owns its supports. New ones start from the last-used settings.
+            // Each newly imported object starts with its own Light supports.
             if objects.contains(where: { $0.supports == nil }) { objects = SupportScene.materialized(objects, template: newObjectSupports) }
             syncShells()
             plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections()
@@ -161,7 +161,7 @@ final class Workspace: ObservableObject {
         refreshUndo()
     }
     // Supports preview: settings are saved; the plan follows the plate a moment after each change.
-    /// The preset and values new objects start from. New objects always start with supports on.
+    /// The latest valid support settings used as a starting point for Auto-Prepare.
     @Published var lastUsedSupportSettings: SLASupports.Settings = {
         guard let data = UserDefaults.standard.data(forKey: Workspace.lastUsedSupportsKey),
               let saved = try? JSONDecoder().decode(SLASupports.Settings.self, from: data), saved.isValid else { return .init(preset: .light) }
@@ -169,8 +169,9 @@ final class Workspace: ObservableObject {
     }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: Self.lastUsedSupportsKey) } }
     /// Change the version when presets gain fields, so values saved by an older build can't read as Custom.
     private static let lastUsedSupportsKey = "lastUsedSupportSettings.v1"
-    /// Above this area added in one layer, the panel suggests tilting. A provisional value until calibrated by prints.
-    private var newObjectSupports: ObjectSupports { ObjectSupports(enabled: true, settings: lastUsedSupportSettings) }
+    private var newObjectSupports: ObjectSupports {
+        ObjectSupports(enabled: true, settings: .init(preset: .light))
+    }
     var displayObjects: [SceneObject] { SupportScene.displayObjects(visibleObjects, defaults: nil) }
     var displaySelectedObjects: [SceneObject] { displayObjects.filter { selection.contains($0.id) } }
     /// The support panel edits the selection. With several selected it shows the first and flags what differs.
