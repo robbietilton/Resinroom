@@ -38,6 +38,7 @@ struct MetalViewport: NSViewRepresentable {
                               plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
         view.updateCameraControls()
+        view.orientationCube.warmLighting = AppTheme.isNerv
         RenderTrace.write("scene update objects=\(workspace.visibleObjects.count)")
         view.requestFrame()
     }
@@ -2315,6 +2316,9 @@ final class Renderer: NSObject, MTKViewDelegate {
 @MainActor
 final class OrientationCubeView: NSView {
     weak var viewport: ViewportView?
+    var warmLighting = false {
+        didSet { if oldValue != warmLighting { needsDisplay = true } }
+    }
     /// NERV: each face keeps its brightness and takes a hue from it, red when dark to yellow when bright.
     static func warm(_ color: NSColor) -> NSColor {
         guard let c = color.usingColorSpace(.sRGB) else { return color }
@@ -2379,14 +2383,14 @@ final class OrientationCubeView: NSView {
             for p in projection.points.dropFirst() { path.line(to: point(p)) }; path.close()
             let color: NSColor
             switch projection.face {
-            case .top: color = NSColor(calibratedRed: 0.67, green: 0.57, blue: 0.46, alpha: 1)
-            case .bottom: color = NSColor(calibratedRed: 0.36, green: 0.32, blue: 0.28, alpha: 1)
+            case .top: color = NSColor(calibratedWhite: 0.58, alpha: 1)
+            case .bottom: color = NSColor(calibratedWhite: 0.33, alpha: 1)
             case .front: color = NSColor(calibratedWhite: 0.34, alpha: 1)
             case .back: color = NSColor(calibratedWhite: 0.27, alpha: 1)
             case .left: color = NSColor(calibratedWhite: 0.40, alpha: 1)
             case .right: color = NSColor(calibratedWhite: 0.22, alpha: 1)
             }
-            (AppTheme.isNerv ? Self.warm(color) : color).setFill(); path.fill()
+            (warmLighting ? Self.warm(color) : color).setFill(); path.fill()
             let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
             if projection.face == hovered {
                 let inset = NSBezierPath()
@@ -2395,7 +2399,7 @@ final class OrientationCubeView: NSView {
                 for corner in corners.dropFirst() { inset.line(to: corner) }
                 inset.close()
                 let highlight = NSColor(calibratedWhite: 0.65, alpha: 1)
-                (AppTheme.isNerv ? Self.warm(highlight) : highlight).setFill(); inset.fill()
+                (warmLighting ? Self.warm(highlight) : highlight).setFill(); inset.fill()
             }
         }
         for marker in markers where marker.3 >= 0 { drawMarker(marker) }
