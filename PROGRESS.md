@@ -2141,3 +2141,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## Resin picker look (Claude, 2026-11-06)
 
 - Top-bar picker: drop icon before the name, 70% opacity at rest and full with a faint backing on hover or while open (matches camera buttons and the estimate readout). With no resin it reads "Choose resin" in the warning colour on a faint tint, with a tooltip explaining that layer and exposure settings then come from the template print file.
+- Removed the "/" between printer and resin in the top bar; the resin's drop icon and padding now separate them.

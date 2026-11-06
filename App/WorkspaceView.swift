@@ -78,7 +78,6 @@ struct WorkspaceView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 8) {
                         HeaderPrinterControl(store: printers, printer: printers.link)
-                        Text("/").interfaceFont(13).foregroundStyle(.tertiary)
                         HeaderMaterialControl(workspace: workspace)
                     }
                     .padding(.leading, 60)
