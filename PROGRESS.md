@@ -2169,3 +2169,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Neutralized the view cube's top and bottom face tints while retaining their approximate brightness and the existing face shading. The cube redraws when switching to or from NERV, where it still uses the warm palette to match the scene.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Relaunched for visual review. Build log at `/private/tmp/resinroom-neutral-view-cube-build.log`.
+
+### Deeper orange NERV geometry (2026-11-06, Codex)
+
+- Shifted the NERV model and support lighting toward deeper orange to match the view cube more closely, with a small reduction in brightness. Dark and Light retain their neutral lighting.
+- The offscreen Metal shader check, arm64 Release `bash Scripts/build.sh`, and `git diff --check` passed. Relaunched for visual comparison. Logs at `/private/tmp/resinroom-nerv-orange-shader.log` and `/private/tmp/resinroom-nerv-orange-build.log`.

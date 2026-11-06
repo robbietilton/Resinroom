@@ -1549,7 +1549,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             u.accent = linearAccent
-            u.holes.y = warm ? 1 : 0 // NERV: parts and supports lit in yellow, orange and red.
+            u.holes.y = warm ? 1 : 0 // NERV: warm lighting for parts and supports.
             if !holes.isEmpty {
                 // Each hole hides the part inside it, so it looks cut without changing the mesh.
                 var values = holes.prefix(64).flatMap { [SIMD4($0.start,$0.radius),SIMD4($0.end,0)] }
@@ -2293,12 +2293,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         if (none) albedo = mix(albedo,float3(0.85,0.18,0.16),0.7);
         float3 lit = albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w;
         if (u.holes.y > 0.5 && !more && !none) {
-            // NERV: same brightness, coloured by it. Shadows red, mid-tones orange, lit faces yellow.
+            // NERV: keep the studio light's contrast with a deeper orange ramp.
             float3 w = float3(0.2126,0.7152,0.0722);
             float g = dot(lit,w), t = clamp(g/0.42,0.0,1.0);
-            float3 hue = t < 0.5 ? mix(float3(0.6,0.02,0.0),float3(1.0,0.3,0.02),t*2.0)
-                                 : mix(float3(1.0,0.3,0.02),float3(1.0,0.78,0.1),t*2.0-1.0);
-            lit = hue*(g/max(dot(hue,w),0.001));
+            float3 orange = float3(1.0,0.20,0.012);
+            float3 hue = t < 0.5 ? mix(float3(0.6,0.02,0.0),orange,t*2.0)
+                                 : mix(orange,float3(1.0,0.44,0.025),t*2.0-1.0);
+            lit = hue*(0.9*g/max(dot(hue,w),0.001));
         }
         if (u.brush.w > 0) {
             // Unlit, about 2.5 pixels wide, so it reads the same on a shadowed underside as on a bright wall.
