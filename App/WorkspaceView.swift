@@ -391,14 +391,13 @@ struct WorkspaceView: View {
             } else {
                 Text("Calculating…").foregroundStyle(.secondary)
             }
-            if let material = workspace.material {
-                Divider().gridCellUnsizedAxes(.horizontal)
-                row("Resin", material.label)
-            }
+            Divider().gridCellUnsizedAxes(.horizontal)
+            row("Resin", workspace.material?.label ?? "None selected")
         }
         .interfaceFont(12).lineLimit(1)
         .padding(12)
         .frame(minWidth: 180)
+        .fixedSize()
     }
 
     private let partRailMargin: CGFloat = 12
