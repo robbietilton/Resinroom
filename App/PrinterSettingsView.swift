@@ -11,8 +11,8 @@ struct PrinterSettingsView: View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 VStack(alignment:.leading,spacing:5) {
-                    Text("Printers").font(.system(size:20,weight:.semibold))
-                    Text("Saved printers and local connections").font(.system(size:12)).foregroundStyle(.secondary)
+                    Text("Printers").interfaceFont(20, weight: .semibold)
+                    Text("Saved printers and local connections").interfaceFont(12).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button { sheet = .add } label: { Label("Add printer…",systemImage:"plus") }
@@ -21,10 +21,10 @@ struct PrinterSettingsView: View {
                 VStack(spacing:10) {
                     if store.printers.isEmpty {
                         VStack(spacing:12) {
-                            Image(systemName:"printer").font(.system(size:32,weight:.light))
-                            Text("No printers added").font(.system(size:14,weight:.semibold))
+                            Image(systemName:"printer").interfaceFont(32, weight: .light)
+                            Text("No printers added").interfaceFont(14, weight: .semibold)
                             Text("Add a printer using its LAN IP address to get started.")
-                                .font(.system(size:12)).foregroundStyle(.secondary)
+                                .interfaceFont(12).foregroundStyle(.secondary)
                             Button("Add printer…") { sheet = .add }
                         }.frame(maxWidth:.infinity).padding(40)
                     }
@@ -32,7 +32,7 @@ struct PrinterSettingsView: View {
                 }
             }
             Text("The selected printer is shared across Prepare, Preview and Monitor.")
-                .font(.system(size:11)).foregroundStyle(.secondary)
+                .interfaceFont(11).foregroundStyle(.secondary)
         }.padding(24).background(AppTheme.background)
             .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode) }
             .confirmationDialog(removing.map { "Remove \($0.name)?" } ?? "Remove printer?",
@@ -47,22 +47,22 @@ struct PrinterSettingsView: View {
     private func printerRow(_ config: PrinterConfig) -> some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(alignment:.top,spacing:12) {
-                Image(systemName:"printer").font(.system(size:22)).foregroundStyle(.secondary)
+                Image(systemName:"printer").interfaceFont(22).foregroundStyle(.secondary)
                 VStack(alignment:.leading,spacing:5) {
                     HStack(spacing:8) {
-                        Text(config.name).font(.system(size:14,weight:.semibold))
+                        Text(config.name).interfaceFont(14, weight: .semibold)
                         if config.id == store.selectedID {
-                            Text("Selected").font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
+                            Text("Selected").interfaceFont(10, weight: .medium).foregroundStyle(.secondary)
                                 .padding(.horizontal,7).padding(.vertical,3)
                                 .background(Color.primary.opacity(0.07),in:Capsule())
                         }
                     }
-                    Text(config.model.rawValue).font(.system(size:12)).foregroundStyle(.secondary)
+                    Text(config.model.rawValue).interfaceFont(12).foregroundStyle(.secondary)
                     Text(config.host).font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if config.id == store.selectedID { PrinterStatusBadge(printer:printer) }
-                else { Text("Not connected").font(.system(size:11)).foregroundStyle(.secondary) }
+                else { Text("Not connected").interfaceFont(11).foregroundStyle(.secondary) }
             }
             Divider().overlay(AppTheme.propertySeparator)
             HStack(spacing:8) {
@@ -76,13 +76,14 @@ struct PrinterSettingsView: View {
                 Spacer()
                 Button("Edit…") { sheet = .edit(config) }
                 Button("Remove…") { removing = config; confirmingRemoval = true }
-            }.font(.system(size:12))
+            }.interfaceFont(12)
         }.padding(16).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
     }
 }
 
 /// Native popup preserves the compact name/status layout and standard menu interaction.
 struct NativePrinterSelector: NSViewRepresentable {
+    @Environment(\.interfaceSize) private var interfaceSize
     let store: PrinterStore
     let printer: PrinterLink
     let manage: () -> Void
@@ -95,12 +96,15 @@ struct NativePrinterSelector: NSViewRepresentable {
         return button
     }
     func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSPopUpButton,context: Context) -> CGSize? {
-        CGSize(width:proposal.width ?? PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:HeaderControlMetrics.height)
+        CGSize(width: proposal.width ?? PrinterSelectorCell.controlWidth(for: store.selected?.name ?? "Add printer",
+                                                                          fontSize: 16 + interfaceSize.extra),
+               height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
     }
     func updateNSView(_ button: NSPopUpButton,context: Context) {
         context.coordinator.parent = self
         guard let cell = button.cell as? PrinterSelectorCell else { return }
         cell.printerName = store.selected?.name ?? "Add printer"
+        cell.fontSize = 16 + interfaceSize.extra
         switch printer.phase {
         case .off: cell.dotColor = .secondaryLabelColor
         case .failed: cell.dotColor = .systemOrange
@@ -172,10 +176,11 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
     private static let statusDiameter: CGFloat = 6
     private static var horizontalChrome: CGFloat { leadingPadding+trailingPadding+statusGap+statusDiameter }
     var printerName = ""
+    var fontSize: CGFloat = 16
     var dotColor: NSColor = .secondaryLabelColor
     var isHovered = false
-    static func controlWidth(for name: String) -> CGFloat {
-        let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium)]).width
+    static func controlWidth(for name: String, fontSize: CGFloat) -> CGFloat {
+        let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:fontSize,weight:.medium)]).width
         return min(222,ceil(width)+horizontalChrome)
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
@@ -187,7 +192,7 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
             }
         }
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingMiddle
-        let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:16,weight:.medium),
+        let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:fontSize,weight:.medium),
             .foregroundColor:AppTheme.textColor,.paragraphStyle:paragraph])
         let textHeight = text.size().height
         let textWidth = min(ceil(text.size().width),max(0,rect.width-Self.horizontalChrome))

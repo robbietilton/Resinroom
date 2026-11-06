@@ -45,7 +45,7 @@ struct DeviceView: View {
     private var cameraCard: some View {
         VStack(spacing:0) {
             HStack {
-                Label("Camera",systemImage:"video").font(.system(size:13,weight:.semibold))
+                Label("Camera",systemImage:"video").interfaceFont(13, weight: .semibold)
                 Spacer()
             }.padding(14)
             ZStack {
@@ -53,9 +53,9 @@ struct DeviceView: View {
                 PrinterCameraView(camera:camera)
                 if !camera.hasFrame {
                     VStack(spacing:10) {
-                        Image(systemName:printer.cameraRequested ? "video" : "video.slash").font(.system(size:28,weight:.light))
+                        Image(systemName:printer.cameraRequested ? "video" : "video.slash").interfaceFont(28, weight: .light)
                         Text(camera.error ?? printer.cameraError ?? (printer.cameraRequested ? "Connecting to camera…" : "Camera is off"))
-                            .font(.system(size:13,weight:.medium)).multilineTextAlignment(.center)
+                            .interfaceFont(13, weight: .medium).multilineTextAlignment(.center)
                         if !connected { Text("Connect your printer to view its camera.").font(.caption).foregroundStyle(.secondary) }
                     }.foregroundStyle(.secondary).padding(24)
                 }
@@ -68,13 +68,13 @@ struct DeviceView: View {
             HStack(alignment:.firstTextBaseline) {
                 VStack(alignment:.leading,spacing:5) {
                     Text(connected ? (job.name ?? (job.isPrinting || job.isPaused ? "Current print" : "No active print")) : "Printer offline")
-                        .font(.system(size:15,weight:.semibold)).lineLimit(2)
+                        .interfaceFont(15, weight: .semibold).lineLimit(2)
                     Text(connected ? job.state.capitalized : "Connect to see live progress")
-                        .font(.system(size:12)).foregroundStyle(.secondary)
+                        .interfaceFont(12).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(connected ? job.progress.map { "\(($0*100).formatted(.number.precision(.fractionLength(0))))%" } ?? "—" : "—")
-                    .font(.system(size:28,weight:.semibold)).monospacedDigit()
+                    .interfaceFont(28, weight: .semibold).monospacedDigit()
             }
             ProgressView(value:connected ? job.progress ?? 0 : 0).tint(AppTheme.controlTint)
             if connected,let layer = job.currentLayer,let total = job.totalLayers {
@@ -94,14 +94,14 @@ struct DeviceView: View {
                 if let pending = printer.pendingControl { ProgressView().controlSize(.small); Text("\(pending.capitalized) requested…").font(.caption) }
                 Button { printer.control(job.isPaused ? .resume : .pause) } label: {
                     Label(job.isPaused ? "Resume" : "Pause",systemImage:job.isPaused ? "play" : "pause")
-                        .font(.system(size:14,weight:.semibold)).padding(.horizontal,20)
+                        .interfaceFont(14, weight: .semibold).padding(.horizontal,20)
                         .frame(minWidth:112,minHeight:44)
                         .contentShape(RoundedRectangle(cornerRadius:12))
                 }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground,cornerRadius:12))
                     .disabled(!(job.isPaused ? printer.canResume : printer.canPause))
                 Button { stopJobIdentity = job.identity; confirmingStop = true } label: {
                     Label("Stop",systemImage:"stop")
-                        .font(.system(size:14,weight:.semibold)).padding(.horizontal,20)
+                        .interfaceFont(14, weight: .semibold).padding(.horizontal,20)
                         .frame(minWidth:112,minHeight:44)
                         .contentShape(RoundedRectangle(cornerRadius:12))
                 }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground,cornerRadius:12))
@@ -115,12 +115,12 @@ struct DeviceView: View {
                 .clipShape(RoundedRectangle(cornerRadius:4,style:.continuous))
                 .accessibilityLabel("Anycubic Photon P1 printer")
             HStack {
-                Text(store.selected?.name ?? "Photon P1").font(.system(size:14,weight:.semibold))
+                Text(store.selected?.name ?? "Photon P1").interfaceFont(14, weight: .semibold)
                 Spacer(); PrinterStatusBadge(printer:printer)
             }
             Text("Single Vat · 223 × 126 × 230 mm").font(.caption).foregroundStyle(.secondary)
             if let temperature = printer.resinTemperature,connected {
-                LabeledContent("Resin temperature",value:"\(temperature.formatted(.number.precision(.fractionLength(1)))) °C").font(.system(size:12))
+                LabeledContent("Resin temperature",value:"\(temperature.formatted(.number.precision(.fractionLength(1)))) °C").interfaceFont(12)
             }
             if let host = store.selected?.host { Text(host).font(.caption).foregroundStyle(.secondary) }
             if printer.isOffline {
@@ -146,15 +146,15 @@ struct DeviceView: View {
     private var alertsCard: some View {
         card("Notifications & alerts") {
             if printer.notices.isEmpty {
-                Label("No alerts received",systemImage:"bell").font(.system(size:12)).foregroundStyle(.secondary)
+                Label("No alerts received",systemImage:"bell").interfaceFont(12).foregroundStyle(.secondary)
             } else {
                 ForEach(Array(printer.notices.prefix(12))) { notice in
                     HStack(alignment:.top,spacing:8) {
                         Image(systemName:notice.warning ? "exclamationmark.triangle" : "info.circle")
                             .foregroundStyle(notice.warning ? AppTheme.warning : Color.secondary)
                         VStack(alignment:.leading,spacing:4) {
-                            Text(notice.message).font(.system(size:12)).fixedSize(horizontal:false,vertical:true)
-                            Text(notice.date.formatted(date:.omitted,time:.shortened)).font(.system(size:10)).foregroundStyle(.secondary)
+                            Text(notice.message).interfaceFont(12).fixedSize(horizontal:false,vertical:true)
+                            Text(notice.date.formatted(date:.omitted,time:.shortened)).interfaceFont(10).foregroundStyle(.secondary)
                         }
                     }.padding(.vertical,4)
                     if notice.id != printer.notices.prefix(12).last?.id { Divider().overlay(AppTheme.propertySeparator) }
@@ -164,14 +164,14 @@ struct DeviceView: View {
     }
     private func metric(_ title: String,seconds: Double?) -> some View {
         VStack(alignment:.leading,spacing:6) {
-            Text(title).font(.system(size:11)).foregroundStyle(.secondary)
+            Text(title).interfaceFont(11).foregroundStyle(.secondary)
             Text(seconds.map { Duration.seconds($0).formatted(.units(allowed:[.hours,.minutes],width:.abbreviated)) } ?? "—")
-                .font(.system(size:16,weight:.medium)).monospacedDigit()
+                .interfaceFont(16, weight: .medium).monospacedDigit()
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private func card<Content: View>(_ title: String,@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment:.leading,spacing:12) {
-            Text(title).font(.system(size:13,weight:.semibold)).padding(.bottom,4)
+            Text(title).interfaceFont(13, weight: .semibold).padding(.bottom,4)
             content()
         }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
             .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))

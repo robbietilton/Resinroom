@@ -10,6 +10,50 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     var colorScheme: ColorScheme { self == .dark ? .dark : .light }
 }
 
+enum InterfaceSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+
+    var id: Self { self }
+    var title: String { rawValue.capitalized }
+    var extra: CGFloat { self == .small ? 0 : self == .medium ? 1.5 : 3 }
+}
+
+private struct InterfaceSizeKey: EnvironmentKey {
+    static let defaultValue = InterfaceSize.small
+}
+
+private struct InterfaceAccentKey: EnvironmentKey {
+    static let defaultValue = AppTheme.defaultAccent
+}
+
+extension EnvironmentValues {
+    var interfaceSize: InterfaceSize {
+        get { self[InterfaceSizeKey.self] }
+        set { self[InterfaceSizeKey.self] = newValue }
+    }
+
+    var interfaceAccent: SIMD4<Float> {
+        get { self[InterfaceAccentKey.self] }
+        set { self[InterfaceAccentKey.self] = newValue }
+    }
+}
+
+private struct InterfaceFont: ViewModifier {
+    @Environment(\.interfaceSize) private var interfaceSize
+    let size: CGFloat
+    let weight: Font.Weight?
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size + interfaceSize.extra, weight: weight))
+    }
+}
+
+extension View {
+    func interfaceFont(_ size: CGFloat, weight: Font.Weight? = nil) -> some View {
+        modifier(InterfaceFont(size: size, weight: weight))
+    }
+}
+
 @MainActor
 final class AppearanceSettings: ObservableObject {
     @Published var mode: AppAppearance {
@@ -19,7 +63,22 @@ final class AppearanceSettings: ObservableObject {
         }
     }
 
+    @Published var interfaceSize: InterfaceSize {
+        didSet { UserDefaults.standard.set(interfaceSize.rawValue, forKey: "interfaceSize") }
+    }
+    @Published var accent: SIMD4<Float> {
+        didSet { UserDefaults.standard.set([Double(accent.x), Double(accent.y), Double(accent.z)], forKey: "interfaceAccent") }
+    }
+
     init() {
+        let defaults = UserDefaults.standard
+        interfaceSize = defaults.string(forKey: "interfaceSize").flatMap(InterfaceSize.init(rawValue:)) ?? .small
+        if let channels = defaults.array(forKey: "interfaceAccent") as? [Double],
+           channels.count == 3, channels.allSatisfy({ (0...1).contains($0) }) {
+            accent = SIMD4(Float(channels[0]), Float(channels[1]), Float(channels[2]), 1)
+        } else {
+            accent = AppTheme.defaultAccent
+        }
         mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
         apply()
     }
@@ -31,9 +90,21 @@ final class AppearanceSettings: ObservableObject {
 
 /// Shared accent for SwiftUI controls and Metal viewport highlights.
 enum AppTheme {
-    static let accentRGBA = SIMD4<Float>(0.96, 0.24, 0.075, 1)
-    static let accent = Color(red: Double(accentRGBA.x), green: Double(accentRGBA.y), blue: Double(accentRGBA.z))
-    static let accentLinearRGBA = SIMD4<Float>(Float(linearChannel(Double(accentRGBA.x))), Float(linearChannel(Double(accentRGBA.y))), Float(linearChannel(Double(accentRGBA.z))), 1)
+    static let defaultAccent = SIMD4<Float>(0.96, 0.24, 0.075, 1)
+
+    static func accentColor(_ rgba: SIMD4<Float>) -> Color {
+        Color(red: Double(rgba.x), green: Double(rgba.y), blue: Double(rgba.z))
+    }
+
+    static func linearAccent(_ rgba: SIMD4<Float>) -> SIMD4<Float> {
+        SIMD4(Float(linearChannel(Double(rgba.x))), Float(linearChannel(Double(rgba.y))),
+              Float(linearChannel(Double(rgba.z))), 1)
+    }
+
+    static func accentForeground(_ rgba: SIMD4<Float>) -> Color {
+        let linear = linearAccent(rgba)
+        return linear.x * 0.2126 + linear.y * 0.7152 + linear.z * 0.0722 > 0.32 ? .black : .white
+    }
     static var isLight: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "light" }
     static let background = surface(light: 246, dark: 0)
     static let panelHeader = surface(light: 231, dark: 26)
@@ -44,7 +115,10 @@ enum AppTheme {
     static let controlPressed = surface(light: 210, dark: 51)
     static let controlSelection = surface(light: 190, dark: 74)
     static let controlTint = surface(light: 92, dark: 112)
-    static let objectSelection = surface(light: 184, dark: 43)
+    static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
+        let value: CGFloat = (appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 27 : 184) / 255
+        return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
+    })
     static let propertySeparator = surface(light: 207, dark: 30)
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     static let propertySeparatorHover = surface(light: 192, dark: 56)
@@ -82,13 +156,16 @@ private struct ButtonSurface: ViewModifier {
     var pressed = false
     var hoverBackground: Color = AppTheme.controlPressed
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.interfaceAccent) private var accent
     @State private var hovered = false
     private var fill: Color {
         if selected {
             if accented {
-                if !enabled { return AppTheme.accent }
-                if pressed { return Color(red: 0.82, green: 0.19, blue: 0.05) }
-                return hovered ? Color(red: 1, green: 0.30, blue: 0.12) : AppTheme.accent
+                if enabled, accent == AppTheme.defaultAccent {
+                    if pressed { return Color(red: 0.82, green: 0.19, blue: 0.05) }
+                    if hovered { return Color(red: 1, green: 0.30, blue: 0.12) }
+                }
+                return AppTheme.accentColor(accent)
             }
             return enabled && (pressed || hovered) ? AppTheme.controlSelection : AppTheme.controlPressed
         }
@@ -97,7 +174,15 @@ private struct ButtonSurface: ViewModifier {
     }
     func body(content: Content) -> some View {
         content
-            .background(fill,in:RoundedRectangle(cornerRadius:cornerRadius,style:.continuous))
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
+                    .overlay {
+                        if enabled, selected, accented, accent != AppTheme.defaultAccent {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .fill(pressed ? Color.black.opacity(0.15) : Color.white.opacity(hovered ? 0.08 : 0))
+                        }
+                    }
+            }
             .contentShape(RoundedRectangle(cornerRadius:cornerRadius,style:.continuous))
             .onHover { hovered = $0 }
     }
@@ -108,9 +193,10 @@ struct SurfaceButtonStyle: ButtonStyle {
     var selected = false
     var hoverBackground: Color = AppTheme.controlPressed
     var accented = false
+    @Environment(\.interfaceAccent) private var accent
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(selected && accented ? Color.white : Color.primary)
+        configuration.label.foregroundStyle(selected && accented ? AppTheme.accentForeground(accent) : Color.primary)
             .modifier(ButtonSurface(background: background, cornerRadius: cornerRadius,
                                     selected: selected, accented: accented,
                                     pressed: configuration.isPressed, hoverBackground: hoverBackground))
@@ -118,10 +204,11 @@ struct SurfaceButtonStyle: ButtonStyle {
 }
 struct NeutralButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.interfaceSize) private var interfaceSize
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(.primary)
-            .padding(.horizontal,10).padding(.vertical,5)
+            .padding(.horizontal,10 + interfaceSize.extra).padding(.vertical,5 + interfaceSize.extra / 2)
             .modifier(ButtonSurface(background:AppTheme.controlBackground,cornerRadius:7,pressed:configuration.isPressed))
             .opacity(isEnabled ? 1 : 0.4)
     }
@@ -299,6 +386,9 @@ struct ResinroomApp: App {
                 }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(appearance.mode.colorScheme)
+                .environment(\.interfaceSize, appearance.interfaceSize)
+                .environment(\.interfaceAccent, appearance.accent)
+                .font(appearance.interfaceSize == .small ? nil : .system(size: 13 + appearance.interfaceSize.extra))
                 .tint(AppTheme.controlTint)
                 .accentColor(AppTheme.controlTint)
                 .buttonStyle(NeutralButtonStyle())
@@ -351,9 +441,13 @@ struct ResinroomApp: App {
                 PrinterSettingsView(store:printers,printer:printers.link)
                     .tabItem { Label("Printers",systemImage:"printer") }
                 KeyboardSettingsView().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
+                AppearanceSettingsView(settings: appearance)
+                    .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
                 UpdatesSettingsView().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
             }.frame(width:760,height:560)
                 .preferredColorScheme(appearance.mode.colorScheme).tint(AppTheme.controlTint)
+                .environment(\.interfaceSize, appearance.interfaceSize)
+                .environment(\.interfaceAccent, appearance.accent)
                 .buttonStyle(NeutralButtonStyle())
         }
     }

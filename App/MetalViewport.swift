@@ -8,6 +8,7 @@ import ResinroomCore
 struct MetalViewport: NSViewRepresentable {
     @ObservedObject var workspace: Workspace
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.interfaceAccent) private var accent
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     var previewSupports: Mesh? = nil
@@ -28,6 +29,7 @@ struct MetalViewport: NSViewRepresentable {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
         view.contentInsets = contentInsets
+        view.updateAccent(accent)
         view.renderer?.setSlice(height: clipHeight,image: sectionImage)
         view.renderer?.update(objects: workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
@@ -110,6 +112,11 @@ final class ViewportView: MTKView {
                 width: metrics.buttonWidth, height: metrics.buttonHeight
             )
         }
+    }
+    func updateAccent(_ accent: SIMD4<Float>) {
+        renderer?.accent = accent
+        selectionMarquee.accent = NSColor(AppTheme.accentColor(accent))
+        selectionMarquee.needsDisplay = true
     }
     func updateCameraControls() {
         navigationButtons.forEach { $0.updateXRay(enabled:workspace?.xrayEnabled ?? false) }
@@ -1048,10 +1055,10 @@ private struct BoxDrag: Sendable {
 @MainActor
 private final class SelectionMarqueeView: NSView {
     var rectangle: NSRect? { didSet { needsDisplay = true } }
+    var accent = NSColor(AppTheme.accentColor(AppTheme.defaultAccent))
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
         guard let rectangle, !rectangle.isEmpty else { return }
-        let accent = NSColor(AppTheme.accent)
         accent.withAlphaComponent(0.12).setFill(); NSBezierPath(rect: rectangle).fill()
         accent.setStroke()
         let border = NSBezierPath(rect: rectangle.insetBy(dx: 0.5,dy: 0.5))
@@ -1237,7 +1244,7 @@ private struct Uniforms {
     var model: simd_float4x4
     var color: SIMD4<Float>
     var options: SIMD4<Float> // x: 0 = lit mesh, 1 = unlit, 2 = analytic plate grid
-    var accent: SIMD4<Float> = AppTheme.accentLinearRGBA
+    var accent: SIMD4<Float> = .zero
     var gridColor = SIMD4<Float>(0.083,0.083,0.083,1)
     var edgeColor = SIMD4<Float>(0.18,0.18,0.18,1)
     var backgroundTop = SIMD4<Float>(0,0,0,1)
@@ -1464,6 +1471,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    var accent = AppTheme.defaultAccent {
+        didSet {
+            if oldValue != accent { linearAccent = AppTheme.linearAccent(accent) }
+        }
+    }
+    private var linearAccent = AppTheme.linearAccent(AppTheme.defaultAccent)
+
     func draw(in view: MTKView) {
         (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
         RenderTrace.write("draw requested")
@@ -1500,6 +1514,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = []) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
+            u.accent = linearAccent
             if !holes.isEmpty {
                 // Each hole hides the part inside it, so it looks cut without changing the mesh.
                 var values = holes.prefix(64).flatMap { [SIMD4($0.start,$0.radius),SIMD4($0.end,0)] }
@@ -1543,8 +1558,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             color.w=opacity
             uniforms(lowered,color,mode:2)
             encoder.setVertexBuffer(plate,offset:0,index:0);encoder.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6)
-            var accent=AppTheme.accentRGBA;accent.w=opacity
-            uniforms(lowered,accent,mode:4)
+            var labelColor = accent; labelColor.w = opacity
+            uniforms(lowered,labelColor,mode:4)
             encoder.drawPrimitives(type:.triangle,vertexStart:6,vertexCount:6)
             for i in 0..<3 {
                 var axisColor=[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i]
@@ -1678,7 +1693,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let points: [SIMD3<Float>] = [SIMD3(-x,-y,z),SIMD3(x,-y,z),SIMD3(x,y,z),SIMD3(-x,-y,z),SIMD3(x,y,z),SIMD3(-x,y,z)]
             let vertices = points.map { Vertex(position: $0,normal: SIMD3(0,0,1)) }
             if let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride) {
-                uniforms(matrix_identity_float4x4,AppTheme.accentRGBA,mode: 3)
+                uniforms(matrix_identity_float4x4,accent,mode: 3)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
             }
@@ -1767,7 +1782,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         layer.depthAttachment.texture = pass.depthAttachment.texture
         layer.depthAttachment.loadAction = .clear; layer.depthAttachment.storeAction = .dontCare
         guard let e = command.makeRenderCommandEncoder(descriptor:layer) else { return }
-        var color = AppTheme.accentRGBA; color.w = 0.5
+        var color = accent; color.w = 0.5
         var u = Uniforms(viewProjection:vp,model:matrix_identity_float4x4,color:color,options:SIMD4(3,0,0,0))
         e.setRenderPipelineState(pipeline); e.setDepthStencilState(overlay); e.setCullMode(.none)
         e.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
@@ -1805,7 +1820,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                                         vp: simd_float4x4, view: MTKView) -> MTLRenderCommandEncoder? {
         let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
         let outlined = reviewedObjects.isEmpty ? selection : reviewedObjects
-        let color = reviewedObjects.isEmpty ? AppTheme.accentLinearRGBA : SIMD4<Float>(1, 0.603827, 0, 1)
+        let color = reviewedObjects.isEmpty ? linearAccent : SIMD4<Float>(1, 0.603827, 0, 1)
         if selectionTexture?.width != width || selectionTexture?.height != height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: max(1,width), height: max(1,height), mipmapped: false)
             descriptor.usage = [.renderTarget,.shaderRead]; descriptor.storageMode = .private

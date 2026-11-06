@@ -9,7 +9,12 @@ struct WorkspaceView: View {
     @State private var importUnit: ImportUnit = .millimeters
     @State private var objectsPanelExpanded = true
     @State private var partPanel: PartInspectorPanel?
-    private let prepareToolbarHeight: CGFloat = 40
+    @Environment(\.interfaceSize) private var interfaceSize
+    @Environment(\.interfaceAccent) private var accent
+    private var prepareToolbarHeight: CGFloat { 40 + 2 * interfaceSize.extra }
+    private var toolbarButtonWidth: CGFloat { 27 + 2 * interfaceSize.extra }
+    private var toolbarButtonHeight: CGFloat { 24 + 2 * interfaceSize.extra }
+    private var headerControlHeight: CGFloat { HeaderControlMetrics.height + 2 * interfaceSize.extra }
     @GestureState private var partRailDrag: DragGesture.Value?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var partRailGripHovered = false
@@ -30,34 +35,45 @@ struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                HStack(spacing: 14) {
+            GeometryReader { geometry in
+                // The side groups share the space left by the centered tabs.
+                let sideWidth = max(0, (geometry.size.width - workspaceTabsWidth) / 2 - 8)
                 HStack(spacing: 8) {
-                    HeaderPrinterControl(store: printers,printer: printers.link)
-                    Text("/").font(.system(size:13)).foregroundStyle(.tertiary)
-                    HeaderMaterialControl(workspace: workspace)
-                }.padding(.leading,60)
-                Spacer()
-                if workspace.tab == .prepare {
-                    autoPrepareButton
+                    HStack(spacing: 8) {
+                        HeaderPrinterControl(store: printers, printer: printers.link)
+                        Text("/").interfaceFont(13).foregroundStyle(.tertiary)
+                        HeaderMaterialControl(workspace: workspace)
+                    }
+                    .padding(.leading, 60)
+                    .frame(width: sideWidth, alignment: .leading)
+
+                    workspaceTabs
+
+                    Group {
+                        switch workspace.tab {
+                        case .prepare:
+                            autoPrepareButton
+                        case .device:
+                            HeaderCameraControl(printer: printers.link)
+                        case .preview:
+                            Button {} label: {
+                                Label("Send to printer", systemImage: "paperplane")
+                                    .interfaceFont(13)
+                                    .padding(.horizontal, 16).frame(height: headerControlHeight)
+                            }
+                            .buttonStyle(SurfaceButtonStyle(background: AppTheme.subtleSurface,
+                                                            cornerRadius: HeaderControlMetrics.cornerRadius))
+                            .disabled(true).opacity(0.5)
+                            .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
+                        }
+                    }
+                    .frame(width: sideWidth, alignment: .trailing)
                 }
-                if workspace.tab == .device {
-                    HeaderCameraControl(printer:printers.link)
-                }
-                if workspace.tab == .preview {
-                Button {} label: {
-                    Label("Send to printer",systemImage: "paperplane")
-                        .font(.system(size:13))
-                        .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
-                        .foregroundStyle(.primary)
-                        .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-                }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius)).disabled(true).opacity(0.5)
-                    .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
-                }
-                }
-                workspaceTabs
-            }.padding(.horizontal, 22).frame(height: 56)
-                .background(WindowDragArea())
+                .frame(maxHeight: .infinity)
+            }
+            .padding(.horizontal, 22)
+            .frame(height: 56 + 2 * interfaceSize.extra)
+            .background(WindowDragArea())
             AppTheme.propertySeparator.frame(height: 1)
             if workspace.tab == .device {
                 DeviceView(store:printers,printer:printers.link)
@@ -130,8 +146,8 @@ struct WorkspaceView: View {
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
-                            Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(.secondary)
-                            Text("Start with a model").font(.system(size: 25, weight: .medium))
+                            Image(systemName: "square.stack.3d.up").interfaceFont(38, weight: .light).foregroundStyle(.secondary)
+                            Text("Start with a model").interfaceFont(25, weight: .medium)
                             Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
                             HStack {
                                 Button("Choose file…", action: workspace.chooseImport)
@@ -164,7 +180,7 @@ struct WorkspaceView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .transition(.opacity)
                     } else if let notice = workspace.operationNotice {
-                        Text(notice.text).font(.system(size: 12))
+                        Text(notice.text).interfaceFont(12)
                             .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
                             .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .onDisappear {
@@ -348,6 +364,12 @@ struct WorkspaceView: View {
         }
     }
 
+    private var workspaceTabWidth: CGFloat { 108 + 3 * interfaceSize.extra }
+    private var workspaceTabsWidth: CGFloat {
+        let count = CGFloat(WorkspaceTab.allCases.count)
+        return count * workspaceTabWidth + (count - 1) * 4 + 12
+    }
+
     private var workspaceTabs: some View {
         HStack(spacing: 4) {
             ForEach(WorkspaceTab.allCases) { tab in
@@ -357,11 +379,10 @@ struct WorkspaceView: View {
                     workspace.tab = tab
                 } label: {
                     Text(tab.rawValue)
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 72)
-                        .padding(.horizontal, 18)
+                        .interfaceFont(13, weight: .semibold)
+                        .frame(width: workspaceTabWidth)
                         .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab ? Color.white : (hoveredTab == tab ? Color.primary : Color.secondary))
+                        .foregroundStyle(workspace.tab == tab ? AppTheme.accentForeground(accent) : (hoveredTab == tab ? Color.primary : Color.secondary))
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator,accented:true))
@@ -382,17 +403,17 @@ struct WorkspaceView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Auto-prepare complete", systemImage: summary.reviewCount > 0 ? "exclamationmark.triangle" : "checkmark.circle")
-                    .font(.system(size: 12, weight: .semibold))
+                    .interfaceFont(12, weight: .semibold)
                     .foregroundStyle(summary.reviewCount > 0 ? AppTheme.warning : Color.green)
                 Spacer()
                 Button(action: workspace.dismissPreparationSummary) { Image(systemName: "xmark") }
                     .buttonStyle(.plain).accessibilityLabel("Dismiss preparation result")
             }
             Text("\(summary.reorientedParts) \(partLabel) reoriented · \(summary.supportCount) \(supportLabel)")
-                .font(.system(size: 12))
+                .interfaceFont(12)
             if summary.reviewCount > 0 {
                 Text(summary.reviewCount == 1 ? "1 check needs review" : "\(summary.reviewCount) checks need review")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .interfaceFont(11).foregroundStyle(.secondary)
                 Button("Review issues") {
                     workspace.dismissPreparationSummary()
                     propertiesVisible = true
@@ -413,8 +434,8 @@ struct WorkspaceView: View {
                         NSApp.keyWindow?.makeFirstResponder(nil)
                         workspace.tool = tool
                     } label: {
-                        Image(systemName:tool.symbol).font(.system(size: 13))
-                            .frame(width: 27, height: 24)
+                        Image(systemName:tool.symbol).interfaceFont(13)
+                            .frame(width: toolbarButtonWidth, height: toolbarButtonHeight)
                     }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
                         .help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools")
                         .accessibilityLabel(tool.rawValue)
@@ -454,8 +475,8 @@ struct WorkspaceView: View {
     ) -> some View {
         Button(action: action) {
             label()
-                .font(.system(size: 13))
-                .frame(width: 27, height: 24)
+                .interfaceFont(13)
+                .frame(width: toolbarButtonWidth, height: toolbarButtonHeight)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
         .help(help)
@@ -467,9 +488,9 @@ struct WorkspaceView: View {
             workspace.autoPrepare()
         } label: {
             Label("Auto-Prepare", systemImage: "wand.and.stars")
-                .font(.system(size: 13))
+                .interfaceFont(13)
                 .padding(.horizontal, 16)
-                .frame(height: HeaderControlMetrics.height)
+                .frame(height: headerControlHeight)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.subtleSurface,
                                         cornerRadius: HeaderControlMetrics.cornerRadius))
@@ -730,7 +751,7 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-                .font(.system(size: 13, weight: .semibold))
+                .interfaceFont(13, weight: .semibold)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 2)
             content
@@ -765,7 +786,7 @@ private struct TransformKeyGuide: View {
                 hint("↵","Confirm")
             }
             if instant { hint("Esc","Cancel") }
-        }.font(.system(size:11)).foregroundStyle(.secondary)
+        }.interfaceFont(11).foregroundStyle(.secondary)
     }
     private func hint(_ key: String,_ title: String) -> some View {
         HStack(spacing:8) {
@@ -782,11 +803,11 @@ private struct EditToolConfirmation: View {
     var body: some View {
         HStack(spacing:6) {
             Button(action:workspace.cancelSupportEdits) {
-                Text("Cancel").font(.system(size:12)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+                Text("Cancel").interfaceFont(12).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
             }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground))
                 .keyboardShortcut(.cancelAction).help("Undo the changes made since opening this tool (Esc)")
             Button(action:workspace.confirmSupportEdits) {
-                Text("OK").font(.system(size:12,weight:.medium)).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
+                Text("OK").interfaceFont(12, weight: .medium).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
             }.buttonStyle(SurfaceButtonStyle(selected:true))
                 .keyboardShortcut(.defaultAction).help("Keep these changes (Return)")
         }
@@ -799,19 +820,19 @@ private struct HoleToolPanel: View {
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             if let part = workspace.supportEditTarget {
-                Text("Edit holes · \(part.name)").font(.system(size:12,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+                Text("Edit holes · \(part.name)").interfaceFont(12, weight: .semibold).lineLimit(1).truncationMode(.middle)
                 HStack(spacing:8) {
-                    Text("Size").font(.system(size:11)).foregroundStyle(.secondary)
+                    Text("Size").interfaceFont(11).foregroundStyle(.secondary)
                     Slider(value:$workspace.holeDiameter,in:1...10,step:0.5).controlSize(.small).labelsHidden()
                     Text("\(workspace.holeDiameter.formatted(.number.precision(.fractionLength(1)))) mm")
                         .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
                 }
-                Text("Click to add a hole. Click a hole to remove it.").font(.system(size:11)).foregroundStyle(.secondary)
+                Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
                     .fixedSize(horizontal:false,vertical:true)
             } else {
-                Text("Edit holes").font(.system(size:12,weight:.semibold))
+                Text("Edit holes").interfaceFont(12, weight: .semibold)
                 Text(workspace.selection.isEmpty ? "Click a part to edit its holes." : "Select just one part to edit its holes.")
-                    .font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    .interfaceFont(11).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
             EditToolConfirmation(workspace:workspace)
         }
@@ -830,7 +851,7 @@ private struct PartStepsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                 if let part = workspace.supportEditTarget {
-                    Text(part.name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(part.name).interfaceFont(10).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         } content: {
@@ -898,7 +919,7 @@ private struct PartStepsView: View {
 
     private func stepButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 12)).frame(maxWidth: .infinity, minHeight: 28)
+            Text(label).interfaceFont(12).frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground))
     }
@@ -906,16 +927,16 @@ private struct PartStepsView: View {
     private func hollowSettings(_ part: SceneObject, _ hollow: PartAdjustments.Hollow) -> some View {
         VStack(alignment:.leading,spacing:8) {
             HStack(spacing:8) {
-                Text("Wall").font(.system(size:11))
+                Text("Wall").interfaceFont(11)
                 Slider(value:Binding(get: { hollow.wall },set: { value in workspace.editAdjustments(of:part.id) { $0.hollow?.wall = value } }),
                        in:1...6,step:0.5).controlSize(.small).labelsHidden()
                 Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
                     .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
             }.disabled(!hollow.enabled)
             if part.hollowIsPending || workspace.hollowCalculating && hollow.enabled {
-                Text("Calculating…").font(.system(size:11)).foregroundStyle(.secondary)
+                Text("Calculating…").interfaceFont(11).foregroundStyle(.secondary)
             } else if hollow.enabled, part.resolvedShell?.mesh == nil {
-                Text("Too thin to hollow at this wall.").font(.system(size:11)).foregroundStyle(AppTheme.warning)
+                Text("Too thin to hollow at this wall.").interfaceFont(11).foregroundStyle(AppTheme.warning)
             }
         }
     }
@@ -924,49 +945,146 @@ private struct PartStepsView: View {
 /// Resin applies to the whole plate, so it sits beside the printer rather than with a part's settings.
 struct HeaderMaterialControl: View {
     @ObservedObject var workspace: Workspace
+    @Environment(\.interfaceSize) private var interfaceSize
+    @State private var isOpen = false
     @State private var showingDetails = false
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var savedMaterial: MaterialProfile? {
+        guard let selected = workspace.material,
+              !workspace.materials.contains(where: { $0.id == selected.id }) else { return nil }
+        return selected
+    }
+
+    private var matches: [MaterialProfile] {
+        let profiles = (savedMaterial.map { [$0] } ?? []) + workspace.materials
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        return profiles.filter { profile in
+            terms.allSatisfy { profile.label.localizedStandardContains(String($0)) }
+        }
+    }
+
     var body: some View {
-        Menu {
-            if workspace.isLoadingMaterials { Text("Loading materials…") }
-            // A material saved with a project can be missing from this computer's library.
-            if let saved = workspace.material, !workspace.materials.contains(where: { $0.id == saved.id }) {
-                Button { } label: { Label(saved.label + " (saved)",systemImage: "checkmark") }
+        Button {
+            query = ""
+            showingDetails = false
+            isOpen.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Text(workspace.material?.label ?? "Select material")
+                    .interfaceFont(13).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
             }
-            ForEach(workspace.materials,id: \.id) { profile in
-                Button { workspace.selectMaterial(profile.id) } label: {
-                    if profile.id == workspace.material?.id { Label(profile.label,systemImage: "checkmark") } else { Text(profile.label) }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: 240)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize(horizontal: false, vertical: true)
+        .help("Resin for this plate")
+        .disabled(workspace.busyMessage != nil)
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            Group {
+                if showingDetails { materialDetails }
+                else { materialPicker }
+            }
+            .background(AppTheme.panelBackground)
+        }
+    }
+
+    private var materialPicker: some View {
+        let results = matches
+        let rowHeight = 29 + 2 * interfaceSize.extra
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search materials", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .onSubmit {
+                        if let first = results.first, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            select(first)
+                        }
+                    }
+                if !query.isEmpty {
+                    Button { query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
                 }
             }
-            if workspace.material != nil {
-                Divider()
-                Button("Material Details…") { showingDetails = true }
-            }
-        } label: {
-            // Plain text, so it reads as part of "Photon P1 / resin". The arrow is what says it's a menu.
-            HStack(spacing:4) {
-                Text(workspace.material?.label ?? "Select material").font(.system(size:13)).lineLimit(1).truncationMode(.tail)
-                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold))
-            }.foregroundStyle(.secondary).frame(maxWidth:240).contentShape(Rectangle())
-        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-            .help("Resin for this plate")
-            .disabled(workspace.busyMessage != nil)
-            .popover(isPresented:$showingDetails,arrowEdge:.bottom) {
-                VStack(alignment:.leading,spacing:10) {
-                    if let profile = workspace.material {
-                        Text(profile.resin).font(.subheadline.bold())
-                        LabeledContent("Layer height",value:"\(profile.layerHeight.formatted()) mm")
-                        LabeledContent("Normal exposure",value:"\(profile.exposure.formatted()) s")
-                        LabeledContent("Bottom exposure",value:"\(profile.bottomExposure.formatted()) s")
-                        LabeledContent("Bottom layers",value:"\(profile.bottomLayers)")
-                        LabeledContent("Temperature",value:"\(profile.temperature.formatted()) °C")
-                        LabeledContent("Film",value:profile.film)
-                        Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
-                        Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
-                            .foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+            .interfaceFont(13)
+            .padding(8)
+            .background(AppTheme.panelInputBackground, in: RoundedRectangle(cornerRadius: 6))
+            .padding(8)
+            AppTheme.propertySeparator.frame(height: 1)
+            if results.isEmpty {
+                Text(workspace.isLoadingMaterials ? "Loading materials…"
+                     : (query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? workspace.materialLibraryError ?? "No materials available"
+                        : "No matching materials"))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(results) { profile in
+                            let selected = profile.id == workspace.material?.id
+                            Button { select(profile) } label: {
+                                HStack(spacing: 8) {
+                                    Text(profile.label + (profile.id == savedMaterial?.id ? " (saved)" : ""))
+                                    Spacer(minLength: 0)
+                                    if selected { Image(systemName: "checkmark") }
+                                }
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .frame(height: rowHeight)
+                            }
+                            .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
-                    if let message = workspace.materialLibraryError { Text(message).foregroundStyle(.secondary) }
-                }.font(.caption).padding(14).frame(width:300,alignment:.leading)
+                    .padding(4)
+                }
+                .frame(height: min(280, CGFloat(results.count) * rowHeight + 8))
             }
+            if workspace.material != nil {
+                AppTheme.propertySeparator.frame(height: 1)
+                Button("Material Details…") { showingDetails = true }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .interfaceFont(12)
+        .frame(width: 350)
+        .task { searchFocused = true }
+    }
+
+    private func select(_ profile: MaterialProfile) {
+        workspace.selectMaterial(profile.id)
+        isOpen = false
+    }
+
+    private var materialDetails: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { showingDetails = false } label: { Label("Materials", systemImage: "chevron.left") }
+            if let profile = workspace.material {
+                Text(profile.resin).interfaceFont(13, weight: .semibold)
+                LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
+                LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
+                LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
+                LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
+                LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
+                LabeledContent("Film", value: profile.film)
+                Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
+                Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
+                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .interfaceFont(12)
+        .padding(14)
+        .frame(width: 350, alignment: .leading)
     }
 }
 
@@ -976,10 +1094,10 @@ private struct SupportActionIcon: View {
     var body: some View {
         ZStack(alignment:.bottomTrailing) {
             Group {
-                if action.isBrush { Image(systemName:"paintbrush.pointed.fill").font(.system(size:14)) }
+                if action.isBrush { Image(systemName:"paintbrush.pointed.fill").interfaceFont(14) }
                 else { SupportGlyph().frame(width:12,height:17) }
             }.frame(width:20,height:20,alignment:.leading)
-            Image(systemName:action.adds ? "plus" : "minus").font(.system(size:8,weight:.black))
+            Image(systemName:action.adds ? "plus" : "minus").interfaceFont(8, weight: .black)
         }.frame(width:24,height:20)
     }
 }
@@ -1003,8 +1121,8 @@ private struct SupportWarningList: View {
     var body: some View {
         ForEach(warnings,id:\.self) { warning in
             HStack(alignment:.firstTextBaseline,spacing:6) {
-                Image(systemName:"exclamationmark.triangle.fill").font(.system(size:10))
-                Text(warning).font(.system(size:11)).fixedSize(horizontal:false,vertical:true)
+                Image(systemName:"exclamationmark.triangle.fill").interfaceFont(10)
+                Text(warning).interfaceFont(11).fixedSize(horizontal:false,vertical:true)
             }.foregroundStyle(AppTheme.warning)
         }
     }
@@ -1016,9 +1134,9 @@ private struct SupportToolPanel: View {
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             if let part = workspace.supportEditTarget {
-                Text("Edit supports · \(part.name)").font(.system(size:12,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+                Text("Edit supports · \(part.name)").interfaceFont(12, weight: .semibold).lineLimit(1).truncationMode(.middle)
                 if part.supports?.enabled == false {
-                    Text("Supports are off for this part.").font(.system(size:11)).foregroundStyle(.secondary)
+                    Text("Supports are off for this part.").interfaceFont(11).foregroundStyle(.secondary)
                     Button("Turn on") { workspace.setEditedSupportsEnabled(true) }.buttonStyle(SurfaceButtonStyle())
                 } else {
                     actions
@@ -1027,7 +1145,7 @@ private struct SupportToolPanel: View {
                     footer(part.supports?.edits ?? .init())
                 }
             } else {
-                Text("Edit supports").font(.system(size:12,weight:.semibold))
+                Text("Edit supports").interfaceFont(12, weight: .semibold)
                 note(workspace.selection.isEmpty ? "Click a part to edit its supports." : "Select just one part to edit its supports.",warn:false)
             }
             confirmation
@@ -1048,19 +1166,19 @@ private struct SupportToolPanel: View {
     private var confirmation: some View { EditToolConfirmation(workspace:workspace) }
     private var brush: some View {
         HStack(spacing:8) {
-            Text("Brush").font(.system(size:11)).foregroundStyle(.secondary)
+            Text("Brush").interfaceFont(11).foregroundStyle(.secondary)
             Slider(value:$workspace.supportBrushRadius,in:0.5...15).controlSize(.small).labelsHidden()
             Text("\(workspace.supportBrushRadius.formatted(.number.precision(.fractionLength(1)))) mm")
                 .font(.system(size:11,design:.monospaced)).monospacedDigit().frame(width:52,alignment:.trailing)
         }
     }
     private func note(_ text: String,warn: Bool) -> some View {
-        Text(text).font(.system(size:11)).foregroundStyle(warn ? AppTheme.warning : Color.secondary)
+        Text(text).interfaceFont(11).foregroundStyle(warn ? AppTheme.warning : Color.secondary)
             .fixedSize(horizontal:false,vertical:true)
     }
     @ViewBuilder private func footer(_ edits: SupportEdits) -> some View {
         if !edits.isEmpty {
-            Text(summary(edits)).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(2)
+            Text(summary(edits)).interfaceFont(11).foregroundStyle(.secondary).lineLimit(2)
         }
     }
     private func summary(_ edits: SupportEdits) -> String {
@@ -1172,14 +1290,14 @@ struct TransformBar: View {
         }
     }
     private func axisLabel(_ axis: Int) -> some View {
-        Text(["X","Y","Z"][axis]).font(.system(size:10,weight:.bold))
+        Text(["X","Y","Z"][axis]).interfaceFont(10, weight: .bold)
             .foregroundStyle([Color.red,.green,.blue][axis])
             .fixedSize().frame(width:12).layoutPriority(1)
     }
     private func field(_ value: Float,axis: Int,unit: String?,commit: @escaping (Float) -> Void) -> some View {
         HStack(spacing:3) {
             CommitTransformField(value:value,commit:commit)
-            if let unit { Text(unit).font(.system(size:10)).foregroundStyle(.secondary) }
+            if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
         }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
             .frame(width:insetAxisMarkers ? nil : 64,height:insetAxisMarkers ? 26 : 22)
             .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
@@ -1254,13 +1372,14 @@ private struct CommitTransformField: NSViewRepresentable {
 
 /// Persistent printer context: quick selector; full configuration lives in Settings → Printers.
 struct HeaderCameraControl: View {
+    @Environment(\.interfaceSize) private var interfaceSize
     @ObservedObject var printer: PrinterLink
     var body: some View {
         Button { printer.setCameraEnabled(!printer.cameraRequested) } label: {
             Label(printer.cameraRequested ? "Turn camera off" : "Turn camera on",
                   systemImage:printer.cameraRequested ? "video.slash" : "video")
-                .font(.system(size:13))
-                .padding(.horizontal,16).frame(height:HeaderControlMetrics.height)
+                .interfaceFont(13)
+                .padding(.horizontal,16).frame(height:HeaderControlMetrics.height + 2 * interfaceSize.extra)
                 .foregroundStyle(.primary)
                 .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
         }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
@@ -1273,10 +1392,13 @@ struct HeaderCameraControl: View {
 struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink
+    @Environment(\.interfaceSize) private var interfaceSize
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         NativePrinterSelector(store:store,printer:printer,manage:{ openSettings() })
-            .frame(width:PrinterSelectorCell.controlWidth(for:store.selected?.name ?? "Add printer"),height:HeaderControlMetrics.height)
+            .frame(width: PrinterSelectorCell.controlWidth(for: store.selected?.name ?? "Add printer",
+                                                           fontSize: 16 + interfaceSize.extra),
+                   height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
     }
 }
 
@@ -1368,7 +1490,7 @@ struct SupportSettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Supports")
-                    Text(selectionTitle).font(.system(size: 10, weight: .regular))
+                    Text(selectionTitle).interfaceFont(10, weight: .regular)
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -1411,7 +1533,7 @@ struct SupportSettingsView: View {
                     SupportWarningList(warnings: report.warnings)
                 }
                 if !workspace.supportPlanning, let message = workspace.supportMessage {
-                    Text(message).font(.system(size: 11)).foregroundStyle(AppTheme.warning)
+                    Text(message).interfaceFont(11).foregroundStyle(AppTheme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1425,10 +1547,10 @@ struct SupportSettingsView: View {
                 Text(title)
                 Spacer()
                 Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .interfaceFont(9, weight: .semibold)
                     .foregroundStyle(.secondary)
             }
-            .font(.system(size: 12))
+            .interfaceFont(12)
             .padding(.horizontal, 4)
             .frame(minHeight: 26)
             .contentShape(Rectangle())
@@ -1497,7 +1619,7 @@ struct SupportSettingsView: View {
             }), options: options, label: "Support preset", fontSize: 12, singleChevron: true)
             .frame(width: 88)
         }
-        .font(.system(size: 12))
+        .interfaceFont(12)
     }
 
     private var presetLabel: String {
@@ -1541,7 +1663,7 @@ private struct SupportNumberInput: View {
                 .overlay(alignment: .trailing) {
                     if mixed && !focused { Text("Mixed").foregroundStyle(.secondary).allowsHitTesting(false) }
                 }
-            Text(unit).font(.system(size:10)).foregroundStyle(.secondary)
+            Text(unit).interfaceFont(10).foregroundStyle(.secondary)
                 .frame(width:20,alignment:.trailing).allowsHitTesting(false)
         }.padding(.horizontal,8).frame(width:104,height:26)
             .modifier(PanelInputSurface(focused:focused))
@@ -1573,7 +1695,7 @@ struct PrinterStatusBadge: View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6,height: 6)
             if !compact { Text(title).lineLimit(1) }
-        }.font(.system(size: 10,weight: .medium))
+        }.interfaceFont(10, weight: .medium)
             .foregroundStyle(color).padding(.horizontal,compact ? 0 : 7).padding(.vertical,compact ? 0 : 4)
             .background(color.opacity(compact ? 0 : 0.1),in: Capsule())
             .help(printer.statusText)

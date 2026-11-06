@@ -278,7 +278,6 @@ struct PrintPreviewView: View {
         var needsPrepare = false
     }
     @AppStorage("resinPricePerLitre") private var pricePerLitre: Double = 0
-    private let accent = AppTheme.accent
 
     var body: some View {
         HStack(spacing: 0) {
@@ -333,7 +332,7 @@ struct PrintPreviewView: View {
         HStack(spacing: 4) {
             ForEach(Mode.allCases, id: \.self) { option in
                 Button { mode = option } label: {
-                    Image(systemName: option.icon).font(.system(size: 14, weight: .medium))
+                    Image(systemName: option.icon).interfaceFont(14, weight: .medium)
                         .frame(width: 32, height: 30)
                         .foregroundStyle(mode == option ? Color.white : Color.primary)
                         .contentShape(RoundedRectangle(cornerRadius: 8))
@@ -407,7 +406,7 @@ struct PrintPreviewView: View {
                     let plateBottom = (canvasHeight + imageHeight) / 2
                     Button { showIssueLocations.toggle() } label: {
                         Text(showIssueLocations ? "Hide issues" : "Show issues")
-                            .font(.system(size: 12, weight: .medium))
+                            .interfaceFont(12, weight: .medium)
                             .padding(.horizontal, 12).frame(height: 30)
                     }
                     .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 10))
@@ -458,7 +457,7 @@ struct PrintPreviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if preview.file != nil {
-                    Text(preview.name).font(.system(size: 14,weight: .semibold)).lineLimit(2)
+                    Text(preview.name).interfaceFont(14, weight: .semibold).lineLimit(2)
                 }
                 if let thumbnail = preview.thumbnail {
                     Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
@@ -470,7 +469,7 @@ struct PrintPreviewView: View {
                     HStack {
                         Text("Price / litre")
                         TextField("Price",value: $pricePerLitre,format: .number).textFieldStyle(.roundedBorder).frame(width: 72)
-                    }.font(.system(size: 11))
+                    }.interfaceFont(11)
                     if let volume = preview.estimatedVolume, let cost = PrintEstimate.cost(millilitres: volume,pricePerLitre: pricePerLitre) {
                         row("Material cost",cost.formatted(.currency(code: "USD")))
                     } else { row("Material cost","Enter resin price") }
@@ -482,8 +481,8 @@ struct PrintPreviewView: View {
                     }
                     DisclosureGroup("Estimate details") {
                         Text("Approximate volume and preset motion timing. Warmup and handling are excluded. Price is USD/litre.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 6)
-                    }.font(.system(size: 11))
+                            .interfaceFont(11).foregroundStyle(.secondary).padding(.top, 6)
+                    }.interfaceFont(11)
                 }
                 issueSection
                 if let file = preview.file {
@@ -513,9 +512,9 @@ struct PrintPreviewView: View {
                         row("Pixel", "\(file.machine.pixelX.formatted(.number.precision(.fractionLength(1)))) × \(file.machine.pixelY.formatted(.number.precision(.fractionLength(1)))) µm")
                     }
                     Text("Raw LCD image as stored in the file, before the printer's \(Int(file.machine.rotateZ))° rotation. The Y pixel size is as declared and not yet physically verified.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .interfaceFont(11).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-            }.font(.system(size: 12)).tint(.primary).padding(12)
+            }.interfaceFont(12).tint(.primary).padding(12)
         }
     }
 
@@ -606,21 +605,21 @@ struct PrintPreviewView: View {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(preview.isOpening ? "Slicing plate…" : "Checking models and layers…")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .interfaceFont(11).foregroundStyle(.secondary)
                 }
             }
             if items.isEmpty && !checking {
                 if preview.checkedLayers > 0 {
                     Label("No issues detected", systemImage: "checkmark.circle").foregroundStyle(.green)
                 } else {
-                    Text("Checks appear after slicing.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Checks appear after slicing.").interfaceFont(11).foregroundStyle(.secondary)
                 }
             } else if !items.isEmpty {
-                Text("\(items.count) issues shown").font(.system(size: 12, weight: .semibold))
+                Text("\(items.count) issues shown").interfaceFont(12, weight: .semibold)
                 ForEach(["Plate", "Models", "Layers"], id: \.self) { group in
                     let grouped = items.filter { $0.group == group }
                     if !grouped.isEmpty {
-                        Text(group).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                        Text(group).interfaceFont(11, weight: .semibold).foregroundStyle(.secondary)
                         LazyVStack(spacing: 8) {
                             ForEach(grouped) { issue in
                                 PreviewIssueRow(title: issue.title, detail: issue.detail, isError: issue.isError,
@@ -632,7 +631,7 @@ struct PrintPreviewView: View {
             }
             if preview.issueCount > preview.issues.count {
                 Text("Detailed scan messages are limited to 200; all affected layers remain listed and marked on the slider.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .interfaceFont(11).foregroundStyle(.secondary)
             }
             DisclosureGroup("Passed checks", isExpanded: $passedChecksExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -651,13 +650,13 @@ struct PrintPreviewView: View {
                     if !preview.isChecking, preview.checkedLayers > 0, preview.issueCount == 0 {
                         Label("\(preview.checkedLayers) layers checked", systemImage: "checkmark.circle")
                     }
-                }.font(.system(size: 11)).foregroundStyle(.green)
+                }.interfaceFont(11).foregroundStyle(.green)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-            }.font(.system(size: 11))
+            }.interfaceFont(11)
             DisclosureGroup("What is checked?") {
                 Text("Mesh edges, sampled support reach and layer islands are checked. Thin features, resin traps and printing forces still need review.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 6)
-            }.font(.system(size: 11))
+                    .interfaceFont(11).foregroundStyle(.secondary).padding(.top, 6)
+            }.interfaceFont(11)
         }
     }
 
@@ -700,7 +699,7 @@ struct PrintPreviewView: View {
         PreviewDetailsSection(title,content: content)
     }
     private func row(_ label: String, _ value: String) -> some View {
-        LabeledContent(label, value: value).font(.system(size: 12)).monospacedDigit()
+        LabeledContent(label, value: value).interfaceFont(12).monospacedDigit()
     }
 }
 
@@ -718,13 +717,13 @@ private struct PreviewIssueRow: View {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(isError ? Color.red : AppTheme.warning)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.system(size: 12, weight: .medium))
+                    Text(title).interfaceFont(12, weight: .medium)
                         .foregroundStyle(isError ? Color.red : AppTheme.warning)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(detail).interfaceFont(11).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.right").interfaceFont(11, weight: .semibold)
                     .foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.leading)
@@ -752,11 +751,11 @@ struct PreviewDetailsSection<Content: View>: View {
     }
     var body: some View {
         VStack(alignment: .leading,spacing: 0) {
-            Text(title).font(.system(size: 13,weight: .semibold))
+            Text(title).interfaceFont(13, weight: .semibold)
                 .frame(maxWidth: .infinity,alignment: .leading)
                 .padding(.horizontal,12).padding(.top,14).padding(.bottom,6)
             VStack(alignment: .leading,spacing: 9) { content }
-                .font(.system(size: 12)).frame(maxWidth: .infinity,alignment: .leading)
+                .interfaceFont(12).frame(maxWidth: .infinity,alignment: .leading)
                 .padding(12)
         }.background(AppTheme.panelBackground)
             .clipShape(RoundedRectangle(cornerRadius: 12,style: .continuous))

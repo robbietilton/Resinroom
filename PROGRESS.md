@@ -2038,3 +2038,10 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Import, Duplicate, and Delete share the top toolbar action button style and 27 × 24 pt frame. The custom import glyph was scaled to match the adjacent symbols.
 - Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-footer-toolbar-buttons-build.log`. Relaunched for visual review.
+
+### Appearance settings and searchable materials (2026-11-05, Codex)
+
+- Appearance settings persist Light/Dark, Small/Medium/Large, and a custom accent. Small is the previous base size. Larger sizes scale app text and common controls while the viewport camera and transform gizmos retain their geometry. The accent applies to existing accent highlights, including the active workspace tab and Metal viewport selection and slice highlights. Neutral controls and diagnostic colors keep their roles.
+- Dark-mode Objects selection uses sRGB #1B1B1B. Updates has a fixed header on the shared Settings background.
+- The header material picker opens a bounded popover with a pinned search field and a scrolling list. Search is case-insensitive, matches terms across the profile label, and supports Enter to choose the first match. Project-saved materials and Material Details remain available.
+- Arm64 Release `bash Scripts/build.sh` and `git diff --check` passed. Build log at `/private/tmp/resinroom-appearance-material-build.log`. Relaunched for manual verification of Appearance at all sizes, material search, and Updates header styling.
