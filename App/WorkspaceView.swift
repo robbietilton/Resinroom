@@ -205,7 +205,8 @@ struct WorkspaceView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { estimateHeight = $0 }
                             // Flush with the camera toolbar's right edge.
                             .padding(.trailing, ViewportView.cameraButtonCenterFromRight - partRailMetrics.width / 2)
-                            .padding(.bottom, viewportCornerInset)
+                            // The hover backing reaches below the text; the text itself sits on the key guide's line.
+                            .padding(.bottom, viewportCornerInset - estimateBackingInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
                     if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
@@ -343,17 +344,18 @@ struct WorkspaceView: View {
         return Button { estimateDetailsOpen.toggle() } label: {
             // Icons in their own column so they line up; numbers flush right against the edge.
             Grid(horizontalSpacing: 7, verticalSpacing: 5) {
+                // Rows as tall as the key guide's key caps, so the bottom lines share a centre line.
                 GridRow {
                     Image(systemName: "drop").foregroundStyle(.secondary)
                     Text(volume ?? "–").gridColumnAlignment(.trailing)
-                }
+                }.frame(minHeight: 16)
                 GridRow {
                     Image(systemName: "clock").foregroundStyle(.secondary)
                     Text(time ?? "–")
-                }
+                }.frame(minHeight: 16)
             }
             .interfaceFont(12).monospacedDigit().lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, 5)
+            .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
             .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
             .contentShape(RoundedRectangle(cornerRadius: 7))
             // Dim at rest and full on hover, like the camera buttons, so it reads as clickable.
@@ -367,6 +369,8 @@ struct WorkspaceView: View {
             estimateDetails.background(AppTheme.panelBackground)
         }
     }
+
+    private let estimateBackingInset: CGFloat = 5
 
     private func millilitres(_ value: Double) -> String {
         "\(value.formatted(.number.precision(.fractionLength(value < 10 ? 2 : 1)))) mL"
