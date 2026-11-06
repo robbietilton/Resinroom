@@ -76,7 +76,7 @@ struct DeviceView: View {
                 Text(connected ? job.progress.map { "\(($0*100).formatted(.number.precision(.fractionLength(0))))%" } ?? "—" : "—")
                     .font(.system(size:28,weight:.semibold)).monospacedDigit()
             }
-            ProgressView(value:connected ? job.progress ?? 0 : 0).tint(AppTheme.accent)
+            ProgressView(value:connected ? job.progress ?? 0 : 0).tint(AppTheme.controlTint)
             if connected,let layer = job.currentLayer,let total = job.totalLayers {
                 Text("Layer \(layer.formatted()) / \(total.formatted())").font(.caption).foregroundStyle(.secondary)
             }

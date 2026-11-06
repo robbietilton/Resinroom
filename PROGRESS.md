@@ -1974,3 +1974,10 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Auto-Prepare moved to the top-right header. Import is in the Objects footer, with existing shortcuts, drag/drop, and empty-plate import available.
 - A quiet viewport rail switches between Supports, Hollow, and Holes. Supports starts with the selected object name, enable switch, preset picker, and two disclosure rows. Advanced holds the existing tuning controls and custom-edit clearing. Edit Supports opens the existing add/remove/paint controls and confirmation in the same card. Hollow and Holes use their existing non-destructive steps and can be added or removed in their own panels. Uses current theme surfaces, 90% panel fill, and 80% transform input fill.
 - Validation: arm64 Release `bash Scripts/build.sh` passed (log `/private/tmp/resinroom-compact-inspector-build.log`) and `git diff --check` passed. No app screen capture or UI automation. Manual follow-up: select an object, change preset, expand Advanced/Edit Supports, switch to Hollow/Holes, and verify X/Y/Z inputs and the left sidebar at minimum window size.
+
+### Prepare v1 visual polish (2026-11-05, Codex)
+
+- Objects defaults to 260 pt. Persisted widths from manual resize still take precedence. Right toolbar actions use separate neutral buttons and share the header's 22 pt trailing inset.
+- Active workspace tabs retain the orange accent. Selected controls, switches, focus borders, and native UI tint use neutral theme surfaces. Status and diagnostic colors remain semantic.
+- Replaced the Supports, Hollow, and Holes SF Symbols with the exact SVG geometry from the editable Figma Part step icons. The compact preset uses the native dropdown with an 88 pt neutral field and one trailing chevron. Current custom and mixed labels remain representable.
+- Validation: arm64 Release `bash Scripts/build.sh` passed, `git diff --check` passed, and `assetutil --info` confirmed all three names in the compiled asset catalog. Log: `/private/tmp/resinroom-prepare-polish-build.log`. Next manual check: confirm dropdown rendering and toolbar alignment in the running app.

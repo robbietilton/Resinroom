@@ -13,11 +13,10 @@ struct WorkspaceView: View {
     @State private var renameDraft = ""
     @FocusState private var renameFocused: Bool
     @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
-    @AppStorage("objectsPanelWidth") private var objectsWidth = 238.0
+    @AppStorage("objectsPanelWidth") private var objectsWidth = 260.0
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
-    private let accent = AppTheme.accent
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,7 +119,7 @@ struct WorkspaceView: View {
                     MetalViewport(workspace: workspace).id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
-                            Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(accent)
+                            Image(systemName: "square.stack.3d.up").font(.system(size: 38, weight: .light)).foregroundStyle(.secondary)
                             Text("Start with a model").font(.system(size: 25, weight: .medium))
                             Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
                             HStack {
@@ -192,8 +191,10 @@ struct WorkspaceView: View {
                         if workspace.tool.editsPart { workspace.confirmSupportEdits() }
                         partPanel = partPanel == panel ? nil : panel
                     } label: {
-                        Image(systemName: panel.symbol)
-                            .font(.system(size: 13))
+                        Image(panel.iconName)
+                            .renderingMode(.template)
+                            .resizable()
+                            .frame(width: 16, height: 16)
                             .frame(width: 30, height: 29)
                     }
                     .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, hoverBackground: AppTheme.controlPressed))
@@ -248,7 +249,7 @@ struct WorkspaceView: View {
                         .foregroundStyle(workspace.tab == tab ? Color.white : (hoveredTab == tab ? Color.primary : Color.secondary))
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator))
+                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator,accented:true))
                 .onHover { hoveredTab = $0 ? tab : nil }
                 .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
             }
@@ -309,7 +310,7 @@ struct WorkspaceView: View {
             }
             Spacer(minLength: 0)
             if !workspace.selection.isEmpty {
-                toolGroup {
+                HStack(spacing: 8) {
                     stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
                     stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
                     stripButton("square.grid.3x3",
@@ -321,17 +322,18 @@ struct WorkspaceView: View {
 
         }
         .disabled(workspace.busyMessage != nil)
-        .padding(.horizontal, 12).frame(height: 40)
+        .padding(.leading, 12)
+        .padding(.trailing, 22)
+        .frame(height: 40)
     }
 
-    /// Every group in the tool row shares one background and button style.
-    private func toolGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing:2) { content() }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
-    }
     private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:13)).frame(width:27,height:24)
-        }.buttonStyle(SurfaceButtonStyle(cornerRadius:6)).help(help).accessibilityLabel(help)
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
+        .help(help)
+        .accessibilityLabel(help)
     }
     private var autoPrepareButton: some View {
         Button {
@@ -428,11 +430,11 @@ private enum PartInspectorPanel: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    var symbol: String {
+    var iconName: String {
         switch self {
-        case .supports: "pin"
-        case .hollow: "cube"
-        case .holes: "circle.dashed"
+        case .supports: "PartSupports"
+        case .hollow: "PartHollow"
+        case .holes: "PartHoles"
         }
     }
 }
@@ -1005,7 +1007,6 @@ struct PrinterSheet: View {
     }
     @ObservedObject var store: PrinterStore
     let mode: Mode
-    let accent: Color
     @Environment(\.dismiss) private var dismiss
     @State private var model: PrinterModel?
     @State private var name = ""
@@ -1019,7 +1020,7 @@ struct PrinterSheet: View {
             Text(editing == nil ? "Add a printer" : "Edit printer").font(.title2.bold())
             if let model {
                 HStack(spacing: 10) {
-                    Image(systemName: "printer").font(.title2).foregroundStyle(accent)
+                    Image(systemName: "printer").font(.title2).foregroundStyle(.secondary)
                     VStack(alignment: .leading) { Text(model.rawValue).font(.headline); Text(model.details).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
                     if editing == nil { Button("Change") { self.model = nil } }
@@ -1039,7 +1040,7 @@ struct PrinterSheet: View {
                 ForEach(PrinterModel.allCases) { candidate in
                     Button { model = candidate; if name.isEmpty { name = candidate.defaultName } } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "printer").font(.title2).foregroundStyle(accent)
+                            Image(systemName: "printer").font(.title2).foregroundStyle(.secondary)
                             VStack(alignment: .leading) { Text(candidate.rawValue).font(.headline); Text(candidate.details).font(.caption).foregroundStyle(.secondary) }
                             Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
@@ -1093,7 +1094,7 @@ struct SupportSettingsView: View {
                 Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled },
                                                  set: workspace.setEditedSupportsEnabled))
                     .labelsHidden()
-                    .toggleStyle(AccentSwitchStyle())
+                    .toggleStyle(NeutralSwitchStyle())
                     .controlSize(.mini)
             }
         } content: {
@@ -1187,7 +1188,7 @@ struct SupportSettingsView: View {
             Text(title)
             Spacer()
             Toggle(title, isOn: supportBinding(key))
-                .labelsHidden().toggleStyle(AccentSwitchStyle()).controlSize(.mini)
+                .labelsHidden().toggleStyle(NeutralSwitchStyle()).controlSize(.mini)
         }
     }
 
@@ -1197,40 +1198,23 @@ struct SupportSettingsView: View {
     }
     /// Light, Medium and Heavy change contact density and sizing. Edited values appear as Custom.
     private var presetPicker: some View {
-        HStack {
+        let presets = SLASupports.Settings.Preset.allCases
+        let levels = presets.map { DropdownOption($0.rawValue) }
+        let options = levels.contains(where: { $0.value == presetLabel })
+            ? levels : [DropdownOption(presetLabel)] + levels
+
+        return HStack {
             Text("Preset").foregroundStyle(.secondary)
             Spacer()
-            Menu {
-                ForEach(SLASupports.Settings.Preset.allCases) { preset in
-                    Button {
-                        NSApp.keyWindow?.makeFirstResponder(nil)
-                        var settings = SLASupports.Settings(preset: preset)
-                        settings.padBevel = workspace.editedSupportSettings.padBevel
-                        settings.bundling = workspace.editedSupportSettings.bundling
-                        workspace.editSupportSettings { $0 = settings }
-                    } label: {
-                        if preset.rawValue == presetLabel {
-                            Label(preset.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(preset.rawValue)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(presetLabel)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 9)
-                .frame(minHeight: 26)
-            }
-            .menuIndicator(.hidden)
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .background(AppTheme.panelInputBackground, in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityLabel("Support preset")
-            .accessibilityValue(presetLabel)
+            NeutralDropdown(selection: Binding(get: { presetLabel }, set: { value in
+                guard let preset = SLASupports.Settings.Preset(rawValue: value) else { return }
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                var settings = SLASupports.Settings(preset: preset)
+                settings.padBevel = workspace.editedSupportSettings.padBevel
+                settings.bundling = workspace.editedSupportSettings.bundling
+                workspace.editSupportSettings { $0 = settings }
+            }), options: options, label: "Support preset", fontSize: 12, singleChevron: true)
+            .frame(width: 88)
         }
         .font(.system(size: 12))
     }
@@ -1293,7 +1277,7 @@ struct PrinterStatusBadge: View {
         case .off: .secondary
         case .connecting: .yellow
         case .failed: .orange
-        case .online: printer.workState == nil || ["free","idle"].contains(printer.workState ?? "") ? AppTheme.accent : .yellow
+        case .online: printer.workState == nil || ["free","idle"].contains(printer.workState ?? "") ? .green : .yellow
         }
     }
     private var title: String {

@@ -42,6 +42,8 @@ enum AppTheme {
     static let panelInputBackground = surface(light: 237, dark: 32)
     static let panelInputHover = surface(light: 223, dark: 42)
     static let controlPressed = surface(light: 210, dark: 51)
+    static let controlSelection = surface(light: 190, dark: 74)
+    static let controlTint = surface(light: 92, dark: 112)
     static let propertySeparator = surface(light: 214, dark: 36)
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     static let propertySeparatorHover = surface(light: 192, dark: 56)
@@ -75,16 +77,21 @@ private struct ButtonSurface: ViewModifier {
     let background: Color
     let cornerRadius: CGFloat
     var selected = false
+    var accented = false
     var pressed = false
     var hoverBackground: Color = AppTheme.controlPressed
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     private var fill: Color {
-        if !enabled { return selected ? AppTheme.accent : background }
         if selected {
-            return pressed ? Color(red:0.82,green:0.19,blue:0.05) :
-                (hovered ? Color(red:1,green:0.30,blue:0.12) : AppTheme.accent)
+            if accented {
+                if !enabled { return AppTheme.accent }
+                if pressed { return Color(red: 0.82, green: 0.19, blue: 0.05) }
+                return hovered ? Color(red: 1, green: 0.30, blue: 0.12) : AppTheme.accent
+            }
+            return enabled && (pressed || hovered) ? AppTheme.controlSelection : AppTheme.controlPressed
         }
+        if !enabled { return background }
         return pressed ? AppTheme.pressedOverlay : (hovered ? hoverBackground : background)
     }
     func body(content: Content) -> some View {
@@ -99,10 +106,13 @@ struct SurfaceButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 7
     var selected = false
     var hoverBackground: Color = AppTheme.controlPressed
+    var accented = false
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(selected ? Color.white : Color.primary)
-            .modifier(ButtonSurface(background:background,cornerRadius:cornerRadius,
-                                                    selected:selected,pressed:configuration.isPressed,hoverBackground:hoverBackground))
+        configuration.label.foregroundStyle(selected && accented ? Color.white : Color.primary)
+            .modifier(ButtonSurface(background: background, cornerRadius: cornerRadius,
+                                    selected: selected, accented: accented,
+                                    pressed: configuration.isPressed, hoverBackground: hoverBackground))
     }
 }
 struct NeutralButtonStyle: ButtonStyle {
@@ -116,8 +126,8 @@ struct NeutralButtonStyle: ButtonStyle {
     }
 }
 
-/// Uses the exact app accent instead of the native switch's appearance-dependent tint.
-struct AccentSwitchStyle: ToggleStyle {
+/// A neutral switch with a consistent thumb and compact sizing.
+struct NeutralSwitchStyle: ToggleStyle {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
 
@@ -128,7 +138,7 @@ struct AccentSwitchStyle: ToggleStyle {
             configuration.isOn.toggle()
         } label: {
             Capsule()
-                .fill(configuration.isOn ? AppTheme.accent : AppTheme.controlPressed)
+                .fill(configuration.isOn ? AppTheme.controlTint : AppTheme.controlPressed)
                 .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                     Circle()
                         .fill(Color.white)
@@ -161,8 +171,11 @@ struct NeutralDropdown: View {
     let options: [DropdownOption]
     let label: String
     var fontSize: CGFloat = NSFont.systemFontSize
+    var singleChevron = false
+
     var body: some View {
-        NativeDropdown(selection: $selection, options: options, label: label,fontSize:fontSize)
+        NativeDropdown(selection: $selection, options: options, label: label,
+                       fontSize: fontSize, singleChevron: singleChevron)
             .frame(height: 18).frame(maxWidth: .infinity)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .modifier(PanelInputSurface())
@@ -181,7 +194,7 @@ struct PanelInputSurface: ViewModifier {
                         in: RoundedRectangle(cornerRadius:7,style:.continuous))
             .overlay {
                 RoundedRectangle(cornerRadius:7,style:.continuous)
-                    .strokeBorder(enabled && focused ? AppTheme.accent : Color.clear,lineWidth:1)
+                    .strokeBorder(enabled && focused ? AppTheme.controlTint : Color.clear,lineWidth:1)
                     .allowsHitTesting(false)
             }
             .onHover { hovered = $0 }
@@ -193,11 +206,13 @@ private struct NativeDropdown: NSViewRepresentable {
     let options: [DropdownOption]
     let label: String
     let fontSize: CGFloat
+    let singleChevron: Bool
     @Environment(\.isEnabled) private var isEnabled
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         let cell = TrailingArrowCell(textCell: "", pullsDown: false)
+        cell.singleChevron = singleChevron
         cell.arrowPosition = .noArrow
         cell.alignment = .left
         cell.lineBreakMode = .byTruncatingTail
@@ -246,6 +261,7 @@ private struct NativeDropdown: NSViewRepresentable {
         }
     }
     private final class TrailingArrowCell: NSPopUpButtonCell {
+        var singleChevron = false
         override func titleRect(forBounds rect: NSRect) -> NSRect {
             var title = super.titleRect(forBounds: rect)
             title.size.width = max(0, rect.maxX-14-title.minX)
@@ -253,10 +269,12 @@ private struct NativeDropdown: NSViewRepresentable {
         }
         override func draw(withFrame rect: NSRect, in controlView: NSView) {
             super.draw(withFrame: rect, in: controlView)
-            let color: NSColor = isEnabled ? AppTheme.textColor : .disabledControlTextColor
-            let arrow = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+            let color: NSColor = isEnabled ? .secondaryLabelColor : .disabledControlTextColor
+            let symbol = singleChevron ? "chevron.down" : "chevron.up.chevron.down"
+            let height: CGFloat = singleChevron ? 6 : 12
+            let arrow = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color]))
-            arrow?.draw(in: NSRect(x: rect.maxX-10, y: rect.midY-6, width: 9, height: 12),
+            arrow?.draw(in: NSRect(x: rect.maxX - 10, y: rect.midY - height / 2, width: 9, height: height),
                         from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
     }
@@ -280,8 +298,8 @@ struct ResinroomApp: App {
                 }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(appearance.mode.colorScheme)
-                .tint(AppTheme.accent)
-                .accentColor(AppTheme.accent)
+                .tint(AppTheme.controlTint)
+                .accentColor(AppTheme.controlTint)
                 .buttonStyle(NeutralButtonStyle())
         }
         .windowStyle(.hiddenTitleBar)
@@ -334,7 +352,7 @@ struct ResinroomApp: App {
                 KeyboardSettingsView().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
                 UpdatesSettingsView().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
             }.frame(width:760,height:560)
-                .preferredColorScheme(appearance.mode.colorScheme).tint(AppTheme.accent)
+                .preferredColorScheme(appearance.mode.colorScheme).tint(AppTheme.controlTint)
                 .buttonStyle(NeutralButtonStyle())
         }
     }
