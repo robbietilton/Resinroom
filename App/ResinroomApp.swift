@@ -5,10 +5,10 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     case dark
     case light
     /// Dark, recoloured like the NERV screens in Evangelion: black with an amber cast, orange edges, green grid. Colours only.
-    case eva
+    case nerv
 
     var id: String { rawValue }
-    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .eva: "Eva" } }
+    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "NERV" } }
     var colorScheme: ColorScheme { self == .light ? .light : .dark }
 }
 
@@ -108,10 +108,10 @@ enum AppTheme {
         return linear.x * 0.2126 + linear.y * 0.7152 + linear.z * 0.0722 > 0.32 ? .black : .white
     }
     static var isLight: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "light" }
-    static var isEva: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "eva" }
-    /// Eva turns each dark grey into an amber of about the same brightness, so contrast between surfaces holds:
+    static var isNerv: Bool { UserDefaults.standard.string(forKey: "appearanceMode") == "nerv" }
+    /// NERV turns each dark grey into an amber of about the same brightness, so contrast between surfaces holds:
     /// black stays black, and lighter greys (selected, hovered, separators) glow orange like the NERV screens.
-    static func evaSurface(_ grey: CGFloat) -> NSColor {
+    static func nervSurface(_ grey: CGFloat) -> NSColor {
         NSColor(srgbRed: min(1, grey * 1.3 / 255), green: min(1, grey * 0.72 / 255),
                 blue: min(1, grey * 0.28 / 255), alpha: 1)
     }
@@ -126,7 +126,7 @@ enum AppTheme {
     static let controlTint = surface(light: 92, dark: 112)
     static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if dark, isEva { return evaSurface(27) }
+        if dark, isNerv { return nervSurface(27) }
         let value: CGFloat = (dark ? 27 : 184) / 255
         return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
     })
@@ -134,20 +134,36 @@ enum AppTheme {
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     static let propertySeparatorHover = surface(light: 192, dark: 56)
     static let warning = Color(nsColor: .systemYellow)
-    static let subtleSurface = Color.primary.opacity(0.08)
+    static let subtleSurface = label.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor.white.withAlphaComponent(0.24)
             : NSColor.black.withAlphaComponent(0.12)
     })
     static let textColor = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : NSColor(calibratedWhite: 0.12, alpha: 1)
+        guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else { return NSColor(calibratedWhite: 0.12, alpha: 1) }
+        return isNerv ? nervText : .white
     }
+    static let secondaryTextColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua && isNerv ? nervSecondaryText : .secondaryLabelColor
+    }
+    /// NERV-screen orange for NERV's text and icons, with a dimmer one for supporting text.
+    static let nervText = NSColor(srgbRed: 1, green: 0.6, blue: 0.18, alpha: 1)
+    static let nervSecondaryText = NSColor(srgbRed: 0.8, green: 0.45, blue: 0.13, alpha: 1)
+    static let nervTertiaryText = NSColor(srgbRed: 0.55, green: 0.3, blue: 0.09, alpha: 1)
+    /// Text and icon colours that follow the colour mode. Use these instead of `AppTheme.label` and `AppTheme.secondaryLabel`.
+    static let label = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua && isNerv ? nervText : .labelColor
+    })
+    static let secondaryLabel = Color(nsColor: secondaryTextColor)
+    static let tertiaryLabel = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua && isNerv ? nervTertiaryText : .tertiaryLabelColor
+    })
 
     private static func surface(light: CGFloat, dark: CGFloat) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            if isDark, isEva { return evaSurface(dark) }
+            if isDark, isNerv { return nervSurface(dark) }
             return NSColor(calibratedWhite: (isDark ? dark : light) / 255, alpha: 1)
         })
     }
@@ -208,7 +224,7 @@ struct SurfaceButtonStyle: ButtonStyle {
     @Environment(\.interfaceAccent) private var accent
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(selected && accented ? AppTheme.accentForeground(accent) : Color.primary)
+        configuration.label.foregroundStyle(selected && accented ? AppTheme.accentForeground(accent) : AppTheme.label)
             .modifier(ButtonSurface(background: background, cornerRadius: cornerRadius,
                                     selected: selected, accented: accented,
                                     pressed: configuration.isPressed, hoverBackground: hoverBackground))
@@ -398,8 +414,9 @@ struct ResinroomApp: App {
                 }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(appearance.mode.colorScheme)
-                // Eva shares Dark's system appearance, so views drawn in Dark keep their greys until rebuilt.
-                .id(appearance.mode == .eva)
+                // NERV shares Dark's system appearance, so views drawn in Dark keep their greys until rebuilt.
+                .id(appearance.mode == .nerv)
+                .foregroundStyle(AppTheme.label, AppTheme.secondaryLabel, AppTheme.tertiaryLabel)
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .font(appearance.interfaceSize == .small ? nil : .system(size: 13 + appearance.interfaceSize.extra))
@@ -459,7 +476,8 @@ struct ResinroomApp: App {
                     .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
                 UpdatesSettingsView().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
             }.frame(width:760,height:560)
-                .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode == .eva).tint(AppTheme.controlTint)
+                .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode == .nerv)
+                .foregroundStyle(AppTheme.label, AppTheme.secondaryLabel, AppTheme.tertiaryLabel).tint(AppTheme.controlTint)
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .buttonStyle(NeutralButtonStyle())
@@ -683,7 +701,7 @@ private struct SidebarEdge: View {
                 AppTheme.background
                 VStack(spacing: 0) {
                     Image(systemName: trailing ? "sidebar.right" : "sidebar.left")
-                        .font(.system(size: 14)).foregroundStyle(hovered ? Color.primary : Color.secondary)
+                        .font(.system(size: 14)).foregroundStyle(hovered ? AppTheme.label : AppTheme.secondaryLabel)
                         .frame(height: 30).padding(.top, 6)
                     Spacer(minLength: 0)
                 }

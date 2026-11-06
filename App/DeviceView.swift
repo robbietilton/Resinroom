@@ -151,7 +151,7 @@ struct DeviceView: View {
                 ForEach(Array(printer.notices.prefix(12))) { notice in
                     HStack(alignment:.top,spacing:8) {
                         Image(systemName:notice.warning ? "exclamationmark.triangle" : "info.circle")
-                            .foregroundStyle(notice.warning ? AppTheme.warning : Color.secondary)
+                            .foregroundStyle(notice.warning ? AppTheme.warning : AppTheme.secondaryLabel)
                         VStack(alignment:.leading,spacing:4) {
                             Text(notice.message).interfaceFont(12).fixedSize(horizontal:false,vertical:true)
                             Text(notice.date.formatted(date:.omitted,time:.shortened)).interfaceFont(10).foregroundStyle(.secondary)

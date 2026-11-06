@@ -54,7 +54,7 @@ struct PrinterSettingsView: View {
                         if config.id == store.selectedID {
                             Text("Selected").interfaceFont(10, weight: .medium).foregroundStyle(.secondary)
                                 .padding(.horizontal,7).padding(.vertical,3)
-                                .background(Color.primary.opacity(0.07),in:Capsule())
+                                .background(AppTheme.label.opacity(0.07),in:Capsule())
                         }
                     }
                     Text(config.model.rawValue).interfaceFont(12).foregroundStyle(.secondary)
@@ -211,7 +211,7 @@ final class PrinterSelectorButton: NSPopUpButton, NSMenuDelegate {
                             target: AnyObject,action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title:"\(name) • \(status)",action:nil,keyEquivalent:"")
         let title = NSMutableAttributedString(string:item.title,attributes:[.font:NSFont.menuFont(ofSize:0)])
-        title.addAttribute(.foregroundColor,value:NSColor.secondaryLabelColor,
+        title.addAttribute(.foregroundColor,value:AppTheme.secondaryTextColor,
                            range:NSRange(location:name.utf16.count,length:item.title.utf16.count-name.utf16.count))
         item.attributedTitle = title
         item.state = selected ? .on : .off; item.representedObject = id.uuidString

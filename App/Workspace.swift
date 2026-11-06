@@ -37,12 +37,12 @@ final class Workspace: ObservableObject {
             let linear = value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
             return SIMD4(linear, linear, linear, 1)
         }
-        if AppTheme.isEva {
+        if AppTheme.isNerv {
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
-            let eva: [String: (Float, Float, Float)] = ["top": (0, 0, 0), "bottom": (0.09, 0.04, 0.01),
+            let nerv: [String: (Float, Float, Float)] = ["top": (0, 0, 0), "bottom": (0.09, 0.04, 0.01),
                                                        "plate": (0.03, 0.015, 0.005), "grid": (0.12, 0.62, 0.3),
                                                        "outline": (1.0, 0.5, 0.08)]
-            let c = eva[key] ?? (0.1, 0.05, 0.15)
+            let c = nerv[key] ?? (0.1, 0.05, 0.15)
             func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
             return SIMD4(linear(c.0), linear(c.1), linear(c.2), 1)
         }

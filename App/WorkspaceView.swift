@@ -476,7 +476,7 @@ struct WorkspaceView: View {
     }
 
     private func partToolRail(size: CGSize, origin: CGPoint, onRight: Bool) -> some View {
-        let foreground = Color.primary
+        let foreground = AppTheme.label
         let shape = RoundedRectangle(cornerRadius: partRailMetrics.cornerRadius)
         return VStack(spacing: partRailMetrics.spacing) {
             partRailGrip
@@ -529,7 +529,7 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .foregroundStyle(Color.primary.opacity(0.55))
+        .foregroundStyle(AppTheme.label.opacity(0.55))
         .frame(width: partRailMetrics.buttonWidth, height: partRailGripHeight)
         .contentShape(Rectangle())
         .onHover { hovering in
@@ -580,7 +580,7 @@ struct WorkspaceView: View {
                         .interfaceFont(13, weight: .semibold)
                         .frame(width: workspaceTabWidth)
                         .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab || hoveredTab == tab ? Color.primary : Color.secondary)
+                        .foregroundStyle(workspace.tab == tab || hoveredTab == tab ? AppTheme.label : AppTheme.secondaryLabel)
                         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 // Neutral: the accent is kept for the main action, not for where you are.
@@ -917,7 +917,7 @@ private struct PreparationCountdown: ViewModifier {
             .overlay(alignment: .bottom) {
                 GeometryReader { geometry in
                     Rectangle()
-                        .fill(Color.primary.opacity(0.32))
+                        .fill(AppTheme.label.opacity(0.32))
                         .frame(width: geometry.size.width * remaining)
                 }
                 .frame(height: 2)
@@ -1009,7 +1009,7 @@ private struct TransformKeyGuide: View {
                 ForEach(Array(keys.enumerated()),id:\.offset) { _,key in
                     Text(key).font(.system(size:10,weight:.medium,design:.monospaced))
                         .padding(.horizontal,4).frame(minWidth:16,minHeight:16)
-                        .background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
+                        .background(AppTheme.label.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
                 }
             }.frame(minWidth:instant ? 54 : nil,alignment:.leading)
             Text(title)
@@ -1186,10 +1186,10 @@ struct HeaderMaterialControl: View {
                     .interfaceFont(13).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
             }
-            .foregroundStyle(missing ? AppTheme.warning : Color.primary)
+            .foregroundStyle(missing ? AppTheme.warning : AppTheme.label)
             .opacity(missing || hovered || isOpen ? 1 : 0.7)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(missing ? AppTheme.warning.opacity(0.12) : Color.primary.opacity(hovered || isOpen ? 0.08 : 0),
+            .background(missing ? AppTheme.warning.opacity(0.12) : AppTheme.label.opacity(hovered || isOpen ? 0.08 : 0),
                         in: RoundedRectangle(cornerRadius: 7))
             .frame(maxWidth: 256, alignment: .leading)
             .contentShape(Rectangle())
@@ -1389,7 +1389,7 @@ private struct SupportToolPanel: View {
         }
     }
     private func note(_ text: String,warn: Bool) -> some View {
-        Text(text).interfaceFont(11).foregroundStyle(warn ? AppTheme.warning : Color.secondary)
+        Text(text).interfaceFont(11).foregroundStyle(warn ? AppTheme.warning : AppTheme.secondaryLabel)
             .fixedSize(horizontal:false,vertical:true)
     }
     @ViewBuilder private func footer(_ edits: SupportEdits) -> some View {
@@ -1428,7 +1428,7 @@ private struct TransformResetButton: View {
                 .frame(width: 20 + interfaceSize.extra, height: 20 + interfaceSize.extra)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .foregroundStyle(hovered ? Color.primary : Color.secondary.opacity(0.7))
+            .foregroundStyle(hovered ? AppTheme.label : AppTheme.secondaryLabel.opacity(0.7))
             .onHover { hovered = $0 }
             .help(help).accessibilityLabel(help)
     }
@@ -1613,7 +1613,7 @@ private struct CommitTransformField: NSViewRepresentable {
         field.didFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focusChanged(true) }
         field.isBezeled = false; field.drawsBackground = false
         field.font = .systemFont(ofSize: fontSize)
-        field.textColor = .labelColor; field.focusRingType = .none
+        field.textColor = AppTheme.textColor; field.focusRingType = .none
         field.delegate = context.coordinator
         field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
         field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
@@ -1983,7 +1983,7 @@ private struct SupportNumberInput: View {
         HStack(spacing:4) {
             TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
                 .textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                .foregroundStyle(mixed && !focused ? Color.clear : Color.primary).focused($focused).accessibilityLabel(label)
+                .foregroundStyle(mixed && !focused ? Color.clear : AppTheme.label).focused($focused).accessibilityLabel(label)
                 .overlay(alignment: .trailing) {
                     if mixed && !focused { Text("Mixed").foregroundStyle(.secondary).allowsHitTesting(false) }
                 }

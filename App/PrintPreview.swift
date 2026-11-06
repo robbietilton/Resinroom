@@ -339,7 +339,7 @@ struct PrintPreviewView: View {
                 Button { mode = option } label: {
                     Image(systemName: option.icon).interfaceFont(14, weight: .medium)
                         .frame(width: 32, height: 30)
-                        .foregroundStyle(mode == option ? Color.white : Color.primary)
+                        .foregroundStyle(mode == option ? Color.white : AppTheme.label)
                         .contentShape(RoundedRectangle(cornerRadius: 8))
                 }.buttonStyle(SurfaceButtonStyle(cornerRadius: 8, selected: mode == option)).help(option.rawValue)
                     .accessibilityLabel(option.rawValue)
@@ -398,7 +398,7 @@ struct PrintPreviewView: View {
             } else if preview.isOpening || preview.layerCount>0 { ProgressView("Slicing plate…") }
             else {
                 Text(preview.plateError ?? preview.currentIssues.first ?? "Add models in Prepare to preview layers.")
-                    .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:Color.secondary).padding()
+                    .foregroundStyle(preview.plateError != nil || preview.currentIssues.contains(where: { $0.contains("cannot") }) ? Color.red:AppTheme.secondaryLabel).padding()
             }
         }.padding(.bottom, 46).background(Color.black)
         .frame(minWidth:180,minHeight:200)
