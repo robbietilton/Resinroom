@@ -59,6 +59,11 @@ private struct InterfaceFont: ViewModifier {
 }
 
 extension View {
+    /// Text and icons in the colour mode's colours. Set on content, not on a TabView: its toolbar icons
+    /// would take the colour resolved for the wrong appearance and vanish in Light.
+    func themedText() -> some View {
+        foregroundStyle(AppTheme.label, AppTheme.secondaryLabel, AppTheme.tertiaryLabel)
+    }
     func interfaceFont(_ size: CGFloat, weight: Font.Weight? = nil) -> some View {
         modifier(InterfaceFont(size: size, weight: weight))
     }
@@ -409,7 +414,7 @@ struct ResinroomApp: App {
                 .preferredColorScheme(appearance.mode.colorScheme)
                 // NERV shares Dark's system appearance, so views drawn in Dark keep their greys until rebuilt.
                 .id(appearance.mode == .nerv)
-                .foregroundStyle(AppTheme.label, AppTheme.secondaryLabel, AppTheme.tertiaryLabel)
+                .themedText()
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .font(appearance.interfaceSize == .small ? nil : .system(size: 13 + appearance.interfaceSize.extra))
@@ -462,15 +467,14 @@ struct ResinroomApp: App {
         }
         Settings {
             TabView {
-                PrinterSettingsView(store:printers,printer:printers.link)
+                PrinterSettingsView(store:printers,printer:printers.link).themedText()
                     .tabItem { Label { Text("Printers") } icon: { Image(nsImage: .resinPrinter(size: 24)) } }
-                KeyboardSettingsView().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
-                AppearanceSettingsView(settings: appearance)
+                KeyboardSettingsView().themedText().tabItem { Label("Keyboard Shortcuts",systemImage:"keyboard") }
+                AppearanceSettingsView(settings: appearance).themedText()
                     .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
-                UpdatesSettingsView().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
+                UpdatesSettingsView().themedText().tabItem { Label("Updates",systemImage:"arrow.down.circle") }
             }.frame(width:760,height:560)
-                .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode == .nerv)
-                .foregroundStyle(AppTheme.label, AppTheme.secondaryLabel, AppTheme.tertiaryLabel).tint(AppTheme.controlTint)
+                .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode == .nerv).tint(AppTheme.controlTint)
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .buttonStyle(NeutralButtonStyle())
