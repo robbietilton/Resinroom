@@ -38,6 +38,9 @@ final class Workspace {
     var tool: TransformTool = .move, transformPanel: TransformTool?
     var selection: Set<Int> = [1]
     var selectedObjects: [Int] { Array(selection) }
+    var xrayEnabled = false
+    func cancelSupportEdits() {}
+    func confirmSupportEdits() {}
 }
 final class FakeWindow { func makeFirstResponder(_ responder: Any) {} }
 final class FakeRenderer { var highlightedAxis: Int? }
@@ -54,6 +57,7 @@ final class Harness {
         starts.append(operation); constraints.append((axis,excluding)); return true
     }
     func finishModal(confirm: Bool) {}
+    func cancelStroke() {}
     func key(_ text: String,repeatKey: Bool = false,mods: NSEvent.ModifierFlags = []) -> Bool {
         let event = NSEvent(keyCode:text == "escape" ? 53 : (text == "tab" ? 48 : 0),charactersIgnoringModifiers:text,modifierFlags:mods,isARepeat:repeatKey)
         return handleToolShortcut(event) || handleTransformShortcut(event)
@@ -62,23 +66,23 @@ final class Harness {
 let checks = #"""
 }
 for (key,tool,operation) in [("g",TransformTool.move,KeyboardTransform.Operation.move),("r",.rotate,.rotate),("s",.scale,.scale)] {
-    let h = Harness()
-    precondition(h.key(key) && h.workspace!.transformPanel == tool && h.workspace!.tool == tool && h.starts.isEmpty)
+    let h = Harness(); h.workspace!.tool = tool == .move ? .rotate : .move
+    precondition(h.key(key) && h.workspace!.transformPanel == tool && h.workspace!.tool == tool && h.starts.isEmpty,"Another tool's key switches to it first")
     precondition(h.key(key,repeatKey:true) && h.starts.isEmpty,"Held key must not enter instant mode")
-    precondition(h.key(key) && h.starts == [operation],"Second explicit press must enter instant mode")
+    precondition(h.key(key) && h.starts == [operation],"A press for the active tool enters instant mode")
     precondition(h.key("escape") && h.workspace!.transformPanel == nil && h.workspace!.tool == tool,"Escape must disarm the shortcut without changing the active tool")
     precondition(h.key("escape") && h.workspace!.tool == tool,"Repeated idle Escape keeps the tool active")
     h.starts = []
-    precondition(h.key(key) && h.starts.isEmpty,"After Escape, first press must arm only")
+    precondition(h.key(key) && h.starts == [operation],"With the tool still active, one press starts again")
 }
 for key in ["g","r","s"] {
     for (axisKey,axis) in [("x",0),("y",1),("z",2)] {
-        let h = Harness()
+        let h = Harness(); h.workspace!.tool = key == "g" ? .rotate : .move
         precondition(h.key(key) && h.starts.isEmpty)
         precondition(h.key(axisKey) && h.starts.count == 1 && h.constraints.last!.0 == axis)
-        let shifted = Harness()
+        let shifted = Harness(); shifted.workspace!.tool = key == "g" ? .rotate : .move
         precondition(shifted.key(key) && shifted.key(axisKey,mods:.shift) && shifted.constraints.last!.1)
-        let repeated = Harness()
+        let repeated = Harness(); repeated.workspace!.tool = key == "g" ? .rotate : .move
         precondition(repeated.key(key) && repeated.key(axisKey,repeatKey:true) && repeated.starts.isEmpty)
     }
 }
@@ -92,7 +96,7 @@ let removed = Harness(); removed.workspace!.tool = .rotate
 precondition(!removed.key("v") && removed.workspace!.tool == .rotate && removed.starts.isEmpty,"V must not select Move")
 let idle = Harness(); idle.workspace!.tool = .select
 precondition(!idle.key("x") && idle.starts.isEmpty,"Select tool must not start an axis transform")
-let h = Harness()
+let h = Harness(); h.workspace!.tool = .scale
 precondition(h.key("g") && h.key("r") && h.starts.isEmpty && h.workspace!.transformPanel == .rotate)
 for key in ["a","w","v"] {
     precondition(!h.key(key) && h.workspace!.tool == .rotate,"Removed selection/move bindings must do nothing")
@@ -102,7 +106,7 @@ precondition(h.key("tab") && h.workspace!.tool == .scale && h.workspace!.transfo
 precondition(h.key("tab") && h.workspace!.tool == .move)
 precondition(h.key("tab",mods:.shift) && h.workspace!.tool == .scale)
 ShortcutSettings.shared.preferences.overrides["move"] = ShortcutBinding("t")
-let remapped = Harness()
+let remapped = Harness(); remapped.workspace!.tool = .scale
 precondition(!remapped.key("g"))
 precondition(remapped.key("t") && remapped.starts.isEmpty)
 precondition(remapped.key("t") && remapped.starts == [.move])
@@ -119,7 +123,7 @@ h.isSlicePreview = false; h.drag = 1
 precondition(!h.key("g"))
 h.drag = nil; h.workspace!.tab = .preview
 precondition(!h.key("g"))
-print("PASS: two-stage G/R/S, direct axis/plane entry, repeat suppression, reopening, tool switches, Escape and routing guards (inert adapters).")
+print("PASS: G/R/S switch then start (one press for the active tool), direct axis/plane entry, repeat suppression, reopening, tool switches, Escape and routing guards (inert adapters).")
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-shortcut-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }

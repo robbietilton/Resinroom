@@ -624,7 +624,8 @@ final class ViewportView: MTKView {
         guard let operation = modalOperation(event) else { return false }
         if event.isARepeat { return true }
         let tool: TransformTool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
-        if workspace.transformPanel == tool { return beginModal(operation) }
+        // The tool already in use starts straight away; another tool's key switches to it first.
+        if workspace.tool == tool || workspace.transformPanel == tool { return beginModal(operation) }
         picking?.cancel()
         workspace.tool = tool
         workspace.transformPanel = tool

@@ -2124,3 +2124,7 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 ## Key guide back to a stack, compact (Claude, 2026-11-06)
 
 - User preferred the left-aligned vertical stack for corner balance but liked the smaller caps. Before a transform: one row (tool key twice, "Transform"). During a keyboard transform: six rows, XYZ sharing the first, with a fixed 54 pt key column so labels line up; about 120 pt tall instead of about 200.
+
+## One press starts the active tool's keyboard transform (Claude, 2026-11-06)
+
+- The guide said "G G Transform" because a first press only opened the old floating transform panel, which no longer exists (inputs live in the toolbar). Now G/R/S for the tool already in use starts the keyboard transform at once; another tool's key still switches to that tool first. Guide reads "[G] Move", "[R] Rotate", "[S] Scale". `check-transform-shortcuts.swift` updated for the rule, and its stand-in workspace gained the stubs it was missing (it did not compile before).
