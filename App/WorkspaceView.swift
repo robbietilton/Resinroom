@@ -35,7 +35,6 @@ struct WorkspaceView: View {
     @State private var lastEstimateValues: EstimateValues?
     @State private var estimateDetailsOpen = false
     @State private var estimateHovered = false
-    @State private var checksHovered = false
     @State private var focusedCheckID: String?
     @State private var exportCheckOpen = false
     @State private var priceText = ""
@@ -98,7 +97,10 @@ struct WorkspaceView: View {
                     Group {
                         switch workspace.tab {
                         case .prepare:
-                            autoPrepareButton
+                            HStack(spacing: 8) {
+                                autoPrepareButton
+                                sendButton
+                            }
                         case .device:
                             HeaderCameraControl(printer: printers.link)
                         }
@@ -203,7 +205,7 @@ struct WorkspaceView: View {
                                   cutLayer: preview.layerIndex,
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
-                                  onStepLayer: { preview.keyStep($0) },
+                                  onStepLayer: { preview.step($0) },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: check.id, point: check.point, isError: check.isError,
@@ -235,10 +237,7 @@ struct WorkspaceView: View {
                     }
                     if workspace.showExternalPrint { printFileBanner }
                     if showsPlateTools {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            checksChip
-                            prepareEstimateView
-                        }
+                        prepareEstimateView
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { estimateHeight = $0 }
                             // Flush with the camera toolbar's right edge.
                             .padding(.trailing, ViewportView.cameraButtonCenterFromRight - partRailMetrics.width / 2)
@@ -285,13 +284,12 @@ struct WorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .coordinateSpace(name: "prepareViewport")
-                if showsPlateTools {
-                    LayerBar(preview: preview, marks: plateChecks.reduce(into: [Int: Bool]()) { marks, check in
-                        if let layer = check.layer { marks[layer] = (marks[layer] ?? false) || check.isError }
-                    })
-                        .padding(.vertical, 8)
-                        .background(AppTheme.background)
-                }
+                // Always there, so the 3D view keeps its size when the first model arrives.
+                LayerBar(preview: preview,
+                         issues: plateChecks.compactMap { check in check.layers.map { ($0, check.isError) } },
+                         enabled: showsPlateTools)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.background)
                 }
             }
         }
@@ -407,37 +405,6 @@ struct WorkspaceView: View {
         preview.isOpening || preview.isChecking || (!viewingFile && !preview.matches(workspace.plateRevision))
     }
 
-    /// How many things to look at before printing. Clicking steps through them: a layer check cuts the model there,
-    /// a part check selects the part. Shift-click goes back.
-    private var checksChip: some View {
-        let checks = plateChecks
-        let index = checks.firstIndex { $0.id == focusedCheckID }
-        let errors = checks.contains(where: \.isError)
-        return Button {
-            goToCheck(in: checks, from: index, backward: NSEvent.modifierFlags.contains(.shift))
-        } label: {
-            HStack(spacing: 6) {
-                if checks.isEmpty {
-                    Text(checksPending ? "Checking…" : "No issues").foregroundStyle(.secondary)
-                    Image(systemName: checksPending ? "circle.dotted" : "checkmark.circle").foregroundStyle(.secondary)
-                } else {
-                    Text(index.map { "Issue \($0 + 1) of \(checks.count)" } ?? (checks.count == 1 ? "1 issue" : "\(checks.count) issues"))
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(errors ? Color.red : AppTheme.warning)
-                }
-            }
-            .interfaceFont(12).monospacedDigit().lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
-            .contentShape(RoundedRectangle(cornerRadius: 7))
-            .opacity(checksHovered || checks.isEmpty ? 1 : 0.85)
-        }
-        .buttonStyle(.plain)
-        .onHover { checksHovered = $0 }
-        .disabled(checks.isEmpty)
-        .help(checks.isEmpty ? "" : "Go to the next issue. Shift-click goes back.")
-        .onChange(of: preview.layerIndex) { _, _ in clearFocusedCheckIfMoved(checks) }
-        .onChange(of: preview.cutActive) { _, _ in clearFocusedCheckIfMoved(checks) }
-    }
-
     private func goToCheck(in checks: [PlateCheck], from index: Int?, backward: Bool) {
         guard !checks.isEmpty else { return }
         let n = checks.count
@@ -543,42 +510,58 @@ struct WorkspaceView: View {
         }
     }
 
+    /// Issues, resin, time and cost, icons in their own column. The issues row steps through the checks
+    /// (Shift-click goes back) and is left out when there is nothing to check; the rest open the breakdown.
     private var prepareEstimateView: some View {
         let values = estimateValues(retaining: currentEstimateValues)
         let volume = values?.volume.map(millilitres)
         let time = values?.seconds.map(hoursAndMinutes)
         let cost = resinCost(values?.volume).map { $0.formatted(.currency(code: "USD")) }
-        return Button { estimateDetailsOpen.toggle() } label: {
-            // Icons in their own column so they line up; numbers flush right against the edge.
-            Grid(horizontalSpacing: 7, verticalSpacing: 5) {
-                // Rows as tall as the key guide's key caps, so the bottom lines share a centre line.
+        let checks = plateChecks
+        let index = checks.firstIndex { $0.id == focusedCheckID }
+        let openDetails = { estimateDetailsOpen.toggle() }
+        return Grid(horizontalSpacing: 7, verticalSpacing: 5) {
+            // Rows as tall as the key guide's key caps, so the bottom lines share a centre line.
+            if !checks.isEmpty {
                 GridRow {
-                    Image(systemName: "drop").foregroundStyle(.secondary)
-                    Text(volume ?? "–").gridColumnAlignment(.trailing)
-                }.frame(minHeight: 16)
-                GridRow {
-                    Image(systemName: "clock").foregroundStyle(.secondary)
-                    Text(time ?? "–")
-                }.frame(minHeight: 16)
-                GridRow {
-                    Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
-                    Text(cost ?? "–")
-                }.frame(minHeight: 16)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(checks.contains(where: \.isError) ? Color.red : AppTheme.warning)
+                    Text(index.map { "\($0 + 1) of \(checks.count)" } ?? (checks.count == 1 ? "1 issue" : "\(checks.count) issues"))
+                        .gridColumnAlignment(.trailing)
+                }
+                .frame(minHeight: 16).contentShape(Rectangle())
+                .onTapGesture { goToCheck(in: checks, from: index, backward: NSEvent.modifierFlags.contains(.shift)) }
+                .help("Go to the next issue. Shift-click goes back.")
+                .accessibilityAddTraits(.isButton)
             }
-            .interfaceFont(12).monospacedDigit().lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
-            .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
-            // Dim at rest and full on hover, like the camera buttons, so it reads as clickable.
-            .opacity(estimateHovered || estimateDetailsOpen ? 1 : 0.7)
+            GridRow {
+                Image(systemName: "drop").foregroundStyle(.secondary)
+                Text(volume ?? "–").gridColumnAlignment(.trailing)
+            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            GridRow {
+                Image(systemName: "clock").foregroundStyle(.secondary)
+                Text(time ?? "–")
+            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            GridRow {
+                Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
+                Text(cost ?? "–")
+            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            .help(pricedResin == nil ? "Choose a resin to see the cost." : "")
         }
-        .buttonStyle(.plain)
+        .interfaceFont(12).monospacedDigit().lineLimit(1)
+        .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
+        .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+        // Dim at rest and full on hover, like the camera buttons, so it reads as clickable.
+        .opacity(estimateHovered || estimateDetailsOpen ? 1 : 0.7)
         .onHover { estimateHovered = $0 }
-        .help("Resin, print time and cost. Click for the breakdown and the resin price.")
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating"), cost \(cost ?? "unknown")")
         .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
             estimateDetails.background(AppTheme.panelBackground)
         }
+        .onChange(of: preview.layerIndex) { _, _ in clearFocusedCheckIfMoved(checks) }
+        .onChange(of: preview.cutActive) { _, _ in clearFocusedCheckIfMoved(checks) }
     }
 
     private let estimateBackingInset: CGFloat = 5
@@ -952,6 +935,23 @@ struct WorkspaceView: View {
         .help(help)
         .accessibilityLabel(accessibilityLabel ?? help)
     }
+    /// The key action, so the one orange button. Checks the plate first; sending over Wi-Fi isn't built yet,
+    /// so for now it ends in exporting a print file.
+    private var sendButton: some View {
+        Button {
+            NSApp.keyWindow?.focusViewport()
+            workspace.requestExport()
+        } label: {
+            Label("Send to printer", systemImage: "paperplane")
+                .interfaceFont(13)
+                .padding(.horizontal, 16)
+                .frame(height: headerControlHeight)
+        }
+        .buttonStyle(SurfaceButtonStyle(cornerRadius: HeaderControlMetrics.cornerRadius, selected: true, accented: true))
+        .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil || workspace.showExternalPrint)
+        .help("Check the plate, then export a print file. Sending over Wi-Fi isn't built yet.")
+    }
+
     private var autoPrepareButton: some View {
         Button {
             NSApp.keyWindow?.focusViewport()

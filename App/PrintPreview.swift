@@ -24,8 +24,6 @@ final class PrintPreview: ObservableObject {
 
     /// In Prepare: whether the model is cut at `layerIndex`. Off means the layer bar sits at the top and nothing is cut.
     @Published private(set) var cutActive = false
-    /// Bumped by a keyboard step, so the layer bar can show its label for a moment.
-    @Published private(set) var keyStepCount = 0
 
     private var plateRevision: UUID?
     private var plateTask: Task<Void, Never>?
@@ -165,7 +163,6 @@ final class PrintPreview: ObservableObject {
         guard layerCount > 0 else { return }
         setCut(min(max(layerIndex + delta, 0), layerCount - 1))
     }
-    func keyStep(_ delta: Int) { step(delta); keyStepCount &+= 1 }
     /// Cuts at a layer; the top layer or nil means no cut.
     func setCut(_ layer: Int?) {
         let top = max(layerCount - 1, 0)
