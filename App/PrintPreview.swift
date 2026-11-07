@@ -396,7 +396,6 @@ struct PrintPreviewView: View {
     }
     @State private var mode: Mode = .split
     @AppStorage("propertiesPanelWidth") private var sidebarWidth = 280.0
-    @AppStorage("previewSplitFraction") private var splitFraction = 0.5
     @AppStorage("propertiesPanelVisible") private var sidebarVisible = true
     @State private var passedChecksExpanded = false
     @State private var focusedIssueID: String?
@@ -428,7 +427,7 @@ struct PrintPreviewView: View {
                 HStack(spacing: 0) {
                     Group {
                     if mode == .split && preview.plate != nil {
-                        SideBySideSplit(fraction: $splitFraction) { modelView } trailing: { sliceView }
+                        HSplitView { modelView.background(SplitDoubleClickReset()); sliceView }
                     } else if mode == .model && preview.plate != nil { modelView }
                     else { sliceView }
                     }
@@ -1132,51 +1131,36 @@ struct PrintPreviewCommands: Commands {
     }
 }
 
-/// Two views side by side with a thin divider like the sidebar edges: drag to resize, double-click to split evenly.
-struct SideBySideSplit<Leading: View, Trailing: View>: View {
-    @Binding var fraction: Double
-    var minimumWidth: CGFloat = 180
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let trailing: () -> Trailing
-    @State private var dragStart: Double?
-    @State private var cursorPushed = false
-    private static var handleWidth: CGFloat { CGFloat(SidebarResizeDrag.handleWidth) }
+/// Double-clicking the split line between the 3D view and the slice splits them evenly. The split itself stays the
+/// system one: a SwiftUI-drawn split here stopped the whole Preview page from taking clicks.
+private struct SplitDoubleClickReset: NSViewRepresentable {
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) {}
 
-    var body: some View {
-        GeometryReader { geometry in
-            let total = max(1, geometry.size.width - 1)
-            let low = min(0.5, minimumWidth / total)
-            let split = (min(1 - low, max(low, fraction)) * total).rounded()
-            HStack(spacing: 0) {
-                leading().frame(width: split)
-                AppTheme.propertySeparator.frame(width: 1)
-                trailing().frame(maxWidth: .infinity)
-            }
-            .overlay(alignment: .topLeading) {
-                Color.clear
-                    .frame(width: Self.handleWidth).frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .offset(x: split + 0.5 - Self.handleWidth / 2)
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                        .onChanged { value in
-                            let start = dragStart ?? fraction
-                            if dragStart == nil { dragStart = start }
-                            fraction = min(1 - low, max(low, start + value.translation.width / total))
-                        }
-                        .onEnded { value in
-                            dragStart = nil
-                            if hypot(value.translation.width, value.translation.height) < SidebarResizeDrag.clickSlop,
-                               (NSApp.currentEvent?.clickCount ?? 1) >= 2 { fraction = 0.5 } // Double-click: even split.
-                        })
-                    .onHover { inside in
-                        guard inside != cursorPushed else { return }
-                        cursorPushed = inside
-                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                    }
-                    .onDisappear { if cursorPushed { NSCursor.pop(); cursorPushed = false } }
-                    .accessibilityElement()
-                    .accessibilityLabel("Resize split")
-            }
+    final class Finder: NSView {
+        private weak var split: NSSplitView?
+        private var recognizer: NSClickGestureRecognizer?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.attach() }
+        }
+        private func attach() {
+            var view = superview
+            while let current = view, !(current is NSSplitView) { view = current.superview }
+            guard let found = view as? NSSplitView, found !== split else { return }
+            if let recognizer { split?.removeGestureRecognizer(recognizer) }
+            let click = NSClickGestureRecognizer(target: self, action: #selector(doubleClicked(_:)))
+            click.numberOfClicksRequired = 2
+            click.delaysPrimaryMouseButtonEvents = false
+            found.addGestureRecognizer(click)
+            split = found; recognizer = click
+        }
+        @objc private func doubleClicked(_ gesture: NSClickGestureRecognizer) {
+            guard let split, split.arrangedSubviews.count == 2 else { return }
+            let x = gesture.location(in: split).x, first = split.arrangedSubviews[0].frame
+            guard abs(x - first.maxX - split.dividerThickness / 2) <= 4 else { return } // On the line only.
+            split.setPosition(((split.bounds.width - split.dividerThickness) / 2).rounded(), ofDividerAt: 0)
         }
     }
 }
