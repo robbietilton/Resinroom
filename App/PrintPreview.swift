@@ -1022,7 +1022,7 @@ private struct LayerScrollArea: NSViewRepresentable {
                       self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
                 if event.phase == .began || event.phase == .mayBegin { self.pending = 0 }
                 let step: CGFloat = event.hasPreciseScrollingDeltas ? 8 : 1
-                self.pending += event.scrollingDeltaY
+                self.pending -= event.scrollingDeltaY // Flipped: the opposite of the system scroll direction.
                 let layers = Int(self.pending / step)
                 if layers != 0 { self.preview.step(layers); self.pending -= CGFloat(layers) * step }
                 return nil
