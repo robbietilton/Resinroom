@@ -35,7 +35,6 @@ struct WorkspaceView: View {
     @State private var lastEstimateValues: EstimateValues?
     @State private var estimateDetailsOpen = false
     @State private var estimateHovered = false
-    @State private var focusedCheckID: String?
     @State private var exportCheckOpen = false
     @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
@@ -405,27 +404,13 @@ struct WorkspaceView: View {
         preview.isOpening || preview.isChecking || (!viewingFile && !preview.matches(workspace.plateRevision))
     }
 
-    private func goToCheck(in checks: [PlateCheck], from index: Int?, backward: Bool) {
-        guard !checks.isEmpty else { return }
-        let n = checks.count
-        let next = index.map { backward ? ($0 - 1 + n) % n : ($0 + 1) % n } ?? (backward ? n - 1 : 0)
-        focus(checks[next])
-    }
-
     private func focus(_ check: PlateCheck) {
-        focusedCheckID = check.id
         if let layer = check.layer { preview.setCut(layer) }
         else {
             preview.setCut(nil)
             if let part = check.part { workspace.select(part) }
         }
         NSApp.keyWindow?.focusViewport()
-    }
-
-    /// Moving off an issue's layer leaves "Issue n of m" for the plain count.
-    private func clearFocusedCheckIfMoved(_ checks: [PlateCheck]) {
-        guard let check = checks.first(where: { $0.id == focusedCheckID }), let layers = check.layers else { return }
-        if !(preview.cutActive && layers.contains(preview.layerIndex)) { focusedCheckID = nil }
     }
 
     /// Before exporting: time, resin and cost, and anything still worth a look. Each issue opens where it is.
@@ -510,30 +495,15 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Issues, resin, time and cost, icons in their own column. The issues row steps through the checks
-    /// (Shift-click goes back) and is left out when there is nothing to check; the rest open the breakdown.
+    /// Resin, time and cost, icons in their own column. Click for the breakdown and the resin price.
     private var prepareEstimateView: some View {
         let values = estimateValues(retaining: currentEstimateValues)
         let volume = values?.volume.map(millilitres)
         let time = values?.seconds.map(hoursAndMinutes)
         let cost = resinCost(values?.volume).map { $0.formatted(.currency(code: "USD")) }
-        let checks = plateChecks
-        let index = checks.firstIndex { $0.id == focusedCheckID }
         let openDetails = { estimateDetailsOpen.toggle() }
         return Grid(horizontalSpacing: 7, verticalSpacing: 5) {
             // Rows as tall as the key guide's key caps, so the bottom lines share a centre line.
-            if !checks.isEmpty {
-                GridRow {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(checks.contains(where: \.isError) ? Color.red : AppTheme.warning)
-                    Text(index.map { "\($0 + 1) of \(checks.count)" } ?? (checks.count == 1 ? "1 issue" : "\(checks.count) issues"))
-                        .gridColumnAlignment(.trailing)
-                }
-                .frame(minHeight: 16).contentShape(Rectangle())
-                .onTapGesture { goToCheck(in: checks, from: index, backward: NSEvent.modifierFlags.contains(.shift)) }
-                .help("Go to the next issue. Shift-click goes back.")
-                .accessibilityAddTraits(.isButton)
-            }
             GridRow {
                 Image(systemName: "drop").foregroundStyle(.secondary)
                 Text(volume ?? "–").gridColumnAlignment(.trailing)
@@ -560,8 +530,6 @@ struct WorkspaceView: View {
         .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
             estimateDetails.background(AppTheme.panelBackground)
         }
-        .onChange(of: preview.layerIndex) { _, _ in clearFocusedCheckIfMoved(checks) }
-        .onChange(of: preview.cutActive) { _, _ in clearFocusedCheckIfMoved(checks) }
     }
 
     private let estimateBackingInset: CGFloat = 5
