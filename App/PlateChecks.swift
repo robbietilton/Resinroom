@@ -59,6 +59,15 @@ enum PlateChecks {
             }
         }
         result += layerChecks(preview)
+        // A check with a point belongs to the part it sits in, so the part's row in Objects can show it too.
+        let parts = workspace.visibleObjects.map { ($0.id, $0.worldBounds) }
+        for i in result.indices where result[i].part == nil {
+            guard let point = result[i].point else { continue }
+            result[i].part = parts.first { _, box in
+                (box.minimum.x - 1...box.maximum.x + 1).contains(point.x) && (box.minimum.y - 1...box.maximum.y + 1).contains(point.y)
+                    && (box.minimum.z - 1...box.maximum.z + 1).contains(point.z)
+            }?.0
+        }
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 

@@ -2207,3 +2207,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-06 (Claude): The Prepare readout is one click target (tap on the padded block, not per row), so gaps between icons and numbers open the breakdown too.
 - 2026-11-06 (Claude): Layer bar dot is grey at rest (top, no cut), white on hover or while cut, yellow on an issue layer.
 - 2026-11-06 (Claude): Prepare tool strip has 12 pt at both ends (was 12/22); the header's right end matches (12 pt) so Auto-Prepare/Send line up with the strip buttons (`toolbarEdgeInset`).
+- 2026-11-06 (Claude): Checks with a point (islands, support problems) are now linked to the part whose bounds contain them (1 mm slack), so the part's row in Objects shows them too: the title, or "N issues", in red/yellow under the name, and a warning icon that goes to the first issue (tooltip lists them). Empty-layer and screen-edge checks stay plate-level.

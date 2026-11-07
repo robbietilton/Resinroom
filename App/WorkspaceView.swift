@@ -992,12 +992,12 @@ struct WorkspaceView: View {
     }
 
     private var objectsList: some View {
-        let partChecks = Dictionary(plateChecks.compactMap { check in check.part.map { ($0, check) } }) { first, _ in first }
+        let partChecks = Dictionary(grouping: plateChecks.filter { $0.part != nil }) { $0.part! }
         return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 3) {
                     ForEach(workspace.objects) { object in
-                        objectRow(object, check: partChecks[object.id]).id(object.id)
+                        objectRow(object, checks: partChecks[object.id] ?? []).id(object.id)
                     }
                 }
                 .padding(10)
@@ -1025,7 +1025,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private func objectRow(_ object: SceneObject, check: PlateCheck?) -> some View {
+    private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
         let selected = workspace.selection.contains(object.id)
         return HStack(spacing: 10) {
             ObjectVisibilityEye(workspace: workspace, object: object)
@@ -1043,16 +1043,21 @@ struct WorkspaceView: View {
                 Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
                 Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                if let check {
-                    Text(check.title).font(.caption2).foregroundStyle(check.isError ? Color.red : AppTheme.warning).lineLimit(1)
+                if let first = checks.first {
+                    Text(checks.count == 1 ? first.title : "\(checks.count) issues")
+                        .font(.caption2).foregroundStyle(checks.contains(where: \.isError) ? Color.red : AppTheme.warning).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            if let check {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(check.isError ? Color.red : AppTheme.warning)
-                    .help(check.title + ". " + check.advice)
-                    .accessibilityLabel(check.title)
+            if let first = checks.first {
+                // Goes to the first issue: the cut at its layer, or the part itself.
+                Button { focus(first) } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(checks.contains(where: \.isError) ? Color.red : AppTheme.warning)
+                }
+                .buttonStyle(.plain)
+                .help(checks.map { $0.title + ($0.layer.map { " · layer \($0 + 1)" } ?? "") }.joined(separator: "\n"))
+                .accessibilityLabel(checks.count == 1 ? first.title : "\(checks.count) issues")
             }
         }
         .padding(.vertical, 5)
