@@ -167,7 +167,7 @@ struct WorkspaceView: View {
         }
         .onChange(of: workspace.exportRequest) { _, _ in
             if workspace.tab == .device { workspace.tab = .prepare }
-            if !checksPending && plateChecks.isEmpty { workspace.exportPrint() } else { exportCheckOpen = true }
+            if !checksPending && plateChecks.isEmpty { workspace.exportPrint(printer: printers.selected?.name) } else { exportCheckOpen = true }
         }
         .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
         .alert("Print file", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
@@ -464,10 +464,10 @@ struct WorkspaceView: View {
                 Spacer()
                 Button("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 if checks.isEmpty {
-                    Button("Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint() } }
+                    Button("Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint() } }
+                    Button("Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
                     Button("Review") { exportCheckOpen = false; focus(checks[0]) }.keyboardShortcut(.defaultAction)
                 }
             }
@@ -495,7 +495,7 @@ struct WorkspaceView: View {
         }
     }
 
-    /// Resin, time and cost, icons in their own column. Click for the breakdown and the resin price.
+    /// Cost, resin and time, icons in their own column. Click for the breakdown and the resin price.
     private var prepareEstimateView: some View {
         let values = estimateValues(retaining: currentEstimateValues)
         let volume = values?.volume.map(millilitres)
@@ -505,6 +505,11 @@ struct WorkspaceView: View {
         return Grid(horizontalSpacing: 7, verticalSpacing: 5) {
             // Rows as tall as the key guide's key caps, so the bottom lines share a centre line.
             GridRow {
+                Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
+                Text(cost ?? "–")
+            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            .help(pricedResin == nil ? "Choose a resin to see the cost." : "")
+            GridRow {
                 Image(systemName: "drop").foregroundStyle(.secondary)
                 Text(volume ?? "–").gridColumnAlignment(.trailing)
             }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
@@ -512,11 +517,6 @@ struct WorkspaceView: View {
                 Image(systemName: "clock").foregroundStyle(.secondary)
                 Text(time ?? "–")
             }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
-            GridRow {
-                Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
-                Text(cost ?? "–")
-            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
-            .help(pricedResin == nil ? "Choose a resin to see the cost." : "")
         }
         .interfaceFont(12).monospacedDigit().lineLimit(1)
         .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)

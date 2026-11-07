@@ -748,7 +748,8 @@ final class Workspace: ObservableObject {
         exportRequest &+= 1
     }
 
-    func exportPrint() {
+    /// `printer` is the selected printer's name, shown at the top of the export dialog with the resin.
+    func exportPrint(printer: String? = nil) {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
         if template == nil { template = chooseTemplate() }
@@ -771,6 +772,9 @@ final class Workspace: ObservableObject {
             let supportNote = unsupported == 0 ? "All use their own support settings."
                 : "\(unsupported) without supports must rest flat on the plate; the rest use their own support settings."
             alert.informativeText = """
+            Printer: \(printer ?? "None selected")
+            Resin: \(chosen?.label ?? "None selected")
+
             \(visibleObjects.count == 1 ? "1 part" : "\(visibleObjects.count) parts"). \(supportNote)
 
             \(summary)
