@@ -196,8 +196,10 @@ struct WorkspaceView: View {
                                   onExitCut: { preview.setCut(nil) },
                                   onStepLayer: { preview.keyStep($0) },
                                   issueMarks: plateChecks.compactMap { check in
-                                      check.point.map { IssueMark(id: check.id, point: $0, isError: check.isError,
-                                                                  title: check.title, advice: check.advice, layers: check.layers) }
+                                      guard check.point != nil || !check.outline.isEmpty else { return nil }
+                                      return IssueMark(id: check.id, point: check.point, isError: check.isError,
+                                                       title: check.title, advice: check.advice, layers: check.layers,
+                                                       outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
                                   onSelectIssue: { id in
                                       if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
@@ -849,11 +851,12 @@ struct WorkspaceView: View {
     }
 
     private var objectsList: some View {
-        ScrollViewReader { scroll in
+        let partChecks = Dictionary(plateChecks.compactMap { check in check.part.map { ($0, check) } }) { first, _ in first }
+        return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 3) {
                     ForEach(workspace.objects) { object in
-                        objectRow(object).id(object.id)
+                        objectRow(object, check: partChecks[object.id]).id(object.id)
                     }
                 }
                 .padding(10)
@@ -881,7 +884,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private func objectRow(_ object: SceneObject) -> some View {
+    private func objectRow(_ object: SceneObject, check: PlateCheck?) -> some View {
         let selected = workspace.selection.contains(object.id)
         return HStack(spacing: 10) {
             ObjectVisibilityEye(workspace: workspace, object: object)
@@ -899,10 +902,16 @@ struct WorkspaceView: View {
                 Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
                 Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if let check {
+                    Text(check.title).font(.caption2).foregroundStyle(check.isError ? Color.red : AppTheme.warning).lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
-            if object.isVisible && !BuildPlate.contains(object.worldBounds) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help("Outside build volume")
+            if let check {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(check.isError ? Color.red : AppTheme.warning)
+                    .help(check.title + ". " + check.advice)
+                    .accessibilityLabel(check.title)
             }
         }
         .padding(.vertical, 5)

@@ -15,6 +15,11 @@ struct PlateCheck: Identifiable, Equatable {
     /// Where it is, in model space (mm), when the check has a point.
     var point: SIMD3<Float>? = nil
     var part: UUID? = nil
+    /// For checks without a point: lines on the plate (x, y in mm) drawn at the cut height, and where the callout
+    /// points. Shown only while the model is cut on one of the check's layers.
+    var outline: [[SIMD2<Float>]] = []
+    var dashed = false
+    var anchor: SIMD2<Float>? = nil
     var layer: Int? { layers?.lowerBound }
 }
 
@@ -57,6 +62,22 @@ enum PlateChecks {
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 
+    private static var halfPlate: (Float, Float) { (BuildPlate.size.x / 2, BuildPlate.size.y / 2) }
+
+    /// The plate edges that what's on the plate reaches, from its footprint. All four when the footprint is unknown.
+    private static func touchedSides(_ content: CGRect?) -> [[SIMD2<Float>]] {
+        let (x, y) = halfPlate, near = 0.004
+        let left = [SIMD2(-x, -y), SIMD2(-x, y)], right = [SIMD2(x, -y), SIMD2(x, y)]
+        let front = [SIMD2(-x, -y), SIMD2(x, -y)], back = [SIMD2(-x, y), SIMD2(x, y)]
+        guard let content else { return [front, right, back, left] }
+        var sides: [[SIMD2<Float>]] = []
+        if content.minY <= near { sides.append(front) }
+        if content.maxX >= 1 - near { sides.append(right) }
+        if content.maxY >= 1 - near { sides.append(back) }
+        if content.minX <= near { sides.append(left) }
+        return sides.isEmpty ? [front, right, back, left] : sides
+    }
+
     private static func layerRange(_ z: Double, _ plate: PlateSlice) -> ClosedRange<Int> {
         let layer = min(max(Int(floor((z + plate.lift) / plate.thickness)), 0), max(plate.count - 1, 0))
         return layer...layer
@@ -73,13 +94,17 @@ enum PlateChecks {
             let span = many ? "layers \(current.layers.lowerBound + 1)–\(current.layers.upperBound + 1)" : "layer \(current.layers.lowerBound + 1)"
             switch current.kind {
             case .screenEdge:
+                let sides = touchedSides(preview.contentRect)
                 result.append(.init(id: "edge-\(current.layers.lowerBound)", kind: .screenEdge, title: "Touches the screen edge",
                                     advice: "On \(span), exposure reaches the edge of the screen and may print cut off. Move parts inward.",
-                                    isError: false, layers: current.layers))
+                                    isError: false, layers: current.layers, outline: sides, anchor: sides.first.map { ($0[0] + $0[1]) / 2 }))
             case .emptyLayer:
+                let (x, y) = halfPlate
                 result.append(.init(id: "empty-\(current.layers.lowerBound)", kind: .emptyLayer, title: many ? "Empty layers" : "Empty layer",
                                     advice: "Nothing prints on \(span), so the plate lifts without curing anything. Usually a gap between parts stacked above each other.",
-                                    isError: false, layers: current.layers))
+                                    isError: false, layers: current.layers,
+                                    outline: [[SIMD2(-x, -y), SIMD2(x, -y), SIMD2(x, y), SIMD2(-x, y), SIMD2(-x, -y)]], dashed: true,
+                                    anchor: SIMD2(x, -y)))
             default: break
             }
             streak = nil

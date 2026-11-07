@@ -38,6 +38,7 @@ struct MetalViewport: NSViewRepresentable {
         view.isSlicePreview = clipHeight != nil
         view.onExitCut = onExitCut; view.onStepLayer = onStepLayer
         view.issueOverlay.cutLayer = clipHeight != nil && onExitCut != nil ? cutLayer : nil
+        view.issueOverlay.cutHeight = clipHeight
         view.issueOverlay.marks = issueMarks
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
@@ -1209,11 +1210,15 @@ fileprivate struct GizmoDrawing {
 @MainActor
 struct IssueMark: Equatable {
     let id: String
-    let point: SIMD3<Float>
+    /// A dot on the model. Nil for checks drawn only at the cut, as lines on the plate.
+    var point: SIMD3<Float>?
     let isError: Bool
     let title: String
     let advice: String
     let layers: ClosedRange<Int>?
+    var outline: [[SIMD2<Float>]] = []
+    var dashed = false
+    var anchor: SIMD2<Float>? = nil
 }
 
 /// Issue marks over the 3D view, placed in the same screen update as each frame so they stay glued to the model.
@@ -1222,8 +1227,10 @@ struct IssueMark: Equatable {
 final class IssueMarksOverlay: NSView {
     var marks: [IssueMark] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
     var cutLayer: Int? { didSet { if cutLayer != oldValue { needsDisplay = true } } }
+    var cutHeight: Float?
     var onSelect: ((String) -> Void)?
     private var positions: [String: NSPoint] = [:]
+    private var outlines: [String: [[NSPoint]]] = [:]
     private var hovered: String? { didSet { if hovered != oldValue { needsDisplay = true } } }
     private static let radius: CGFloat = 6
 
@@ -1231,20 +1238,26 @@ final class IssueMarksOverlay: NSView {
     override var isFlipped: Bool { false }
 
     private var shown: [IssueMark] {
-        guard let cutLayer else { return marks }
-        return marks.filter { ($0.layers?.lowerBound ?? 0) <= cutLayer }
+        guard let cutLayer else { return marks.filter { $0.point != nil } }
+        return marks.filter { $0.point != nil ? ($0.layers?.lowerBound ?? 0) <= cutLayer : atCut($0) }
     }
     private func atCut(_ mark: IssueMark) -> Bool { cutLayer.map { mark.layers?.contains($0) == true } ?? false }
 
     func place(_ project: (SIMD3<Float>) -> SIMD2<Float>?) {
-        var next: [String: NSPoint] = [:]
-        for mark in shown { if let p = project(mark.point) { next[mark.id] = NSPoint(x: CGFloat(p.x), y: CGFloat(p.y)) } }
-        if next != positions { positions = next; needsDisplay = true }
+        func screen(_ p: SIMD3<Float>) -> NSPoint? { project(p).map { NSPoint(x: CGFloat($0.x), y: CGFloat($0.y)) } }
+        var next: [String: NSPoint] = [:], lines: [String: [[NSPoint]]] = [:]
+        for mark in shown {
+            if let point = mark.point { next[mark.id] = screen(point); continue }
+            guard let z = cutHeight else { continue }
+            lines[mark.id] = mark.outline.map { $0.compactMap { screen(SIMD3($0.x, $0.y, z)) } }
+            if let anchor = mark.anchor { next[mark.id] = screen(SIMD3(anchor.x, anchor.y, z)) }
+        }
+        if next != positions || lines != outlines { positions = next; outlines = lines; needsDisplay = true }
     }
 
     private func mark(at point: NSPoint) -> IssueMark? {
         shown.reversed().first { mark in
-            guard let p = positions[mark.id] else { return false }
+            guard mark.point != nil, let p = positions[mark.id] else { return false }
             return hypot(p.x - point.x, p.y - point.y) <= Self.radius + 4
         }
     }
@@ -1272,6 +1285,16 @@ final class IssueMarksOverlay: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let visible = shown
         for mark in visible {
+            if mark.point == nil {
+                for line in outlines[mark.id] ?? [] where line.count > 1 {
+                    let path = NSBezierPath(); path.move(to: line[0]); line.dropFirst().forEach { path.line(to: $0) }
+                    path.lineCapStyle = .round; path.lineJoinStyle = .round
+                    if mark.dashed { path.setLineDash([6, 5], count: 2, phase: 0) }
+                    NSColor.black.withAlphaComponent(0.5).setStroke(); path.lineWidth = 4; path.stroke()
+                    color(mark).setStroke(); path.lineWidth = 2; path.stroke()
+                }
+                continue
+            }
             guard let p = positions[mark.id] else { continue }
             if atCut(mark) {
                 let x = NSBezierPath(); let r: CGFloat = 5
