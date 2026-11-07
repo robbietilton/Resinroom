@@ -1,4 +1,5 @@
 import SwiftUI
+import MetalKit
 import AppKit
 import UniformTypeIdentifiers
 import ResinroomCore
@@ -1160,7 +1161,16 @@ private struct SplitDoubleClickReset: NSViewRepresentable {
             guard let split, split.arrangedSubviews.count == 2 else { return }
             let x = gesture.location(in: split).x, first = split.arrangedSubviews[0].frame
             guard abs(x - first.maxX - split.dividerThickness / 2) <= 4 else { return } // On the line only.
+            // Resize, lay out and redraw the 3D view in one screen update; otherwise its old picture shows
+            // stretched to the new size for a frame.
+            CATransaction.begin(); CATransaction.setDisableActions(true)
             split.setPosition(((split.bounds.width - split.dividerThickness) / 2).rounded(), ofDividerAt: 0)
+            split.layoutSubtreeIfNeeded()
+            Self.metalViews(in: split).forEach { $0.draw() }
+            CATransaction.commit()
+        }
+        private static func metalViews(in view: NSView) -> [MTKView] {
+            (view as? MTKView).map { [$0] } ?? view.subviews.flatMap(metalViews)
         }
     }
 }
