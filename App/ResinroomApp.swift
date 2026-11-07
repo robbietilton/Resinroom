@@ -583,6 +583,12 @@ struct WindowDragArea: NSViewRepresentable {
 
     private final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { true }
+        // SwiftUI brings the window forward again for each file opened from the Dock or Finder; without this the
+        // window plays its open animation every time, as if it closed and came back.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.animationBehavior = .none
+        }
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
     }
 }
