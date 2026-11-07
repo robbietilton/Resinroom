@@ -16,9 +16,13 @@ struct MetalViewport: NSViewRepresentable {
     var previewLift: Float = 0
     var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
+    var cutLayer: Int? = nil
     /// Prepare's layer cut: a click on the model or Escape goes back to editing; the arrow keys step layers.
     var onExitCut: (() -> Void)? = nil
     var onStepLayer: ((Int) -> Void)? = nil
+    /// Issue marks on the model. At the cut layer a mark becomes an X with its callout.
+    var issueMarks: [IssueMark] = []
+    var onSelectIssue: ((String) -> Void)? = nil
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
@@ -33,6 +37,9 @@ struct MetalViewport: NSViewRepresentable {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
         view.onExitCut = onExitCut; view.onStepLayer = onStepLayer
+        view.issueOverlay.cutLayer = clipHeight != nil && onExitCut != nil ? cutLayer : nil
+        view.issueOverlay.marks = issueMarks
+        view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         view.interfaceSize = interfaceSize
@@ -81,6 +88,7 @@ final class ViewportView: MTKView {
     fileprivate let cameraDrag = RelativeMouseDrag()
     let orientationCube = OrientationCubeView(frame: .zero)
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
+    let issueOverlay = IssueMarksOverlay(frame: .zero)
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
     private static let cameraToolbarTop: CGFloat = 92
@@ -98,6 +106,7 @@ final class ViewportView: MTKView {
     func installOrientationCube() {
         transformOverlay.wantsLayer = true
         addSubview(transformOverlay)
+        addSubview(issueOverlay)
         addSubview(selectionMarquee)
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
@@ -114,6 +123,7 @@ final class ViewportView: MTKView {
     override func layout() {
         super.layout()
         transformOverlay.frame = bounds
+        issueOverlay.frame = bounds
         selectionMarquee.frame = bounds
         let content = interactionRect
         orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
@@ -1197,6 +1207,115 @@ fileprivate struct GizmoDrawing {
     }
 }
 @MainActor
+struct IssueMark: Equatable {
+    let id: String
+    let point: SIMD3<Float>
+    let isError: Bool
+    let title: String
+    let advice: String
+    let layers: ClosedRange<Int>?
+}
+
+/// Issue marks over the 3D view, placed in the same screen update as each frame so they stay glued to the model.
+/// A mark is a small dot; hovering shows its callout; clicking goes to it. When the model is cut at a mark's layer
+/// the dot becomes an X and its callout stays open; marks above the cut are hidden with the part they sit on.
+final class IssueMarksOverlay: NSView {
+    var marks: [IssueMark] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
+    var cutLayer: Int? { didSet { if cutLayer != oldValue { needsDisplay = true } } }
+    var onSelect: ((String) -> Void)?
+    private var positions: [String: NSPoint] = [:]
+    private var hovered: String? { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private static let radius: CGFloat = 6
+
+    override var isOpaque: Bool { false }
+    override var isFlipped: Bool { false }
+
+    private var shown: [IssueMark] {
+        guard let cutLayer else { return marks }
+        return marks.filter { ($0.layers?.lowerBound ?? 0) <= cutLayer }
+    }
+    private func atCut(_ mark: IssueMark) -> Bool { cutLayer.map { mark.layers?.contains($0) == true } ?? false }
+
+    func place(_ project: (SIMD3<Float>) -> SIMD2<Float>?) {
+        var next: [String: NSPoint] = [:]
+        for mark in shown { if let p = project(mark.point) { next[mark.id] = NSPoint(x: CGFloat(p.x), y: CGFloat(p.y)) } }
+        if next != positions { positions = next; needsDisplay = true }
+    }
+
+    private func mark(at point: NSPoint) -> IssueMark? {
+        shown.reversed().first { mark in
+            guard let p = positions[mark.id] else { return false }
+            return hypot(p.x - point.x, p.y - point.y) <= Self.radius + 4
+        }
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let superview else { return nil }
+        return mark(at: convert(point, from: superview)) == nil ? nil : self
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) {
+        hovered = mark(at: convert(event.locationInWindow, from: nil))?.id // The 3D view tracks its own hover.
+    }
+    override func mouseExited(with event: NSEvent) { hovered = nil }
+    override func mouseDown(with event: NSEvent) {
+        if let mark = mark(at: convert(event.locationInWindow, from: nil)) { onSelect?(mark.id) }
+    }
+    override func resetCursorRects() {}
+
+    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : .systemYellow }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let visible = shown
+        for mark in visible {
+            guard let p = positions[mark.id] else { continue }
+            if atCut(mark) {
+                let x = NSBezierPath(); let r: CGFloat = 5
+                x.move(to: NSPoint(x: p.x - r, y: p.y - r)); x.line(to: NSPoint(x: p.x + r, y: p.y + r))
+                x.move(to: NSPoint(x: p.x - r, y: p.y + r)); x.line(to: NSPoint(x: p.x + r, y: p.y - r))
+                x.lineCapStyle = .round
+                NSColor.black.withAlphaComponent(0.6).setStroke(); x.lineWidth = 5; x.stroke()
+                color(mark).setStroke(); x.lineWidth = 2.5; x.stroke()
+            } else {
+                let dot = NSBezierPath(ovalIn: NSRect(x: p.x - Self.radius, y: p.y - Self.radius, width: 2 * Self.radius, height: 2 * Self.radius))
+                color(mark).setFill(); dot.fill()
+                NSColor.black.withAlphaComponent(0.7).setStroke(); dot.lineWidth = 1.5; dot.stroke()
+            }
+        }
+        // One callout: the hovered mark, else the first one at the cut.
+        let open = visible.first { $0.id == hovered } ?? visible.first(where: atCut)
+        if let open, let p = positions[open.id] { drawCallout(open, at: p) }
+    }
+
+    private func drawCallout(_ mark: IssueMark, at anchor: NSPoint) {
+        let width: CGFloat = 230, pad: CGFloat = 8
+        let title = NSAttributedString(string: mark.title + (mark.layers.map { " · layer \($0.lowerBound + 1)" } ?? ""), attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color(mark)])
+        let body = NSAttributedString(string: mark.advice, attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
+        let textWidth = width - 2 * pad
+        let titleSize = title.boundingRect(with: NSSize(width: textWidth, height: 200), options: [.usesLineFragmentOrigin]).size
+        let bodySize = body.boundingRect(with: NSSize(width: textWidth, height: 400), options: [.usesLineFragmentOrigin]).size
+        let height = ceil(titleSize.height) + 3 + ceil(bodySize.height) + 2 * pad
+        var origin = NSPoint(x: anchor.x + 14, y: anchor.y - height / 2)
+        if origin.x + width > bounds.maxX - 8 { origin.x = anchor.x - 14 - width }
+        origin.x = max(bounds.minX + 8, origin.x)
+        origin.y = min(max(bounds.minY + 8, origin.y), bounds.maxY - height - 8)
+        let box = NSRect(origin: origin, size: NSSize(width: width, height: height))
+        let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
+        NSColor(AppTheme.panelBackground).setFill(); shape.fill()
+        NSColor(AppTheme.propertySeparator).setStroke(); shape.lineWidth = 1; shape.stroke()
+        title.draw(with: NSRect(x: box.minX + pad, y: box.maxY - pad - ceil(titleSize.height), width: textWidth, height: ceil(titleSize.height)),
+                   options: [.usesLineFragmentOrigin])
+        body.draw(with: NSRect(x: box.minX + pad, y: box.minY + pad, width: textWidth, height: ceil(bodySize.height)),
+                  options: [.usesLineFragmentOrigin])
+    }
+}
+
 fileprivate final class TransformGizmoOverlay: NSView {
     var drawings: [GizmoDrawing] = [] {
         didSet {
@@ -1860,6 +1979,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let viewport = self.view {
             viewport.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
             viewport.transformOverlay.displayIfNeeded()
+            let size = view.bounds.size
+            viewport.issueOverlay.place { [unowned self] point in self.screen(point, size: size) }
+            viewport.issueOverlay.displayIfNeeded()
             viewport.orientationCube.displayIfNeeded()
         }
         command.commit()

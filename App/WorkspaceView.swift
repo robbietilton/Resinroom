@@ -192,8 +192,16 @@ struct WorkspaceView: View {
                                   sectionImage: layerCut ? preview.image : nil,
                                   previewSupports: layerCut ? preview.sliceSupportMesh : nil,
                                   previewLift: Float(preview.plate?.lift ?? 0),
+                                  cutLayer: preview.layerIndex,
                                   onExitCut: { preview.setCut(nil) },
-                                  onStepLayer: { preview.keyStep($0) })
+                                  onStepLayer: { preview.keyStep($0) },
+                                  issueMarks: plateChecks.compactMap { check in
+                                      check.point.map { IssueMark(id: check.id, point: $0, isError: check.isError,
+                                                                  title: check.title, advice: check.advice, layers: check.layers) }
+                                  },
+                                  onSelectIssue: { id in
+                                      if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
+                                  })
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
@@ -400,7 +408,10 @@ struct WorkspaceView: View {
         guard !checks.isEmpty else { return }
         let n = checks.count
         let next = index.map { backward ? ($0 - 1 + n) % n : ($0 + 1) % n } ?? (backward ? n - 1 : 0)
-        let check = checks[next]
+        focus(checks[next])
+    }
+
+    private func focus(_ check: PlateCheck) {
         focusedCheckID = check.id
         if let layer = check.layer { preview.setCut(layer) }
         else {
