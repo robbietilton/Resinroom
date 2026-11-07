@@ -168,7 +168,6 @@ enum AppTheme {
     })
     static let propertySeparator = surface(light: 207, dark: 30)
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
-    static let propertySeparatorHover = surface(light: 192, dark: 56)
     static let warning = Color(nsColor: .systemYellow)
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
@@ -741,6 +740,8 @@ struct DockedSidebar<Content: View>: View {
     @Binding var width: Double
     @Binding var visible: Bool
     let range: ClosedRange<Double>
+    /// The width a double-click on the edge returns to.
+    let defaultWidth: Double
     let trailing: Bool
     let title: String
     var flushEdge = false
@@ -756,7 +757,7 @@ struct DockedSidebar<Content: View>: View {
     }
 
     private var edge: some View {
-        SidebarEdge(width: $width, visible: $visible, range: range, trailing: trailing,
+        SidebarEdge(width: $width, visible: $visible, range: range, defaultWidth: defaultWidth, trailing: trailing,
                     title: title, flushEdge: flushEdge)
     }
 }
@@ -766,6 +767,7 @@ private struct SidebarEdge: View {
     @Binding var width: Double
     @Binding var visible: Bool
     let range: ClosedRange<Double>
+    let defaultWidth: Double
     let trailing: Bool
     let title: String
     let flushEdge: Bool
@@ -777,7 +779,7 @@ private struct SidebarEdge: View {
     @State private var overEdgeLine = false
     @State private var settled = false
     @State private var cursorPushed = false
-    /// A pointer passing over the edge doesn't change the cursor. Hover shows only the cursor; the line brightens while dragging.
+    /// A pointer passing over the edge doesn't change the cursor. The line keeps its colour; only the cursor changes.
     private static let hoverDelay: Duration = .milliseconds(40)
     private var grabbing: Bool { pressed && (moved || visible) }
     private var showsResizeCursor: Bool { settled || grabbing }
@@ -799,7 +801,7 @@ private struct SidebarEdge: View {
                 }
             }
             Rectangle()
-                .fill(grabbing ? AppTheme.propertySeparatorHover : AppTheme.propertySeparator)
+                .fill(AppTheme.propertySeparator)
                 .frame(width: 1)
                 .frame(maxWidth: .infinity, alignment: visible && !flushEdge ? .center : (trailing ? .leading : .trailing))
         }
@@ -828,6 +830,9 @@ private struct SidebarEdge: View {
                 if drag?.startedCollapsed == true, !moved { apply { visible = true } } // A click anywhere on the rail.
                 drag = nil; moved = false
             })
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if visible { apply { width = min(range.upperBound, max(range.lowerBound, defaultWidth)) } }
+        })
         .onContinuousHover { phase in
             switch phase {
             case .active(let location):

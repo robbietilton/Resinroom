@@ -170,7 +170,7 @@ struct WorkspaceView: View {
     private var prepareWorkspace: some View {
         HStack(spacing: 0) {
             DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded,
-                          range: 180...300, trailing: false, title: "objects", flushEdge: true) {
+                          range: 180...300, defaultWidth: 260, trailing: false, title: "objects", flushEdge: true) {
                 sidebar.frame(width: objectSidebarWidth).background(AppTheme.background)
             }
             VStack(spacing: 0) {

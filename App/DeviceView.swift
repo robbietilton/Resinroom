@@ -13,7 +13,7 @@ struct DeviceView: View {
     private var job: PrinterJob { printer.job }
     var body: some View {
         HStack(alignment:.top,spacing:0) {
-            DockedSidebar(width: $sidebarWidth, visible: $sidebarVisible, range: 240...360, trailing: false, title: "printer details") {
+            DockedSidebar(width: $sidebarWidth, visible: $sidebarVisible, range: 240...360, defaultWidth: 280, trailing: false, title: "printer details", flushEdge: true) {
                 ScrollView {
                     VStack(spacing:16) {
                         printerCard

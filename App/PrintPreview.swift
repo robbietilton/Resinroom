@@ -396,6 +396,7 @@ struct PrintPreviewView: View {
     }
     @State private var mode: Mode = .split
     @AppStorage("propertiesPanelWidth") private var sidebarWidth = 280.0
+    @AppStorage("previewSplitFraction") private var splitFraction = 0.5
     @AppStorage("propertiesPanelVisible") private var sidebarVisible = true
     @State private var passedChecksExpanded = false
     @State private var focusedIssueID: String?
@@ -420,14 +421,14 @@ struct PrintPreviewView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            DockedSidebar(width: $sidebarWidth, visible: $sidebarVisible, range: 240...360, trailing: false, title: "preview details") {
+            DockedSidebar(width: $sidebarWidth, visible: $sidebarVisible, range: 240...360, defaultWidth: 280, trailing: false, title: "preview details", flushEdge: true) {
                 details.frame(width: min(360, max(240, sidebarWidth)))
             }
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     Group {
                     if mode == .split && preview.plate != nil {
-                        HSplitView { modelView; sliceView }
+                        SideBySideSplit(fraction: $splitFraction) { modelView } trailing: { sliceView }
                     } else if mode == .model && preview.plate != nil { modelView }
                     else { sliceView }
                     }
@@ -1108,6 +1109,52 @@ struct PrintPreviewCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true; workspace.tab = .preview } }
                 .configuredShortcut(.openPrint)
+        }
+    }
+}
+
+/// Two views side by side with a thin divider like the sidebar edges: drag to resize, double-click to split evenly.
+struct SideBySideSplit<Leading: View, Trailing: View>: View {
+    @Binding var fraction: Double
+    var minimumWidth: CGFloat = 180
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+    @State private var dragStart: Double?
+    @State private var cursorPushed = false
+    private static var handleWidth: CGFloat { CGFloat(SidebarResizeDrag.handleWidth) }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let total = max(1, geometry.size.width - 1)
+            let low = min(0.5, minimumWidth / total)
+            let split = (min(1 - low, max(low, fraction)) * total).rounded()
+            HStack(spacing: 0) {
+                leading().frame(width: split)
+                AppTheme.propertySeparator.frame(width: 1)
+                trailing().frame(maxWidth: .infinity)
+            }
+            .overlay(alignment: .topLeading) {
+                Color.clear
+                    .frame(width: Self.handleWidth).frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .offset(x: split + 0.5 - Self.handleWidth / 2)
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged { value in
+                            let start = dragStart ?? fraction
+                            if dragStart == nil { dragStart = start }
+                            fraction = min(1 - low, max(low, start + value.translation.width / total))
+                        }
+                        .onEnded { _ in dragStart = nil })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { fraction = 0.5 })
+                    .onHover { inside in
+                        guard inside != cursorPushed else { return }
+                        cursorPushed = inside
+                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                    }
+                    .onDisappear { if cursorPushed { NSCursor.pop(); cursorPushed = false } }
+                    .accessibilityElement()
+                    .accessibilityLabel("Resize split")
+            }
         }
     }
 }
