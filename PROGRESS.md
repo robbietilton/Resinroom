@@ -2193,3 +2193,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-06 (Claude): Preview split double-click now resizes, lays out and redraws the 3D view inside one CATransaction, so the old picture no longer shows stretched for a frame.
 - 2026-11-06 (Claude): Scrolling over the Preview slice now steps layers in the opposite direction (user preference).
 - 2026-11-06 (Claude): Preview slice stays sharp while scrubbing: the fast pass now makes the sharp zoomed area too (`sharpLayer`, shared with the settled pass), latest layer only, and shows the newest finished layer even if the slider moved on. Islands (red) still wait for the 120 ms pause.
+- 2026-11-06 (Claude): Header action buttons (Auto-Prepare, Send to printer, camera) now use `panelBackground`, the same fill as the tool strip buttons, instead of `subtleSurface`.

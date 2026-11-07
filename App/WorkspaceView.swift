@@ -96,7 +96,7 @@ struct WorkspaceView: View {
                                     .interfaceFont(13)
                                     .padding(.horizontal, 16).frame(height: headerControlHeight)
                             }
-                            .buttonStyle(SurfaceButtonStyle(background: AppTheme.subtleSurface,
+                            .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground,
                                                             cornerRadius: HeaderControlMetrics.cornerRadius))
                             .disabled(true).opacity(0.5)
                             .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
@@ -700,7 +700,7 @@ struct WorkspaceView: View {
                 .padding(.horizontal, 16)
                 .frame(height: headerControlHeight)
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.subtleSurface,
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, // Same as the tool strip buttons.
                                         cornerRadius: HeaderControlMetrics.cornerRadius))
         .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
         .help("Choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.")
@@ -1706,7 +1706,7 @@ struct HeaderCameraControl: View {
                 .padding(.horizontal,16).frame(height:HeaderControlMetrics.height + 2 * interfaceSize.extra)
                 .foregroundStyle(.primary)
                 .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
-        }.buttonStyle(SurfaceButtonStyle(background:AppTheme.subtleSurface,cornerRadius:HeaderControlMetrics.cornerRadius))
+        }.buttonStyle(SurfaceButtonStyle(background:AppTheme.panelBackground,cornerRadius:HeaderControlMetrics.cornerRadius))
             .disabled(printer.phase != .online && !printer.cameraRequested)
             .opacity(printer.phase == .online || printer.cameraRequested ? 1 : 0.5)
             .help(printer.phase == .online ? "Toggle the printer camera" : "Connect the printer to view its camera")
