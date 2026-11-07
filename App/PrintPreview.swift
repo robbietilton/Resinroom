@@ -179,6 +179,14 @@ final class PrintPreview: ObservableObject {
         }
         layerIndex = max(layer, 0); cutActive = true
     }
+    /// Whether the slice belongs to this plate revision.
+    func matches(_ revision: UUID) -> Bool { plateRevision == revision }
+    /// A point on a layer, given as fractions of the slice image, in model space (mm). Nil for an opened file.
+    func modelPoint(_ location: SIMD2<Double>?, layer: Int) -> SIMD3<Float>? {
+        guard let location, let plate else { return nil }
+        return SIMD3(Float((location.x - 0.5) * Double(BuildPlate.size.x)), Float((location.y - 0.5) * Double(BuildPlate.size.y)),
+                     Float((Double(layer) + 0.5) * plate.thickness - plate.lift))
+    }
     /// The height a layer prints to, in mm above the plate. Nil for an opened file.
     func height(of layer: Int) -> Double? { plate.map { Double(layer + 1) * $0.thickness } }
 

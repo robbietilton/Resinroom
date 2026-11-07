@@ -1,0 +1,112 @@
+import Foundation
+import ResinroomCore
+
+/// One thing worth a look before printing: from the parts, their supports, or the sliced layers.
+/// Prepare shows these as marks on the model, ticks on the layer bar and the issues chip.
+struct PlateCheck: Identifiable, Equatable {
+    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, screenEdge, emptyLayer, unreadable, plate, part }
+    let id: String
+    let kind: Kind
+    let title: String
+    /// What it means and what to do, in a sentence or two.
+    let advice: String
+    let isError: Bool
+    var layers: ClosedRange<Int>? = nil
+    /// Where it is, in model space (mm), when the check has a point.
+    var point: SIMD3<Float>? = nil
+    var part: UUID? = nil
+    var layer: Int? { layers?.lowerBound }
+}
+
+@MainActor
+enum PlateChecks {
+    /// Everything to check on the current plate, parts first, then by layer. Layer checks only count once the
+    /// slice matches the plate, so marks never sit where a part used to be.
+    static func list(workspace: Workspace, preview: PrintPreview) -> [PlateCheck] {
+        var result: [PlateCheck] = []
+        guard preview.file == nil else { return layerChecks(preview) }
+        if !workspace.visibleObjects.isEmpty, preview.matches(workspace.plateRevision), let error = preview.plateError {
+            result.append(.init(id: "plate", kind: .plate, title: "Can't slice this plate", advice: error, isError: true))
+        }
+        for object in workspace.visibleObjects {
+            var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
+            if !BuildPlate.contains(physical.worldBounds) {
+                result.append(.init(id: "part-outside-\(object.id)", kind: .part, title: "Outside the build area",
+                                    advice: "\(object.name) doesn't fit on the plate. Move or scale it.", isError: true, part: object.id))
+            } else if let report = workspace.inspections[object.mesh.id], report.hasEdgeIssues {
+                let edges = report.boundaryEdges + report.nonManifoldEdges + report.inconsistentEdges
+                result.append(.init(id: "part-mesh-\(object.id)", kind: .part, title: "Mesh needs review",
+                                    advice: "\(object.name) has \(edges.formatted()) broken edges, so it may slice with holes or gaps.",
+                                    isError: false, part: object.id))
+            }
+        }
+        guard preview.matches(workspace.plateRevision) else { return result }
+        if let plate = preview.plate, let diagnostics = plate.supports?.diagnostics {
+            for (index, point) in diagnostics.unresolvedPoints.enumerated() {
+                result.append(.init(id: "support-start-\(index)", kind: .unattachedSupport, title: "Support with nothing under it",
+                                    advice: "This support doesn't reach the plate or a part. Edit supports here or reorient the part.",
+                                    isError: true, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
+            }
+            for (index, point) in diagnostics.unresolvedSurfacePoints.enumerated() {
+                result.append(.init(id: "support-surface-\(index)", kind: .unreachedSurface, title: "Underside not supported",
+                                    advice: "Supports can't reach this part of the underside. Add a support or reorient the part.",
+                                    isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
+            }
+        }
+        result += layerChecks(preview)
+        return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
+    }
+
+    private static func layerRange(_ z: Double, _ plate: PlateSlice) -> ClosedRange<Int> {
+        let layer = min(max(Int(floor((z + plate.lift) / plate.thickness)), 0), max(plate.count - 1, 0))
+        return layer...layer
+    }
+
+    /// Islands keep their own layer and point. Edge and empty-layer findings run in streaks, so consecutive layers
+    /// become one check.
+    private static func layerChecks(_ preview: PrintPreview) -> [PlateCheck] {
+        var result: [PlateCheck] = []
+        var streak: (kind: PlateCheck.Kind, layers: ClosedRange<Int>)?
+        func closeStreak() {
+            guard let current = streak else { return }
+            let many = current.layers.count > 1
+            let span = many ? "layers \(current.layers.lowerBound + 1)–\(current.layers.upperBound + 1)" : "layer \(current.layers.lowerBound + 1)"
+            switch current.kind {
+            case .screenEdge:
+                result.append(.init(id: "edge-\(current.layers.lowerBound)", kind: .screenEdge, title: "Touches the screen edge",
+                                    advice: "On \(span), exposure reaches the edge of the screen and may print cut off. Move parts inward.",
+                                    isError: false, layers: current.layers))
+            case .emptyLayer:
+                result.append(.init(id: "empty-\(current.layers.lowerBound)", kind: .emptyLayer, title: many ? "Empty layers" : "Empty layer",
+                                    advice: "Nothing prints on \(span), so the plate lifts without curing anything. Usually a gap between parts stacked above each other.",
+                                    isError: false, layers: current.layers))
+            default: break
+            }
+            streak = nil
+        }
+        for issue in preview.issues.sorted(by: { $0.layer < $1.layer }) {
+            let kind: PlateCheck.Kind
+            if issue.message.contains("unsupported island") { kind = .island }
+            else if issue.message.contains("screen edge") { kind = .screenEdge }
+            else if issue.message == "Empty layer" { kind = .emptyLayer }
+            else { kind = .unreadable }
+            if kind == .screenEdge || kind == .emptyLayer {
+                if let current = streak, current.kind == kind, current.layers.upperBound + 1 >= issue.layer {
+                    streak = (kind, current.layers.lowerBound...max(current.layers.upperBound, issue.layer))
+                } else { closeStreak(); streak = (kind, issue.layer...issue.layer) }
+                continue
+            }
+            switch kind {
+            case .island:
+                result.append(.init(id: "island-\(issue.layer)", kind: .island, title: "Unsupported island",
+                                    advice: "Something starts in mid-air on layer \(issue.layer + 1) and will drift in the resin. Add a support under it.",
+                                    isError: true, layers: issue.layer...issue.layer, point: preview.modelPoint(issue.location, layer: issue.layer)))
+            default:
+                result.append(.init(id: "layer-\(issue.layer)", kind: .unreadable, title: "Layer can't be checked",
+                                    advice: issue.message, isError: true, layers: issue.layer...issue.layer))
+            }
+        }
+        closeStreak()
+        return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
+    }
+}

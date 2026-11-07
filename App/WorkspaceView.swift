@@ -36,6 +36,8 @@ struct WorkspaceView: View {
     @State private var lastEstimateValues: EstimateValues?
     @State private var estimateDetailsOpen = false
     @State private var estimateHovered = false
+    @State private var checksHovered = false
+    @State private var focusedCheckID: String?
     private let viewportCornerInset: CGFloat = 20
 
     private struct EstimateRequest: Equatable {
@@ -213,7 +215,10 @@ struct WorkspaceView: View {
                             .allowsHitTesting(false)
                     }
                     if !workspace.visibleObjects.isEmpty {
-                        prepareEstimateView
+                        VStack(alignment: .trailing, spacing: 2) {
+                            checksChip
+                            prepareEstimateView
+                        }
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { estimateHeight = $0 }
                             // Flush with the camera toolbar's right edge.
                             .padding(.trailing, ViewportView.cameraButtonCenterFromRight - partRailMetrics.width / 2)
@@ -261,7 +266,9 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .coordinateSpace(name: "prepareViewport")
                 if !workspace.visibleObjects.isEmpty {
-                    LayerBar(preview: preview, marks: preview.warningLayers)
+                    LayerBar(preview: preview, marks: plateChecks.reduce(into: [Int: Bool]()) { marks, check in
+                        if let layer = check.layer { marks[layer] = (marks[layer] ?? false) || check.isError }
+                    })
                         .padding(.vertical, 8)
                         .background(AppTheme.background)
                 }
@@ -351,6 +358,62 @@ struct WorkspaceView: View {
             current.volume = current.volume ?? lastEstimateValues.volume
         }
         return current
+    }
+
+    private var plateChecks: [PlateCheck] { PlateChecks.list(workspace: workspace, preview: preview) }
+    private var checksPending: Bool {
+        preview.isOpening || preview.isChecking || !preview.matches(workspace.plateRevision)
+    }
+
+    /// How many things to look at before printing. Clicking steps through them: a layer check cuts the model there,
+    /// a part check selects the part. Shift-click goes back.
+    private var checksChip: some View {
+        let checks = plateChecks
+        let index = checks.firstIndex { $0.id == focusedCheckID }
+        let errors = checks.contains(where: \.isError)
+        return Button {
+            goToCheck(in: checks, from: index, backward: NSEvent.modifierFlags.contains(.shift))
+        } label: {
+            HStack(spacing: 6) {
+                if checks.isEmpty {
+                    Text(checksPending ? "Checking…" : "No issues").foregroundStyle(.secondary)
+                    Image(systemName: checksPending ? "circle.dotted" : "checkmark.circle").foregroundStyle(.secondary)
+                } else {
+                    Text(index.map { "Issue \($0 + 1) of \(checks.count)" } ?? (checks.count == 1 ? "1 issue" : "\(checks.count) issues"))
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(errors ? Color.red : AppTheme.warning)
+                }
+            }
+            .interfaceFont(12).monospacedDigit().lineLimit(1)
+            .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .opacity(checksHovered || checks.isEmpty ? 1 : 0.85)
+        }
+        .buttonStyle(.plain)
+        .onHover { checksHovered = $0 }
+        .disabled(checks.isEmpty)
+        .help(checks.isEmpty ? "" : "Go to the next issue. Shift-click goes back.")
+        .onChange(of: preview.layerIndex) { _, _ in clearFocusedCheckIfMoved(checks) }
+        .onChange(of: preview.cutActive) { _, _ in clearFocusedCheckIfMoved(checks) }
+    }
+
+    private func goToCheck(in checks: [PlateCheck], from index: Int?, backward: Bool) {
+        guard !checks.isEmpty else { return }
+        let n = checks.count
+        let next = index.map { backward ? ($0 - 1 + n) % n : ($0 + 1) % n } ?? (backward ? n - 1 : 0)
+        let check = checks[next]
+        focusedCheckID = check.id
+        if let layer = check.layer { preview.setCut(layer) }
+        else {
+            preview.setCut(nil)
+            if let part = check.part { workspace.select(part) }
+        }
+        NSApp.keyWindow?.focusViewport()
+    }
+
+    /// Moving off an issue's layer leaves "Issue n of m" for the plain count.
+    private func clearFocusedCheckIfMoved(_ checks: [PlateCheck]) {
+        guard let check = checks.first(where: { $0.id == focusedCheckID }), let layers = check.layers else { return }
+        if !(preview.cutActive && layers.contains(preview.layerIndex)) { focusedCheckID = nil }
     }
 
     private var prepareEstimateView: some View {
