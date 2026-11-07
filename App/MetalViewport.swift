@@ -12,11 +12,16 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.interfaceSize) private var interfaceSize
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
+    /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
+    var sectionDetail: CGImage? = nil
+    var sectionDetailRect: CGRect? = nil
     var previewSupports: Mesh? = nil
     var previewLift: Float = 0
     var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
     var cutLayer: Int? = nil
+    /// An opened print file has no parts to show, only its layers.
+    var hidesObjects = false
     /// Prepare's layer cut: a click on the model or Escape goes back to editing; the arrow keys step layers.
     var onExitCut: (() -> Void)? = nil
     var onStepLayer: ((Int) -> Void)? = nil
@@ -37,15 +42,15 @@ struct MetalViewport: NSViewRepresentable {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
         view.onExitCut = onExitCut; view.onStepLayer = onStepLayer
-        view.issueOverlay.cutLayer = clipHeight != nil && onExitCut != nil ? cutLayer : nil
+        view.issueOverlay.cutLayer = clipHeight != nil ? cutLayer : nil
         view.issueOverlay.cutHeight = clipHeight
         view.issueOverlay.marks = issueMarks
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         view.interfaceSize = interfaceSize
-        view.renderer?.setSlice(height: clipHeight,image: sectionImage)
-        view.renderer?.update(objects: workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
+        view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
+        view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
                               plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
@@ -1141,73 +1146,6 @@ private struct GizmoDrag {
 
 private func axisVector(_ axis: Int) -> SIMD3<Float> { GizmoConstraint.axis(axis) }
 
-// MARK: Antialiased transform drawing
-private enum ViewportAxisPalette {
-    // The orientation cube and transform tools share these exact AppKit colors.
-    static let colors = [NSColor(calibratedRed: 0.96,green: 0.29,blue: 0.30,alpha: 1),
-                         NSColor(calibratedRed: 0.40,green: 0.76,blue: 0.35,alpha: 1),
-                         NSColor(calibratedRed: 0.29,green: 0.58,blue: 0.92,alpha: 1)]
-}
-fileprivate struct GizmoDrawing {
-    let points: [NSPoint]
-    let closed: Bool
-    let color: NSColor
-    let lineWidth: CGFloat
-    var fill: NSColor? = nil
-    var path: NSBezierPath {
-        let path = NSBezierPath()
-        if let first = points.first {
-            path.move(to: first)
-            for point in points.dropFirst() { path.line(to: point) }
-            if closed { path.close() }
-        }
-        path.lineWidth = lineWidth
-        path.lineJoinStyle = .miter
-        path.miterLimit = 8
-        path.lineCapStyle = .round
-        return path
-    }
-    func draw() {
-        let path = path
-        if let fill { fill.setFill(); path.fill() }
-        if lineWidth > 0 { color.setStroke(); path.stroke() }
-    }
-    /// Intersect an infinite screen-space axis with the exposed viewport, including offscreen pivots.
-    static func axisLine(origin: NSPoint,direction: NSPoint,rect: NSRect) -> [NSPoint]? {
-        guard !rect.isEmpty, [origin.x,origin.y,direction.x,direction.y].allSatisfy({ $0.isFinite }) else { return nil }
-        let length = hypot(direction.x,direction.y)
-        guard length > 1e-6 else { return nil } // Axis viewed end-on has no visible line.
-        let d = NSPoint(x:direction.x/length,y:direction.y/length)
-        var low = -CGFloat.infinity, high = CGFloat.infinity
-        for (p,v,minimum,maximum) in [(origin.x,d.x,rect.minX,rect.maxX),(origin.y,d.y,rect.minY,rect.maxY)] {
-            if abs(v) < 1e-8 {
-                if p < minimum || p > maximum { return nil }
-            } else {
-                let a = (minimum-p)/v, b = (maximum-p)/v
-                low = max(low,min(a,b)); high = min(high,max(a,b))
-            }
-        }
-        guard low <= high, low.isFinite, high.isFinite else { return nil }
-        return [NSPoint(x:origin.x+d.x*low,y:origin.y+d.y*low),
-                NSPoint(x:origin.x+d.x*high,y:origin.y+d.y*high)]
-    }
-    static func convexHull(_ points: [NSPoint]) -> [NSPoint] {
-        let sorted = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
-        func cross(_ a: NSPoint,_ b: NSPoint,_ c: NSPoint) -> CGFloat {
-            (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
-        }
-        func half(_ values: [NSPoint]) -> [NSPoint] {
-            var result: [NSPoint] = []
-            for p in values {
-                while result.count >= 2 && cross(result[result.count-2],result[result.count-1],p) <= 0 { result.removeLast() }
-                result.append(p)
-            }
-            return result
-        }
-        return Array(half(sorted).dropLast())+Array(half(Array(sorted.reversed())).dropLast())
-    }
-}
-@MainActor
 struct IssueMark: Equatable {
     let id: String
     /// A dot on the model. Nil for checks drawn only at the cut, as lines on the plate.
@@ -1339,6 +1277,73 @@ final class IssueMarksOverlay: NSView {
     }
 }
 
+// MARK: Antialiased transform drawing
+private enum ViewportAxisPalette {
+    // The orientation cube and transform tools share these exact AppKit colors.
+    static let colors = [NSColor(calibratedRed: 0.96,green: 0.29,blue: 0.30,alpha: 1),
+                         NSColor(calibratedRed: 0.40,green: 0.76,blue: 0.35,alpha: 1),
+                         NSColor(calibratedRed: 0.29,green: 0.58,blue: 0.92,alpha: 1)]
+}
+fileprivate struct GizmoDrawing {
+    let points: [NSPoint]
+    let closed: Bool
+    let color: NSColor
+    let lineWidth: CGFloat
+    var fill: NSColor? = nil
+    var path: NSBezierPath {
+        let path = NSBezierPath()
+        if let first = points.first {
+            path.move(to: first)
+            for point in points.dropFirst() { path.line(to: point) }
+            if closed { path.close() }
+        }
+        path.lineWidth = lineWidth
+        path.lineJoinStyle = .miter
+        path.miterLimit = 8
+        path.lineCapStyle = .round
+        return path
+    }
+    func draw() {
+        let path = path
+        if let fill { fill.setFill(); path.fill() }
+        if lineWidth > 0 { color.setStroke(); path.stroke() }
+    }
+    /// Intersect an infinite screen-space axis with the exposed viewport, including offscreen pivots.
+    static func axisLine(origin: NSPoint,direction: NSPoint,rect: NSRect) -> [NSPoint]? {
+        guard !rect.isEmpty, [origin.x,origin.y,direction.x,direction.y].allSatisfy({ $0.isFinite }) else { return nil }
+        let length = hypot(direction.x,direction.y)
+        guard length > 1e-6 else { return nil } // Axis viewed end-on has no visible line.
+        let d = NSPoint(x:direction.x/length,y:direction.y/length)
+        var low = -CGFloat.infinity, high = CGFloat.infinity
+        for (p,v,minimum,maximum) in [(origin.x,d.x,rect.minX,rect.maxX),(origin.y,d.y,rect.minY,rect.maxY)] {
+            if abs(v) < 1e-8 {
+                if p < minimum || p > maximum { return nil }
+            } else {
+                let a = (minimum-p)/v, b = (maximum-p)/v
+                low = max(low,min(a,b)); high = min(high,max(a,b))
+            }
+        }
+        guard low <= high, low.isFinite, high.isFinite else { return nil }
+        return [NSPoint(x:origin.x+d.x*low,y:origin.y+d.y*low),
+                NSPoint(x:origin.x+d.x*high,y:origin.y+d.y*high)]
+    }
+    static func convexHull(_ points: [NSPoint]) -> [NSPoint] {
+        let sorted = points.sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        func cross(_ a: NSPoint,_ b: NSPoint,_ c: NSPoint) -> CGFloat {
+            (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+        }
+        func half(_ values: [NSPoint]) -> [NSPoint] {
+            var result: [NSPoint] = []
+            for p in values {
+                while result.count >= 2 && cross(result[result.count-2],result[result.count-1],p) <= 0 { result.removeLast() }
+                result.append(p)
+            }
+            return result
+        }
+        return Array(half(sorted).dropLast())+Array(half(Array(sorted.reversed())).dropLast())
+    }
+}
+@MainActor
 fileprivate final class TransformGizmoOverlay: NSView {
     var drawings: [GizmoDrawing] = [] {
         didSet {
@@ -1616,12 +1621,23 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var sectionImage: CGImage?
     private var sectionTexture: MTLTexture?
     private let emptySlice: MTLTexture
-    func setSlice(height: Float?, image: CGImage?) {
+    private var detailImage: CGImage?
+    private var detailTexture: MTLTexture?
+    private var detailRect: CGRect?
+    private var detailIsColor = false
+    func setSlice(height: Float?, image: CGImage?, detail: CGImage? = nil, detailRect: CGRect? = nil) {
         clipHeight = height
         if sectionImage !== image {
             sectionImage = image
             sectionTexture = image.flatMap { try? MTKTextureLoader(device: device).newTexture(cgImage: $0,options: [.SRGB:false]) }
         }
+        if detailImage !== detail {
+            detailImage = detail
+            detailTexture = detail.flatMap { try? MTKTextureLoader(device: device).newTexture(cgImage: $0,options: [.SRGB:false]) }
+            // A grey image has no island tint; reading its single channel as red would paint everything red.
+            detailIsColor = detail.map { $0.colorSpace?.model != .monochrome } ?? false
+        }
+        self.detailRect = detail == nil ? nil : detailRect
     }
 
     func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand,
@@ -1705,8 +1721,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         encoder.setFragmentTexture(plateLabel,index: 1)
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
-        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false) {
+        func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false,
+                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
+            if let sliceArea { u.brush = sliceArea; u.paint.x = sliceColor ? 1 : 0 } // Cut face: where the sharp slice sits.
             u.accent = linearAccent
             u.holes.y = warm ? 1 : 0 // NERV: warm lighting for parts and supports.
             if !holes.isEmpty {
@@ -1884,13 +1902,27 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         if let height = clipHeight, sectionTexture != nil {
-            let x: Float = BuildPlate.size.x/2, y: Float = BuildPlate.size.y/2, z = height+0.002
-            let points: [SIMD3<Float>] = [SIMD3(-x,-y,z),SIMD3(x,-y,z),SIMD3(x,y,z),SIMD3(-x,-y,z),SIMD3(x,y,z),SIMD3(-x,y,z)]
-            let vertices = points.map { Vertex(position: $0,normal: SIMD3(0,0,1)) }
-            if let buffer = device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride) {
-                uniforms(matrix_identity_float4x4,accent,mode: 3)
+            func quad(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, z: Float) -> MTLBuffer? {
+                let points: [SIMD3<Float>] = [SIMD3(x0,y0,z),SIMD3(x1,y0,z),SIMD3(x1,y1,z),SIMD3(x0,y0,z),SIMD3(x1,y1,z),SIMD3(x0,y1,z)]
+                let vertices = points.map { Vertex(position: $0,normal: SIMD3(0,0,1)) }
+                return device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride)
+            }
+            let x: Float = BuildPlate.size.x/2, y: Float = BuildPlate.size.y/2
+            let area = detailTexture == nil ? nil : detailRect.map {
+                SIMD4(Float($0.minX),Float($0.minY),Float($0.width),Float($0.height)) }
+            if let buffer = quad(-x,-y,x,y,z: height+0.002) {
+                uniforms(matrix_identity_float4x4,accent,mode: 3,sliceArea: area)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+            }
+            // The sharp slice over the part of the plate in view; the coarse face leaves that area to it.
+            if let area, let detailTexture,
+               let buffer = quad((area.x-0.5)*2*x,(area.y-0.5)*2*y,(area.x+area.z-0.5)*2*x,(area.y+area.w-0.5)*2*y,z: height+0.003) {
+                encoder.setFragmentTexture(detailTexture,index: 0)
+                uniforms(matrix_identity_float4x4,accent,mode: 5,sliceArea: area,sliceColor: detailIsColor)
+                encoder.setVertexBuffer(buffer,offset: 0,index: 0)
+                encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+                encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
             }
         }
         encoder.endEncoding()
@@ -2386,6 +2418,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Evaluate derivatives before divergent/discard branches; Metal pixel Y points down.
         float3 faceNormal = cross(dfdy(in.worldPosition),dfdx(in.worldPosition));
         if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z) discard_fragment();
+        if (u.options.x > 4.5) {
+            // The sharp slice for part of the plate (u.brush: x, y, width, height as plate fractions).
+            constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+            float4 pixel = section.sample(s,(in.plateXY/float2(223,126)+0.5-u.brush.xy)/u.brush.zw);
+            if (max(pixel.r,max(pixel.g,pixel.b)) < 0.5) discard_fragment();
+            return (u.paint.x > 0.5 && pixel.r > pixel.g*1.5) ? float4(1,0.12,0.18,u.color.a) : u.color;
+        }
         if (u.options.x > 3.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
             float2 uv = (in.plateXY-float2(-16,-75))/float2(32,8);
@@ -2396,7 +2435,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         if (u.options.x > 2.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
-            float4 pixel = section.sample(s,in.plateXY/float2(223,126)+0.5);
+            float2 f = in.plateXY/float2(223,126)+0.5;
+            if (u.brush.z > 0 && all(f >= u.brush.xy) && all(f <= u.brush.xy+u.brush.zw)) discard_fragment(); // Sharp slice here.
+            float4 pixel = section.sample(s,f);
             if (pixel.a < 0.01) discard_fragment();
             return pixel.r > pixel.g*1.5 ? float4(1,0.12,0.18,u.color.a) : u.color;
         }

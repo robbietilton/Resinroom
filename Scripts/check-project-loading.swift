@@ -24,7 +24,7 @@ enum Response { case alertFirstButtonReturn,alertSecondButtonReturn }
     }
     static func respond(_ response:Response) { let callback = pending; pending = nil; callback?(response) }
 }
-enum Tab { case prepare,preview }
+enum Tab { case prepare,device }
 struct CameraCommand { enum Action { case home }; let action:Action }
 @MainActor final class Workspace {
     var objects:[SceneObject] = [] { didSet { scheduleSupportPlan(); scheduleInspections() } }
@@ -32,7 +32,7 @@ struct CameraCommand { enum Action { case home }; let action:Action }
     var selection:Set<UUID> = []
     var busyMessage:String?,pendingImport:URL?,errorMessage:String?,transformPanel:Int? = 1
     var importUnitDialogActive = false,importQueue:[URL] = [],interactionStart:Int?
-    var isDirty = true,projectURL:URL?,tab = Tab.preview,showExternalPrint = true
+    var isDirty = true,projectURL:URL?,tab = Tab.device,showExternalPrint = true
     var generation = UUID(),openingProjectURL:URL?,documentRevision = UUID()
     var job:Task<Void,Never>?,supportTask:Task<Void,Never>?,inspectionTask:Task<Void,Never>?
     var supportWork:DispatchWorkItem?,supportGeneration = UUID(),installingProject = false

@@ -29,7 +29,7 @@ enum PlateChecks {
     /// slice matches the plate, so marks never sit where a part used to be.
     static func list(workspace: Workspace, preview: PrintPreview) -> [PlateCheck] {
         var result: [PlateCheck] = []
-        guard preview.file == nil else { return layerChecks(preview) }
+        if preview.file != nil { return workspace.showExternalPrint ? layerChecks(preview) : [] }
         if !workspace.visibleObjects.isEmpty, preview.matches(workspace.plateRevision), let error = preview.plateError {
             result.append(.init(id: "plate", kind: .plate, title: "Can't slice this plate", advice: error, isError: true))
         }

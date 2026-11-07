@@ -25,7 +25,6 @@ struct WorkspaceView: View {
     @FocusState private var objectListFocused: Bool
     @State private var objectSelectionAnchor: UUID?
     @State private var objectSelectionCursor: UUID?
-    @AppStorage("propertiesPanelVisible") private var propertiesVisible = true
     @AppStorage("objectsPanelWidth") private var objectsWidth = 260.0
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
     @State private var hoveredTab: WorkspaceTab?
@@ -39,6 +38,7 @@ struct WorkspaceView: View {
     @State private var checksHovered = false
     @State private var focusedCheckID: String?
     @State private var exportCheckOpen = false
+    @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
     private let viewportCornerInset: CGFloat = 20
 
@@ -71,7 +71,12 @@ struct WorkspaceView: View {
         workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil && !layerCut
     }
     /// The model is cut at a layer from the layer bar. Editing waits until the cut is lifted.
-    private var layerCut: Bool { preview.cutActive && preview.plate != nil && workspace.tab == .prepare }
+    /// An opened print file always shows its current layer, since it has no parts to show.
+    private var layerCut: Bool {
+        workspace.tab == .prepare && (viewingFile || (preview.cutActive && preview.plate != nil && !workspace.showExternalPrint))
+    }
+    private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
+    private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
 
     private let prepareMessageBottomInset: CGFloat = 50
 
@@ -96,16 +101,6 @@ struct WorkspaceView: View {
                             autoPrepareButton
                         case .device:
                             HeaderCameraControl(printer: printers.link)
-                        case .preview:
-                            Button {} label: {
-                                Label("Send to printer", systemImage: "paperplane")
-                                    .interfaceFont(13)
-                                    .padding(.horizontal, 16).frame(height: headerControlHeight)
-                            }
-                            .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground,
-                                                            cornerRadius: HeaderControlMetrics.cornerRadius))
-                            .disabled(true).opacity(0.5)
-                            .help("Wireless file transfer is not implemented yet. Export a full-resolution print file with File → Export Print File.")
                         }
                     }
                     .frame(width: sideWidth, alignment: .trailing)
@@ -118,20 +113,16 @@ struct WorkspaceView: View {
             AppTheme.propertySeparator.frame(height: 1)
             if workspace.tab == .device {
                 DeviceView(store:printers,printer:printers.link)
-            } else if workspace.tab == .preview {
-                PrintPreviewView(preview: preview,workspace: workspace)
             } else {
                 prepareWorkspace
             }
         }
 
         // Prepare slices in the background too, after a short pause, so the layer bar and checks stay current.
-        .task(id: workspace.tab == .device ? "" : workspace.plateRevision.uuidString) {
-            if workspace.tab == .prepare {
-                try? await Task.sleep(for: .milliseconds(400))
-                if Task.isCancelled { return }
-            }
-            if workspace.tab != .device && !workspace.showExternalPrint {
+        .task(id: workspace.tab == .device || workspace.showExternalPrint ? "" : workspace.plateRevision.uuidString) {
+            guard workspace.tab == .prepare, !workspace.showExternalPrint else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled {
                 preview.slicePlate(objects: workspace.visibleObjects, material: workspace.material,
                                    settings: nil,
                                    revision: workspace.plateRevision)
@@ -178,6 +169,12 @@ struct WorkspaceView: View {
             if !checksPending && plateChecks.isEmpty { workspace.exportPrint() } else { exportCheckOpen = true }
         }
         .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
+        .alert("Print file", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
+            Button("OK") {
+                preview.errorMessage = nil
+                if preview.file == nil { workspace.showExternalPrint = false } // The file didn't open; back to the plate.
+            }
+        } message: { Text(preview.errorMessage ?? "") }
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
@@ -188,19 +185,24 @@ struct WorkspaceView: View {
             DockedSidebar(width: $objectsWidth, visible: $objectsPanelExpanded,
                           range: 180...300, defaultWidth: 260, trailing: false, title: "objects", flushEdge: true) {
                 sidebar.frame(width: objectSidebarWidth).background(AppTheme.background)
+                    .disabled(workspace.showExternalPrint).opacity(workspace.showExternalPrint ? 0.4 : 1)
             }
             VStack(spacing: 0) {
                 toolStrip.background(AppTheme.background)
+                    .disabled(workspace.showExternalPrint).opacity(workspace.showExternalPrint ? 0.4 : 1)
                 Color.clear.frame(height: 1)
                 HStack(spacing: 0) {
                 ZStack {
                     MetalViewport(workspace: workspace,
                                   clipHeight: layerCut ? preview.cutHeight : nil,
                                   sectionImage: layerCut ? preview.image : nil,
+                                  sectionDetail: layerCut ? preview.detailImage : nil,
+                                  sectionDetailRect: preview.detailRect,
                                   previewSupports: layerCut ? preview.sliceSupportMesh : nil,
                                   previewLift: Float(preview.plate?.lift ?? 0),
                                   cutLayer: preview.layerIndex,
-                                  onExitCut: { preview.setCut(nil) },
+                                  hidesObjects: workspace.showExternalPrint,
+                                  onExitCut: viewingFile ? nil : { preview.setCut(nil) },
                                   onStepLayer: { preview.keyStep($0) },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
@@ -212,7 +214,7 @@ struct WorkspaceView: View {
                                       if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
                                   })
                         .id(workspace.documentRevision)
-                    if workspace.objects.isEmpty && workspace.busyMessage == nil {
+                    if workspace.objects.isEmpty && workspace.busyMessage == nil && !workspace.showExternalPrint {
                         VStack(spacing: 14) {
                             Image(systemName: "square.stack.3d.up").interfaceFont(38, weight: .light).foregroundStyle(.secondary)
                             Text("Start with a model").interfaceFont(25, weight: .medium)
@@ -231,7 +233,8 @@ struct WorkspaceView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             .allowsHitTesting(false)
                     }
-                    if !workspace.visibleObjects.isEmpty {
+                    if workspace.showExternalPrint { printFileBanner }
+                    if showsPlateTools {
                         VStack(alignment: .trailing, spacing: 2) {
                             checksChip
                             prepareEstimateView
@@ -282,7 +285,7 @@ struct WorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .coordinateSpace(name: "prepareViewport")
-                if !workspace.visibleObjects.isEmpty {
+                if showsPlateTools {
                     LayerBar(preview: preview, marks: plateChecks.reduce(into: [Int: Bool]()) { marks, check in
                         if let layer = check.layer { marks[layer] = (marks[layer] ?? false) || check.isError }
                     })
@@ -359,6 +362,9 @@ struct WorkspaceView: View {
     }
 
     private var currentEstimateValues: EstimateValues? {
+        if viewingFile {
+            return EstimateValues(document: workspace.documentRevision, seconds: preview.estimatedSeconds, volume: preview.estimatedVolume)
+        }
         guard !workspace.visibleObjects.isEmpty else { return nil }
         let revision = workspace.plateRevision
         let sliced = preview.estimates(for: revision)
@@ -377,9 +383,28 @@ struct WorkspaceView: View {
         return current
     }
 
+    /// An opened print file shows read-only in Prepare; closing it brings the plate back.
+    private var printFileBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc").foregroundStyle(.secondary)
+            Text(preview.name).lineLimit(1).truncationMode(.middle)
+            Text("Read-only").foregroundStyle(.secondary)
+            Button("Close") {
+                workspace.showExternalPrint = false
+                preview.setCut(nil)
+            }
+            .keyboardShortcut(.cancelAction)
+        }
+        .interfaceFont(12)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
     private var plateChecks: [PlateCheck] { PlateChecks.list(workspace: workspace, preview: preview) }
     private var checksPending: Bool {
-        preview.isOpening || preview.isChecking || !preview.matches(workspace.plateRevision)
+        preview.isOpening || preview.isChecking || (!viewingFile && !preview.matches(workspace.plateRevision))
     }
 
     /// How many things to look at before printing. Clicking steps through them: a layer check cuts the model there,
@@ -440,8 +465,7 @@ struct WorkspaceView: View {
     private var exportCheckSheet: some View {
         let checks = plateChecks
         let values = estimateValues(retaining: currentEstimateValues)
-        let price = ResinCost.perKilogram(workspace.material?.resin, overrides: priceOverridesJSON)
-        let cost = values?.volume.flatMap { volume in price.flatMap { PrintEstimate.cost(millilitres: volume, pricePerKilogram: $0) } }
+        let cost = resinCost(values?.volume)
         let heading = checks.isEmpty ? (checksPending ? "Checking the plate…" : "Ready to export")
             : checks.count == 1 ? "1 thing to check" : "\(checks.count) things to check"
         func tile(_ label: String, _ value: String) -> some View {
@@ -508,10 +532,22 @@ struct WorkspaceView: View {
         return check.part.flatMap { id in workspace.objects.first { $0.id == id }?.name } ?? ""
     }
 
+    /// The resin being priced: the plate's chosen resin, or the one recorded in an opened print file.
+    private var pricedResin: String? {
+        if viewingFile, let file = preview.file { return workspace.materials.first { $0.id == file.activeResin }?.resin }
+        return workspace.material?.resin
+    }
+    private func resinCost(_ volume: Double?) -> Double? {
+        volume.flatMap { volume in
+            ResinCost.perKilogram(pricedResin, overrides: priceOverridesJSON).flatMap { PrintEstimate.cost(millilitres: volume, pricePerKilogram: $0) }
+        }
+    }
+
     private var prepareEstimateView: some View {
         let values = estimateValues(retaining: currentEstimateValues)
         let volume = values?.volume.map(millilitres)
         let time = values?.seconds.map(hoursAndMinutes)
+        let cost = resinCost(values?.volume).map { $0.formatted(.currency(code: "USD")) }
         return Button { estimateDetailsOpen.toggle() } label: {
             // Icons in their own column so they line up; numbers flush right against the edge.
             Grid(horizontalSpacing: 7, verticalSpacing: 5) {
@@ -524,6 +560,10 @@ struct WorkspaceView: View {
                     Image(systemName: "clock").foregroundStyle(.secondary)
                     Text(time ?? "–")
                 }.frame(minHeight: 16)
+                GridRow {
+                    Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
+                    Text(cost ?? "–")
+                }.frame(minHeight: 16)
             }
             .interfaceFont(12).monospacedDigit().lineLimit(1)
             .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
@@ -534,8 +574,8 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .onHover { estimateHovered = $0 }
-        .help("Resin and print time estimates. Click for the breakdown.")
-        .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating")")
+        .help("Resin, print time and cost. Click for the breakdown and the resin price.")
+        .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating"), cost \(cost ?? "unknown")")
         .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
             estimateDetails.background(AppTheme.panelBackground)
         }
@@ -562,7 +602,7 @@ struct WorkspaceView: View {
             }
         }
         return Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 5) {
-            if let quick {
+            if !viewingFile, let quick {
                 row("Parts", millilitres(quick.parts))
                 row("Supports", workspace.showSupports ? quick.supports.map(millilitres) ?? "Calculating…" : "Off")
                 Divider().gridCellUnsizedAxes(.horizontal)
@@ -574,11 +614,59 @@ struct WorkspaceView: View {
             }
             Divider().gridCellUnsizedAxes(.horizontal)
             row("Resin", workspace.material?.label ?? "None selected")
+            if let resin = pricedResin {
+                GridRow {
+                    Text("Price").foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("$").foregroundStyle(.secondary)
+                        TextField("Price", text: $priceText)
+                            .textFieldStyle(.plain).multilineTextAlignment(.trailing)
+                            .padding(.horizontal, 6).frame(width: 64, height: 22)
+                            .modifier(PanelInputSurface())
+                            .onSubmit { savePrice(for: resin) }
+                        Text("/ kg").foregroundStyle(.secondary)
+                    }.gridColumnAlignment(.trailing)
+                }
+                priceNote(for: resin).gridCellColumns(2)
+            }
         }
         .interfaceFont(12).lineLimit(1)
         .padding(12)
-        .frame(minWidth: 180)
+        .frame(minWidth: 200)
         .fixedSize()
+        .onAppear { priceText = ResinCost.perKilogram(pricedResin, overrides: priceOverridesJSON).map { $0.formatted(.number.precision(.fractionLength(2))) } ?? "" }
+        .onDisappear { if let resin = pricedResin { savePrice(for: resin) } }
+    }
+
+    /// Your price for a 1 kg bottle wins over the store's; entering the store price clears yours.
+    private func savePrice(for resin: String) {
+        guard let value = Double(priceText.filter { $0.isNumber || $0 == "." }), value > 0 else { return }
+        var all = ResinCost.overrides(priceOverridesJSON)
+        all[resin] = value == ResinPrices.perKilogram[resin] ? nil : value
+        priceOverridesJSON = ResinCost.json(all)
+    }
+
+    @ViewBuilder private func priceNote(for resin: String) -> some View {
+        let store = ResinPrices.perKilogram[resin]
+        Group {
+            if ResinCost.overrides(priceOverridesJSON)[resin] != nil {
+                HStack(spacing: 6) {
+                    Text("Your price.")
+                    if let store {
+                        Button("Use store price") {
+                            var all = ResinCost.overrides(priceOverridesJSON); all[resin] = nil
+                            priceOverridesJSON = ResinCost.json(all)
+                            priceText = store.formatted(.number.precision(.fractionLength(2)))
+                        }.buttonStyle(.link)
+                    }
+                }
+            } else if store != nil {
+                Text("Anycubic store price, \(ResinPrices.checked).")
+            } else {
+                Text("No store price for this resin. Enter what you paid.")
+            }
+        }
+        .interfaceFont(11).foregroundStyle(.secondary)
     }
 
     private let partRailMargin: CGFloat = 12
@@ -790,8 +878,7 @@ struct WorkspaceView: View {
                     .interfaceFont(11).foregroundStyle(.secondary)
                 Button("Review issues") {
                     workspace.dismissPreparationSummary()
-                    propertiesVisible = true
-                    workspace.tab = .preview
+                    if let first = plateChecks.first { focus(first) }
                 }
             }
         }

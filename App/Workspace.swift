@@ -70,17 +70,11 @@ final class Workspace: ObservableObject {
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
     @Published var tab: WorkspaceTab = .prepare {
-        didSet {
-            if tab == .prepare { showExternalPrint = false }
-            else { transformPanel = nil }
-        }
+        didSet { if tab != .prepare { transformPanel = nil } }
     }
+    /// Prepare is showing an opened print file, read-only, instead of the plate.
     @Published var showExternalPrint = false
-    @Published private(set) var lastExportURL: URL?
-    @Published private(set) var exportRevision = UUID()
     @Published private(set) var plateRevision = UUID()
-    private var exportedPlateRevision: UUID?
-    var slicePreviewIsStale: Bool { exportedPlateRevision != nil && exportedPlateRevision != plateRevision }
     private var inspectionTask: Task<Void, Never>?
     private var inspectedIDs: Set<UUID> = []
 
@@ -793,7 +787,7 @@ final class Workspace: ObservableObject {
         panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = template
-        let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }, slicedRevision = plateRevision
+        let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
         guard snapshot.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
         job = Task {
@@ -814,7 +808,7 @@ final class Workspace: ObservableObject {
                 }.value
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
-                lastExportURL = destination; exportedPlateRevision = slicedRevision; exportRevision = UUID(); tab = .preview
+                operationNotice = Notice(text: "Exported \(destination.lastPathComponent)")
             } catch {
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
@@ -1125,6 +1119,6 @@ struct CameraCommand {
 
 
 enum WorkspaceTab: String, CaseIterable, Identifiable {
-    case prepare = "Prepare", preview = "Preview", device = "Monitor"
+    case prepare = "Prepare", device = "Monitor"
     var id: String { rawValue }
 }

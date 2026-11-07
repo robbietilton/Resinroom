@@ -30,7 +30,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         switch self {
         case .move,.rotate,.scale,.cycleTool,.frame,.cameraFront,.cameraRight,.cameraTop,.projection,.xray: "Viewport"
         case .duplicate,.deleteSelection,.undo,.redo: "Editing"
-        case .previousLayer,.nextLayer: "Preview"
+        case .previousLayer,.nextLayer: "Layers"
         default: "Files"
         }
     }

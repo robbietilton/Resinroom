@@ -33,7 +33,7 @@ final class ShortcutSettings {
 }
 enum KeyboardTransform { enum Operation { case move, rotate, scale } }
 final class Workspace {
-    enum Tab { case prepare, preview }
+    enum Tab { case prepare, device }
     var tab: Tab = .prepare, busyMessage: String?
     var tool: TransformTool = .move, transformPanel: TransformTool?
     var selection: Set<Int> = [1]
@@ -124,7 +124,7 @@ h.workspace!.busyMessage = nil; h.isSlicePreview = true
 precondition(!h.key("g"))
 h.isSlicePreview = false; h.drag = 1
 precondition(!h.key("g"))
-h.drag = nil; h.workspace!.tab = .preview
+h.drag = nil; h.workspace!.tab = .device
 precondition(!h.key("g"))
 print("PASS: G/R/S switch then start (one press for the active tool), direct axis/plane entry, repeat suppression, reopening, tool switches, Escape and routing guards (inert adapters).")
 """#

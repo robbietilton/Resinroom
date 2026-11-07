@@ -62,7 +62,7 @@ struct KeyboardSettingsView: View {
             }.padding(.horizontal,24).padding(.top,24)
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
-                    ForEach(["Viewport","Editing","Preview","Files"],id:\.self) { group in
+                    ForEach(["Viewport","Editing","Layers","Files"],id:\.self) { group in
                         SettingsSection(title:group) {
                             VStack(spacing:0) {
                                 ForEach(ShortcutAction.allCases.filter { $0.group == group }) { action in
