@@ -827,12 +827,14 @@ private struct SidebarEdge: View {
                 apply { width = next; visible = !collapse }
             }
             .onEnded { _ in
-                if drag?.startedCollapsed == true, !moved { apply { visible = true } } // A click anywhere on the rail.
+                if !moved {
+                    if drag?.startedCollapsed ?? !visible { apply { visible = true } } // A click anywhere on the rail.
+                    else if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { // Double-click: back to the default width.
+                        apply { width = min(range.upperBound, max(range.lowerBound, defaultWidth)) }
+                    }
+                }
                 drag = nil; moved = false
             })
-        .simultaneousGesture(TapGesture(count: 2).onEnded {
-            if visible { apply { width = min(range.upperBound, max(range.lowerBound, defaultWidth)) } }
-        })
         .onContinuousHover { phase in
             switch phase {
             case .active(let location):
@@ -844,7 +846,8 @@ private struct SidebarEdge: View {
         }
         .onChange(of: visible) { _, _ in hovered = false; overEdgeLine = false } // The pointer's position changed relative to the edge.
         .onChange(of: pressed) { _, active in
-            if !active { drag = nil; moved = false } // Also resets on cancellation, not only mouse-up.
+            // Also resets on cancellation, not only mouse-up. Deferred so a mouse-up's own handler sees the drag first.
+            if !active { DispatchQueue.main.async { if !pressed { drag = nil; moved = false } } }
         }
         .task(id: overEdgeLine) {
             guard overEdgeLine else { settled = false; return }

@@ -991,25 +991,44 @@ private struct PreviewIssueRow: View {
 
 /// Scrolling over the slice steps through layers, like dragging the layer slider. Small trackpad movements
 /// add up, so one layer moves for a short swipe rather than for every tiny event.
+/// Scrolling over the slice steps layers. The check is where the pointer is for each scroll, read from the slice's own
+/// view, so scrolling anywhere else (the 3D view's zoom) is left alone.
 private struct LayerScroll: ViewModifier {
     let preview: PrintPreview
-    @State private var hovering = false
-    @State private var monitor: Any?
-    @State private var pending: CGFloat = 0
     func body(content: Content) -> some View {
-        content
-            .onHover { hovering = $0; pending = 0 }
-            .onAppear {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                    guard hovering else { return event }
-                    let step: CGFloat = event.hasPreciseScrollingDeltas ? 8 : 1
-                    pending += event.scrollingDeltaY
-                    let layers = Int(pending / step)
-                    if layers != 0 { preview.step(layers); pending -= CGFloat(layers) * step }
-                    return nil
-                }
+        content.background(LayerScrollArea(preview: preview))
+    }
+}
+
+private struct LayerScrollArea: NSViewRepresentable {
+    let preview: PrintPreview
+    func makeNSView(context: Context) -> AreaView { AreaView(preview: preview) }
+    func updateNSView(_ view: AreaView, context: Context) { view.preview = preview }
+    static func dismantleNSView(_ view: AreaView, coordinator: ()) { view.stop() }
+
+    final class AreaView: NSView {
+        var preview: PrintPreview
+        private var monitor: Any?
+        private var pending: CGFloat = 0
+        init(preview: PrintPreview) { self.preview = preview; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, let window = self.window, event.window === window, !self.isHiddenOrHasHiddenAncestor,
+                      self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+                if event.phase == .began || event.phase == .mayBegin { self.pending = 0 }
+                let step: CGFloat = event.hasPreciseScrollingDeltas ? 8 : 1
+                self.pending += event.scrollingDeltaY
+                let layers = Int(self.pending / step)
+                if layers != 0 { self.preview.step(layers); self.pending -= CGFloat(layers) * step }
+                return nil
             }
-            .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+        }
+        func stop() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
     }
 }
 
@@ -1144,8 +1163,11 @@ struct SideBySideSplit<Leading: View, Trailing: View>: View {
                             if dragStart == nil { dragStart = start }
                             fraction = min(1 - low, max(low, start + value.translation.width / total))
                         }
-                        .onEnded { _ in dragStart = nil })
-                    .simultaneousGesture(TapGesture(count: 2).onEnded { fraction = 0.5 })
+                        .onEnded { value in
+                            dragStart = nil
+                            if hypot(value.translation.width, value.translation.height) < SidebarResizeDrag.clickSlop,
+                               (NSApp.currentEvent?.clickCount ?? 1) >= 2 { fraction = 0.5 } // Double-click: even split.
+                        })
                     .onHover { inside in
                         guard inside != cursorPushed else { return }
                         cursorPushed = inside
