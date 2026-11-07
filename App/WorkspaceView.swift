@@ -108,7 +108,8 @@ struct WorkspaceView: View {
                 }
                 .frame(maxHeight: .infinity)
             }
-            .padding(.horizontal, 22)
+            // The right edge lines up with the Prepare tool strip below; the left leaves room for the window buttons.
+            .padding(.leading, 22).padding(.trailing, toolbarEdgeInset)
             .frame(height: 56 + 2 * interfaceSize.extra)
             .background(WindowDragArea())
             AppTheme.propertySeparator.frame(height: 1)
@@ -842,6 +843,9 @@ struct WorkspaceView: View {
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.propertySeparator) }
     }
 
+    /// Space at both ends of the Prepare tool strip, and at the header's right end, so their buttons line up.
+    private let toolbarEdgeInset: CGFloat = 12
+
     private var toolStrip: some View {
         HStack(spacing: 12) {
             HStack(spacing:2) {
@@ -880,8 +884,7 @@ struct WorkspaceView: View {
 
         }
         .disabled(workspace.busyMessage != nil)
-        .padding(.leading, 12)
-        .padding(.trailing, 22)
+        .padding(.horizontal, toolbarEdgeInset)
         .frame(height: prepareToolbarHeight)
     }
 

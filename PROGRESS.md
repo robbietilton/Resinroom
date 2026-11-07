@@ -2206,3 +2206,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-06 (Claude): Prepare readout order is cost, resin, time. The export dialog now opens with the selected printer name and the resin (`exportPrint(printer:)`).
 - 2026-11-06 (Claude): The Prepare readout is one click target (tap on the padded block, not per row), so gaps between icons and numbers open the breakdown too.
 - 2026-11-06 (Claude): Layer bar dot is grey at rest (top, no cut), white on hover or while cut, yellow on an issue layer.
+- 2026-11-06 (Claude): Prepare tool strip has 12 pt at both ends (was 12/22); the header's right end matches (12 pt) so Auto-Prepare/Send line up with the strip buttons (`toolbarEdgeInset`).
