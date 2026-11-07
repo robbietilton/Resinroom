@@ -249,27 +249,38 @@ final class PrintPreview: ObservableObject {
         return area.isNull || area.width <= 0 || area.height <= 0 ? nil : area
     }
 
-    /// The coarse, plate-wide layer only. Cheap enough to follow a scroll or a drag on every step.
+    /// The plate-wide layer plus the sharp zoomed area, on every step of a scroll or a drag. Only the latest layer is
+    /// ever made; steps that come in meanwhile are skipped, not queued. Islands wait for a pause.
     private func requestRender() {
         guard !rendering, layerCount > 0, (0..<layerCount).contains(layerIndex) else { return }
-        let file = file, plate = plate
+        let file = file, plate = plate, area = detailArea, plateSize = aspect
         rendering = true
         let index = layerIndex, revision = generation
         Task {
-            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String]), Error> in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], CGImage?, CGRect?), Error> in
                 Result {
-                    let raster = try Self.coarseLayer(index, plate: plate, file: file)
-                    return (Self.image(raster), raster.litPixels, raster.basicIssues)
+                    var full: LayerRaster?
+                    let raster: LayerRaster
+                    if let plate { raster = try plate.layer(index) }
+                    else if let file { full = try file.layer(index); raster = full!.downsampled(factor: 8) }
+                    else { throw CancellationError() }
+                    let sharp = try area.flatMap {
+                        try Self.sharpLayer(index, area: $0, plate: plate, full: full,
+                                            plateWidth: Double(plateSize.width), plateHeight: Double(plateSize.height))
+                    }
+                    let detail = sharp.flatMap(Self.opaqueImage)
+                    return (Self.image(raster), raster.litPixels, raster.basicIssues, detail, detail == nil ? nil : area)
                 }
             }.value
             rendering = false
             guard generation == revision else { requestRender(); return }
             switch result {
-            case .success(let (image, lit, warnings)):
-                guard layerIndex == index else { requestRender(); return }
-                if settledIndex != index { // A settled pass for this layer already drew more.
+            case .success(let (image, lit, warnings, detail, area)):
+                // Shown even if the slider has moved on: the newest finished layer beats a frozen picture.
+                if settledIndex == nil { // A settled pass for the current layer already drew more.
                     self.image = image; litPixels = lit; renderedIndex = index; currentIssues = warnings
                     currentIslandLocations = []
+                    detailImage = detail; detailRect = area
                 }
             case .failure(let error):
                 image = nil; detailImage = nil; detailRect = nil; currentIslandLocations = []; renderedIndex = index
@@ -310,17 +321,8 @@ final class PrintPreview: ObservableObject {
             try Task.checkCancellation()
             var detail: CGImage?
             if let area {
-                // Re-sliced finely for a plate, cut from the full layer for an opened file.
-                let sharp: LayerRaster
-                if let plate {
-                    let w = Double(plateSize.width), h = Double(plateSize.height)
-                    sharp = try plate.detail(index, region: PlateRect(x0: (area.minX - 0.5) * w, y0: (area.minY - 0.5) * h,
-                                                                      x1: (area.maxX - 0.5) * w, y1: (area.maxY - 0.5) * h))
-                } else if let full {
-                    let columns = Int(area.minX * Double(full.width))..<Int((area.maxX * Double(full.width)).rounded(.up))
-                    let rows = Int(area.minY * Double(full.height))..<Int((area.maxY * Double(full.height)).rounded(.up))
-                    sharp = full.region(columns: columns, rows: rows, factor: max(1, (max(columns.count, rows.count) + 2399) / 2400))
-                } else { return nil }
+                guard let sharp = try Self.sharpLayer(index, area: area, plate: plate, full: full,
+                                                      plateWidth: Double(plateSize.width), plateHeight: Double(plateSize.height)) else { return nil }
                 if islands.count == 0 {
                     detail = Self.opaqueImage(sharp)
                 } else {
@@ -344,6 +346,19 @@ final class PrintPreview: ObservableObject {
         litPixels = result.1; currentIssues = result.2; currentIslandLocations = result.3
         detailImage = result.4; detailRect = result.5
         renderedIndex = index; settledIndex = index
+    }
+
+    /// The zoomed area at full detail: re-sliced finely for a plate, cut from the full layer for an opened file.
+    nonisolated private static func sharpLayer(_ index: Int, area: CGRect, plate: PlateSlice?, full: LayerRaster?,
+                                               plateWidth w: Double, plateHeight h: Double) throws -> LayerRaster? {
+        if let plate {
+            return try plate.detail(index, region: PlateRect(x0: (area.minX - 0.5) * w, y0: (area.minY - 0.5) * h,
+                                                             x1: (area.maxX - 0.5) * w, y1: (area.maxY - 0.5) * h))
+        }
+        guard let full else { return nil }
+        let columns = Int(area.minX * Double(full.width))..<Int((area.maxX * Double(full.width)).rounded(.up))
+        let rows = Int(area.minY * Double(full.height))..<Int((area.maxY * Double(full.height)).rounded(.up))
+        return full.region(columns: columns, rows: rows, factor: max(1, (max(columns.count, rows.count) + 2399) / 2400))
     }
 
     nonisolated private static func coarseLayer(_ index: Int, plate: PlateSlice?, file: PP1File?) throws -> LayerRaster {
@@ -550,8 +565,7 @@ struct PrintPreviewView: View {
                     Image(decorative:image,scale:1).resizable().interpolation(.none)
                         .frame(width: frame.size.width, height: frame.size.height)
                         .scaleEffect(x:1,y:-1).position(frame.center)
-                    if let detail = preview.detailImage, let area = preview.detailRect,
-                       preview.settledIndex != nil, preview.settledIndex == preview.renderedIndex {
+                    if let detail = preview.detailImage, let area = preview.detailRect {
                         Image(decorative: detail, scale: 1).resizable().interpolation(.medium)
                             .frame(width: area.width * frame.size.width, height: area.height * frame.size.height)
                             .scaleEffect(x:1,y:-1)
