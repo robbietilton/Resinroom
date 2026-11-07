@@ -1064,14 +1064,17 @@ struct WorkspaceView: View {
         .padding(.horizontal, 8)
         .background(selected ? AppTheme.objectSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            guard renamingObject != object.id else { return }
-            selectObjectRow(object.id)
-            beginRename(object)
-        }
+        // One tap handler, so a click selects straight away; a separate double-tap gesture would hold every
+        // single click until the double-click time ran out. The event's click count spots the double-click.
         .onTapGesture {
             guard renamingObject != object.id else { return }
-            let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+            let event = NSApp.currentEvent
+            if (event?.clickCount ?? 1) >= 2 {
+                selectObjectRow(object.id)
+                beginRename(object)
+                return
+            }
+            let modifiers = event?.modifierFlags ?? []
             objectListFocused = true
             selectObjectRow(object.id, extendRange: modifiers.contains(.shift), toggle: modifiers.contains(.command))
         }
