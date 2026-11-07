@@ -20,6 +20,11 @@ final class PrintPreview: ObservableObject {
         return Float(Double((renderedIndex ?? layerIndex)+1)*plate.thickness - plate.lift)
     }
 
+    /// In Prepare: whether the model is cut at `layerIndex`. Off means the layer bar sits at the top and nothing is cut.
+    @Published private(set) var cutActive = false
+    /// Bumped by a keyboard step, so the layer bar can show its label for a moment.
+    @Published private(set) var keyStepCount = 0
+
     private var plateRevision: UUID?
     private var plateTask: Task<Void, Never>?
     var layerCount: Int { plate?.count ?? file?.layers.count ?? 0 }
@@ -97,7 +102,11 @@ final class PrintPreview: ObservableObject {
                     if let supports = sliceSupportMesh { contentRect = Self.plateFraction(footprint + [supports.bounds]) }
                 }
                 checkLayers(plate: result, revision: token)
-                layerIndex = max(result.count-1,0); requestRender(); scheduleSettle()
+                // A cut stays where it was across a re-slice; otherwise the whole plate shows.
+                let top = max(result.count-1,0)
+                layerIndex = cutActive ? min(layerIndex, top) : top
+                if layerIndex >= top { cutActive = false }
+                requestRender(); scheduleSettle()
             } catch {
                 guard generation == token else { return }
                 isOpening = false; plateError = error.localizedDescription
@@ -157,8 +166,21 @@ final class PrintPreview: ObservableObject {
     }
     func step(_ delta: Int) {
         guard layerCount > 0 else { return }
-        layerIndex = min(max(layerIndex + delta, 0), layerCount - 1)
+        setCut(min(max(layerIndex + delta, 0), layerCount - 1))
     }
+    func keyStep(_ delta: Int) { step(delta); keyStepCount &+= 1 }
+    /// Cuts at a layer; the top layer or nil means no cut.
+    func setCut(_ layer: Int?) {
+        let top = max(layerCount - 1, 0)
+        guard let layer, layerCount > 0, layer < top else {
+            cutActive = false
+            if layerCount > 0 { layerIndex = top }
+            return
+        }
+        layerIndex = max(layer, 0); cutActive = true
+    }
+    /// The height a layer prints to, in mm above the plate. Nil for an opened file.
+    func height(of layer: Int) -> Double? { plate.map { Double(layer + 1) * $0.thickness } }
 
     private func checkLayers(file: PP1File? = nil, plate: PlateSlice? = nil, revision: UUID) {
         isChecking = true
@@ -1007,7 +1029,7 @@ private struct PreviewIssueRow: View {
 /// add up, so one layer moves for a short swipe rather than for every tiny event.
 /// Scrolling over the slice steps layers. The check is where the pointer is for each scroll, read from the slice's own
 /// view, so scrolling anywhere else (the 3D view's zoom) is left alone.
-private struct LayerScroll: ViewModifier {
+struct LayerScroll: ViewModifier {
     let preview: PrintPreview
     func body(content: Content) -> some View {
         content.background(LayerScrollArea(preview: preview))

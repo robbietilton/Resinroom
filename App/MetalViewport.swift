@@ -16,6 +16,9 @@ struct MetalViewport: NSViewRepresentable {
     var previewLift: Float = 0
     var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
+    /// Prepare's layer cut: a click on the model or Escape goes back to editing; the arrow keys step layers.
+    var onExitCut: (() -> Void)? = nil
+    var onStepLayer: ((Int) -> Void)? = nil
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
@@ -29,6 +32,7 @@ struct MetalViewport: NSViewRepresentable {
     func updateNSView(_ view: ViewportView, context: Context) {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
+        view.onExitCut = onExitCut; view.onStepLayer = onStepLayer
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         view.interfaceSize = interfaceSize
@@ -61,6 +65,8 @@ final class ViewportView: MTKView {
     }
     var renderer: Renderer?
     var isSlicePreview = false
+    var onExitCut: (() -> Void)?
+    var onStepLayer: ((Int) -> Void)?
     var contentInsets = NSEdgeInsets() {
         didSet {
             if oldValue.top != contentInsets.top || oldValue.left != contentInsets.left ||
@@ -164,6 +170,7 @@ final class ViewportView: MTKView {
             let handled = MainActor.assumeIsolated {
                 guard let self, self.modal == nil, event.window === self.window,
                       !(self.window?.firstResponder is NSTextView) else { return false }
+                if self.handleLayerKey(event) { return true }
                 if self.handleToolShortcut(event) { return true }
                 return self.handleTransformShortcut(event)
             }
@@ -244,7 +251,8 @@ final class ViewportView: MTKView {
         boxDrag = nil; selectionMarquee.rectangle = nil
         backgroundNavigationActive = event.modifierFlags.contains(.option)
         if backgroundNavigationActive { return }
-        guard !isSlicePreview, let renderer, let workspace else { return }
+        if isSlicePreview { onExitCut?(); return } // Clicking the model while cut goes back to editing.
+        guard let renderer, let workspace else { return }
         if workspace.tool.editsPart { beginSupportGesture(point,erase: event.modifierFlags.contains(.shift)); return }
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
            !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
@@ -570,6 +578,15 @@ final class ViewportView: MTKView {
             refreshSupportPaint()
         }
         requestFrame()
+    }
+    /// Arrow keys step layers while the 3D view has focus; Escape leaves a cut.
+    private func handleLayerKey(_ event: NSEvent) -> Bool {
+        guard let onStepLayer, window?.firstResponder === self, NSEvent.pressedMouseButtons == 0 else { return false }
+        if event.keyCode == 53, isSlicePreview, let onExitCut { onExitCut(); return true }
+        let shortcuts = ShortcutSettings.shared
+        if shortcuts.matches(.nextLayer, event) { onStepLayer(1); return true }
+        if shortcuts.matches(.previousLayer, event) { onStepLayer(-1); return true }
+        return false
     }
     /// Tool selection is separate from the G/R/S modal transforms.
     private func handleToolShortcut(_ event: NSEvent) -> Bool {

@@ -64,8 +64,10 @@ struct WorkspaceView: View {
     }
 
     private var showsTransformGuide: Bool {
-        workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil
+        workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil && !layerCut
     }
+    /// The model is cut at a layer from the layer bar. Editing waits until the cut is lifted.
+    private var layerCut: Bool { preview.cutActive && preview.plate != nil && workspace.tab == .prepare }
 
     private let prepareMessageBottomInset: CGFloat = 50
 
@@ -119,8 +121,13 @@ struct WorkspaceView: View {
             }
         }
 
-        .task(id: workspace.tab == .preview ? workspace.plateRevision.uuidString : "") {
-            if workspace.tab == .preview && !workspace.showExternalPrint {
+        // Prepare slices in the background too, after a short pause, so the layer bar and checks stay current.
+        .task(id: workspace.tab == .device ? "" : workspace.plateRevision.uuidString) {
+            if workspace.tab == .prepare {
+                try? await Task.sleep(for: .milliseconds(400))
+                if Task.isCancelled { return }
+            }
+            if workspace.tab != .device && !workspace.showExternalPrint {
                 preview.slicePlate(objects: workspace.visibleObjects, material: workspace.material,
                                    settings: nil,
                                    revision: workspace.plateRevision)
@@ -176,8 +183,15 @@ struct WorkspaceView: View {
             VStack(spacing: 0) {
                 toolStrip.background(AppTheme.background)
                 Color.clear.frame(height: 1)
+                HStack(spacing: 0) {
                 ZStack {
-                    MetalViewport(workspace: workspace)
+                    MetalViewport(workspace: workspace,
+                                  clipHeight: layerCut ? preview.cutHeight : nil,
+                                  sectionImage: layerCut ? preview.image : nil,
+                                  previewSupports: layerCut ? preview.sliceSupportMesh : nil,
+                                  previewLift: Float(preview.plate?.lift ?? 0),
+                                  onExitCut: { preview.setCut(nil) },
+                                  onStepLayer: { preview.keyStep($0) })
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil {
                         VStack(spacing: 14) {
@@ -207,7 +221,7 @@ struct WorkspaceView: View {
                             .padding(.bottom, viewportCornerInset - estimateBackingInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
-                    if workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
+                    if workspace.busyMessage == nil, !layerCut, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
                         partInspector
                     }
                     if let summary = workspace.preparationSummary,
@@ -246,6 +260,12 @@ struct WorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .coordinateSpace(name: "prepareViewport")
+                if !workspace.visibleObjects.isEmpty {
+                    LayerBar(preview: preview, marks: preview.warningLayers)
+                        .padding(.vertical, 8)
+                        .background(AppTheme.background)
+                }
+                }
             }
         }
         .overlay(alignment: .top) {
