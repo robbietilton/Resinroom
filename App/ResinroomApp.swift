@@ -470,7 +470,7 @@ struct ResinroomApp: App {
                 Button("Save Project") { workspace.save() }.configuredShortcut(.saveProject)
                 Button("Save Project As…") { workspace.save(asNew: true) }.configuredShortcut(.saveAs)
                 Divider()
-                Button("Export Print File…", action: workspace.exportPrint).configuredShortcut(.exportPrint)
+                Button("Export Print File…", action: workspace.requestExport).configuredShortcut(.exportPrint)
                     .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
                 Button("Choose Print Template…") { _ = workspace.chooseTemplate() }
             }

@@ -135,3 +135,19 @@ enum PlateChecks {
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 }
+
+/// Resin prices per 1 kg bottle: yours where you've set one, otherwise the Anycubic store price.
+/// Yours are stored as JSON under `storageKey`, so views can watch them with `@AppStorage`.
+enum ResinCost {
+    static let storageKey = "resinPriceOverrides"
+    static func overrides(_ json: String) -> [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: Data(json.utf8))) ?? [:]
+    }
+    static func json(_ overrides: [String: Double]) -> String {
+        (try? String(data: JSONEncoder().encode(overrides), encoding: .utf8)) ?? "{}"
+    }
+    static func perKilogram(_ resin: String?, overrides json: String) -> Double? {
+        guard let resin else { return nil }
+        return overrides(json)[resin] ?? ResinPrices.perKilogram[resin]
+    }
+}

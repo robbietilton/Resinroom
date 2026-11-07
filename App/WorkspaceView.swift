@@ -38,6 +38,8 @@ struct WorkspaceView: View {
     @State private var estimateHovered = false
     @State private var checksHovered = false
     @State private var focusedCheckID: String?
+    @State private var exportCheckOpen = false
+    @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
     private let viewportCornerInset: CGFloat = 20
 
     private struct EstimateRequest: Equatable {
@@ -171,6 +173,11 @@ struct WorkspaceView: View {
                 }
             }.padding(28).frame(width: 400)
         }
+        .onChange(of: workspace.exportRequest) { _, _ in
+            if workspace.tab == .device { workspace.tab = .prepare }
+            if !checksPending && plateChecks.isEmpty { workspace.exportPrint() } else { exportCheckOpen = true }
+        }
+        .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
         .alert("Resinroom", isPresented: Binding(get: { workspace.errorMessage != nil }, set: { if !$0 { workspace.errorMessage = nil } })) {
             Button("OK") { workspace.errorMessage = nil }
         } message: { Text(workspace.errorMessage ?? "") }
@@ -427,6 +434,78 @@ struct WorkspaceView: View {
     private func clearFocusedCheckIfMoved(_ checks: [PlateCheck]) {
         guard let check = checks.first(where: { $0.id == focusedCheckID }), let layers = check.layers else { return }
         if !(preview.cutActive && layers.contains(preview.layerIndex)) { focusedCheckID = nil }
+    }
+
+    /// Before exporting: time, resin and cost, and anything still worth a look. Each issue opens where it is.
+    private var exportCheckSheet: some View {
+        let checks = plateChecks
+        let values = estimateValues(retaining: currentEstimateValues)
+        let price = ResinCost.perKilogram(workspace.material?.resin, overrides: priceOverridesJSON)
+        let cost = values?.volume.flatMap { volume in price.flatMap { PrintEstimate.cost(millilitres: volume, pricePerKilogram: $0) } }
+        let heading = checks.isEmpty ? (checksPending ? "Checking the plate…" : "Ready to export")
+            : checks.count == 1 ? "1 thing to check" : "\(checks.count) things to check"
+        func tile(_ label: String, _ value: String) -> some View {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).interfaceFont(11).foregroundStyle(.secondary)
+                Text(value).interfaceFont(14).monospacedDigit().lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(AppTheme.controlBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(heading).interfaceFont(15, weight: .medium)
+            HStack(spacing: 8) {
+                tile("Time", values?.seconds.map(hoursAndMinutes) ?? "–")
+                tile("Resin", values?.volume.map(millilitres) ?? "–")
+                tile("Cost", cost.map { $0.formatted(.currency(code: "USD")) } ?? "–")
+            }
+            if !checks.isEmpty {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(checks) { check in
+                            Button { exportCheckOpen = false; focus(check) } label: {
+                                HStack(spacing: 8) {
+                                    Circle().fill(check.isError ? Color.red : AppTheme.warning).frame(width: 8, height: 8)
+                                    Text(check.title).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(checkPlace(check)).foregroundStyle(.secondary).lineLimit(1)
+                                    Image(systemName: "chevron.right").interfaceFont(10).foregroundStyle(.tertiary)
+                                }
+                                .interfaceFont(12)
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background(AppTheme.controlBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(check.advice)
+                        }
+                    }
+                }
+                .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
+                if checks.isEmpty {
+                    Button("Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint() } }
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint() } }
+                    Button("Review") { exportCheckOpen = false; focus(checks[0]) }.keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .background(AppTheme.panelBackground)
+    }
+
+    private func checkPlace(_ check: PlateCheck) -> String {
+        if let layers = check.layers {
+            return layers.count > 1 ? "Layers \(layers.lowerBound + 1)–\(layers.upperBound + 1)" : "Layer \(layers.lowerBound + 1)"
+        }
+        return check.part.flatMap { id in workspace.objects.first { $0.id == id }?.name } ?? ""
     }
 
     private var prepareEstimateView: some View {

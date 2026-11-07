@@ -747,6 +747,13 @@ final class Workspace: ObservableObject {
         } catch { errorMessage = "That print file can’t be used as a template: \(error.localizedDescription)"; return nil }
     }
 
+    /// Asks Prepare to check the plate before exporting; it shows the check sheet only when there's something to see.
+    @Published private(set) var exportRequest = 0
+    func requestExport() {
+        guard busyMessage == nil, !visibleObjects.isEmpty else { return }
+        exportRequest &+= 1
+    }
+
     func exportPrint() {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
