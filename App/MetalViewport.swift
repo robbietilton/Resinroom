@@ -126,6 +126,15 @@ final class ViewportView: MTKView {
             addSubview(button)
         }
     }
+    /// Redraw in the same screen update as a resize. Left to the next requested frame, the old picture shows
+    /// stretched to the new size until something else draws (opening or collapsing a sidebar, moving the mouse).
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
+        super.setFrameSize(newSize)
+        guard changed, window != nil, !isHidden, newSize.width >= 1, newSize.height >= 1 else { return }
+        layoutSubtreeIfNeeded()
+        draw()
+    }
     override func layout() {
         super.layout()
         transformOverlay.frame = bounds
