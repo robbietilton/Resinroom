@@ -507,25 +507,29 @@ struct WorkspaceView: View {
             GridRow {
                 Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
                 Text(cost ?? "–")
-            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            }.frame(minHeight: 16)
             .help(pricedResin == nil ? "Choose a resin to see the cost." : "")
             GridRow {
                 Image(systemName: "drop").foregroundStyle(.secondary)
                 Text(volume ?? "–").gridColumnAlignment(.trailing)
-            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            }.frame(minHeight: 16)
             GridRow {
                 Image(systemName: "clock").foregroundStyle(.secondary)
                 Text(time ?? "–")
-            }.frame(minHeight: 16).contentShape(Rectangle()).onTapGesture(perform: openDetails)
+            }.frame(minHeight: 16)
         }
         .interfaceFont(12).monospacedDigit().lineLimit(1)
         .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
         .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
+        // The whole block is one target, gaps between icons and numbers included.
         .contentShape(RoundedRectangle(cornerRadius: 7))
+        .onTapGesture(perform: openDetails)
         // Dim at rest and full on hover, like the camera buttons, so it reads as clickable.
         .opacity(estimateHovered || estimateDetailsOpen ? 1 : 0.7)
         .onHover { estimateHovered = $0 }
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { openDetails() }
         .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating"), cost \(cost ?? "unknown")")
         .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
             estimateDetails.background(AppTheme.panelBackground)
