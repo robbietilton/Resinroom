@@ -9,6 +9,7 @@ struct LayerBar: View {
     /// Layers with something to check, and whether any is an error.
     let issues: [(layers: ClosedRange<Int>, isError: Bool)]
     let enabled: Bool
+    @State private var hovering = false
     private let inset: CGFloat = 14
     static let width: CGFloat = 26
 
@@ -38,7 +39,8 @@ struct LayerBar: View {
                                          with: .color(issue.isError ? .red : AppTheme.warning))
                         }
                     }.allowsHitTesting(false)
-                    Circle().fill(onIssue ? AppTheme.warning : .white)
+                    // Grey while resting at the top with nothing cut; white once you reach for it or cut.
+                    Circle().fill(onIssue ? AppTheme.warning : preview.cutActive || hovering ? .white : Color(white: 0.55))
                         .overlay(Circle().strokeBorder(.black.opacity(0.25), lineWidth: 0.5))
                         .frame(width: 11, height: 11).position(x: x, y: y)
                 }
@@ -51,6 +53,7 @@ struct LayerBar: View {
             .allowsHitTesting(count > 1)
         }
         .frame(width: Self.width)
+        .onHover { hovering = $0 && enabled }
         .modifier(LayerScroll(preview: preview))
         .accessibilityElement()
         .accessibilityLabel("Layer")

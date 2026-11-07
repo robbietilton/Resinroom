@@ -2205,3 +2205,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-06 (Claude): Layer bar issues now tint the track itself (option C from the mock): each check is a 4 pt wide segment over its layer range (at least 6 pt tall), red over yellow, drawn above the below-the-cut fill. Side ticks removed.
 - 2026-11-06 (Claude): Prepare readout order is cost, resin, time. The export dialog now opens with the selected printer name and the resin (`exportPrint(printer:)`).
 - 2026-11-06 (Claude): The Prepare readout is one click target (tap on the padded block, not per row), so gaps between icons and numbers open the breakdown too.
+- 2026-11-06 (Claude): Layer bar dot is grey at rest (top, no cut), white on hover or while cut, yellow on an issue layer.
