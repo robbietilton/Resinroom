@@ -26,9 +26,6 @@ final class PrinterStore: ObservableObject {
     let link: PrinterLink
     /// What the header shows about the printer. Set up in `init`.
     private(set) var status: PrinterStatusModel!
-    /// Bumped to open the printer selector's menu, from the dimmed Send button.
-    @Published private(set) var menuRequest = 0
-    func openMenu() { menuRequest += 1 }
     private let key = "printers.v1", selectedKey = "printers.selected"
 
     var selected: PrinterConfig? { printers.first { $0.id == selectedID } }

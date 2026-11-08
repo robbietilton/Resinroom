@@ -11,13 +11,18 @@ struct HeaderSendControl: View {
     let send: () -> Void
     @Environment(\.interfaceSize) private var interfaceSize
     @State private var popoverOpen = false
-    /// Uploading over Wi-Fi isn't built yet, so a live printer can't take a plate. Debug states pretend it can.
-    static let canUpload = false
-
     var body: some View {
         let status = model.status
         Group {
-            if status.showsStatus { statusButton(status) } else { sendButton(status) }
+            if status.showsStatus { statusButton(status) }
+            else {
+                switch status.connection {
+                case .noPrinter: EmptyView() // The printer selector already says "Add printer".
+                case .offline: connectButton
+                case .connecting: connectingButton
+                case .online: sendButton
+                }
+            }
         }
         .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
             PrinterStatusPopover(store: store, model: model, close: { popoverOpen = false })
@@ -28,28 +33,38 @@ struct HeaderSendControl: View {
 
     private var height: CGFloat { HeaderControlMetrics.height + 2 * interfaceSize.extra }
 
-    // MARK: Send
+    // MARK: Next step
 
-    /// Why Send is dimmed, and whether the printer selector is where to fix it.
-    private func blocker(_ status: PrinterStatus) -> (reason: String, opensPrinterMenu: Bool)? {
-        if let plateProblem { return (plateProblem, false) }
-        switch status.connection {
-        case .noPrinter: return ("Add a printer to send plates to it.", true)
-        case .offline: return ("Connect your printer to send.", true)
-        case .connecting: return ("Connecting to your printer…", true)
-        case .online:
-            if !Self.canUpload && !status.isDebug {
-                return ("Sending over Wi-Fi isn’t available yet. Use File › Export Print File… (⌘E).", false)
-            }
-            return nil
+    /// Grey, so orange keeps meaning "send this plate".
+    private var connectButton: some View {
+        Button {
+            NSApp.keyWindow?.focusViewport()
+            // Debug states never reach the printer: pretend to connect instead.
+            if model.status.isDebug { model.debug = .connecting; return }
+            store.connect()
+        } label: {
+            Label("Connect printer", systemImage: "cable.connector")
+                .interfaceFont(13).padding(.horizontal, 16).frame(height: height)
         }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
+        .help("Connect to \(store.selected?.name ?? "your printer") to send plates and watch prints.")
     }
 
-    private func sendButton(_ status: PrinterStatus) -> some View {
-        let blocked = blocker(status)
-        return Button {
+    private var connectingButton: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Connecting…").interfaceFont(13)
+        }
+        .padding(.horizontal, 16).frame(height: height)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
+        .opacity(0.6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var sendButton: some View {
+        Button {
             NSApp.keyWindow?.focusViewport()
-            if let blocked { if blocked.opensPrinterMenu { store.openMenu() }; return }
+            guard plateProblem == nil else { return }
             send()
         } label: {
             Label("Send to printer", systemImage: "paperplane")
@@ -57,11 +72,12 @@ struct HeaderSendControl: View {
                 .padding(.horizontal, 16)
                 .frame(height: height)
         }
-        // Dimmed but still answers a click, so it can point at what to fix.
         .buttonStyle(SurfaceButtonStyle(cornerRadius: HeaderControlMetrics.cornerRadius, selected: true, accented: true))
-        .opacity(blocked == nil ? 1 : 0.4)
-        .help(blocked?.reason ?? "Check the plate, then send it to your printer.")
-        .accessibilityHint(blocked?.reason ?? "")
+        // Dimmed when the plate can't go yet; the tooltip says why.
+        .opacity(plateProblem == nil ? 1 : 0.4)
+        // Sending over Wi-Fi isn't built yet, so for now this ends in saving a print file.
+        .help(plateProblem ?? "Check the plate, then send it. For now this saves a print file to copy to the printer.")
+        .accessibilityHint(plateProblem ?? "")
     }
 
     // MARK: Status
