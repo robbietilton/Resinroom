@@ -302,6 +302,7 @@ struct WorkspaceView: View {
                                   supportsReady: !workspace.showSupports || workspace.supportEstimateRevision == workspace.plateRevision)) {
             await refreshPrepareEstimate()
         }
+        .onChange(of: workspace.importCount) { _, _ in if !viewingFile { preview.setCut(nil) } }
         .onChange(of: layerCut) { _, cut in
             if !cut { issueMarksHidden = false }
         }

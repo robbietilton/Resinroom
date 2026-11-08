@@ -70,6 +70,8 @@ final class Workspace: ObservableObject {
     @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
     /// Bumped to open the header's resin picker, from Send when no resin is chosen.
     @Published var resinPickerRequest = 0
+    /// Counts models brought in, so layer view can close to show them.
+    @Published private(set) var importCount = 0
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
     /// Prepare is showing an opened print file, read-only, instead of the plate.
@@ -716,7 +718,7 @@ final class Workspace: ObservableObject {
                 guard !Task.isCancelled, generation == revision else { return }
                 var object = SceneObject(name: url.deletingPathExtension().lastPathComponent, mesh: mesh)
                 object.centerOnPlate(); change { $0.append(object) }
-                importedIDs.insert(object.id); selection = importedIDs
+                importedIDs.insert(object.id); selection = importedIDs; importCount &+= 1
                 // Import selects the new parts without changing the current camera.
                 busyMessage = nil
                 advanceImportQueue()
