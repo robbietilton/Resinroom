@@ -21,8 +21,8 @@ struct HeaderSendControl: View {
             else {
                 switch status.connection {
                 case .noPrinter: EmptyView() // The printer selector already says "Add printer".
-                case .offline: offlineButton
-                case .connecting: connectingButton
+                case .offline: offlineStatus
+                case .connecting: connectingStatus
                 case .online: sendButton
                 }
             }
@@ -38,28 +38,21 @@ struct HeaderSendControl: View {
 
     // MARK: Next step
 
-    /// The app keeps trying on its own; clicking tries again right away (handy just after switching the printer on).
-    private var offlineButton: some View {
-        Button {
-            NSApp.keyWindow?.focusViewport()
-            // Debug states never reach the printer: pretend to try instead.
-            if model.status.isDebug { model.debug = .connecting; return }
-            store.connect()
-        } label: {
-            HStack(spacing: 7) {
-                Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7)
-                Text("Printer offline").interfaceFont(13)
-            }
-            .foregroundStyle(AppTheme.secondaryLabel)
-            .padding(.horizontal, 16).frame(height: height)
+    /// Not a button: the app keeps trying every few seconds, so turning the printer on is all it takes.
+    private var offlineStatus: some View {
+        HStack(spacing: 7) {
+            Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7)
+            Text("Printer offline").interfaceFont(13)
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
-        .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps trying; click to try now.")
-        .accessibilityHint("Tries to connect now")
+        .foregroundStyle(AppTheme.secondaryLabel)
+        .padding(.horizontal, 16).frame(height: height)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
+        .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on.")
+        .accessibilityElement(children: .combine)
     }
 
     /// A try is in flight. Nothing to click: the app keeps trying by itself.
-    private var connectingButton: some View {
+    private var connectingStatus: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
             Text("Connecting…").interfaceFont(13)
@@ -100,7 +93,7 @@ struct HeaderSendControl: View {
             HStack(spacing: 8) {
                 StatusGlyph(status: status)
                 Text(Self.title(status)).interfaceFont(13)
-                if status.activity == .printing || status.activity == .paused {
+                if [.sending, .printing, .paused].contains(status.activity) {
                     MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused).frame(width: 56)
                 }
                 if let detail = Self.detail(status) {
@@ -126,6 +119,7 @@ struct HeaderSendControl: View {
     static func title(_ status: PrinterStatus) -> String {
         switch status.activity {
         case .idle: "Ready"
+        case .sending: "Sending"
         case .printing: "Printing"
         case .paused: "Paused"
         case .finished: "Finished"
@@ -136,6 +130,7 @@ struct HeaderSendControl: View {
     static func detail(_ status: PrinterStatus) -> String? {
         switch status.activity {
         case .idle: return nil
+        case .sending: return status.progress.map { "\(Int(($0 * 100).rounded()))%" }
         case .printing:
             let percent = status.progress.map { "\(Int(($0 * 100).rounded()))%" }
             let left = status.remaining.map { "\(PrinterStatusPopover.duration($0))" }
@@ -169,6 +164,8 @@ private struct StatusGlyph: View {
                 Image(systemName: "checkmark.circle").foregroundStyle(.green)
             } else if status.activity == .paused {
                 Image(systemName: "pause.fill").foregroundStyle(AppTheme.warning)
+            } else if status.activity == .sending {
+                Image(systemName: "arrow.up.circle").foregroundStyle(AppTheme.secondaryLabel)
             } else {
                 Circle().fill(.green).frame(width: 7, height: 7)
             }
@@ -202,6 +199,12 @@ struct PrinterStatusPopover: View {
     @StateObject private var camera = PrinterCamera()
     @State private var expandedAlert: String?
     @State private var confirmingStop = false
+    /// The camera stays as you left it: on means it starts whenever this popover opens.
+    @AppStorage("printerCameraOn") private var cameraWanted = false
+    /// Debug states only pretend: off, connecting, then on.
+    @State private var debugCamera: CameraState = .off
+    @State private var cameraHovered = false
+    enum CameraState { case off, connecting, on, failed(String) }
     @Environment(\.openSettings) private var openSettings
 
     private var printer: PrinterLink { store.link }
@@ -212,7 +215,7 @@ struct PrinterStatusPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(status.alerts) { alert in alertRow(alert) }
             if status.activity == .failed { failureBox(status) }
-            cameraBox(status)
+            if status.activity != .sending { cameraBox(status) }
             jobSection(status)
             controls(status)
             Divider().overlay(AppTheme.propertySeparator).padding(.horizontal, -14)
@@ -227,7 +230,7 @@ struct PrinterStatusPopover: View {
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .themedText()
-        .onAppear { startCamera(status) }
+        .onAppear { if cameraWanted { startCamera(status) } }
         .onDisappear { stopCamera(status) }
         .onChange(of: printer.cameraURL) { _, url in camera.start(url) }
         .confirmationDialog("Stop this print?", isPresented: $confirmingStop, titleVisibility: .visible) {
@@ -277,24 +280,80 @@ struct PrinterStatusPopover: View {
         .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    private func cameraState(_ status: PrinterStatus) -> CameraState {
+        if status.isDebug { return debugCamera }
+        guard cameraWanted else { return .off }
+        if let error = camera.error ?? printer.cameraError { return .failed(error) }
+        return camera.hasFrame ? .on : .connecting
+    }
+
+    /// Click to turn the camera on (it shows "Connecting…" until the first frame) and click again to turn it off.
     private func cameraBox(_ status: PrinterStatus) -> some View {
-        ZStack {
-            Color.black
-            if !status.isDebug { PrinterCameraView(camera: camera) }
-            if status.isDebug || !camera.hasFrame {
-                VStack(spacing: 8) {
-                    Image(systemName: "video").interfaceFont(22, weight: .light)
-                    Text(status.isDebug ? "Camera (debug: not connected)"
-                         : camera.error ?? printer.cameraError ?? (printer.cameraRequested ? "Connecting to camera…" : "Camera is off"))
-                        .interfaceFont(11).multilineTextAlignment(.center)
+        let state = cameraState(status)
+        return Button { toggleCamera(status, state) } label: {
+            ZStack {
+                Color.black
+                if !status.isDebug { PrinterCameraView(camera: camera) }
+                switch state {
+                case .on:
+                    if status.isDebug {
+                        LinearGradient(colors: [Color(white: 0.22), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)
+                        Text("Live camera (debug)").interfaceFont(11).foregroundStyle(Color(white: 0.6))
+                    }
+                    VStack {
+                        HStack(spacing: 5) {
+                            Circle().fill(.red).frame(width: 6, height: 6)
+                            Text("Live").interfaceFont(11)
+                            Spacer()
+                            Text("Click to turn off").interfaceFont(11).opacity(cameraHovered ? 1 : 0)
+                        }
+                        .foregroundStyle(Color(white: 0.85))
+                        Spacer()
+                    }
+                    .padding(8)
+                case .connecting:
+                    cameraMessage(nil, "Connecting to camera…", spinner: true)
+                case .off:
+                    cameraMessage("video.slash", "Camera off · click to turn on")
+                case .failed(let message):
+                    cameraMessage("exclamationmark.triangle", message + "\nClick to try again")
                 }
-                .foregroundStyle(Color(white: 0.55)).padding(16)
             }
+            // Full width at 16:9 always; expanded alerts make the popover taller, never the camera smaller.
+            .frame(maxWidth: .infinity).frame(height: ((Self.width - 28) * 9 / 16).rounded())
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        // Full width at 16:9 always; expanded alerts make the popover taller, never the camera smaller.
-        .frame(maxWidth: .infinity).frame(height: ((Self.width - 28) * 9 / 16).rounded())
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .buttonStyle(.plain)
+        .onHover { cameraHovered = $0 }
         .environment(\.colorScheme, .dark)
+        .accessibilityLabel("Printer camera")
+        .accessibilityHint({ if case .off = state { return "Turns the camera on" }; return "Turns the camera off" }())
+    }
+
+    private func cameraMessage(_ symbol: String?, _ text: String, spinner: Bool = false) -> some View {
+        VStack(spacing: 8) {
+            if spinner { ProgressView().controlSize(.small) }
+            if let symbol { Image(systemName: symbol).interfaceFont(22, weight: .light) }
+            Text(text).interfaceFont(11).multilineTextAlignment(.center)
+        }
+        .foregroundStyle(Color(white: cameraHovered ? 0.75 : 0.55)).padding(16)
+    }
+
+    private func toggleCamera(_ status: PrinterStatus, _ state: CameraState) {
+        if status.isDebug {
+            if case .off = state {
+                debugCamera = .connecting
+                Task { try? await Task.sleep(for: .seconds(1.2)); if case .connecting = debugCamera { debugCamera = .on } }
+            } else { debugCamera = .off }
+            return
+        }
+        switch state {
+        case .off, .failed:
+            cameraWanted = true; stopCamera(status); startCamera(status)
+        case .connecting, .on:
+            cameraWanted = false; stopCamera(status)
+        }
     }
 
     @ViewBuilder private func jobSection(_ status: PrinterStatus) -> some View {
@@ -309,7 +368,7 @@ struct PrinterStatusPopover: View {
                         .interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
                 }
             }
-            if status.activity == .printing || status.activity == .paused {
+            if [.sending, .printing, .paused].contains(status.activity) {
                 MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, height: 5)
             }
             HStack {
@@ -323,6 +382,9 @@ struct PrinterStatusPopover: View {
 
     private func leftLine(_ status: PrinterStatus) -> String? {
         switch status.activity {
+        case .sending:
+            guard let sent = status.sentBytes, let total = status.totalBytes else { return "Sending to the printer" }
+            return "\(sent.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
         case .printing: return layerText(status)
         case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
         case .finished: return status.elapsed.map { "Took \(Self.duration($0))" }
@@ -333,6 +395,7 @@ struct PrinterStatusPopover: View {
 
     private func rightLine(_ status: PrinterStatus) -> String? {
         switch status.activity {
+        case .sending: return status.remaining.map { "About \(Int($0.rounded())) s left" }
         case .printing:
             return status.remaining.map { "Done around \(Date().addingTimeInterval($0).formatted(date: .omitted, time: .shortened))" }
         case .paused: return status.remaining.map { "\(Self.duration($0)) left" }
@@ -356,6 +419,8 @@ struct PrinterStatusPopover: View {
             case .paused:
                 controlButton("Resume", "play.fill", accented: true, enabled: status.isDebug || printer.canResume) { pause(status, false) }
                 controlButton("Stop", "stop.fill", destructive: true, enabled: status.isDebug || printer.canStop) { confirmingStop = true }
+            case .sending:
+                controlButton("Cancel", nil, enabled: true) { if status.isDebug { model.debug = .ready } }
             case .finished, .failed:
                 controlButton("Done", nil, enabled: true) { close() }
             case .idle:
@@ -398,7 +463,7 @@ struct PrinterStatusPopover: View {
     }
 
     private func startCamera(_ status: PrinterStatus) {
-        guard !status.isDebug, printer.phase == .online, status.activity == .printing || status.activity == .paused else { return }
+        guard !status.isDebug, printer.phase == .online else { return }
         printer.setCameraEnabled(true)
         camera.start(printer.cameraURL)
     }

@@ -5,7 +5,8 @@ import ResinroomCore
 /// What the printer is doing, in the terms the header shows: the Send button turns into this while there's a print
 /// to watch, and its popover shows the details.
 struct PrinterStatus: Equatable {
-    enum Activity: Equatable { case idle, printing, paused, finished, failed }
+    /// `sending`: the plate is uploading to the printer. Wi-Fi sending isn't built yet, so only the debug switcher shows it.
+    enum Activity: Equatable { case idle, sending, printing, paused, finished, failed }
     enum Connection: Equatable { case noPrinter, offline, connecting, online }
     struct Alert: Identifiable, Equatable {
         let id: String
@@ -26,6 +27,9 @@ struct PrinterStatus: Equatable {
     var finishedAt: Date?
     /// Why a print failed, when the printer says.
     var failure: String?
+    /// While sending: how much of the file has gone, in bytes.
+    var sentBytes: Int64?
+    var totalBytes: Int64?
     var alerts: [Alert] = []
     /// Made-up data from the debug switcher: nothing here came from the printer, and controls don't reach it.
     var isDebug = false
@@ -48,6 +52,7 @@ final class PrinterStatusModel: ObservableObject {
         case offline = "Offline"
         case connecting = "Connecting"
         case ready = "Ready"
+        case sending = "Sending"
         case printing = "Printing"
         case paused = "Paused"
         case warning = "Printing, warning"
@@ -167,6 +172,9 @@ final class PrinterStatusModel: ObservableObject {
         case .noPrinter: s = PrinterStatus(connection: .noPrinter, isDebug: true)
         case .offline: s = PrinterStatus(connection: .offline, isDebug: true)
         case .connecting: s = PrinterStatus(connection: .connecting, isDebug: true)
+        case .sending:
+            s.activity = .sending; s.progress = 0.45; s.sentBytes = 12_400_000; s.totalBytes = 27_600_000
+            s.layer = nil; s.elapsed = nil; s.remaining = 9
         case .printing: s.activity = .printing
         case .paused: s.activity = .paused
         case .warning: s.activity = .printing; s.alerts = [low]
