@@ -808,7 +808,6 @@ struct WorkspaceView: View {
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
-            autoPrepareButton
             if workspace.tool.isTransform && !workspace.selectedObjects.isEmpty {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
                     .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
@@ -827,7 +826,10 @@ struct WorkspaceView: View {
                                 action: workspace.arrange)
                         .disabled(workspace.selectedObjects.count < 2)
                 }
+                // Sets the selection tools apart from Auto-Prepare, which works on the whole plate.
+                AppTheme.propertySeparator.frame(width: 1, height: toolbarButtonHeight)
             }
+            autoPrepareButton
 
         }
         .disabled(workspace.busyMessage != nil)
