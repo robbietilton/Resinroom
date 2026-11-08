@@ -479,8 +479,8 @@ struct WorkspaceView: View {
                 .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                Spacer()
                 checkButton("Cancel", plain: true) { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
+                Spacer()
                 if checks.isEmpty {
                     checkButton(workspace.exportIsSend ? "Send…" : "Export…", primary: true) { exportAfterCheck = true; exportCheckOpen = false }
                         .keyboardShortcut(.defaultAction)

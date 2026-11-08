@@ -2285,3 +2285,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): The pre-print check dialog groups issues like the Objects pill (`PlateChecks.grouped`), counting kinds of problem. The export alert now waits for the check sheet to finish dismissing, and never runs inside a SwiftUI update; a modal alert during dismissal is the likely reason Send stopped opening the dialog after cancelling. Not reproduced by me.
 - 2026-11-08 (Claude): Check dialog buttons restyled for legibility: light main button as in the save dialog, solid grey secondary buttons with bright text.
 - 2026-11-08 (Claude): In the check dialog, Cancel is plain text with a hover backing.
+- 2026-11-08 (Claude): In the check dialog, Cancel sits at the far left.
