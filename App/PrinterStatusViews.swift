@@ -46,22 +46,34 @@ struct HeaderSendControl: View {
             if model.status.isDebug { model.debug = .connecting; return }
             store.connect()
         } label: {
-            Label("Connect printer", systemImage: "powerplug")
-                .interfaceFont(13).padding(.horizontal, 16).frame(height: height)
+            HStack(spacing: 7) {
+                PlugGlyph().stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    .frame(width: 14, height: 14)
+                Text("Connect printer").interfaceFont(13)
+            }
+            .padding(.horizontal, 16).frame(height: height)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
         .help("Connect to \(store.selected?.name ?? "your printer") to send plates and watch prints.")
     }
 
+    /// Still trying. Clicking again stops trying, back to "Connect printer".
     private var connectingButton: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Connecting…").interfaceFont(13)
+        Button {
+            if model.status.isDebug { model.debug = .notConnected; return }
+            store.disconnect()
+        } label: {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Connecting…").interfaceFont(13)
+            }
+            .padding(.horizontal, 16).frame(height: height)
+            .opacity(0.6)
         }
-        .padding(.horizontal, 16).frame(height: height)
-        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-        .opacity(0.6)
-        .accessibilityElement(children: .combine)
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
+        .help("Click to stop connecting")
+        .accessibilityLabel("Connecting to printer")
+        .accessibilityHint("Stops connecting")
     }
 
     private var sendButton: some View {
@@ -143,6 +155,28 @@ struct HeaderSendControl: View {
         if status.hasWarning { return AppTheme.warning }
         if status.activity == .finished { return .green }
         return nil
+    }
+}
+
+/// Two plug halves meeting on a diagonal: "connect".
+private struct PlugGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let k = min(rect.width, rect.height) / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        var path = Path()
+        // Lower-left half: square face toward the middle, rounded back.
+        path.move(to: p(7, 12)); path.addLine(to: p(12, 17)); path.addLine(to: p(10.5, 18.5))
+        path.addArc(center: p(8, 16), radius: 3.536 * k, startAngle: .degrees(45), endAngle: .degrees(225), clockwise: false)
+        path.closeSubpath()
+        // Upper-right half.
+        path.move(to: p(17, 12)); path.addLine(to: p(12, 7)); path.addLine(to: p(13.5, 5.5))
+        path.addArc(center: p(16, 8), radius: 3.536 * k, startAngle: .degrees(225), endAngle: .degrees(45), clockwise: false)
+        path.closeSubpath()
+        // Cables and prongs.
+        for (a, b) in [((3.0, 21.0), (5.5, 18.5)), ((18.5, 5.5), (21.0, 3.0)), ((10.0, 11.0), (8.0, 13.0)), ((13.0, 14.0), (11.0, 16.0))] {
+            path.move(to: p(a.0, a.1)); path.addLine(to: p(b.0, b.1))
+        }
+        return path
     }
 }
 
