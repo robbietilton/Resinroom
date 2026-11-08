@@ -2227,3 +2227,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-07 (Claude): Printer alerts can't be dismissed: every alert stays in the popover for the whole print, and the amber/red outline stays while any are present. No seen state.
 - 2026-11-07 (Claude): Printer selector popover has no Connect button (the header's "Connect printer" does that); the printer in use still shows Disconnect while connected or connecting.
 - 2026-11-07 (Claude): Picking a printer in the selector popover connects to it right away (was: only if it had been left connected); adding a printer already connected. The header button shows "Connecting…" while it tries.
+- 2026-11-07 (Claude): Printer selector popover has no Disconnect either: rows only pick a printer. Disconnect remains in Settings › Printers; stopping a connection attempt is clicking "Connecting…".

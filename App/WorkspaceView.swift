@@ -1979,10 +1979,9 @@ struct HeaderPrinterControl: View {
         .frame(width: 280)
     }
 
-    /// Pick a printer; disconnect the one in use.
+    /// Pick a printer. Connecting is the header's job.
     private func printerRow(_ config: PrinterConfig, height: CGFloat) -> some View {
         let selected = config.id == store.selectedID
-        let canDisconnect = selected && printer.connectionMenuCanDisconnect
         return HStack(spacing: 6) {
             Button {
                 isOpen = false
@@ -2001,12 +2000,6 @@ struct HeaderPrinterControl: View {
             .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
             .help(selected ? "" : "Use this printer")
             .accessibilityAddTraits(selected ? .isSelected : [])
-            // Connecting is the header's "Connect printer" button; only disconnecting lives here.
-            if canDisconnect {
-                Button("Disconnect") { isOpen = false; store.disconnect() }
-                    .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 5))
-                    .padding(.trailing, 2)
-            }
         }
     }
 }
