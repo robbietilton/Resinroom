@@ -1734,7 +1734,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                       sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             if let sliceArea { u.brush = sliceArea; u.paint.x = sliceColor ? 1 : 0 } // Cut face: where the sharp slice sits.
-            u.accent = linearAccent
+            // The plate's FRONT label and edge mark: neutral in Dark and Light (colour there means "selected"),
+            // the theme's yellow in NERV.
+            u.accent = mode == 2 ? AppTheme.plateFrontLinear ?? linearAccent : linearAccent
             u.holes.y = warm ? 1 : 0 // NERV: warm lighting for parts and supports.
             if !holes.isEmpty {
                 // Each hole hides the part inside it, so it looks cut without changing the mesh.
