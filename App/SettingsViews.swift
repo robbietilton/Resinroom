@@ -94,22 +94,14 @@ struct AppearanceSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Appearance").interfaceFont(20, weight: .semibold)
             SettingsSection(title: "Color mode") {
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
                     ForEach(AppAppearance.allCases) { mode in
-                        VisualChoice(title: mode == .dark ? "Dark (Default)" : mode.title, selected: settings.mode == mode) {
-                            settings.mode = mode
-                        } preview: { ColorModePreview(mode: mode) }
+                        ColorModeChoice(mode: mode, selected: settings.mode == mode) { settings.mode = mode }
                     }
                 }
             }
             SettingsSection(title: "Interface size") {
-                HStack(spacing: 10) {
-                    ForEach(InterfaceSize.allCases) { size in
-                        VisualChoice(title: size == .small ? "Small (Default)" : size.title, selected: settings.interfaceSize == size) {
-                            settings.interfaceSize = size
-                        } preview: { InterfaceSizePreview(size: size) }
-                    }
-                }
+                InterfaceSizeControl(selection: $settings.interfaceSize)
             }
         }
         .interfaceFont(12)
@@ -119,105 +111,76 @@ struct AppearanceSettingsView: View {
     }
 }
 
-/// One option in a row of pictures: its preview with the name underneath. The chosen one has a bright border.
-private struct VisualChoice<Preview: View>: View {
-    let title: String
+/// A small picture of the app in a colour mode's own colours, whichever mode is on now, with its name underneath.
+private struct ColorModeChoice: View {
+    let mode: AppAppearance
     let selected: Bool
     let action: () -> Void
-    @ViewBuilder let preview: () -> Preview
     @State private var hovering = false
 
+    private var title: String { mode == .dark ? "Dark (Default)" : mode.title }
+    private var colors: (background: UInt32, panel: UInt32, selection: UInt32) {
+        switch mode {
+        case .dark: (0x000000, 0x1D1D1F, 0xCFCFD4)
+        case .light: (0xF4F4F4, 0xFFFFFF, 0x007AFF)
+        case .nerv: (0x050200, 0x3A1D04, 0xFFCC00)
+        }
+    }
+    private func color(_ n: UInt32) -> Color { Color(red: Double((n>>16)&255)/255, green: Double((n>>8)&255)/255, blue: Double(n&255)/255) }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 7) {
-                preview()
-                    .frame(maxWidth: .infinity).frame(height: 96)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
-                Text(title).interfaceFont(12, weight: selected ? .medium : nil)
+            VStack(spacing: 4) {
+                ZStack(alignment: .topLeading) {
+                    color(colors.background)
+                    color(colors.panel).frame(width: 15)
+                    Rectangle().fill(Color(white: 0.6)).frame(width: 13, height: 13)
+                        .overlay(Rectangle().strokeBorder(color(colors.selection), lineWidth: 1.5))
+                        .offset(x: 28, y: 12)
+                }
+                .frame(width: 58, height: 38)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
+                Text(title).interfaceFont(11, weight: selected ? .medium : nil)
                     .foregroundStyle(selected ? AppTheme.label : AppTheme.secondaryLabel)
+                    .fixedSize()
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
         .onHover { hovering = $0 }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// A tiny Resinroom in a colour mode's own colours, whichever mode is on now.
-private struct ColorModePreview: View {
-    let mode: AppAppearance
+/// Small, medium and large, each drawn as an A of that size.
+private struct InterfaceSizeControl: View {
+    @Binding var selection: InterfaceSize
 
-    private struct Palette {
-        let background, panel, line, row, plate, grid, top, left, right, selection: Color
-    }
-    private var palette: Palette {
-        func hex(_ n: UInt32) -> Color { Color(red: Double((n>>16)&255)/255, green: Double((n>>8)&255)/255, blue: Double(n&255)/255) }
-        switch mode {
-        case .dark: return .init(background: hex(0x000000), panel: hex(0x151515), line: hex(0x2A2A2A), row: hex(0x3A3A3A), plate: hex(0x101010),
-                                 grid: hex(0x333333), top: hex(0xABABAD), left: hex(0x6F6F72), right: hex(0x555558), selection: hex(0xCFCFD4))
-        case .light: return .init(background: hex(0xF4F4F4), panel: hex(0xFFFFFF), line: hex(0xD9D9D9), row: hex(0xD2D2D2), plate: hex(0xC7C7C7),
-                                  grid: hex(0x979797), top: hex(0x8F8F92), left: hex(0x69696C), right: hex(0x515154), selection: hex(0x007AFF))
-        case .nerv: return .init(background: hex(0x050200), panel: hex(0x140800), line: hex(0x4A2A08), row: hex(0xB56A12), plate: hex(0x080402),
-                                 grid: hex(0x1F9E4D), top: hex(0xABABAD), left: hex(0x6F6F72), right: hex(0x555558), selection: hex(0xFFCC00))
-        }
-    }
+    private func letter(_ size: InterfaceSize) -> CGFloat { size == .small ? 12 : size == .medium ? 14 : 16 }
+    private func title(_ size: InterfaceSize) -> String { size == .small ? "Small (Default)" : size.title }
 
     var body: some View {
-        let colors = palette
-        Canvas { context, size in
-            func fill(_ rect: CGRect, _ color: Color) { context.fill(Path(rect), with: .color(color)) }
-            func polygon(_ points: [CGPoint]) -> Path { var path = Path(); path.addLines(points); path.closeSubpath(); return path }
-            let bar: CGFloat = 13, side: CGFloat = 40
-            fill(CGRect(origin: .zero, size: size), colors.background)
-            fill(CGRect(x: 0, y: bar, width: side, height: size.height - bar), colors.panel)
-            fill(CGRect(x: 0, y: 0, width: size.width, height: bar), colors.panel)
-            fill(CGRect(x: 0, y: bar, width: size.width, height: 1), colors.line)
-            fill(CGRect(x: side, y: bar, width: 1, height: size.height - bar), colors.line)
-            for row in 0..<3 {
-                context.fill(Path(roundedRect: CGRect(x: 7, y: bar + 9 + CGFloat(row) * 12, width: row == 1 ? 19 : 26, height: 4), cornerRadius: 2), with: .color(colors.row))
-            }
-            let cx = (side + size.width) / 2, cy = bar + (size.height - bar) / 2 + 4
-            let hw = min((size.width - side) * 0.42, 62), hh = hw * 0.5
-            func at(_ u: CGFloat, _ v: CGFloat, lift: CGFloat = 0) -> CGPoint { CGPoint(x: cx + (u - v) * hw, y: cy + (u + v) * hh - lift) }
-            context.fill(polygon([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)]), with: .color(colors.plate))
-            for step in stride(from: CGFloat(-1), through: 1, by: 0.5) {
-                var lines = Path()
-                lines.move(to: at(step, -1)); lines.addLine(to: at(step, 1))
-                lines.move(to: at(-1, step)); lines.addLine(to: at(1, step))
-                context.stroke(lines, with: .color(colors.grid), lineWidth: 0.5)
-            }
-            let r: CGFloat = 0.32, tall: CGFloat = 20
-            context.fill(polygon([at(-r, r), at(r, r), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.left))
-            context.fill(polygon([at(r, -r), at(r, r), at(r, r, lift: tall), at(r, -r, lift: tall)]), with: .color(colors.right))
-            context.fill(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.top))
-            context.stroke(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, -r), at(r, r), at(-r, r), at(-r, r, lift: tall)]),
-                           with: .color(colors.selection), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-        }
-    }
-}
-
-/// A row from Objects at this size's real text sizes, whichever size is on now.
-private struct InterfaceSizePreview: View {
-    let size: InterfaceSize
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "eye").font(.system(size: 12 + size.extra))
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Bracket").font(.system(size: 12 + size.extra))
-                Text("45,578 triangles").font(.system(size: 10 + size.extra)).foregroundStyle(AppTheme.secondaryLabel)
-                Text("Supports: Light").font(.system(size: 10 + size.extra)).foregroundStyle(AppTheme.secondaryLabel)
+        HStack(spacing: 0) {
+            ForEach(InterfaceSize.allCases) { size in
+                Button { selection = size } label: {
+                    Text("A").font(.system(size: letter(size), weight: .medium))
+                        .foregroundStyle(selection == size ? AppTheme.label : AppTheme.secondaryLabel)
+                        .frame(width: 34, height: 26)
+                        .background(selection == size ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(title(size))
+                .accessibilityLabel(title(size))
+                .accessibilityAddTraits(selection == size ? .isSelected : [])
             }
         }
-        .lineLimit(1)
-        .foregroundStyle(AppTheme.label)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AppTheme.controlBackground.opacity(0.5))
+        .padding(2)
+        .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .fixedSize()
     }
 }
 

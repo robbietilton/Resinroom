@@ -2275,3 +2275,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): In Dark, the selection outline is soft white (sRGB 0.81, 0.81, 0.83) instead of the accent. Light and NERV are unchanged.
 - 2026-11-08 (Claude): The Edit menu no longer shows the items macOS adds (Writing Tools, AutoFill, Dictation, Emoji & Symbols): `EditMenuCleanup` removes them whenever the menu gains items. Relies on English titles for Writing Tools and AutoFill.
 - 2026-11-08 (Claude): Settings › Appearance: colour mode and interface size are rows of preview cards (`VisualChoice`) instead of radio buttons, with a tiny app in each mode's colours and an Objects row at each size. Dark and Small are marked (Default).
+- 2026-11-08 (Claude): Settings › Appearance cards replaced with something smaller: colour mode is a row of small thumbnails, interface size is a segmented control of three As. Hovering an A shows its name, with Small marked (Default).
