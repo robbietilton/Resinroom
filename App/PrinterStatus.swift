@@ -68,8 +68,7 @@ final class PrinterStatusModel: ObservableObject {
         }
     }
 
-    @Published var debug: DebugState = .live { didSet { dismissedAlerts = [] } }
-    @Published private(set) var dismissedAlerts: Set<String> = []
+    @Published var debug: DebugState = .live
     /// A print that ended and hasn't been looked at yet.
     @Published private(set) var outcome: PrinterStatus?
     /// Changes each time connecting gives up after its retries, so the viewport can say so once.
@@ -98,7 +97,7 @@ final class PrinterStatusModel: ObservableObject {
     }
 
     var status: PrinterStatus {
-        if debug != .live { return Self.sample(debug, dismissed: dismissedAlerts) }
+        if debug != .live { return Self.sample(debug) }
         var status = PrinterStatus()
         status.connection = store() == nil ? .noPrinter
             : link.phase == .online ? .online : stillTrying ? .connecting : .offline
@@ -108,7 +107,7 @@ final class PrinterStatusModel: ObservableObject {
         guard job.isPrinting || job.isPaused else { return status }
         status = Self.describe(job, connection: .online)
         let since = active?.started ?? .distantPast
-        status.alerts = link.notices.filter { $0.warning && $0.date >= since && !dismissedAlerts.contains($0.id.uuidString) }
+        status.alerts = link.notices.filter { $0.warning && $0.date >= since }
             .map { PrinterStatus.Alert(id: $0.id.uuidString, title: $0.message) }
         return status
     }
@@ -122,7 +121,6 @@ final class PrinterStatusModel: ObservableObject {
         self.outcome = nil
     }
 
-    func dismiss(_ alert: PrinterStatus.Alert) { dismissedAlerts.insert(alert.id) }
 
     private func merged(_ outcome: PrinterStatus, connection: PrinterStatus.Connection) -> PrinterStatus {
         var status = outcome; status.connection = connection; return status
@@ -163,7 +161,7 @@ final class PrinterStatusModel: ObservableObject {
                       layer: job.currentLayer, totalLayers: job.totalLayers)
     }
 
-    private static func sample(_ state: DebugState, dismissed: Set<String>) -> PrinterStatus {
+    private static func sample(_ state: DebugState) -> PrinterStatus {
         var s = PrinterStatus(connection: .online, jobName: "bracket_v3", progress: 0.42, remaining: 38 * 60,
                               elapsed: 92 * 60, layer: 612, totalLayers: 1450, isDebug: true)
         let low = PrinterStatus.Alert(id: "low", title: "Resin is running low",
@@ -190,7 +188,6 @@ final class PrinterStatusModel: ObservableObject {
             s.activity = .failed; s.failure = "The printer reported a release error. Check the FEP and the build plate before printing again."
             s.finishedAt = Date().addingTimeInterval(-8 * 60)
         }
-        s.alerts.removeAll { dismissed.contains($0.id) }
         return s
     }
 }

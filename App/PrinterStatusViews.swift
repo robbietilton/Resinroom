@@ -277,16 +277,9 @@ struct PrinterStatusPopover: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if open {
-                if let detail = alert.detail {
-                    Text(detail).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
-                }
-                HStack {
-                    Spacer()
-                    Button("Dismiss") { model.dismiss(alert); expandedAlert = nil }
-                        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 6))
-                        .interfaceFont(12)
-                }
+            // Alerts stay for the whole print; there's nothing to dismiss.
+            if open, let detail = alert.detail {
+                Text(detail).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
