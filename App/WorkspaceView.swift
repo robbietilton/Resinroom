@@ -1380,9 +1380,11 @@ struct HeaderMaterialControl: View {
             }
             .foregroundStyle(missing ? AppTheme.warning : AppTheme.label)
             .opacity(missing || hovered || isOpen ? 1 : 0.7)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            // Same height and corners as the printer selector and Send, so the header reads as one row of controls.
+            .padding(.horizontal, 14)
+            .frame(height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
             .background(missing ? AppTheme.warning.opacity(0.12) : Color.primary.opacity(hovered || isOpen ? 0.08 : 0),
-                        in: RoundedRectangle(cornerRadius: 7))
+                        in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
             .frame(maxWidth: 256, alignment: .leading)
             .contentShape(Rectangle())
         }
