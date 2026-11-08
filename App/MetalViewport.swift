@@ -1283,27 +1283,33 @@ final class IssueMarksOverlay: NSView {
         if let open = visible.first(where: { $0.id == hovered }), let p = positions[open.id] { drawCallout(open, at: p) }
     }
 
+    /// Status dot, then title and advice, in a card only as wide as its text.
     private func drawCallout(_ mark: IssueMark, at anchor: NSPoint) {
-        let width: CGFloat = 230, pad: CGFloat = 8
-        let title = NSAttributedString(string: mark.title + (mark.layers.map { " · layer \($0.lowerBound + 1)" } ?? ""), attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color(mark)])
+        let leading: CGFloat = 13, trailing: CGFloat = 14, vertical: CGFloat = 9, dot: CGFloat = 7, dotGap: CGFloat = 10, lineGap: CGFloat = 1
+        let limit = NSSize(width: 240, height: 400)
+        let title = NSAttributedString(string: mark.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
         let body = NSAttributedString(string: mark.advice, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
-        let textWidth = width - 2 * pad
-        let titleSize = title.boundingRect(with: NSSize(width: textWidth, height: 200), options: [.usesLineFragmentOrigin]).size
-        let bodySize = body.boundingRect(with: NSSize(width: textWidth, height: 400), options: [.usesLineFragmentOrigin]).size
-        let height = ceil(titleSize.height) + 3 + ceil(bodySize.height) + 2 * pad
-        var origin = NSPoint(x: anchor.x + 14, y: anchor.y - height / 2)
-        if origin.x + width > bounds.maxX - 8 { origin.x = anchor.x - 14 - width }
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor])
+        let titleSize = title.boundingRect(with: limit, options: [.usesLineFragmentOrigin]).size
+        let bodySize = body.boundingRect(with: limit, options: [.usesLineFragmentOrigin]).size
+        let textWidth = ceil(max(titleSize.width, bodySize.width))
+        let width = leading + dot + dotGap + textWidth + trailing
+        let height = ceil(titleSize.height) + lineGap + ceil(bodySize.height) + 2 * vertical
+        var origin = NSPoint(x: anchor.x + 16, y: anchor.y - height / 2)
+        if origin.x + width > bounds.maxX - 8 { origin.x = anchor.x - 16 - width }
         origin.x = max(bounds.minX + 8, origin.x)
         origin.y = min(max(bounds.minY + 8, origin.y), bounds.maxY - height - 8)
         let box = NSRect(origin: origin, size: NSSize(width: width, height: height))
-        let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
+        let shape = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 13.5, yRadius: 13.5)
         NSColor(AppTheme.panelBackground).setFill(); shape.fill()
         NSColor(AppTheme.propertySeparator).setStroke(); shape.lineWidth = 1; shape.stroke()
-        title.draw(with: NSRect(x: box.minX + pad, y: box.maxY - pad - ceil(titleSize.height), width: textWidth, height: ceil(titleSize.height)),
+        color(mark).setFill()
+        NSBezierPath(ovalIn: NSRect(x: box.minX + leading, y: box.midY - dot / 2, width: dot, height: dot)).fill()
+        let textX = box.minX + leading + dot + dotGap
+        title.draw(with: NSRect(x: textX, y: box.maxY - vertical - ceil(titleSize.height), width: textWidth, height: ceil(titleSize.height)),
                    options: [.usesLineFragmentOrigin])
-        body.draw(with: NSRect(x: box.minX + pad, y: box.minY + pad, width: textWidth, height: ceil(bodySize.height)),
+        body.draw(with: NSRect(x: textX, y: box.minY + vertical, width: textWidth, height: ceil(bodySize.height)),
                   options: [.usesLineFragmentOrigin])
     }
 }
