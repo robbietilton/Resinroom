@@ -2249,3 +2249,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): The issue-jump hint in the corner guide reads "Next/Prev issue".
 - 2026-11-08 (Claude): The issue-jump hint in the corner guide reads "Jump to issue".
 - 2026-11-08 (Claude): Objects rows show issues as a pill on the name line (icon + count, red if any is an error, amber otherwise), replacing the extra text line and the warning icon, so rows keep their height. Hover lists each issue with its layer; each click goes to the next issue, wrapping (`issueCursor`).
+- 2026-11-08 (Claude): Settings › Printers: connection details are behind a collapsed "Connection details" disclosure, so nothing live moves unless it's opened.

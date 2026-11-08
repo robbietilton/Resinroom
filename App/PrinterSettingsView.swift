@@ -94,9 +94,11 @@ enum HeaderControlMetrics {
 }
 
 /// What the connection is doing, for working out why a printer won't connect. The rest of the app just says
-/// "Printer offline"; this is where the detail lives.
+/// "Printer offline"; this is where the detail lives. Collapsed by default, so the live numbers don't move about
+/// unless you're looking at them.
 private struct PrinterConnectionDetails: View {
     @ObservedObject var printer: PrinterLink
+    @State private var expanded = false
 
     private var headline: String {
         switch printer.phase {
@@ -109,7 +111,25 @@ private struct PrinterConnectionDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Connection").interfaceFont(11, weight: .semibold).foregroundStyle(.secondary)
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").interfaceFont(9, weight: .semibold)
+                        .frame(width: 10)
+                    Text("Connection details").interfaceFont(11, weight: .semibold)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded { details }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text(headline).interfaceFont(12)
             // Ticks once a second so "next try in" counts down.
             TimelineView(.periodic(from: .now, by: 1)) { context in
