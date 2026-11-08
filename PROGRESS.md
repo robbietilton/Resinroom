@@ -2255,3 +2255,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): Issue callouts are back beside their mark, opening only on hover (nothing opens by itself at the cut); the bottom-centre text is gone. Dots and X marks no longer have a black border.
 - 2026-11-08 (Claude): Issue callouts restyled: status dot, white title without the layer, grey advice, rounded card as wide as its text, still beside the hovered mark.
 - 2026-11-08 (Claude): Issue marks at the cut are a small dot in a soft see-through halo instead of an open X. Hovering scales a mark up and adds a white edge (dots and halos alike). The callout loses its status dot (the mark carries the colour) and is smaller.
+- 2026-11-08 (Claude): The hovered issue mark draws on top of its neighbours, and stays the one under the pointer where marks overlap.

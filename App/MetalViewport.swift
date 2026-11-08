@@ -1207,6 +1207,8 @@ final class IssueMarksOverlay: NSView {
         guard let cutLayer else { return marks.filter { $0.point != nil } }
         return marks.filter { $0.point != nil ? ($0.layers?.lowerBound ?? 0) <= cutLayer : atCut($0) }
     }
+    /// Back to front: the hovered mark last, so its white edge is never under a neighbour.
+    private var stacked: [IssueMark] { let marks = shown; return marks.filter { $0.id != hovered } + marks.filter { $0.id == hovered } }
     private func atCut(_ mark: IssueMark) -> Bool { cutLayer.map { mark.layers?.contains($0) == true } ?? false }
 
     func place(_ project: (SIMD3<Float>) -> SIMD2<Float>?) {
@@ -1222,7 +1224,7 @@ final class IssueMarksOverlay: NSView {
     }
 
     private func mark(at point: NSPoint) -> IssueMark? {
-        shown.reversed().first { mark in
+        stacked.reversed().first { mark in
             guard let p = positions[mark.id] else { return false }
             return hypot(p.x - point.x, p.y - point.y) <= Self.radius + 4
         }
@@ -1249,7 +1251,7 @@ final class IssueMarksOverlay: NSView {
     private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : .systemYellow }
 
     override func draw(_ dirtyRect: NSRect) {
-        let visible = shown
+        let visible = stacked
         for mark in visible {
             if mark.point == nil {
                 for line in outlines[mark.id] ?? [] where line.count > 1 {
