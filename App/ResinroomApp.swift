@@ -506,7 +506,7 @@ struct ResinroomApp: App {
 /// this one stays greyscale like the rest of the interface, and otherwise looks the same: icon over label, rounded backing.
 struct SettingsRootView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case printers = "Printers", keyboard = "Keyboard Shortcuts", appearance = "Appearance", updates = "Updates"
+        case printers = "Printers", navigation = "Navigation", keyboard = "Keyboard Shortcuts", appearance = "Appearance", updates = "Updates"
         var id: Self { self }
     }
     @ObservedObject var printers: PrinterStore
@@ -525,6 +525,7 @@ struct SettingsRootView: View {
             Group {
                 switch tab {
                 case .printers: PrinterSettingsView(store: printers, printer: printers.link)
+                case .navigation: NavigationSettingsView()
                 case .keyboard: KeyboardSettingsView()
                 case .appearance: AppearanceSettingsView(settings: appearance)
                 case .updates: UpdatesSettingsView()
@@ -559,6 +560,7 @@ struct SettingsRootView: View {
     @ViewBuilder private func icon(_ item: Tab) -> some View {
         switch item {
         case .printers: Image(nsImage: .resinPrinter(size: 26)).renderingMode(.template)
+        case .navigation: Image(systemName: "computermouse").font(.system(size: 20))
         case .keyboard: Image(systemName: "keyboard").font(.system(size: 20))
         case .appearance: Image(systemName: "circle.lefthalf.filled").font(.system(size: 20))
         case .updates: Image(systemName: "arrow.down.circle").font(.system(size: 20))

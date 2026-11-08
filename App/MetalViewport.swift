@@ -180,7 +180,10 @@ final class ViewportView: MTKView {
     private var surfaceProbe: Task<Void,Never>?
     private var pendingProbe: (SceneObject,SIMD3<Float>,SIMD3<Float>)?
     private var backgroundNavigationActive = false
-    private var middleNavigationActive = false
+    private var navigationButton: NavigationButton?
+    private var navigationAction: NavigationAction?
+    private var orbitPivot: SIMD3<Float>?
+    private var orbitPivotPick: Task<Void, Never>?
     private var middleSnapDelta = SIMD2<Float>.zero
     private var middleSnapped = false
     private struct ModalSession {
@@ -233,32 +236,57 @@ final class ViewportView: MTKView {
         super.mouseExited(with: event)
         clearSupportHover()
     }
-    override func otherMouseDown(with event: NSEvent) {
-        guard event.buttonNumber == 2, interactionRect.contains(convert(event.locationInWindow,from: nil)) else { super.otherMouseDown(with: event); return }
-        guard drag == nil, modal == nil else { return }
-        middleNavigationActive = true; middleSnapDelta = .zero; middleSnapped = false
+    /// Starts navigating if this button and the held keys do anything in the chosen preset. Blender's middle button always
+    /// starts, because Option-middle snaps to a view side.
+    private func beginNavigation(_ event: NSEvent, button: NavigationButton) -> Bool {
+        let settings = NavigationSettings.shared, point = convert(event.locationInWindow,from: nil)
+        let action = settings.preset.action(button: button, modifiers: Self.navigationModifiers(event))
+        guard interactionRect.contains(point), drag == nil, modal == nil,
+              action != nil || (settings.preset == .blender && button == .middle) else { return false }
+        navigationButton = button; navigationAction = action ?? (settings.preset == .blender ? .orbit : nil)
+        middleSnapDelta = .zero; middleSnapped = false
         window?.makeFirstResponder(self)
-        cameraDrag.begin(window:window,buttonNumber:2) { [weak self] _ in
-            self?.middleNavigationActive = false
-            self?.middleSnapDelta = .zero; self?.middleSnapped = false
+        prepareOrbitPivot(at: point)
+        cameraDrag.begin(window:window,buttonNumber:button == .left ? 0 : button == .right ? 1 : 2) { [weak self] _ in self?.endNavigation() }
+        return true
+    }
+    private func endNavigation() {
+        navigationButton = nil; navigationAction = nil
+        orbitPivot = nil; orbitPivotPick?.cancel(); orbitPivotPick = nil
+        middleSnapDelta = .zero; middleSnapped = false
+    }
+    private static func navigationModifiers(_ event: NSEvent) -> Int {
+        let flags = event.modifierFlags
+        return (flags.contains(.command) ? 1 : 0) + (flags.contains(.control) ? 2 : 0) + (flags.contains(.option) ? 4 : 0) + (flags.contains(.shift) ? 8 : 0)
+    }
+    /// With "Rotate around cursor" on: the point under the pointer at the depth of the view centre straight away, then the
+    /// surface there once it's found. Changing the pivot mid-drag doesn't move the view.
+    private func prepareOrbitPivot(at point: NSPoint) {
+        guard NavigationSettings.shared.rotateAroundCursor, let renderer, let workspace else { return }
+        let (origin, direction) = renderer.ray(point: point, size: bounds.size), camera = renderer.camera
+        let facing = simd_dot(direction, camera.back)
+        if abs(facing) > 1e-5 { orbitPivot = origin + direction * (simd_dot(camera.target - origin, camera.back) / facing) }
+        let objects = workspace.displayObjects
+        orbitPivotPick?.cancel()
+        orbitPivotPick = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { try SupportEditing.surface(objects: objects, origin: origin, direction: direction)?.world }
+            guard let hit = try? await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() }),
+                  !Task.isCancelled else { return }
+            self?.orbitPivot = hit
         }
     }
-    override func otherMouseDragged(with event: NSEvent) {
-        guard event.buttonNumber == 2, middleNavigationActive else { return }
+    private func navigationDragged(_ event: NSEvent, button: NavigationButton) {
+        guard navigationButton == button else { return }
         var dx = Float(event.deltaX), dy = Float(event.deltaY)
         if cameraDrag.isActive {
             guard let delta = cameraDrag.delta(dx:dx,dy:dy) else { return }
             dx = delta.x; dy = delta.y
         }
         guard let renderer else { return }
-        let flags = event.modifierFlags
-        if flags.contains(.shift) {
-            middleSnapDelta = .zero; middleSnapped = false
-            renderer.camera.pan(dx:dx,dy:dy,height:Float(interactionRect.height))
-        } else if flags.contains(.command) || flags.contains(.control) {
-            middleSnapDelta = .zero; middleSnapped = false
-            renderer.camera.zoom(dy*0.025)
-        } else if flags.contains(.option) {
+        let preset = NavigationSettings.shared.preset
+        if let action = preset.action(button: button, modifiers: Self.navigationModifiers(event)) {
+            navigationAction = action
+        } else if preset == .blender, button == .middle, event.modifierFlags.contains(.option) {
             guard !middleSnapped else { return }
             middleSnapDelta += SIMD2(dx,dy)
             if let face = ViewCube.snapFace(yaw:renderer.camera.yaw,pitch:renderer.camera.pitch,drag:middleSnapDelta) {
@@ -266,15 +294,38 @@ final class ViewportView: MTKView {
                 camera.yaw = face.angles.x; camera.pitch = face.angles.y; camera.orthographic = true
                 renderer.camera = camera; middleSnapped = true
             }
-        } else {
-            middleSnapDelta = .zero; middleSnapped = false
-            renderer.camera.orbit(dx:dx,dy:dy)
+            requestFrame(); return
+        }
+        middleSnapDelta = .zero; middleSnapped = false
+        switch navigationAction {
+        case .orbit: renderer.camera.orbit(dx:dx,dy:dy,around:orbitPivot)
+        case .pan: renderer.camera.pan(dx:dx,dy:dy,height:Float(interactionRect.height))
+        case .zoom: renderer.camera.zoom(dy*0.025)
+        case nil: break
         }
         requestFrame()
     }
+    private func finishNavigation(button: NavigationButton) -> Bool {
+        guard navigationButton == button else { return false }
+        cameraDrag.finish(cancelled:false); endNavigation()
+        return true
+    }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, beginNavigation(event, button: .middle) else { super.otherMouseDown(with: event); return }
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber == 2 { navigationDragged(event, button: .middle) }
+    }
     override func otherMouseUp(with event: NSEvent) {
-        if event.buttonNumber == 2 { middleNavigationActive = false; cameraDrag.finish(cancelled:false) }
+        if event.buttonNumber == 2 { _ = finishNavigation(button: .middle) }
         else { super.otherMouseUp(with: event) }
+    }
+    override func rightMouseDown(with event: NSEvent) {
+        if !beginNavigation(event, button: .right) { super.rightMouseDown(with: event) }
+    }
+    override func rightMouseDragged(with event: NSEvent) { navigationDragged(event, button: .right) }
+    override func rightMouseUp(with event: NSEvent) {
+        if !finishNavigation(button: .right) { super.rightMouseUp(with: event) }
     }
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow,from: nil)
@@ -282,8 +333,9 @@ final class ViewportView: MTKView {
         window?.makeFirstResponder(self)
         picking?.cancel()
         boxDrag = nil; selectionMarquee.rectangle = nil
+        if beginNavigation(event, button: .left) { return }
         backgroundNavigationActive = event.modifierFlags.contains(.option)
-        if backgroundNavigationActive { return }
+        if backgroundNavigationActive { prepareOrbitPivot(at: point); return }
         if isSlicePreview { onExitCut?(); return } // Clicking the model while cut goes back to editing.
         guard let renderer, let workspace else { return }
         if workspace.tool.editsPart { beginSupportGesture(point,erase: event.modifierFlags.contains(.shift)); return }
@@ -317,6 +369,7 @@ final class ViewportView: MTKView {
         }
     }
     override func mouseDragged(with event: NSEvent) {
+        if navigationButton == .left { navigationDragged(event, button: .left); return }
         if stroke != nil { updateSupportHover(convert(event.locationInWindow, from: nil)) }
         else if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.shift)) }
         else if event.modifierFlags.contains(.option), backgroundNavigationActive || boxDrag != nil {
@@ -330,6 +383,8 @@ final class ViewportView: MTKView {
         }
     }
     override func mouseUp(with event: NSEvent) {
+        if finishNavigation(button: .left) { return }
+        if backgroundNavigationActive { endNavigation() }
         backgroundNavigationActive = false
         if finishSupportGesture(convert(event.locationInWindow, from: nil)) { return }
         if drag != nil { finishDrag(); return }
@@ -805,13 +860,14 @@ final class ViewportView: MTKView {
         guard let renderer else { return }
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(interactionRect.height)) }
         else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(Float(event.deltaY)*0.025) }
-        else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
+        else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY), around: orbitPivot) }
         needsDisplay = true
     }
     override func selectAll(_ sender: Any?) { workspace?.selectAll() } // ⌘A while the viewport has focus.
     override func scrollWheel(with event: NSEvent) {
         guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
-        renderer?.camera.zoom(-Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08)); needsDisplay = true
+        let direction: Float = NavigationSettings.shared.invertScrollZoom ? 1 : -1
+        renderer?.camera.zoom(direction*Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08)); needsDisplay = true
     }
     override func magnify(with event: NSEvent) {
         guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
@@ -888,10 +944,10 @@ fileprivate final class RelativeMouseDrag {
                     MainActor.assumeIsolated { self?.finish(cancelled: true) }
                 })
             }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp,.otherMouseUp,.keyDown]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp,.rightMouseUp,.otherMouseUp,.keyDown]) { [weak self] event in
                 let consumed = MainActor.assumeIsolated {
                     guard let self, self.isActive else { return false }
-                    if (event.type == .leftMouseUp || event.type == .otherMouseUp), event.buttonNumber == buttonNumber { self.finish(cancelled: false) }
+                    if (event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp), event.buttonNumber == buttonNumber { self.finish(cancelled: false) }
                     else if event.type == .keyDown, event.keyCode == 53 { self.finish(cancelled: true); return true }
                     return false
                 }
@@ -1410,7 +1466,12 @@ struct Camera {
     var back: SIMD3<Float> { simd_normalize(eye-target) }
     var right: SIMD3<Float> { simd_normalize(simd_cross(SIMD3(0,0,1),back)) }
     var up: SIMD3<Float> { simd_cross(back,right) }
-    mutating func orbit(dx: Float, dy: Float) { yaw -= dx*0.007; pitch = min(.pi/2-0.001,max(-.pi/2+0.001,pitch+dy*0.007)) }
+    /// With a pivot, that point keeps its place on screen and the view turns around it.
+    mutating func orbit(dx: Float, dy: Float, around pivot: SIMD3<Float>? = nil) {
+        let offset = pivot.map { SIMD3(simd_dot($0-target,right),simd_dot($0-target,up),simd_dot($0-target,back)) }
+        yaw -= dx*0.007; pitch = min(.pi/2-0.001,max(-.pi/2+0.001,pitch+dy*0.007))
+        if let pivot, let offset { target = pivot-(right*offset.x+up*offset.y+back*offset.z) }
+    }
     /// See-through whenever the view is from below. In orthographic mode the eye is only a zoom distance,
     /// so what counts is the view direction, not where the eye happens to be.
     func plateOpacity(at plateZ:Float) -> Float { (orthographic ? back.z < 0 : eye.z < plateZ) ? 0.25:1 }

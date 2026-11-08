@@ -86,6 +86,62 @@ struct KeyboardSettingsView: View {
             .background(AppTheme.background).onDisappear { recorder.stop() }
     }
 }
+/// Which app's mouse controls the 3D view follows, and two options that apply to all of them.
+struct NavigationSettingsView: View {
+    @ObservedObject private var settings = NavigationSettings.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Navigation").interfaceFont(20, weight: .semibold)
+                SettingsSection(title: "Options") {
+                    option("Rotate around cursor", isOn: $settings.rotateAroundCursor)
+                    option("Invert scroll zoom", isOn: $settings.invertScrollZoom)
+                }
+                SettingsSection(title: "Mouse controls") {
+                    VStack(spacing: 2) {
+                        ForEach(NavigationPreset.allCases) { preset in row(preset) }
+                    }
+                    .padding(.horizontal, -8)
+                }
+            }
+            .padding(24)
+        }
+        .interfaceFont(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(AppTheme.background)
+    }
+
+    private func option(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(NeutralSwitchStyle()).controlSize(.mini)
+        }
+    }
+
+    private func row(_ preset: NavigationPreset) -> some View {
+        let chosen = settings.preset == preset
+        return Button { settings.preset = preset } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(preset.title).interfaceFont(13, weight: chosen ? .medium : nil)
+                        if preset == .default { Text("Default").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel) }
+                    }
+                    Text(preset.summary).interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+                }
+                Spacer()
+                if chosen { Image(systemName: "checkmark").interfaceFont(12, weight: .medium) }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SurfaceButtonStyle(background: chosen ? AppTheme.controlBackground : .clear, cornerRadius: 9))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
 
@@ -244,5 +300,20 @@ struct UpdatesSettingsView: View {
         .interfaceFont(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
+    }
+}
+
+/// How the 3D view responds to the mouse. Read when a drag or scroll starts, so changes apply straight away.
+@MainActor
+final class NavigationSettings: ObservableObject {
+    static let shared = NavigationSettings()
+    @Published var preset: NavigationPreset { didSet { UserDefaults.standard.set(preset.rawValue, forKey: "navigationPreset") } }
+    @Published var rotateAroundCursor: Bool { didSet { UserDefaults.standard.set(rotateAroundCursor, forKey: "navigationRotateAroundCursor") } }
+    @Published var invertScrollZoom: Bool { didSet { UserDefaults.standard.set(invertScrollZoom, forKey: "navigationInvertScrollZoom") } }
+    private init() {
+        let defaults = UserDefaults.standard
+        preset = defaults.string(forKey: "navigationPreset").flatMap(NavigationPreset.init(rawValue:)) ?? .default
+        rotateAroundCursor = defaults.bool(forKey: "navigationRotateAroundCursor")
+        invertScrollZoom = defaults.bool(forKey: "navigationInvertScrollZoom")
     }
 }
