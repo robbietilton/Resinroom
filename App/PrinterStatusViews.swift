@@ -22,7 +22,6 @@ struct HeaderSendControl: View {
                 switch status.connection {
                 case .noPrinter: EmptyView() // The printer selector already says "Add printer".
                 case .offline: offlineStatus
-                case .connecting: connectingStatus
                 case .online: sendButton
                 }
             }
@@ -48,18 +47,6 @@ struct HeaderSendControl: View {
         .padding(.horizontal, 16).frame(height: height)
         .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
         .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on.")
-        .accessibilityElement(children: .combine)
-    }
-
-    /// A try is in flight. Nothing to click: the app keeps trying by itself.
-    private var connectingStatus: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Connecting…").interfaceFont(13)
-        }
-        .foregroundStyle(AppTheme.secondaryLabel)
-        .padding(.horizontal, 16).frame(height: height)
-        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

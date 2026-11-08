@@ -7,7 +7,8 @@ import ResinroomCore
 struct PrinterStatus: Equatable {
     /// `sending`: the plate is uploading to the printer. Wi-Fi sending isn't built yet, so only the debug switcher shows it.
     enum Activity: Equatable { case idle, sending, printing, paused, finished, failed }
-    enum Connection: Equatable { case noPrinter, offline, connecting, online }
+    /// No "connecting": the app is always trying in the background, so anything short of connected is offline.
+    enum Connection: Equatable { case noPrinter, offline, online }
     struct Alert: Identifiable, Equatable {
         let id: String
         let title: String
@@ -50,7 +51,6 @@ final class PrinterStatusModel: ObservableObject {
         case live = "Live (real printer)"
         case noPrinter = "No printer"
         case offline = "Offline"
-        case connecting = "Connecting"
         case ready = "Ready"
         case sending = "Sending"
         case printing = "Printing"
@@ -74,12 +74,6 @@ final class PrinterStatusModel: ObservableObject {
     @Published var debug: DebugState = .live
     /// A print that ended and hasn't been looked at yet.
     @Published private(set) var outcome: PrinterStatus?
-    /// Connecting, or between the first quick retries. After those the link keeps trying quietly every 10 s; those
-    /// tries don't count, so the button settles on "Printer offline" instead of flickering.
-    private var stillTrying: Bool {
-        guard !link.isOffline, link.phase != .online else { return false }
-        return link.phase == .connecting || (link.wantsConnection && link.phase != .off)
-    }
 
     private let link: PrinterLink
     private let store: () -> PrinterConfig?
@@ -99,7 +93,7 @@ final class PrinterStatusModel: ObservableObject {
         if debug != .live { return Self.sample(debug) }
         var status = PrinterStatus()
         status.connection = store() == nil ? .noPrinter
-            : link.phase == .online ? .online : stillTrying ? .connecting : .offline
+            : link.phase == .online ? .online : .offline
         if let outcome { return merged(outcome, connection: status.connection) }
         guard status.connection == .online else { return status }
         let job = link.job
@@ -171,7 +165,6 @@ final class PrinterStatusModel: ObservableObject {
         case .live, .ready: s.activity = .idle
         case .noPrinter: s = PrinterStatus(connection: .noPrinter, isDebug: true)
         case .offline: s = PrinterStatus(connection: .offline, isDebug: true)
-        case .connecting: s = PrinterStatus(connection: .connecting, isDebug: true)
         case .sending:
             s.activity = .sending; s.progress = 0.45; s.sentBytes = 12_400_000; s.totalBytes = 27_600_000
             s.layer = nil; s.elapsed = nil; s.remaining = 9

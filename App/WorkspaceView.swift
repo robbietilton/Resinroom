@@ -867,21 +867,14 @@ struct WorkspaceView: View {
         return nil
     }
 
-    /// Orients, arranges and supports the plate. Lives in the tool strip beside the other plate tools.
+    /// Orients, arranges and supports the plate. An icon at the tool strip's right end, like the other plate tools.
     private var autoPrepareButton: some View {
-        Button {
+        stripButton("wand.and.stars", "Auto-Prepare: choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.") {
             NSApp.keyWindow?.focusViewport()
             workspace.autoPrepare()
-        } label: {
-            Label("Auto-Prepare", systemImage: "wand.and.stars")
-                .interfaceFont(13)
-                .padding(.horizontal, 10)
-                .frame(height: toolbarButtonHeight)
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
-        .padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityLabel("Auto-Prepare")
         .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
-        .help("Choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.")
     }
 
     private func beginRename(_ object: SceneObject) { renameDraft = object.name; renamingObject = object.id }
