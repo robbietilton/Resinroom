@@ -480,21 +480,33 @@ struct WorkspaceView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
+                checkButton("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 if checks.isEmpty {
-                    Button(workspace.exportIsSend ? "Send…" : "Export…") { exportAfterCheck = true; exportCheckOpen = false }
+                    checkButton(workspace.exportIsSend ? "Send…" : "Export…", primary: true) { exportAfterCheck = true; exportCheckOpen = false }
                         .keyboardShortcut(.defaultAction)
                 } else {
                     if workspace.onPlateObjects.count == workspace.visibleObjects.count {
-                        Button(workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
+                        checkButton(workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
                     }
-                    Button("Review") { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
+                    checkButton("Review", primary: true) { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(20)
         .frame(width: 400)
         .background(AppTheme.panelBackground)
+    }
+
+    /// The main action is the light button from the save dialog; the others are solid grey with bright text.
+    private func checkButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
+                .foregroundStyle(primary ? AppTheme.primaryLabel : AppTheme.label)
+                .padding(.horizontal, 13).frame(height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlPressed, cornerRadius: 9, selected: primary,
+                                        hoverBackground: AppTheme.controlSelection, primary: primary))
     }
 
     private func checkPlace(_ group: [PlateCheck]) -> String {
