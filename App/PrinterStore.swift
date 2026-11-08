@@ -14,8 +14,6 @@ struct PrinterConfig: Codable, Identifiable, Equatable {
     var model: PrinterModel
     var name: String
     var host: String
-    /// Reconnect on launch; set when the user connects, cleared when they disconnect.
-    var autoConnect = true
 }
 
 /// Saved printers and which one is selected. The selected printer drives the shared `PrinterLink`.
@@ -37,8 +35,7 @@ final class PrinterStore: ObservableObject {
             printers = saved
         } else if let host = defaults.string(forKey: "printerHost"), IPv4Address(host) != nil {
             // Carry over the single IP from the earlier prototype, without reconnecting on its own.
-            printers = [PrinterConfig(model: .photonP1, name: PrinterModel.photonP1.defaultName, host: host,
-                                      autoConnect: defaults.bool(forKey: "printerAutoConnect"))]
+            printers = [PrinterConfig(model: .photonP1, name: PrinterModel.photonP1.defaultName, host: host)]
             defaults.removeObject(forKey: "printerHost"); defaults.removeObject(forKey: "printerAutoConnect")
         }
         selectedID = defaults.string(forKey: selectedKey).flatMap(UUID.init(uuidString:)).flatMap { id in printers.first { $0.id == id }?.id }
@@ -55,38 +52,36 @@ final class PrinterStore: ObservableObject {
     func add(model: PrinterModel, name: String, host: String) {
         var printer = PrinterConfig(model: model, name: name, host: host.trimmingCharacters(in: .whitespaces))
         if printer.name.trimmingCharacters(in: .whitespaces).isEmpty { printer.name = model.defaultName }
-        printers.append(printer); save(); select(printer.id, connect: true)
+        printers.append(printer); save(); select(printer.id)
     }
 
     func update(_ printer: PrinterConfig) {
         guard let i = printers.firstIndex(where: { $0.id == printer.id }) else { return }
         let hostChanged = printers[i].host != printer.host
         printers[i] = printer; save()
-        if printer.id == selectedID, hostChanged { select(printer.id, connect: link.wantsConnection || printer.autoConnect) }
+        if printer.id == selectedID, hostChanged { select(printer.id) }
     }
 
     func remove(_ id: UUID) {
         printers.removeAll { $0.id == id }; save()
-        if selectedID == id { select(printers.first?.id, connect: printers.first?.autoConnect ?? false) }
+        if selectedID == id { select(printers.first?.id) }
     }
 
-    func select(_ id: UUID?, connect: Bool) {
+    /// The selected printer is always being connected to: the app keeps trying in the background until it answers.
+    func select(_ id: UUID?) {
         link.disconnect()
         selectedID = id; UserDefaults.standard.set(id?.uuidString, forKey: selectedKey)
         guard let printer = selected else { link.host = ""; return }
         link.host = printer.host
-        if connect { self.connect() }
+        link.connect()
     }
 
-    /// Restores the previous session: reconnect only if the user left this printer connected.
-    func resume() { if let printer = selected { link.host = printer.host; if printer.autoConnect { link.connect() } } }
+    /// At launch: connect to the selected printer.
+    func resume() { if let printer = selected { link.host = printer.host; link.connect() } }
 
-    func connect() { setAutoConnect(true); link.connect() }
-    func disconnect() { setAutoConnect(false); link.disconnect() }
-
-    private func setAutoConnect(_ value: Bool) {
-        guard let i = printers.firstIndex(where: { $0.id == selectedID }), printers[i].autoConnect != value else { return }
-        printers[i].autoConnect = value; save()
-    }
+    /// Try again now, without waiting for the next background try.
+    func connect() { link.connect() }
+    /// Leave the printer alone until the next launch or until it's picked again (Settings only).
+    func disconnect() { link.disconnect() }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(printers), forKey: key) }
 }

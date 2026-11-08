@@ -151,9 +151,6 @@ struct WorkspaceView: View {
             if !checksPending && plateChecks.isEmpty { workspace.exportPrint(printer: printers.selected?.name) } else { exportCheckOpen = true }
         }
         .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
-        .onReceive(printers.status.$connectionGaveUp.dropFirst()) { gaveUp in
-            if gaveUp != nil { workspace.operationNotice = .init(text: "Failed to connect to printer", seconds: 4) }
-        }
         .alert("Print file", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") {
                 preview.errorMessage = nil
@@ -1895,7 +1892,7 @@ extension NSWindow {
 }
 
 /// Persistent printer context: quick selector; full configuration lives in Settings → Printers.
-/// The printer for this plate: its name and connection dot, or "Add printer" in the yellow of an unfilled must-have.
+/// The printer for this plate: its name, or "Add printer" in the yellow of an unfilled must-have.
 /// Opens a popover (like the resin picker and the printer status) to switch, connect or disconnect printers.
 struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
@@ -1907,21 +1904,10 @@ struct HeaderPrinterControl: View {
     @State private var isOpen = false
     @State private var hovered = false
 
-    private var dotColor: Color {
-        if let override = status.debug.selectorOverride { return Color(nsColor: override.dot) }
-        if printer.isOffline { return .secondary }
-        return switch printer.phase {
-        case .off: .secondary
-        case .failed: .orange
-        case .connecting: .yellow
-        case .online: ["free", "idle"].contains(printer.workState ?? "idle") ? .green : .yellow
-        }
-    }
-
     var body: some View {
-        let override = status.debug.selectorOverride
+        let override = status.debug.selectorName
         let missing = override == nil ? store.selected == nil : status.debug == .noPrinter
-        let name = override?.name ?? store.selected?.name ?? "Add printer"
+        let name = override ?? store.selected?.name ?? "Add printer"
         Button { isOpen.toggle() } label: {
             Group {
                 if missing {
@@ -1933,12 +1919,10 @@ struct HeaderPrinterControl: View {
                     .foregroundStyle(AppTheme.warning)
                     .padding(.horizontal, 14)
                 } else {
-                    HStack(spacing: 8) {
-                        Text(name).interfaceFont(16, weight: .medium).lineLimit(1).truncationMode(.middle)
-                        Circle().fill(dotColor).frame(width: 6, height: 6)
-                    }
-                    .foregroundStyle(AppTheme.label)
-                    .padding(.leading, 17).padding(.trailing, 10)
+                    // No status dot: the connection shows on the header's Send/status button.
+                    Text(name).interfaceFont(16, weight: .medium).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(AppTheme.label)
+                        .padding(.horizontal, 14)
                 }
             }
             .frame(maxWidth: 222)
@@ -1986,7 +1970,7 @@ struct HeaderPrinterControl: View {
             Button {
                 isOpen = false
                 // Picking a printer connects to it; the header button shows "Connecting…" meanwhile.
-                if !selected { store.select(config.id, connect: true) }
+                if !selected { store.select(config.id) }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark").opacity(selected ? 1 : 0)

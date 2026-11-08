@@ -21,7 +21,7 @@ struct HeaderSendControl: View {
             else {
                 switch status.connection {
                 case .noPrinter: EmptyView() // The printer selector already says "Add printer".
-                case .offline: connectButton
+                case .offline: offlineButton
                 case .connecting: connectingButton
                 case .online: sendButton
                 }
@@ -38,42 +38,36 @@ struct HeaderSendControl: View {
 
     // MARK: Next step
 
-    /// Grey, so orange keeps meaning "send this plate".
-    private var connectButton: some View {
+    /// The app keeps trying on its own; clicking tries again right away (handy just after switching the printer on).
+    private var offlineButton: some View {
         Button {
             NSApp.keyWindow?.focusViewport()
-            // Debug states never reach the printer: pretend to connect instead.
+            // Debug states never reach the printer: pretend to try instead.
             if model.status.isDebug { model.debug = .connecting; return }
             store.connect()
         } label: {
             HStack(spacing: 7) {
-                PlugGlyph().stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                    .frame(width: 14, height: 14)
-                Text("Connect printer").interfaceFont(13)
+                Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7)
+                Text("Printer offline").interfaceFont(13)
             }
+            .foregroundStyle(AppTheme.secondaryLabel)
             .padding(.horizontal, 16).frame(height: height)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
-        .help("Connect to \(store.selected?.name ?? "your printer") to send plates and watch prints.")
+        .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps trying; click to try now.")
+        .accessibilityHint("Tries to connect now")
     }
 
-    /// Still trying. Clicking again stops trying, back to "Connect printer".
+    /// A try is in flight. Nothing to click: the app keeps trying by itself.
     private var connectingButton: some View {
-        Button {
-            if model.status.isDebug { model.debug = .notConnected; return }
-            store.disconnect()
-        } label: {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Connecting…").interfaceFont(13)
-            }
-            .padding(.horizontal, 16).frame(height: height)
-            .opacity(0.6)
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Connecting…").interfaceFont(13)
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
-        .help("Click to stop connecting")
-        .accessibilityLabel("Connecting to printer")
-        .accessibilityHint("Stops connecting")
+        .foregroundStyle(AppTheme.secondaryLabel)
+        .padding(.horizontal, 16).frame(height: height)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     private var sendButton: some View {
@@ -83,12 +77,15 @@ struct HeaderSendControl: View {
             if resinMissing { chooseResin(); return }
             send()
         } label: {
-            Label("Send to printer", systemImage: "paperplane")
-                .interfaceFont(13)
-                .padding(.horizontal, 16)
-                .frame(height: height)
+            // The printer's connection lives here now, as the dot: green means connected and ready.
+            HStack(spacing: 8) {
+                Circle().fill(.green).frame(width: 7, height: 7)
+                Text("Send to printer").interfaceFont(13)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: height)
         }
-        .buttonStyle(SurfaceButtonStyle(cornerRadius: HeaderControlMetrics.cornerRadius, selected: true, accented: true))
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
         // Dimmed when the plate can't go yet or has no resin; the tooltip says why, and a missing resin opens its picker.
         .opacity(plateProblem == nil && !resinMissing ? 1 : 0.4)
         // Sending over Wi-Fi isn't built yet, so for now this ends in saving a print file.
@@ -155,28 +152,6 @@ struct HeaderSendControl: View {
         if status.hasWarning { return AppTheme.warning }
         if status.activity == .finished { return .green }
         return nil
-    }
-}
-
-/// Two plug halves meeting on a diagonal: "connect".
-private struct PlugGlyph: Shape {
-    func path(in rect: CGRect) -> Path {
-        let k = min(rect.width, rect.height) / 24
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
-        var path = Path()
-        // Lower-left half: square face toward the middle, rounded back.
-        path.move(to: p(7, 12)); path.addLine(to: p(12, 17)); path.addLine(to: p(10.5, 18.5))
-        path.addArc(center: p(8, 16), radius: 3.536 * k, startAngle: .degrees(45), endAngle: .degrees(225), clockwise: false)
-        path.closeSubpath()
-        // Upper-right half.
-        path.move(to: p(17, 12)); path.addLine(to: p(12, 7)); path.addLine(to: p(13.5, 5.5))
-        path.addArc(center: p(16, 8), radius: 3.536 * k, startAngle: .degrees(225), endAngle: .degrees(45), clockwise: false)
-        path.closeSubpath()
-        // Cables and prongs.
-        for (a, b) in [((3.0, 21.0), (5.5, 18.5)), ((18.5, 5.5), (21.0, 3.0)), ((10.0, 11.0), (8.0, 13.0)), ((13.0, 14.0), (11.0, 16.0))] {
-            path.move(to: p(a.0, a.1)); path.addLine(to: p(b.0, b.1))
-        }
-        return path
     }
 }
 

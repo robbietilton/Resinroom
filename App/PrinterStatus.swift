@@ -45,7 +45,7 @@ final class PrinterStatusModel: ObservableObject {
     enum DebugState: String, CaseIterable, Identifiable {
         case live = "Live (real printer)"
         case noPrinter = "No printer"
-        case notConnected = "Not connected"
+        case offline = "Offline"
         case connecting = "Connecting"
         case ready = "Ready"
         case printing = "Printing"
@@ -57,13 +57,11 @@ final class PrinterStatusModel: ObservableObject {
         case failed = "Failed"
         var id: String { rawValue }
         /// What the printer selector shows for this state, when it isn't the real one.
-        var selectorOverride: (name: String, dot: NSColor)? {
+        var selectorName: String? {
             switch self {
             case .live: nil
-            case .noPrinter: ("Add printer", .secondaryLabelColor)
-            case .notConnected: ("Photon P1", .secondaryLabelColor)
-            case .connecting: ("Photon P1", .systemYellow)
-            default: ("Photon P1", .systemGreen)
+            case .noPrinter: "Add printer"
+            default: "Photon P1"
             }
         }
     }
@@ -71,12 +69,8 @@ final class PrinterStatusModel: ObservableObject {
     @Published var debug: DebugState = .live
     /// A print that ended and hasn't been looked at yet.
     @Published private(set) var outcome: PrinterStatus?
-    /// Changes each time connecting gives up after its retries, so the viewport can say so once.
-    @Published private(set) var connectionGaveUp: UUID?
-    private var wasTrying = false
-
-    /// Connecting, or between retries, until it gives up (the selector shows "Reconnecting…" meanwhile). After giving
-    /// up the link still checks quietly every minute; those checks don't count, so the button stays "Connect printer".
+    /// Connecting, or between the first quick retries. After those the link keeps trying quietly every 10 s; those
+    /// tries don't count, so the button settles on "Printer offline" instead of flickering.
     private var stillTrying: Bool {
         guard !link.isOffline, link.phase != .online else { return false }
         return link.phase == .connecting || (link.wantsConnection && link.phase != .off)
@@ -128,9 +122,6 @@ final class PrinterStatusModel: ObservableObject {
 
     /// Follows the job: while it runs, remember it; when it stops, decide whether it finished or failed.
     private func track() {
-        let trying = stillTrying
-        if wasTrying, !trying, link.isOffline { connectionGaveUp = UUID() }
-        wasTrying = trying
         guard link.phase == .online else { return }
         let job = link.job
         if job.isPrinting || job.isPaused, let identity = job.identity {
@@ -174,7 +165,7 @@ final class PrinterStatusModel: ObservableObject {
         switch state {
         case .live, .ready: s.activity = .idle
         case .noPrinter: s = PrinterStatus(connection: .noPrinter, isDebug: true)
-        case .notConnected: s = PrinterStatus(connection: .offline, isDebug: true)
+        case .offline: s = PrinterStatus(connection: .offline, isDebug: true)
         case .connecting: s = PrinterStatus(connection: .connecting, isDebug: true)
         case .printing: s.activity = .printing
         case .paused: s.activity = .paused

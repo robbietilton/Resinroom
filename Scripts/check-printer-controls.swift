@@ -16,7 +16,7 @@ MainActor.assumeIsolated {
     precondition(retrying.connectionMenuStatus == "Connecting…" && retrying.connectionMenuCanDisconnect)
     precondition(retrying.retryPolicy.failed() == 2)
     precondition(retrying.retryPolicy.failed() == 4)
-    precondition(retrying.retryPolicy.failed() == 60)
+    precondition(retrying.retryPolicy.failed() == 10)
     precondition(retrying.connectionMenuStatus == "Offline" && retrying.connectionMenuCanDisconnect)
     retrying.phase = .connecting
     precondition(retrying.connectionMenuStatus == "Offline" && retrying.isOffline,"Background probes must not flash Connecting")

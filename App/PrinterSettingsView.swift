@@ -71,7 +71,7 @@ struct PrinterSettingsView: View {
                         Button("Connect",action:store.connect)
                     } else { Button("Disconnect",action:store.disconnect) }
                 } else {
-                    Button("Use printer") { store.select(config.id,connect:config.autoConnect) }
+                    Button("Use printer") { store.select(config.id) }
                 }
                 Spacer()
                 Button("Edit…") { sheet = .edit(config) }
