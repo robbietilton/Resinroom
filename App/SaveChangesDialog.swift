@@ -11,10 +11,8 @@ enum SaveChangesDialog {
     static func run(name: String) -> Choice {
         var choice = Choice.cancel
         let panel = makePanel(name: name) { picked in choice = picked; NSApp.stopModal() }
-        if let parent = NSApp.mainWindow ?? NSApp.keyWindow {
-            let frame = parent.frame, size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
-        } else { panel.center() }
+        panel.over = NSApp.mainWindow ?? NSApp.keyWindow
+        panel.center() // In the middle of the app window. A modal run calls `center()` again, with the same result.
         NSApp.runModal(for: panel)
         panel.orderOut(nil)
         return choice
@@ -32,8 +30,8 @@ enum SaveChangesDialog {
         }
     }
 
-    private static func makePanel(name: String, choose: @escaping (Choice) -> Void) -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    private static func makePanel(name: String, choose: @escaping (Choice) -> Void) -> CenteredPanel {
+        let panel = CenteredPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         panel.titlebarAppearsTransparent = true; panel.titleVisibility = .hidden
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { panel.standardWindowButton(button)?.isHidden = true }
         panel.isMovableByWindowBackground = true
@@ -47,6 +45,16 @@ enum SaveChangesDialog {
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
         return panel
+    }
+}
+
+/// AppKit's `center()` (which a modal run calls) puts a window a third of the way down the screen. This one sits in
+/// the middle of the app window instead.
+final class CenteredPanel: NSPanel {
+    weak var over: NSWindow?
+    override func center() {
+        guard let frame = over?.frame else { return super.center() }
+        setFrameOrigin(NSPoint(x: (frame.midX - self.frame.width / 2).rounded(), y: (frame.midY - self.frame.height / 2).rounded()))
     }
 }
 
