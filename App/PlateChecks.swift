@@ -75,14 +75,22 @@ enum PlateChecks {
             }
         }
         result += layerChecks(preview)
-        // A check with a point belongs to the part it sits in, so the part's row in Objects can show it too.
+        // Issues belong to a part where possible, so the part's row in Objects can show them too.
         let parts = workspace.visibleObjects.map { ($0.id, $0.worldBounds) }
+        let (halfX, halfY) = halfPlate
         for i in result.indices where result[i].part == nil {
-            guard let point = result[i].point else { continue }
-            result[i].part = parts.first { _, box in
-                (box.minimum.x - 1...box.maximum.x + 1).contains(point.x) && (box.minimum.y - 1...box.maximum.y + 1).contains(point.y)
-                    && (box.minimum.z - 1...box.maximum.z + 1).contains(point.z)
-            }?.0
+            if let point = result[i].point {
+                result[i].part = parts.first { _, box in
+                    (box.minimum.x - 1...box.maximum.x + 1).contains(point.x) && (box.minimum.y - 1...box.maximum.y + 1).contains(point.y)
+                        && (box.minimum.z - 1...box.maximum.z + 1).contains(point.z)
+                }?.0
+            } else if let layer = result[i].layer, let plate = preview.plate {
+                // A whole-layer issue belongs to what spans that height; for the screen edge, what reaches nearest it.
+                let z = Float((Double(layer) + 0.5) * plate.thickness - plate.lift)
+                let spanning = workspace.onPlateObjects.map { ($0.id, $0.worldBounds) }.filter { (($0.1.minimum.z - 1)...($0.1.maximum.z + 1)).contains(z) }
+                func reach(_ box: Bounds) -> Float { max(abs(box.minimum.x) / halfX, abs(box.maximum.x) / halfX, abs(box.minimum.y) / halfY, abs(box.maximum.y) / halfY) }
+                result[i].part = (result[i].kind == .screenEdge ? spanning.max { reach($0.1) < reach($1.1) } : spanning.first)?.0
+            }
         }
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }

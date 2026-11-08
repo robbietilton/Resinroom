@@ -119,6 +119,8 @@ final class ViewportView: MTKView {
         transformOverlay.wantsLayer = true
         addSubview(transformOverlay)
         addSubview(issueOverlay)
+        issueOverlay.clipsToBounds = true // Marks and lines stop at the 3D view instead of drawing over the panels.
+        transformOverlay.clipsToBounds = true
         addSubview(selectionMarquee)
         orientationCube.viewport = self
         orientationCube.toolTip = "Drag to orbit. Click a face to align the camera. Right-click for all six views."
@@ -1225,7 +1227,7 @@ final class IssueMarksOverlay: NSView {
 
     private func mark(at point: NSPoint) -> IssueMark? {
         stacked.reversed().first { mark in
-            guard let p = positions[mark.id] else { return false }
+            guard let p = positions[mark.id], bounds.contains(p) else { return false }
             return hypot(p.x - point.x, p.y - point.y) <= Self.radius + 4
         }
     }
