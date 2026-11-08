@@ -1513,7 +1513,6 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let overlay: MTLDepthStencilState
     private var lastCommand: UUID?
     private let plate: MTLBuffer
-    private let axis: MTLBuffer
     private let plateLabel: MTLTexture
     private weak var view: ViewportView?
 
@@ -1589,8 +1588,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         let p = [vertex(-111.5,-63,-0.05),vertex(111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,63,-0.05),
                  vertex(-16,-75,-0.05),vertex(16,-75,-0.05),vertex(16,-67,-0.05),vertex(-16,-75,-0.05),vertex(16,-67,-0.05),vertex(-16,-67,-0.05)]
         guard let plateBuffer = device.makeBuffer(bytes: p, length: p.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate plate.") }; plate = plateBuffer
-        let axes = [vertex(0,0,0.1),vertex(35,0,0.1),vertex(0,0,0.1),vertex(0,35,0.1),vertex(0,0,0.1),vertex(0,0,35)]
-        guard let axisBuffer = device.makeBuffer(bytes: axes, length: axes.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate axes.") }; axis = axisBuffer
         super.init()
         if let saved = view.workspace?.cameraState {
             lastCommand = view.workspace?.cameraStateCommand; camera = saved
@@ -1784,12 +1781,6 @@ final class Renderer: NSObject, MTKViewDelegate {
             var labelColor = accent; labelColor.w = opacity
             uniforms(lowered,labelColor,mode:4)
             encoder.drawPrimitives(type:.triangle,vertexStart:6,vertexCount:6)
-            for i in 0..<3 {
-                var axisColor=[SIMD4<Float>(0.72,0.20,0.23,1),SIMD4(0.25,0.65,0.43,1),SIMD4(0.25,0.45,0.9,1)][i]
-                axisColor.w=opacity
-                uniforms(lowered,axisColor,mode:1)
-                encoder.setVertexBuffer(axis,offset:0,index:0);encoder.drawPrimitives(type:.line,vertexStart:i*2,vertexCount:2)
-            }
         }
         // Opaque from above. From below, draw after the model with read-only
         // depth so the translucent sheet cannot hide the geometry behind it.
