@@ -2248,3 +2248,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): In layer view, Shift+Up/Down jump to the start of the nearest issue above/below (`PlateChecks.issueLayer`; going down from inside a run of layers lands on its start first; no issue that way does nothing). New remappable shortcuts `nextIssue`/`previousIssue` under Layers. The corner guide shows them as "Next issue" only when the plate has layer issues.
 - 2026-11-08 (Claude): The issue-jump hint in the corner guide reads "Next/Prev issue".
 - 2026-11-08 (Claude): The issue-jump hint in the corner guide reads "Jump to issue".
+- 2026-11-08 (Claude): Objects rows show issues as a pill on the name line (icon + count, red if any is an error, amber otherwise), replacing the extra text line and the warning icon, so rows keep their height. Hover lists each issue with its layer; each click goes to the next issue, wrapping (`issueCursor`).

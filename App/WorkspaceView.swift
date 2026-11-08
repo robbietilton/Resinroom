@@ -35,6 +35,8 @@ struct WorkspaceView: View {
     @State private var estimateDetailsOpen = false
     @State private var estimateHovered = false
     @State private var exportCheckOpen = false
+    /// The issue the Objects pill last went to, so the next click moves on.
+    @State private var issueCursor: (part: UUID, index: Int)?
     @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
     private let viewportCornerInset: CGFloat = 20
@@ -977,6 +979,30 @@ struct WorkspaceView: View {
         }
     }
 
+    /// How many issues a part has: red if any is an error, amber otherwise. Hover lists them; each click goes to the
+    /// next one, starting from the first.
+    private func issuePill(_ object: SceneObject, checks: [PlateCheck]) -> some View {
+        let isError = checks.contains(where: \.isError), tint = isError ? Color.red : AppTheme.warning
+        return Button {
+            let next = issueCursor?.part == object.id ? ((issueCursor?.index ?? -1) + 1) % checks.count : 0
+            issueCursor = (object.id, next)
+            focus(checks[next])
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: isError ? "exclamationmark.octagon" : "exclamationmark.triangle").interfaceFont(10)
+                Text(checks.count.formatted()).interfaceFont(11, weight: .medium).monospacedDigit()
+            }
+            .foregroundStyle(tint)
+            .padding(.leading, 5).padding(.trailing, 7).padding(.vertical, 1)
+            .background(tint.opacity(0.15), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(checks.map { $0.title + ($0.layer.map { " · layer \($0 + 1)" } ?? "") }.joined(separator: "\n"))
+        .accessibilityLabel(checks.count == 1 ? checks[0].title : "\(checks.count) issues")
+    }
+
     private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
         let selected = workspace.selection.contains(object.id)
         return HStack(spacing: 10) {
@@ -990,27 +1016,17 @@ struct WorkspaceView: View {
                         .onExitCommand { renamingObject = nil }
                         .onChange(of: renameFocused) { _, focused in if !focused { finishRename(object.id) } }
                 } else {
-                    Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
+                    HStack(spacing: 6) {
+                        Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
+                        Spacer(minLength: 0)
+                        if !checks.isEmpty { issuePill(object, checks: checks) }
+                    }
                 }
                 Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
                 Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                if let first = checks.first {
-                    Text(checks.count == 1 ? first.title : "\(checks.count) issues")
-                        .font(.caption2).foregroundStyle(checks.contains(where: \.isError) ? Color.red : AppTheme.warning).lineLimit(1)
-                }
             }
-            Spacer(minLength: 0)
-            if let first = checks.first {
-                // Goes to the first issue: the cut at its layer, or the part itself.
-                Button { focus(first) } label: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(checks.contains(where: \.isError) ? Color.red : AppTheme.warning)
-                }
-                .buttonStyle(.plain)
-                .help(checks.map { $0.title + ($0.layer.map { " · layer \($0 + 1)" } ?? "") }.joined(separator: "\n"))
-                .accessibilityLabel(checks.count == 1 ? first.title : "\(checks.count) issues")
-            }
+            .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 8)
