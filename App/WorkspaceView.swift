@@ -144,11 +144,10 @@ struct WorkspaceView: View {
                                     options: ImportUnit.allCases.map { DropdownOption($0.rawValue) },label: "Source units")
                 }
                 HStack {
+                    DialogActionButton(title: "Cancel", kind: .plain, action: workspace.skipPendingImport).keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button("Cancel", action: workspace.skipPendingImport).keyboardShortcut(.cancelAction)
-                        .buttonStyle(NeutralButtonStyle())
-                    Button("Import") { if let url = workspace.pendingImport { workspace.importModel(url: url, unit: importUnit) } }
-                        .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    DialogActionButton(title: "Import", kind: .primary) { if let url = workspace.pendingImport { workspace.importModel(url: url, unit: importUnit) } }
+                        .keyboardShortcut(.defaultAction)
                 }
             }.padding(28).frame(width: 400)
         }
@@ -479,34 +478,22 @@ struct WorkspaceView: View {
                 .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                checkButton("Cancel", plain: true) { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
+                DialogActionButton(title: "Cancel", kind: .plain) { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if checks.isEmpty {
-                    checkButton(workspace.exportIsSend ? "Send…" : "Export…", primary: true) { exportAfterCheck = true; exportCheckOpen = false }
+                    DialogActionButton(title: workspace.exportIsSend ? "Send…" : "Export…", kind: .primary) { exportAfterCheck = true; exportCheckOpen = false }
                         .keyboardShortcut(.defaultAction)
                 } else {
                     if workspace.onPlateObjects.count == workspace.visibleObjects.count {
-                        checkButton(workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
+                        DialogActionButton(title: workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
                     }
-                    checkButton("Review", primary: true) { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
+                    DialogActionButton(title: "Review", kind: .primary) { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(20)
         .frame(width: 400)
         .background(AppTheme.panelBackground)
-    }
-
-    /// The main action is the light button from the save dialog; Cancel is plain text, and any other is solid grey.
-    private func checkButton(_ title: String, primary: Bool = false, plain: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
-                .foregroundStyle(primary ? AppTheme.primaryLabel : AppTheme.label)
-                .padding(.horizontal, 13).frame(height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(SurfaceButtonStyle(background: plain ? .clear : AppTheme.controlPressed, cornerRadius: 9, selected: primary,
-                                        hoverBackground: plain ? AppTheme.controlPressed : AppTheme.controlSelection, primary: primary))
     }
 
     private func checkPlace(_ group: [PlateCheck]) -> String {
@@ -1292,15 +1279,36 @@ private struct EditToolConfirmation: View {
     @ObservedObject var workspace: Workspace
     var body: some View {
         HStack(spacing:6) {
-            Button(action:workspace.cancelSupportEdits) {
-                Text("Cancel").interfaceFont(12).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
-            }.buttonStyle(SurfaceButtonStyle(background:AppTheme.controlBackground))
+            DialogActionButton(title: "Cancel", kind: .plain, action: workspace.cancelSupportEdits)
                 .keyboardShortcut(.cancelAction).help("Undo the changes made since opening this tool (Esc)")
-            Button(action:workspace.confirmSupportEdits) {
-                Text("OK").interfaceFont(12, weight: .medium).frame(maxWidth:.infinity,minHeight:26).contentShape(Rectangle())
-            }.buttonStyle(SurfaceButtonStyle(selected:true))
+            Spacer()
+            DialogActionButton(title: "OK", kind: .primary, action: workspace.confirmSupportEdits)
                 .keyboardShortcut(.defaultAction).help("Keep these changes (Return)")
         }
+    }
+}
+
+/// The app's own dialog buttons: the light main action, solid grey for a second choice, and plain text for Cancel or a
+/// destructive action.
+private struct DialogActionButton: View {
+    enum Kind { case primary, secondary, plain, destructive }
+    let title: String
+    var kind = Kind.secondary
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        let primary = kind == .primary, flat = kind == .plain || kind == .destructive
+        Button(action: action) {
+            Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
+                .foregroundStyle(primary ? AppTheme.primaryLabel : kind == .destructive ? Color.red : AppTheme.label)
+                .padding(.horizontal, 13).frame(height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(SurfaceButtonStyle(background: flat ? .clear : AppTheme.controlPressed, cornerRadius: 9, selected: primary,
+                                        hoverBackground: flat ? AppTheme.controlPressed : AppTheme.controlSelection, primary: primary))
+        .opacity(isEnabled ? 1 : 0.4)
+        .padding(.leading, kind == .plain ? -9 : 0) // Cancel's text lines up with the content; its hover backing reaches past it.
     }
 }
 
@@ -2179,15 +2187,15 @@ struct PrinterSheet: View {
                 Text("More printers will be added later.").font(.caption).foregroundStyle(.secondary)
             }
             HStack {
+                DialogActionButton(title: "Cancel", kind: .plain) { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
                 if let editing {
-                    Button("Remove Printer", role: .destructive) { confirmRemove = true }
+                    DialogActionButton(title: "Remove Printer", kind: .destructive) { confirmRemove = true }
                         .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmRemove) {
                             Button("Remove", role: .destructive) { store.remove(editing.id); dismiss() }
                         } message: { Text("Resinroom forgets this printer. Nothing on the printer changes.") }
                 }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(editing == nil ? "Add" : "Save", action: commit).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                DialogActionButton(title: editing == nil ? "Add" : "Save", kind: .primary, action: commit).keyboardShortcut(.defaultAction)
                     .disabled(model == nil || PrinterStore.validate(host: host) != nil)
             }
         }
