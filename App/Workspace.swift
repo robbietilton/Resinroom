@@ -913,11 +913,10 @@ final class Workspace: ObservableObject {
         supportEntries = entries
         let commonLift = Double(supportPreviewLift)
         supportMeshes = entries.compactMap { entry in
-            entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, translation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift))) }
+            entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, placement: entry.placement.raised(Float(entry.plan.lift - commonLift))) }
         }
         supportPlacements = entries.map { entry in
-            .init(plan: entry.plan,storedTranslation: entry.translation,
-                  displayTranslation: entry.translation + SIMD3(0, 0, Float(entry.plan.lift - commonLift)))
+            .init(plan: entry.plan, stored: entry.placement, display: entry.placement.raised(Float(entry.plan.lift - commonLift)))
         }
         supportMessage = nil
     }

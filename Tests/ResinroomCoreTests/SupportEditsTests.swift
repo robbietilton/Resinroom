@@ -145,7 +145,7 @@ final class SupportEditsTests: XCTestCase {
         let object = try part()
         let result = try plan(object), target = result.pillars[0]
         let shift = SIMD3<Float>(10,20,0), display = shift+SIMD3<Float>(0,0,1)
-        let placed = SupportEditing.PlacedPlan(plan: result,storedTranslation: shift,displayTranslation: display)
+        let placed = SupportEditing.PlacedPlan(plan: result,stored: SupportPlacement(translation: shift),display: SupportPlacement(translation: display))
         let origin = SIMD3(Float(target.x),Float(target.y),0)+display+SIMD3(0,-300,5)
         let hit = try XCTUnwrap(SupportEditing.pillar(in: [placed],origin: origin,direction: SIMD3(0,1,0),tolerance: 0.1))
         XCTAssertEqual(hit.contact.z,Float(target.contactPoint.z-result.lift),accuracy: 0.001)
@@ -388,7 +388,7 @@ final class SupportEditsTests: XCTestCase {
         let full = try plan(object)
         let a = try placed(quick,at: object,local), b = try placed(full,at: object,local)
         XCTAssertEqual(a.x,b.x,accuracy: 0.001); XCTAssertEqual(a.top,b.top,accuracy: 0.001)
-        let placedPlan = SupportEditing.PlacedPlan(plan: full,storedTranslation: .zero,displayTranslation: .zero)
+        let placedPlan = SupportEditing.PlacedPlan(plan: full,stored: SupportPlacement(),display: SupportPlacement())
         let head = try XCTUnwrap(b.head), middle = SIMD3<Float>((head.knee+head.contact)/2-SIMD3(0,0,full.lift))
         let hit = try XCTUnwrap(SupportEditing.pillar(in: [placedPlan],origin: middle+SIMD3(0,-200,0),direction: SIMD3(0,1,0),tolerance: 0.05))
         XCTAssertEqual(simd_distance(hit.contact,contact),0,accuracy: 0.01,"Clicking the leaning tip selects that support")

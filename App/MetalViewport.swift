@@ -1799,7 +1799,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 var supportDraws: [XRayGPU.Draw] = []
                 for support in supports {
                     guard let mesh = cache[support.mesh.id] else { continue }
-                    var model = matrix_identity_float4x4; model.columns.3 = SIMD4(support.translation,1)
+                    let model = support.placement.matrix
                     supportDraws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,shell:false))
                 }
                 try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
@@ -1869,9 +1869,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         func drawSupports(color: SIMD4<Float>) {
             for supports in supports {
                 guard let mesh = cache[supports.mesh.id] else { continue }
-                var placement = matrix_identity_float4x4
-                placement.columns.3 = SIMD4(supports.translation,1)
-                uniforms(placement,color,warm: warmLight)
+                uniforms(supports.placement.matrix,color,warm: warmLight)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
@@ -1971,8 +1969,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         var draws = objects.compactMap { o -> (GPUMesh,simd_float4x4)? in cache[o.mesh.id].map { ($0,o.transform.matrix) } }
         for support in supports {
             if let mesh = cache[support.mesh.id] {
-                var model = matrix_identity_float4x4; model.columns.3 = SIMD4(support.translation,1)
-                draws.append((mesh,model))
+                draws.append((mesh,support.placement.matrix))
             }
         }
         for (mesh,model) in draws {

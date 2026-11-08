@@ -73,12 +73,12 @@ public enum SupportEditing {
         public var displayKnee: SIMD3<Float>? = nil, displayContact: SIMD3<Float>? = nil
         public var radius: Float
     }
-    /// One group's plan with the offset that places its pillars where they are displayed.
+    /// One group's plan with the placement that puts its pillars where they are displayed.
     public struct PlacedPlan: Sendable {
         public var plan: SLASupports.Plan
-        public var storedTranslation: SIMD3<Float>, displayTranslation: SIMD3<Float>
-        public init(plan: SLASupports.Plan, storedTranslation: SIMD3<Float>, displayTranslation: SIMD3<Float>) {
-            self.plan = plan; self.storedTranslation = storedTranslation; self.displayTranslation = displayTranslation
+        public var stored: SupportPlacement, display: SupportPlacement
+        public init(plan: SLASupports.Plan, stored: SupportPlacement, display: SupportPlacement) {
+            self.plan = plan; self.stored = stored; self.display = display
         }
     }
     /// The nearest surface along a ray, with exact triangle tests in part coordinates.
@@ -118,18 +118,18 @@ public enum SupportEditing {
             let lift = placed.plan.lift
             for (i,p) in placed.plan.pillars.enumerated() {
                 let radius = Float(p.shaftRadius ?? placed.plan.settings.pillarRadius)
-                let top = SIMD3(Float(p.x),Float(p.y),Float(p.top-lift))+placed.displayTranslation
-                let bottom = SIMD3(Float(p.x),Float(p.y),Float(p.bottom-lift))+placed.displayTranslation
+                let top = placed.display.apply(SIMD3(Float(p.x),Float(p.y),Float(p.top-lift)))
+                let bottom = placed.display.apply(SIMD3(Float(p.x),Float(p.y),Float(p.bottom-lift)))
                 let contact = SIMD3<Float>(p.contactPoint-SIMD3(0,0,lift))
                 var (gap,along) = distance(origin: origin,direction: direction,from: bottom,to: top)
-                let knee = p.head.map { SIMD3<Float>($0.knee-SIMD3(0,0,lift))+placed.displayTranslation }
+                let knee = p.head.map { placed.display.apply(SIMD3<Float>($0.knee-SIMD3(0,0,lift))) }
                 if let knee {
-                    let tip = distance(origin: origin,direction: direction,from: knee,to: contact+placed.displayTranslation)
+                    let tip = distance(origin: origin,direction: direction,from: knee,to: placed.display.apply(contact))
                     if tip.0 < gap { (gap,along) = tip }
                 }
                 guard along > 0, gap <= max(radius,tolerance) else { continue }
-                var hit = PillarHit(entry: e,pillar: i,contact: contact+placed.storedTranslation,displayTop: top,displayBottom: bottom,radius: radius)
-                if p.head != nil { hit.displayKnee = knee; hit.displayContact = contact+placed.displayTranslation }
+                var hit = PillarHit(entry: e,pillar: i,contact: placed.stored.apply(contact),displayTop: top,displayBottom: bottom,radius: radius)
+                if p.head != nil { hit.displayKnee = knee; hit.displayContact = placed.display.apply(contact) }
                 if gap <= radius { if along < (direct?.0 ?? .infinity) { direct = (along,hit) } }
                 else if gap < (near?.0 ?? .infinity) { near = (gap,hit) }
             }
@@ -140,7 +140,7 @@ public enum SupportEditing {
     /// while the full plan catches up. Nil when one is already there or none can stand there.
     public static func adding(contact: SIMD3<Float>, to entry: SupportPreviewCache.Entry) throws -> SLASupports.Plan? {
         var plan = entry.plan
-        let p = SIMD3<Double>(contact-entry.translation)
+        let p = SIMD3<Double>(entry.placement.unapply(contact))
         guard !plan.pillars.contains(where: { simd_distance($0.contactPoint-SIMD3(0,0,plan.lift),p) < 0.02 }),
               let pillar = AdaptiveSupportPlanner.placedPillar(at: p,settings: plan.settings,world: SupportGeometry(entry.request.objects),
                                                                thickness: entry.request.thickness) else { return nil }
@@ -151,7 +151,7 @@ public enum SupportEditing {
     /// `entry`'s plan without the support at `contact`. Nil when it's already gone.
     public static func removing(contact: SIMD3<Float>, from entry: SupportPreviewCache.Entry) throws -> SLASupports.Plan? {
         var plan = entry.plan
-        let p = SIMD3<Double>(contact-entry.translation)
+        let p = SIMD3<Double>(entry.placement.unapply(contact))
         guard let i = plan.pillars.firstIndex(where: { simd_distance($0.contactPoint-SIMD3(0,0,plan.lift),p) < 0.02 }) else { return nil }
         let gone = plan.pillars.remove(at: i)
         func touches(_ q: SIMD3<Double>) -> Bool { abs(q.x-gone.x) < 1e-6 && abs(q.y-gone.y) < 1e-6 }

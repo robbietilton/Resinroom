@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import ResinroomCore
 
 final class SupportPreviewCacheTests: XCTestCase {
@@ -73,6 +74,35 @@ final class SupportPreviewCacheTests: XCTestCase {
             }
             let request = SupportPreviewCache.requests(objects:[next],settings:settings,thickness:0.1)[0]
             XCTAssertNil(cache.entry(for:request),"Z, rotation and any scale must invalidate support geometry")
+        }
+    }
+    func testTurningAboutZKeepsSupportsAndPlacesThemWithThePart() throws {
+        let settings = SLASupports.Settings()
+        for tilt: Float in [0, 90] { // Also a part already lying on its side.
+            var object = SceneObject(name:"Part",mesh:.calibrationBlock()); object.transform.scale = 0.1
+            object.transform.position = [12,-5,0]; object.transform.rotation.x = tilt
+            object.transform.position.z -= object.worldBounds.minimum.z // Sitting on the plate.
+            var cache = SupportPreviewCache()
+            let request = SupportPreviewCache.requests(objects:[object],settings:settings,thickness:0.1)[0]
+            let built = try SupportPreviewCache.build(request); cache.insert(built)
+            let turn = simd_quatf(angle: .pi/5, axis: [0,0,1])
+            let turned = object.transform.rotated(by: turn, about: object.worldBounds.center + [3,1,0])
+            var next = object; next.transform = turned
+            let moved = SupportPreviewCache.requests(objects:[next],settings:settings,thickness:0.1)[0]
+            let reused = try XCTUnwrap(cache.entry(for:moved),"A turn about Z keeps the supports")
+            XCTAssertEqual(reused.mesh?.id,built.mesh?.id)
+            XCTAssertEqual(reused.placement.angle, .pi/5, accuracy: 0.0005)
+            // A point fixed to the part lands where the part's new transform puts it.
+            let local = SIMD3<Float>(4,-7,2)
+            let before = object.transform.matrix * SIMD4(local,1), after = next.transform.matrix * SIMD4(local,1)
+            let placed = reused.placement.apply(SIMD3(before.x,before.y,before.z))
+            XCTAssertLessThan(simd_distance(placed, SIMD3(after.x,after.y,after.z)), 0.001)
+            XCTAssertLessThan(simd_distance(reused.placement.unapply(placed), SIMD3(before.x,before.y,before.z)), 0.001)
+            let m = reused.placement.matrix * SIMD4(SIMD3(before.x,before.y,before.z),1)
+            XCTAssertLessThan(simd_distance(SIMD3(m.x,m.y,m.z), placed), 0.001)
+            // Tilting is not a turn about Z: overhangs change, so supports are planned again.
+            var tilted = next; tilted.transform = next.transform.rotated(by: simd_quatf(angle: 0.2, axis: [1,0,0]), about: next.worldBounds.center)
+            XCTAssertNil(cache.entry(for: SupportPreviewCache.requests(objects:[tilted],settings:settings,thickness:0.1)[0]))
         }
     }
     func testSharedGroupOnlyReusesForRigidXYMovement() throws {

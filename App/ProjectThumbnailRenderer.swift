@@ -72,7 +72,7 @@ enum ProjectThumbnailRenderer {
         let modelColor = SIMD4<Float>(0.52,0.62,0.74,1)
         for object in visible { try draw(object.mesh,object.transform.matrix,modelColor) }
         for instance in supports {
-            var placement = matrix_identity_float4x4; placement.columns.3 = SIMD4(instance.translation,1)
+            let placement = instance.placement.matrix
             try draw(instance.mesh,placement,SIMD4(modelColor.x*0.55,modelColor.y*0.55,modelColor.z*0.55,1))
         }
         encoder.endEncoding(); command.commit(); command.waitUntilCompleted()

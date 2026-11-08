@@ -1,6 +1,29 @@
 import Foundation
 import simd
 
+/// Where cached supports go after their part moved: turned about the vertical axis through `pivot`, then shifted.
+/// Supports don't depend on where a part sits on the plate or which way it faces around Z, so a part that only
+/// slid or spun keeps its supports.
+public struct SupportPlacement: Sendable, Equatable {
+    public var translation: SIMD3<Float> = .zero
+    /// Radians about +Z.
+    public var angle: Float = 0
+    public var pivot: SIMD3<Float> = .zero
+    public init(translation: SIMD3<Float> = .zero, angle: Float = 0, pivot: SIMD3<Float> = .zero) {
+        self.translation = translation; self.angle = angle; self.pivot = pivot
+    }
+    private var turn: simd_quatf { simd_quatf(angle: angle, axis: SIMD3(0, 0, 1)) }
+    public func apply(_ p: SIMD3<Float>) -> SIMD3<Float> { turn.act(p - pivot) + pivot + translation }
+    public func unapply(_ p: SIMD3<Float>) -> SIMD3<Float> { turn.inverse.act(p - pivot - translation) + pivot }
+    public var matrix: simd_float4x4 {
+        var shift = matrix_identity_float4x4; shift.columns.3 = SIMD4(pivot + translation, 1)
+        var back = matrix_identity_float4x4; back.columns.3 = SIMD4(-pivot, 1)
+        return shift * simd_float4x4(turn) * back
+    }
+    /// The same placement raised or lowered, for showing groups with different lifts together.
+    public func raised(_ z: Float) -> SupportPlacement { var copy = self; copy.translation.z += z; return copy }
+}
+
 /// Per-independent-group preview cache. Visibility is deliberately absent from cache keys.
 public struct SupportPreviewCache {
     public struct Request: Sendable {
@@ -29,31 +52,62 @@ public struct SupportPreviewCache {
             }
             return shift
         }
+        /// How to place `other`'s supports for this request: a plain XY move, or for a single part with nothing
+        /// nearby, a turn about Z (plus any move). Nil when the supports have to be planned again.
+        func placement(from other: Request, comparingEdits: Bool = true) -> SupportPlacement? {
+            if let shift = xyTranslation(from: other, comparingEdits: comparingEdits) { return SupportPlacement(translation: shift) }
+            guard settings == other.settings, thickness == other.thickness,
+                  objects.count == 1, other.objects.count == 1, obstacles.isEmpty, other.obstacles.isEmpty else { return nil }
+            let object = objects[0], old = other.objects[0]
+            guard object.id == old.id, object.mesh.id == old.mesh.id,
+                  object.adjustments == old.adjustments, object.innerShell?.id == old.innerShell?.id,
+                  !comparingEdits || object.supports?.edits == old.supports?.edits,
+                  abs(object.transform.position.z - old.transform.position.z) <= 0.00001 else { return nil }
+            func linear(_ m: simd_float4x4) -> simd_float3x3 {
+                simd_float3x3(columns: (SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z),
+                                        SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z),
+                                        SIMD3(m.columns.2.x, m.columns.2.y, m.columns.2.z)))
+            }
+            let before = linear(old.transform.matrix)
+            guard abs(simd_determinant(before)) > 1e-12 else { return nil }
+            let change = linear(object.transform.matrix) * before.inverse
+            let angle = atan2(change.columns.0.y, change.columns.0.x)
+            let turn = simd_float3x3(simd_quatf(angle: angle, axis: SIMD3(0, 0, 1)))
+            // Only a turn about the vertical axis: anything that tilts or stretches the part changes its overhangs.
+            for (a, b) in [(change.columns.0, turn.columns.0), (change.columns.1, turn.columns.1), (change.columns.2, turn.columns.2)] {
+                guard simd_reduce_max(abs(a - b)) <= 0.0002 else { return nil }
+            }
+            return SupportPlacement(translation: object.transform.position - old.transform.position, angle: angle,
+                                    pivot: old.transform.position)
+        }
     }
-    /// Immutable support mesh plus cheap placement; XY moves retain the GPU mesh identity.
+    /// Immutable support mesh plus cheap placement; moves and turns about Z retain the GPU mesh identity.
     public struct MeshInstance: Sendable {
         public let mesh: Mesh
-        public let translation: SIMD3<Float>
-        public init(mesh: Mesh,translation: SIMD3<Float> = .zero) { self.mesh = mesh; self.translation = translation }
+        public let placement: SupportPlacement
+        public var translation: SIMD3<Float> { placement.translation }
+        public init(mesh: Mesh, placement: SupportPlacement = SupportPlacement()) { self.mesh = mesh; self.placement = placement }
+        public init(mesh: Mesh, translation: SIMD3<Float>) { self.init(mesh: mesh, placement: SupportPlacement(translation: translation)) }
     }
     public struct Entry: Sendable {
         public let request: Request
         /// Geometry remains in the original request's coordinates; apply translation when displaying it.
         public private(set) var plan: SLASupports.Plan
         public private(set) var mesh: Mesh?
-        public let translation: SIMD3<Float>
-        public var instance: MeshInstance? { mesh.map { MeshInstance(mesh:$0,translation:translation) } }
+        public let placement: SupportPlacement
+        public var translation: SIMD3<Float> { placement.translation }
+        public var instance: MeshInstance? { mesh.map { MeshInstance(mesh: $0, placement: placement) } }
         /// The same placement with new supports, for showing a result before the full plan arrives.
         public func replacing(plan: SLASupports.Plan) throws -> Entry {
-            var copy = Entry(original: self,translation: translation)
+            var copy = Entry(original: self, placement: placement)
             copy.plan = plan; copy.mesh = try plan.mesh()
             return copy
         }
-        fileprivate init(original: Entry,translation: SIMD3<Float>) {
-            request = original.request; plan = original.plan; mesh = original.mesh; self.translation = translation
+        fileprivate init(original: Entry, placement: SupportPlacement) {
+            request = original.request; plan = original.plan; mesh = original.mesh; self.placement = placement
         }
         public init(request: Request,plan: SLASupports.Plan) throws {
-            self.request = request; self.plan = plan; mesh = try plan.mesh(); translation = .zero
+            self.request = request; self.plan = plan; mesh = try plan.mesh(); placement = SupportPlacement()
         }
     }
     private var entries: [UUID:Entry] = [:]
@@ -64,14 +118,14 @@ public struct SupportPreviewCache {
     }
     public func entry(for request: Request) -> Entry? {
         guard let id = request.objects.first?.id,let entry = entries[id],
-              let shift = request.xyTranslation(from:entry.request) else { return nil }
-        return Entry(original:entry,translation:shift)
+              let placement = request.placement(from: entry.request) else { return nil }
+        return Entry(original: entry, placement: placement)
     }
     /// An older result that still fits while a new plan is on its way: only the hand edits differ.
     public static func carried(_ entry: Entry, to request: Request) -> Entry? {
         guard request.objects.first?.id == entry.request.objects.first?.id,
-              let shift = request.xyTranslation(from: entry.request,comparingEdits: false) else { return nil }
-        return Entry(original: entry,translation: shift)
+              let placement = request.placement(from: entry.request, comparingEdits: false) else { return nil }
+        return Entry(original: entry, placement: placement)
     }
     public mutating func insert(_ entry: Entry) {
         if let id = entry.request.objects.first?.id { entries[id] = entry }
