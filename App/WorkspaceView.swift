@@ -1235,7 +1235,7 @@ private struct LayerKeyGuide: View {
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
             HStack(spacing:5) {
-                Text("Layer \((layer + 1).formatted()) / \(count.formatted())").foregroundStyle(AppTheme.label)
+                Text("Layer \((layer + 1).formatted()) / \(count.formatted())")
                 if let height {
                     Text("· \(height.formatted(.number.precision(.fractionLength(2)))) mm")
                 }
