@@ -37,7 +37,6 @@ struct WorkspaceView: View {
     @State private var exportCheckOpen = false
     /// The issue the Objects pill last went to, so the next click moves on.
     @State private var issueCursor: (part: UUID, index: Int)?
-    @State private var hoveredIssueID: String?
     @State private var issueMarksHidden = false
     @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
@@ -81,8 +80,7 @@ struct WorkspaceView: View {
     private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
     private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
 
-    /// Messages at the bottom of the 3D view sit above a hovered issue's text.
-    private var prepareMessageBottomInset: CGFloat { hoveredIssueID != nil ? 84 : 50 }
+    private let prepareMessageBottomInset: CGFloat = 50
 
     var body: some View {
         VStack(spacing: 0) {
@@ -201,17 +199,16 @@ struct WorkspaceView: View {
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: check.id, point: check.point, isError: check.isError,
-                                                       layers: check.layers,
+                                                       title: check.title, advice: check.advice, layers: check.layers,
                                                        outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
                                   issueMarksHidden: issueMarksHidden && layerCut,
                                   onSelectIssue: { id in
                                       if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
                                   },
-                                  onHoverIssue: { hoveredIssueID = $0 },
                                   onToggleIssueMarks: {
                                       guard plateChecks.contains(where: { $0.layer != nil }) else { return }
-                                      issueMarksHidden.toggle(); hoveredIssueID = nil
+                                      issueMarksHidden.toggle()
                                   })
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil && !workspace.showExternalPrint {
@@ -243,11 +240,6 @@ struct WorkspaceView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             .allowsHitTesting(false)
                     }
-                    if let check = plateChecks.first(where: { $0.id == hoveredIssueID }) {
-                        IssueHoverText(check: check).padding(.bottom, viewportCornerInset - 8)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .allowsHitTesting(false)
-                    }
                     if workspace.showExternalPrint { printFileBanner }
                     if showsPlateTools {
                         prepareEstimateView
@@ -276,8 +268,7 @@ struct WorkspaceView: View {
                     } else if let notice = workspace.operationNotice {
                         Text(notice.text).interfaceFont(12)
                             .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
-                            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, hoveredIssueID != nil ? 84 : 12)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .onDisappear {
                                 if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
                             }
@@ -1288,27 +1279,6 @@ private struct LayerKeyGuide: View {
             }
             KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: keyColumn)
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-    }
-}
-
-/// What's wrong at the hovered mark, at the bottom of the 3D view and only as wide as its text.
-private struct IssueHoverText: View {
-    let check: PlateCheck
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(Color(nsColor: check.isError ? .systemRed : .systemYellow)).frame(width: 7, height: 7)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(check.title).interfaceFont(12, weight: .medium)
-                Text(check.advice).interfaceFont(11.5).foregroundStyle(AppTheme.secondaryLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 11).padding(.vertical, 8)
-        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AppTheme.propertySeparator, lineWidth: 1))
-        .frame(maxWidth: 300)
     }
 }
 
