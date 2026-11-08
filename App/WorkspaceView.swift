@@ -1895,6 +1895,8 @@ extension NSWindow {
 }
 
 /// Persistent printer context: quick selector; full configuration lives in Settings → Printers.
+/// The printer for this plate: its name and connection dot, or "Add printer" in the yellow of an unfilled must-have.
+/// Opens a popover (like the resin picker and the printer status) to switch, connect or disconnect printers.
 struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink
@@ -1902,10 +1904,111 @@ struct HeaderPrinterControl: View {
     @ObservedObject var status: PrinterStatusModel
     @Environment(\.interfaceSize) private var interfaceSize
     @Environment(\.openSettings) private var openSettings
+    @State private var isOpen = false
+    @State private var hovered = false
+
+    private var dotColor: Color {
+        if let override = status.debug.selectorOverride { return Color(nsColor: override.dot) }
+        if printer.isOffline { return .secondary }
+        return switch printer.phase {
+        case .off: .secondary
+        case .failed: .orange
+        case .connecting: .yellow
+        case .online: ["free", "idle"].contains(printer.workState ?? "idle") ? .green : .yellow
+        }
+    }
+
     var body: some View {
-        NativePrinterSelector(store:store,printer:printer,manage:{ openSettings() })
-            .frame(width: NativePrinterSelector.width(store: store, fontSize: 16 + interfaceSize.extra),
-                   height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
+        let override = status.debug.selectorOverride
+        let missing = override == nil ? store.selected == nil : status.debug == .noPrinter
+        let name = override?.name ?? store.selected?.name ?? "Add printer"
+        Button { isOpen.toggle() } label: {
+            Group {
+                if missing {
+                    HStack(spacing: 5) {
+                        Image(nsImage: .resinPrinter(size: 14)).renderingMode(.template)
+                        Text(name).interfaceFont(13).lineLimit(1)
+                        Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
+                    }
+                    .foregroundStyle(AppTheme.warning)
+                    .padding(.horizontal, 14)
+                } else {
+                    HStack(spacing: 8) {
+                        Text(name).interfaceFont(16, weight: .medium).lineLimit(1).truncationMode(.middle)
+                        Circle().fill(dotColor).frame(width: 6, height: 6)
+                    }
+                    .foregroundStyle(AppTheme.label)
+                    .padding(.leading, 17).padding(.trailing, 10)
+                }
+            }
+            .frame(maxWidth: 222)
+            .frame(height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
+            .background(missing ? AppTheme.warning.opacity(hovered || isOpen ? 0.18 : 0.12)
+                                : Color.primary.opacity(hovered || isOpen ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovered = $0 }
+        .help(missing ? "Add your printer" : "\(name): \(printer.statusText)")
+        .accessibilityLabel("\(name), \(printer.statusText). Printer selector")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            printerList.background(AppTheme.panelBackground)
+        }
+    }
+
+    private var printerList: some View {
+        let rowHeight = 29 + 2 * interfaceSize.extra
+        return VStack(spacing: 0) {
+            if !store.printers.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(store.printers) { config in printerRow(config, height: rowHeight) }
+                }
+                .padding(4)
+                AppTheme.propertySeparator.frame(height: 1)
+            }
+            Button { isOpen = false; openSettings() } label: {
+                Text("Manage printers…").frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8).frame(height: rowHeight)
+            }
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
+            .padding(4)
+        }
+        .interfaceFont(12)
+        .frame(width: 280)
+    }
+
+    /// Same choices as before: pick a printer, and connect or disconnect it.
+    private func printerRow(_ config: PrinterConfig, height: CGFloat) -> some View {
+        let selected = config.id == store.selectedID
+        let canDisconnect = selected && printer.connectionMenuCanDisconnect
+        return HStack(spacing: 6) {
+            Button {
+                isOpen = false
+                if !selected { store.select(config.id, connect: config.autoConnect) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark").opacity(selected ? 1 : 0)
+                    Text(config.name).lineLimit(1)
+                    Text(selected ? printer.connectionMenuStatus : "Not connected")
+                        .foregroundStyle(AppTheme.secondaryLabel).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8).frame(height: height)
+            }
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
+            .help(selected ? "" : "Use this printer")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Button(canDisconnect ? "Disconnect" : "Connect") {
+                isOpen = false
+                if canDisconnect { store.disconnect() }
+                else if selected { store.connect() }
+                else { store.select(config.id, connect: true) }
+            }
+            .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 5))
+            .padding(.trailing, 2)
+        }
     }
 }
 
