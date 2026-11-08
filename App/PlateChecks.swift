@@ -70,7 +70,7 @@ enum PlateChecks {
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
             if diagnostics.largestFlatStep > SupportReport.largeFlatLayer, let point = diagnostics.largestFlatPoint {
-                result.append(.init(id: "support-flat", kind: .flatArea, title: "Big flat area", advice: "May fail to print. Tilt the part.",
+                result.append(.init(id: "support-flat", kind: .flatArea, title: "Large area starts at once", advice: "It all cures on one layer. Tilt the part so it builds up gradually.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
         }

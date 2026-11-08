@@ -231,7 +231,8 @@ public enum AutoPreparer {
             var candidate = candidate; candidate.score += 1.05; return candidate
         }
         // Refine the best dozen rather than slicing every candidate.
-        for var candidate in ranked.prefix(12) {
+        var sections:[(candidate:Candidate,areas:[Double])] = []
+        for candidate in ranked.prefix(12) {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
             var grounded = candidate.object; grounded.dropToPlate()
             let slicer = try MeshSlicer(objects:[grounded])
@@ -243,11 +244,16 @@ public enum AutoPreparer {
                 let twice = segments.reduce(0.0) { $0+$1.p.x*$1.q.y-$1.q.x*$1.p.y }
                 areas.append(abs(twice)*0.5)
             }
+            sections.append((candidate,areas))
+        }
+        // Layer size is compared between orientations in mm², so one that spreads the part wider can't look smaller.
+        let largestPeak = max(sections.map { $0.areas.max() ?? 0 }.max() ?? 0,1)
+        for (original,areas) in sections {
+            var candidate = original
             let peak = areas.max() ?? 0
             let mean = areas.reduce(0,+)/24
-            let footprint = max(Double(candidate.size.x*candidate.size.y),1)
             let jumps = zip(areas,areas.dropFirst()).map { abs($0-$1) }.max() ?? 0
-            candidate.score += Float(0.65*peak/footprint+0.25*jumps/max(peak,1)+0.15*(peak-mean)/max(peak,1))
+            candidate.score += Float(0.65*peak/largestPeak+0.25*jumps/max(peak,1)+0.15*(peak-mean)/max(peak,1))
             refined.append(candidate)
         }
         return refined.enumerated().sorted {
