@@ -1296,17 +1296,19 @@ private struct DialogActionButton: View {
     var kind = Kind.secondary
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
 
     var body: some View {
-        let primary = kind == .primary, flat = kind == .plain || kind == .destructive
+        let primary = kind == .primary, flat = kind == .plain || kind == .destructive, destructive = kind == .destructive
         Button(action: action) {
             Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
-                .foregroundStyle(primary ? AppTheme.primaryLabel : kind == .destructive ? Color.red : AppTheme.label)
+                .foregroundStyle(primary ? AppTheme.primaryLabel : destructive ? (hovering ? Color.black : Color.red) : AppTheme.label)
                 .padding(.horizontal, 13).frame(height: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(SurfaceButtonStyle(background: flat ? .clear : AppTheme.controlPressed, cornerRadius: 9, selected: primary,
-                                        hoverBackground: flat ? AppTheme.controlPressed : AppTheme.controlSelection, primary: primary))
+                                        hoverBackground: destructive ? .red : flat ? AppTheme.controlPressed : AppTheme.controlSelection, primary: primary))
+        .onHover { hovering = $0 }
         .opacity(isEnabled ? 1 : 0.4)
         .padding(.leading, kind == .plain ? -9 : 0) // Cancel's text lines up with the content; its hover backing reaches past it.
     }
