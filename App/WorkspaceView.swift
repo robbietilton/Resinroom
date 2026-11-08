@@ -611,6 +611,7 @@ struct WorkspaceView: View {
         .padding(12)
         .frame(minWidth: 200)
         .fixedSize()
+        .background(PopoverFocusHolder())
         .onAppear { priceText = ResinCost.perKilogram(pricedResin, overrides: priceOverridesJSON).map { $0.formatted(.number.precision(.fractionLength(2))) } ?? "" }
         .onDisappear { if let resin = pricedResin { savePrice(for: resin) } }
     }
@@ -1273,6 +1274,24 @@ private struct LayerKeyGuide: View {
             KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: keyColumn)
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
+}
+
+/// Takes the popover's initial focus, so opening it to read doesn't select the text in its first field. Clicking the field still edits it.
+private struct PopoverFocusHolder: NSViewRepresentable {
+    final class Holder: NSView {
+        override var acceptsFirstResponder: Bool { true }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.initialFirstResponder = self
+            DispatchQueue.main.async { [weak self, weak window] in // In case SwiftUI has already focused the field.
+                guard let self, let window, self.window === window else { return }
+                window.makeFirstResponder(self)
+            }
+        }
+    }
+    func makeNSView(context: Context) -> Holder { Holder() }
+    func updateNSView(_ view: Holder, context: Context) {}
 }
 
 /// Cancel and OK for the tools that edit a part by clicking it, on Esc and Return.
