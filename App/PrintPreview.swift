@@ -181,11 +181,6 @@ final class PrintPreview: ObservableObject {
         return SIMD3(Float((location.x - 0.5) * Double(BuildPlate.size.x)), Float((location.y - 0.5) * Double(BuildPlate.size.y)),
                      Float((Double(layer) + 0.5) * plate.thickness - plate.lift))
     }
-    /// The height a layer prints to, in mm above the plate. Nil for an opened file.
-    func height(of layer: Int) -> Double? {
-        if let plate { return Double(layer + 1) * plate.thickness }
-        return fileLayerTops.indices.contains(layer) ? fileLayerTops[layer] : nil
-    }
 
     private func checkLayers(file: PP1File? = nil, plate: PlateSlice? = nil, revision: UUID) {
         isChecking = true

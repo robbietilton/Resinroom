@@ -218,8 +218,7 @@ struct WorkspaceView: View {
                             .allowsHitTesting(false)
                     }
                     if showsLayerGuide {
-                        LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount,
-                                      height: preview.height(of: preview.layerIndex), closesFile: viewingFile)
+                        LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount, closesFile: viewingFile)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -1225,22 +1224,15 @@ private struct KeyHint: View {
     }
 }
 
-/// Which layer the model is cut at, and the keys that work there. Layers count from 1, height from the plate.
+/// Which layer the model is cut at, and the keys that work there. Layers count from 1.
 private struct LayerKeyGuide: View {
     let layer: Int
     let count: Int
-    let height: Double?
     let closesFile: Bool
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
-            HStack(spacing:5) {
-                Text("Layer \((layer + 1).formatted()) / \(count.formatted())")
-                if let height {
-                    Text("· \(height.formatted(.number.precision(.fractionLength(2)))) mm")
-                }
-            }
-            .monospacedDigit()
+            Text("Layer \((layer + 1).formatted()) / \(count.formatted())").monospacedDigit()
             let keys = [shortcuts.binding(.nextLayer), shortcuts.binding(.previousLayer)].compactMap { $0?.display }
             if !keys.isEmpty { KeyHint(keys: keys, title: "Step layers", keyColumn: 40) }
             KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: 40)
