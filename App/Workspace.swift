@@ -753,7 +753,12 @@ final class Workspace: ObservableObject {
 
     /// Asks Prepare to check the plate before exporting; it shows the check sheet only when there's something to see.
     @Published private(set) var exportRequest = 0
+    /// The Send button's route to the same check, so the dialog can say "send".
+    func requestSend() { requestExport(); exportIsSend = true }
+    /// Whether the check dialog was opened by the Send button rather than Export in the File menu.
+    @Published private(set) var exportIsSend = false
     func requestExport() {
+        exportIsSend = false
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         exportRequest &+= 1
     }

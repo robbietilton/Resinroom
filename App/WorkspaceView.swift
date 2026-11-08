@@ -92,7 +92,7 @@ struct WorkspaceView: View {
                                   resinMissing: workspace.material == nil,
                                   chooseResin: { workspace.resinPickerRequest += 1 }) {
                     printers.status.markSeen()
-                    workspace.requestExport()
+                    workspace.requestSend()
                 }
             }
             .padding(.leading, 60)
@@ -426,7 +426,7 @@ struct WorkspaceView: View {
         let checks = plateChecks
         let values = estimateValues(retaining: currentEstimateValues)
         let cost = resinCost(values?.volume)
-        let heading = checks.isEmpty ? (checksPending ? "Checking the plate…" : "Ready to export")
+        let heading = checks.isEmpty ? (checksPending ? "Checking the plate…" : workspace.exportIsSend ? "Ready to send" : "Ready to export")
             : checks.count == 1 ? "1 thing to check" : "\(checks.count) things to check"
         func tile(_ label: String, _ value: String) -> some View {
             VStack(alignment: .leading, spacing: 2) {
@@ -472,11 +472,11 @@ struct WorkspaceView: View {
                 Spacer()
                 Button("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 if checks.isEmpty {
-                    Button("Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
+                    Button(workspace.exportIsSend ? "Send…" : "Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
                         .keyboardShortcut(.defaultAction)
                 } else {
                     if workspace.onPlateObjects.count == workspace.visibleObjects.count {
-                        Button("Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
+                        Button(workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
                     }
                     Button("Review") { exportCheckOpen = false; focus(checks[0]) }.keyboardShortcut(.defaultAction)
                 }
