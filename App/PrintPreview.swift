@@ -478,6 +478,7 @@ struct PrintPreviewCommands: Commands {
                 .configuredShortcut(.nextIssue)
             Button("Previous Issue") { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) }
                 .configuredShortcut(.previousIssue)
+            Divider()
         }
     }
 }
