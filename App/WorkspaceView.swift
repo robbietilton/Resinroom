@@ -1586,6 +1586,7 @@ private struct IssuePill: View {
     let checks: [PlateCheck]
     let go: (PlateCheck) -> Void
     @State private var isOpen = false
+    @State private var hovering = false
 
     /// One row per kind of problem: 44 unreachable spots are one thing to fix. Errors first.
     private var groups: [[PlateCheck]] {
@@ -1607,11 +1608,12 @@ private struct IssuePill: View {
             }
             .foregroundStyle(tint)
             .padding(.leading, 5).padding(.trailing, 7).padding(.vertical, 1)
-            .background(tint.opacity(0.15), in: Capsule())
+            .background(tint.opacity(hovering || isOpen ? 0.32 : 0.15), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .onHover { hovering = $0 }
         .accessibilityLabel(rows.count == 1 ? rows[0][0].title : "\(rows.count) issues")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
