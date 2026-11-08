@@ -68,6 +68,8 @@ final class Workspace: ObservableObject {
     @Published var materialLibraryError: String?
     private var attemptedMaterialLoad = false
     @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
+    /// Bumped to open the header's resin picker, from Send when no resin is chosen.
+    @Published var resinPickerRequest = 0
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
     /// Prepare is showing an opened print file, read-only, instead of the plate.

@@ -84,7 +84,9 @@ struct WorkspaceView: View {
                 HeaderPrinterControl(store: printers, printer: printers.link, status: printers.status)
                 HeaderMaterialControl(workspace: workspace)
                 Spacer(minLength: 16)
-                HeaderSendControl(store: printers, model: printers.status, plateProblem: sendPlateProblem) {
+                HeaderSendControl(store: printers, model: printers.status, plateProblem: sendPlateProblem,
+                                  resinMissing: workspace.material == nil,
+                                  chooseResin: { workspace.resinPickerRequest += 1 }) {
                     printers.status.markSeen()
                     workspace.requestExport()
                 }
@@ -1397,6 +1399,7 @@ struct HeaderMaterialControl: View {
         .help(workspace.material == nil ? "No resin chosen, so layer and exposure settings come from the template print file. Choose a resin."
                                           : "Resin for this plate")
         .disabled(workspace.busyMessage != nil)
+        .onChange(of: workspace.resinPickerRequest) { _, _ in query = ""; showingDetails = false; isOpen = true }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             Group {
                 if showingDetails { materialDetails }
@@ -1901,8 +1904,7 @@ struct HeaderPrinterControl: View {
     @Environment(\.openSettings) private var openSettings
     var body: some View {
         NativePrinterSelector(store:store,printer:printer,manage:{ openSettings() })
-            .frame(width: PrinterSelectorCell.controlWidth(for: store.selected?.name ?? "Add printer",
-                                                           fontSize: 16 + interfaceSize.extra),
+            .frame(width: NativePrinterSelector.width(store: store, fontSize: 16 + interfaceSize.extra),
                    height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
     }
 }

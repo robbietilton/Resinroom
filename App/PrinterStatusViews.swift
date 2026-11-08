@@ -8,6 +8,9 @@ struct HeaderSendControl: View {
     @ObservedObject var model: PrinterStatusModel
     /// Why this plate can't be sent, if it can't (nothing on it, busy, a print file open). The printer can't fix that.
     let plateProblem: String?
+    /// No resin chosen: Send is dimmed, and clicking it opens the resin picker.
+    let resinMissing: Bool
+    let chooseResin: () -> Void
     let send: () -> Void
     @Environment(\.interfaceSize) private var interfaceSize
     @State private var popoverOpen = false
@@ -65,6 +68,7 @@ struct HeaderSendControl: View {
         Button {
             NSApp.keyWindow?.focusViewport()
             guard plateProblem == nil else { return }
+            if resinMissing { chooseResin(); return }
             send()
         } label: {
             Label("Send to printer", systemImage: "paperplane")
@@ -73,11 +77,11 @@ struct HeaderSendControl: View {
                 .frame(height: height)
         }
         .buttonStyle(SurfaceButtonStyle(cornerRadius: HeaderControlMetrics.cornerRadius, selected: true, accented: true))
-        // Dimmed when the plate can't go yet; the tooltip says why.
-        .opacity(plateProblem == nil ? 1 : 0.4)
+        // Dimmed when the plate can't go yet or has no resin; the tooltip says why, and a missing resin opens its picker.
+        .opacity(plateProblem == nil && !resinMissing ? 1 : 0.4)
         // Sending over Wi-Fi isn't built yet, so for now this ends in saving a print file.
-        .help(plateProblem ?? "Check the plate, then send it. For now this saves a print file to copy to the printer.")
-        .accessibilityHint(plateProblem ?? "")
+        .help(plateProblem ?? (resinMissing ? "Choose resin" : "Check the plate, then send it. For now this saves a print file to copy to the printer."))
+        .accessibilityHint(plateProblem ?? (resinMissing ? "Choose resin first" : ""))
     }
 
     // MARK: Status

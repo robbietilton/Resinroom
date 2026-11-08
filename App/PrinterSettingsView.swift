@@ -88,6 +88,13 @@ struct NativePrinterSelector: NSViewRepresentable {
     let printer: PrinterLink
     let manage: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+    /// Fits what the selector shows, including the debug switcher's stand-ins.
+    static func width(store: PrinterStore, fontSize: CGFloat) -> CGFloat {
+        let override = store.status.debug.selectorOverride
+        let missing = override == nil ? store.selected == nil : store.status.debug == .noPrinter
+        return PrinterSelectorCell.controlWidth(for: override?.name ?? store.selected?.name ?? "Add printer",
+                                                fontSize: fontSize, missing: missing)
+    }
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = PrinterSelectorButton(frame:.zero,pullsDown:true)
         let cell = PrinterSelectorCell(textCell:"",pullsDown:true)
@@ -96,14 +103,14 @@ struct NativePrinterSelector: NSViewRepresentable {
         return button
     }
     func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSPopUpButton,context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? PrinterSelectorCell.controlWidth(for: store.selected?.name ?? "Add printer",
-                                                                          fontSize: 16 + interfaceSize.extra),
+        CGSize(width: proposal.width ?? Self.width(store: store, fontSize: 16 + interfaceSize.extra),
                height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
     }
     func updateNSView(_ button: NSPopUpButton,context: Context) {
         context.coordinator.parent = self
         guard let cell = button.cell as? PrinterSelectorCell else { return }
         cell.printerName = store.selected?.name ?? "Add printer"
+        cell.missing = store.selected == nil
         cell.fontSize = 16 + interfaceSize.extra
         switch printer.phase {
         case .off: cell.dotColor = .secondaryLabelColor
@@ -114,6 +121,7 @@ struct NativePrinterSelector: NSViewRepresentable {
         if printer.isOffline { cell.dotColor = .secondaryLabelColor }
         if let override = store.status.debug.selectorOverride {
             cell.printerName = override.name; cell.dotColor = override.dot
+            cell.missing = store.status.debug == .noPrinter
         }
         button.setAccessibilityLabel("\(cell.printerName), \(printer.statusText). Printer selector")
         button.needsDisplay = true
@@ -178,15 +186,30 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
     private static let statusGap: CGFloat = 8
     private static let statusDiameter: CGFloat = 6
     private static var horizontalChrome: CGFloat { leadingPadding+trailingPadding+statusGap+statusDiameter }
+    /// With no printer: "Add printer" in the yellow of other unfilled must-haves (like Choose resin), no dot.
+    private static let missingPadding: CGFloat = 14
     var printerName = ""
+    var missing = false
     var fontSize: CGFloat = 16
     var dotColor: NSColor = .secondaryLabelColor
     var isHovered = false
-    static func controlWidth(for name: String, fontSize: CGFloat) -> CGFloat {
+    static func controlWidth(for name: String, fontSize: CGFloat, missing: Bool = false) -> CGFloat {
         let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:fontSize,weight:.medium)]).width
-        return min(222,ceil(width)+horizontalChrome)
+        return min(222,ceil(width)+(missing ? 2*missingPadding : horizontalChrome))
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
+        if missing {
+            NSColor.systemYellow.withAlphaComponent(isHighlighted ? 0.24 : (isHovered ? 0.18 : 0.12)).setFill()
+            if let context = NSGraphicsContext.current?.cgContext {
+                context.addPath(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous).path(in:rect).cgPath)
+                context.fillPath()
+            }
+            let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:fontSize,weight:.medium),
+                .foregroundColor:NSColor.systemYellow])
+            let size = text.size()
+            text.draw(at:NSPoint(x:rect.minX+Self.missingPadding,y:rect.midY-size.height/2))
+            return
+        }
         if isHovered || isHighlighted {
             (AppTheme.isLight ? NSColor(calibratedWhite: isHighlighted ? 0.82 : 0.90, alpha: 1) : NSColor(calibratedWhite: isHighlighted ? 0.14 : 0.10, alpha: 1)).setFill()
             if let context = NSGraphicsContext.current?.cgContext {
