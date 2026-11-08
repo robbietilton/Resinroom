@@ -49,6 +49,8 @@ struct LayerBar: View {
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 guard count > 1 else { return }
                 preview.setCut(layer(at: value.location.y, span: span, count: count))
+            }.onEnded { _ in
+                NSApp.keyWindow?.focusViewport() // So the arrow keys and Esc work straight after dragging.
             })
             .allowsHitTesting(count > 1)
         }

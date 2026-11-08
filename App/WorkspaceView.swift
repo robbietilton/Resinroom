@@ -67,6 +67,8 @@ struct WorkspaceView: View {
     private var showsTransformGuide: Bool {
         workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil && !layerCut
     }
+    /// While cut at a layer, the corner that shows a tool's keys shows the layer and its keys instead.
+    private var showsLayerGuide: Bool { layerCut && preview.layerCount > 0 }
     /// The model is cut at a layer from the layer bar. Editing waits until the cut is lifted.
     /// An opened print file always shows its current layer, since it has no parts to show.
     private var layerCut: Bool {
@@ -210,6 +212,14 @@ struct WorkspaceView: View {
                     }
                     if showsTransformGuide {
                         TransformKeyGuide(tool: workspace.tool, instant: workspace.instantTransformActive)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
+                            .padding(viewportCornerInset)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .allowsHitTesting(false)
+                    }
+                    if showsLayerGuide {
+                        LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount,
+                                      height: preview.height(of: preview.layerIndex), closesFile: viewingFile)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -616,7 +626,7 @@ struct WorkspaceView: View {
 
     private func bottomOverlayClearance(onRight: Bool) -> CGFloat {
         let height = onRight ? (workspace.visibleObjects.isEmpty ? 0 : estimateHeight)
-                             : (showsTransformGuide ? guideHeight : 0)
+                             : (showsTransformGuide || showsLayerGuide ? guideHeight : 0)
         return height > 0 ? height + viewportCornerInset : 0
     }
 
@@ -1191,8 +1201,17 @@ private struct TransformKeyGuide: View {
             }
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
-    /// Key caps share one column width, so the labels line up down the stack.
     private func hint(_ keys: [String],_ title: String) -> some View {
+        KeyHint(keys: keys, title: title, keyColumn: instant ? 54 : nil)
+    }
+}
+
+/// Key caps share one column width, so the labels line up down the stack.
+private struct KeyHint: View {
+    let keys: [String]
+    let title: String
+    var keyColumn: CGFloat?
+    var body: some View {
         HStack(spacing:8) {
             HStack(spacing:3) {
                 ForEach(Array(keys.enumerated()),id:\.offset) { _,key in
@@ -1200,9 +1219,32 @@ private struct TransformKeyGuide: View {
                         .padding(.horizontal,4).frame(minWidth:16,minHeight:16)
                         .background(Color.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:4))
                 }
-            }.frame(minWidth:instant ? 54 : nil,alignment:.leading)
+            }.frame(minWidth:keyColumn,alignment:.leading)
             Text(title)
         }
+    }
+}
+
+/// Which layer the model is cut at, and the keys that work there. Layers count from 1, height from the plate.
+private struct LayerKeyGuide: View {
+    let layer: Int
+    let count: Int
+    let height: Double?
+    let closesFile: Bool
+    @ObservedObject private var shortcuts = ShortcutSettings.shared
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:5) {
+                Text("Layer \((layer + 1).formatted()) / \(count.formatted())").foregroundStyle(AppTheme.label)
+                if let height {
+                    Text("· \(height.formatted(.number.precision(.fractionLength(2)))) mm")
+                }
+            }
+            .monospacedDigit()
+            let keys = [shortcuts.binding(.nextLayer), shortcuts.binding(.previousLayer)].compactMap { $0?.display }
+            if !keys.isEmpty { KeyHint(keys: keys, title: "Step layers", keyColumn: 40) }
+            KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: 40)
+        }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
 }
 
