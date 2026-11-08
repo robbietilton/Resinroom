@@ -2291,3 +2291,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): Add printer: the Change button uses the solid grey dialog style. Printer addresses must have four dotted parts; `IPv4Address` alone accepted shorthand like "1".
 - 2026-11-08 (Claude): Confirm buttons have a clearer hover: Dark rests at 222, hovers at 255, presses at 195; Light hovers at 70.
 - 2026-11-08 (Claude): Dark confirm buttons rest at 235 and press at 204; hover stays pure white.
+- 2026-11-08 (Claude): Light confirm buttons hover at 60.
