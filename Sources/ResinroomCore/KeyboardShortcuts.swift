@@ -22,7 +22,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .cameraFront: "Front view"; case .cameraRight: "Right view"; case .cameraTop: "Top view"; case .projection: "Perspective / orthographic"
         case .xray: "Toggle X-Ray"
         case .duplicate: "Duplicate selected"; case .deleteSelection: "Delete selected"; case .previousLayer: "Previous layer"; case .nextLayer: "Next layer"
-        case .previousIssue: "Previous issue"; case .nextIssue: "Next issue"; case .toggleIssueMarks: "Show / hide issue marks"
+        case .previousIssue: "Previous layer with an issue"; case .nextIssue: "Next layer with an issue"; case .toggleIssueMarks: "Show / hide issue marks"
         case .importModel: "Import model"; case .openProject: "Open project"; case .saveProject: "Save project"; case .saveAs: "Save project as"
         case .exportPrint: "Export print file"; case .openPrint: "Open print file"; case .undo: "Undo"; case .redo: "Redo"
         }

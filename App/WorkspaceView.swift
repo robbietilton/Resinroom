@@ -37,8 +37,6 @@ struct WorkspaceView: View {
     @State private var exportCheckOpen = false
     /// The issue the Objects pill last went to, so the next click moves on.
     @State private var issueCursor: (part: UUID, index: Int)?
-    /// The issue picked with the arrows or a click, while the cut stays on its layer. Hovering a mark shows that one instead.
-    @State private var activeIssueID: String?
     @State private var hoveredIssueID: String?
     @State private var issueMarksHidden = false
     @State private var priceText = ""
@@ -83,8 +81,8 @@ struct WorkspaceView: View {
     private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
     private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
 
-    /// Messages at the bottom of the 3D view sit above the issue bar when it's there.
-    private var prepareMessageBottomInset: CGFloat { shownIssue(in: plateChecks) != nil ? 84 : 50 }
+    /// Messages at the bottom of the 3D view sit above a hovered issue's text.
+    private var prepareMessageBottomInset: CGFloat { hoveredIssueID != nil ? 84 : 50 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -195,14 +193,17 @@ struct WorkspaceView: View {
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
                                   onStepLayer: { preview.step($0) },
-                                  onStepIssue: { stepIssue($0) },
+                                  onStepIssue: { direction in
+                                      if let layer = PlateChecks.issueLayer(from: preview.layerIndex, direction: direction, in: plateChecks) {
+                                          preview.setCut(layer)
+                                      }
+                                  },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: check.id, point: check.point, isError: check.isError,
                                                        layers: check.layers,
                                                        outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
-                                  activeIssue: shownIssue(in: plateChecks)?.id,
                                   issueMarksHidden: issueMarksHidden && layerCut,
                                   onSelectIssue: { id in
                                       if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
@@ -242,9 +243,10 @@ struct WorkspaceView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             .allowsHitTesting(false)
                     }
-                    if let bar = issueBarContent(plateChecks) {
-                        bar.padding(.bottom, viewportCornerInset - 8)
+                    if let check = plateChecks.first(where: { $0.id == hoveredIssueID }) {
+                        IssueHoverText(check: check).padding(.bottom, viewportCornerInset - 8)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .allowsHitTesting(false)
                     }
                     if workspace.showExternalPrint { printFileBanner }
                     if showsPlateTools {
@@ -274,7 +276,7 @@ struct WorkspaceView: View {
                     } else if let notice = workspace.operationNotice {
                         Text(notice.text).interfaceFont(12)
                             .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
-                            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, shownIssue(in: plateChecks) != nil ? 84 : 12)
+                            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, hoveredIssueID != nil ? 84 : 12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .onDisappear {
                                 if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
@@ -315,7 +317,7 @@ struct WorkspaceView: View {
             await refreshPrepareEstimate()
         }
         .onChange(of: layerCut) { _, cut in
-            if !cut { activeIssueID = nil; hoveredIssueID = nil; issueMarksHidden = false }
+            if !cut { issueMarksHidden = false }
         }
         .onChange(of: currentEstimateValues, initial: true) { _, values in
             lastEstimateValues = estimateValues(retaining: values)
@@ -420,42 +422,7 @@ struct WorkspaceView: View {
         preview.isOpening || preview.isChecking || (!viewingFile && !preview.matches(workspace.plateRevision))
     }
 
-    /// What the issue bar describes: the mark under the pointer, else the one picked on this layer, else this layer's worst.
-    private func shownIssue(in checks: [PlateCheck]) -> PlateCheck? {
-        if let hovered = checks.first(where: { $0.id == hoveredIssueID }) { return hovered }
-        return issueAtCut(in: checks)
-    }
-
-    private func issueAtCut(in checks: [PlateCheck]) -> PlateCheck? {
-        guard layerCut else { return nil }
-        let here = checks.filter { $0.layers?.contains(preview.layerIndex) == true }
-        return here.first { $0.id == activeIssueID } ?? here.first(where: \.isError) ?? here.first
-    }
-
-    private func stepIssue(_ direction: Int) {
-        let checks = plateChecks
-        guard let next = PlateChecks.stepped(from: issueAtCut(in: checks)?.id, layer: preview.layerIndex, direction: direction, in: checks),
-              let layer = next.layer else { return }
-        activeIssueID = next.id; hoveredIssueID = nil
-        preview.setCut(layer)
-    }
-
-    private func issueBarContent(_ checks: [PlateCheck]) -> IssueBar? {
-        guard let check = shownIssue(in: checks) else { return nil }
-        let list = checks.filter { $0.layer != nil }
-        let current = issueAtCut(in: checks)?.id
-        func canStep(_ direction: Int) -> Bool {
-            PlateChecks.stepped(from: current, layer: preview.layerIndex, direction: direction, in: checks) != nil
-        }
-        return IssueBar(check: check, position: (list.firstIndex { $0.id == check.id } ?? 0) + 1, total: list.count,
-                        canStepDown: canStep(-1), canStepUp: canStep(1)) { direction in
-            stepIssue(direction)
-            NSApp.keyWindow?.focusViewport() // So the keys keep working after clicking an arrow.
-        }
-    }
-
     private func focus(_ check: PlateCheck) {
-        activeIssueID = check.id; hoveredIssueID = nil
         if let layer = check.layer { preview.setCut(layer) }
         else {
             preview.setCut(nil)
@@ -1324,48 +1291,24 @@ private struct LayerKeyGuide: View {
     }
 }
 
-/// What's wrong at the mark being looked at, docked at the bottom of the 3D view so it never covers the model. The arrows
-/// step through every issue on the plate, moving to its layer.
-private struct IssueBar: View {
+/// What's wrong at the hovered mark, at the bottom of the 3D view and only as wide as its text.
+private struct IssueHoverText: View {
     let check: PlateCheck
-    let position: Int
-    let total: Int
-    let canStepDown: Bool
-    let canStepUp: Bool
-    let step: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Circle().fill(Color(nsColor: check.isError ? .systemRed : .systemYellow)).frame(width: 7, height: 7)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             VStack(alignment: .leading, spacing: 1) {
-                Text(check.title).interfaceFont(13, weight: .medium).lineLimit(1)
-                Text(check.advice).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading) // A steady width, so the arrows stay put while stepping.
-            if total > 1 {
-                Text("\(position) of \(total)").interfaceFont(12).monospacedDigit().foregroundStyle(AppTheme.secondaryLabel)
-                    .fixedSize().padding(.leading, 6)
-                HStack(spacing: 2) {
-                    arrow("chevron.up", direction: 1, enabled: canStepUp, label: "Next issue")
-                    arrow("chevron.down", direction: -1, enabled: canStepDown, label: "Previous issue")
-                }
+                Text(check.title).interfaceFont(12, weight: .medium)
+                Text(check.advice).interfaceFont(11.5).foregroundStyle(AppTheme.secondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, 14).padding(.trailing, total > 1 ? 8 : 14).padding(.vertical, 9)
-        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(AppTheme.propertySeparator, lineWidth: 1))
-        .frame(maxWidth: 520)
-        .padding(.horizontal, 12)
-    }
-
-    private func arrow(_ symbol: String, direction: Int, enabled: Bool, label: String) -> some View {
-        Button { step(direction) } label: {
-            Image(systemName: symbol).interfaceFont(11, weight: .semibold).frame(width: 26, height: 26).contentShape(Rectangle())
-        }
-        .buttonStyle(SurfaceButtonStyle(background: .clear, cornerRadius: 8))
-        .disabled(!enabled).opacity(enabled ? 1 : 0.35)
-        .help(label).accessibilityLabel(label)
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AppTheme.propertySeparator, lineWidth: 1))
+        .frame(maxWidth: 300)
     }
 }
 

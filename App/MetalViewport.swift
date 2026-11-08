@@ -26,9 +26,8 @@ struct MetalViewport: NSViewRepresentable {
     var onExitCut: (() -> Void)? = nil
     var onStepLayer: ((Int) -> Void)? = nil
     var onStepIssue: ((Int) -> Void)? = nil
-    /// Issue marks on the model: a dot, opening to a ring at the cut layer. The issue bar says what each one is.
+    /// Issue marks on the model: a dot, opening to an X at the cut layer. Hovering one says what it is.
     var issueMarks: [IssueMark] = []
-    var activeIssue: String? = nil
     var issueMarksHidden = false
     var onSelectIssue: ((String) -> Void)? = nil
     var onHoverIssue: ((String?) -> Void)? = nil
@@ -50,7 +49,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.cutLayer = clipHeight != nil ? cutLayer : nil
         view.issueOverlay.cutHeight = clipHeight
         view.issueOverlay.marks = issueMarks
-        view.issueOverlay.active = activeIssue
         view.issueOverlay.isHidden = issueMarksHidden
         view.issueOverlay.onSelect = onSelectIssue
         view.issueOverlay.onHover = onHoverIssue
@@ -1182,19 +1180,28 @@ struct IssueMark: Equatable {
 }
 
 /// Issue marks over the 3D view, placed in the same screen update as each frame so they stay glued to the model.
-/// A mark is a small dot; hovering or stepping to it highlights it and the issue bar describes it; clicking goes to it.
-/// When the model is cut at a mark's layer the dot opens to a ring around the spot, so what's there stays visible;
+/// A mark is a small dot; hovering highlights it and shows what's wrong; clicking goes to it. When the model is cut at
+/// a mark's layer the dot opens to an X with a clear centre, so what's at the spot stays visible;
 /// marks above the cut are hidden with the part they sit on.
 final class IssueMarksOverlay: NSView {
     var marks: [IssueMark] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
-    var cutLayer: Int? { didSet { if cutLayer != oldValue { needsDisplay = true } } }
+    var cutLayer: Int? {
+        didSet {
+            guard cutLayer != oldValue else { return }
+            needsDisplay = true
+            // Stepping layers can take a mark out from under a resting pointer. Not during SwiftUI's update.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let hovered = self.hovered, !self.shown.contains(where: { $0.id == hovered }) else { return }
+                self.hovered = nil
+            }
+        }
+    }
     var cutHeight: Float?
-    var active: String? { didSet { if active != oldValue { needsDisplay = true } } }
     var onSelect: ((String) -> Void)?
     var onHover: ((String?) -> Void)?
     private var positions: [String: NSPoint] = [:]
     private var outlines: [String: [[NSPoint]]] = [:]
-    private var hovered: String? { didSet { if hovered != oldValue { onHover?(hovered) } } }
+    private var hovered: String? { didSet { if hovered != oldValue { needsDisplay = true; onHover?(hovered) } } }
     private static let radius: CGFloat = 6
 
     override var isOpaque: Bool { false }
@@ -1220,7 +1227,7 @@ final class IssueMarksOverlay: NSView {
 
     private func mark(at point: NSPoint) -> IssueMark? {
         shown.reversed().first { mark in
-            guard mark.point != nil, let p = positions[mark.id] else { return false }
+            guard let p = positions[mark.id] else { return false }
             return hypot(p.x - point.x, p.y - point.y) <= Self.radius + 4
         }
     }
@@ -1253,27 +1260,28 @@ final class IssueMarksOverlay: NSView {
                     let path = NSBezierPath(); path.move(to: line[0]); line.dropFirst().forEach { path.line(to: $0) }
                     path.lineCapStyle = .round; path.lineJoinStyle = .round
                     if mark.dashed { path.setLineDash([6, 5], count: 2, phase: 0) }
-                    let width: CGFloat = mark.id == active ? 3 : 2
+                    let width: CGFloat = mark.id == hovered ? 3 : 2
                     NSColor.black.withAlphaComponent(0.5).setStroke(); path.lineWidth = width + 2; path.stroke()
                     color(mark).setStroke(); path.lineWidth = width; path.stroke()
                 }
-                continue
             }
-            guard let p = positions[mark.id] else { continue }
-            let isActive = mark.id == active
+            guard let p = positions[mark.id] else { continue } // Marks made of lines have an X at their anchor to hover.
+            let isHovered = mark.id == hovered
             func circle(_ radius: CGFloat) -> NSBezierPath {
                 NSBezierPath(ovalIn: NSRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
             }
             if atCut(mark) {
-                let ring = circle(isActive ? 10 : 8), width: CGFloat = isActive ? 2.5 : 1.75
-                if isActive { color(mark).withAlphaComponent(0.22).setFill(); ring.fill() }
-                NSColor.black.withAlphaComponent(0.6).setStroke(); ring.lineWidth = width + 2.5; ring.stroke()
-                color(mark).setStroke(); ring.lineWidth = width; ring.stroke()
-                let center = circle(isActive ? 2.5 : 2)
-                color(mark).setFill(); center.fill()
-                NSColor.black.withAlphaComponent(0.7).setStroke(); center.lineWidth = 1; center.stroke()
+                let outer: CGFloat = isHovered ? 7.5 : 6, inner: CGFloat = 2.5, width: CGFloat = isHovered ? 3 : 2.4
+                let x = NSBezierPath()
+                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] as [(CGFloat, CGFloat)] {
+                    x.move(to: NSPoint(x: p.x + sx * outer, y: p.y + sy * outer))
+                    x.line(to: NSPoint(x: p.x + sx * inner, y: p.y + sy * inner))
+                }
+                x.lineCapStyle = .round
+                NSColor.black.withAlphaComponent(0.6).setStroke(); x.lineWidth = width + 2.6; x.stroke()
+                color(mark).setStroke(); x.lineWidth = width; x.stroke()
             } else {
-                let dot = circle(Self.radius + (isActive ? 1.5 : 0))
+                let dot = circle(Self.radius + (isHovered ? 1.5 : 0))
                 color(mark).setFill(); dot.fill()
                 NSColor.black.withAlphaComponent(0.7).setStroke(); dot.lineWidth = 1.5; dot.stroke()
             }
