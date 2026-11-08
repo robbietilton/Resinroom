@@ -480,7 +480,7 @@ struct WorkspaceView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                checkButton("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
+                checkButton("Cancel", plain: true) { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 if checks.isEmpty {
                     checkButton(workspace.exportIsSend ? "Send…" : "Export…", primary: true) { exportAfterCheck = true; exportCheckOpen = false }
                         .keyboardShortcut(.defaultAction)
@@ -497,16 +497,16 @@ struct WorkspaceView: View {
         .background(AppTheme.panelBackground)
     }
 
-    /// The main action is the light button from the save dialog; the others are solid grey with bright text.
-    private func checkButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+    /// The main action is the light button from the save dialog; Cancel is plain text, and any other is solid grey.
+    private func checkButton(_ title: String, primary: Bool = false, plain: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
                 .foregroundStyle(primary ? AppTheme.primaryLabel : AppTheme.label)
                 .padding(.horizontal, 13).frame(height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlPressed, cornerRadius: 9, selected: primary,
-                                        hoverBackground: AppTheme.controlSelection, primary: primary))
+        .buttonStyle(SurfaceButtonStyle(background: plain ? .clear : AppTheme.controlPressed, cornerRadius: 9, selected: primary,
+                                        hoverBackground: plain ? AppTheme.controlPressed : AppTheme.controlSelection, primary: primary))
     }
 
     private func checkPlace(_ group: [PlateCheck]) -> String {
