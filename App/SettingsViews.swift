@@ -94,7 +94,7 @@ struct AppearanceSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Appearance").interfaceFont(20, weight: .semibold)
             SettingsSection(title: "Color mode") {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(AppAppearance.allCases) { mode in
                         ColorModeChoice(mode: mode, selected: settings.mode == mode) { settings.mode = mode }
                     }
@@ -111,46 +111,68 @@ struct AppearanceSettingsView: View {
     }
 }
 
-/// A small picture of the app in a colour mode's own colours, whichever mode is on now, with its name underneath.
+/// A selected cube on the plate in a colour mode's own colours, whichever mode is on now, with its name underneath.
 private struct ColorModeChoice: View {
     let mode: AppAppearance
     let selected: Bool
     let action: () -> Void
     @State private var hovering = false
 
-    private var title: String { mode == .dark ? "Dark (Default)" : mode.title }
-    private var colors: (background: UInt32, panel: UInt32, selection: UInt32) {
-        switch mode {
-        case .dark: (0x000000, 0x1D1D1F, 0xCFCFD4)
-        case .light: (0xF4F4F4, 0xFFFFFF, 0x007AFF)
-        case .nerv: (0x050200, 0x3A1D04, 0xFFCC00)
-        }
+    private struct Palette {
+        let top, bottom, plate, grid, edge, front, selection, cubeTop, cubeLeft, cubeRight: Color
     }
     private func color(_ n: UInt32) -> Color { Color(red: Double((n>>16)&255)/255, green: Double((n>>8)&255)/255, blue: Double(n&255)/255) }
+    private var palette: Palette {
+        switch mode {
+        case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
+                          selection: color(0xCFCFD4), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
+        case .light: .init(top: color(0xF5F5F5), bottom: color(0xD6D6D6), plate: color(0xC7C7C7), grid: color(0x969696), edge: color(0x6B6B6B), front: color(0x0D0D0D),
+                           selection: color(0x007AFF), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
+        case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
+                          selection: color(0xFFCC00), cubeTop: color(0xCBA878), cubeLeft: color(0x8A6C45), cubeRight: color(0x6D5434))
+        }
+    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous), colors = palette
         Button(action: action) {
-            VStack(spacing: 4) {
-                ZStack(alignment: .topLeading) {
-                    color(colors.background)
-                    color(colors.panel).frame(width: 15)
-                    Rectangle().fill(Color(white: 0.6)).frame(width: 13, height: 13)
-                        .overlay(Rectangle().strokeBorder(color(colors.selection), lineWidth: 1.5))
-                        .offset(x: 28, y: 12)
+            VStack(spacing: 0) {
+                Canvas { context, size in
+                    func at(_ u: CGFloat, _ v: CGFloat, lift: CGFloat = 0) -> CGPoint { CGPoint(x: 48 + (u - v) * 19, y: 34 + (u + v) * 9.5 - lift) }
+                    func polygon(_ points: [CGPoint]) -> Path { var path = Path(); path.addLines(points); path.closeSubpath(); return path }
+                    context.fill(Path(CGRect(origin: .zero, size: size)),
+                                 with: .linearGradient(Gradient(colors: [colors.top, colors.bottom]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                    let plate = polygon([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)])
+                    context.fill(plate, with: .color(colors.plate))
+                    for step in stride(from: CGFloat(-1), through: 1, by: 0.25) {
+                        var lines = Path()
+                        lines.move(to: at(step, -1)); lines.addLine(to: at(step, 1))
+                        lines.move(to: at(-1, step)); lines.addLine(to: at(1, step))
+                        context.stroke(lines, with: .color(colors.grid), lineWidth: 0.35)
+                    }
+                    context.stroke(plate, with: .color(colors.edge), lineWidth: 0.7)
+                    var front = Path(); front.move(to: at(-1, 1)); front.addLine(to: at(1, 1))
+                    context.stroke(front, with: .color(colors.front), lineWidth: 1.1)
+                    let r: CGFloat = 0.34, tall: CGFloat = 15
+                    context.fill(polygon([at(-r, r), at(r, r), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeLeft))
+                    context.fill(polygon([at(r, -r), at(r, r), at(r, r, lift: tall), at(r, -r, lift: tall)]), with: .color(colors.cubeRight))
+                    context.fill(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeTop))
+                    context.stroke(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, -r), at(r, r), at(-r, r), at(-r, r, lift: tall)]),
+                                   with: .color(colors.selection), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
                 }
-                .frame(width: 58, height: 38)
+                .frame(width: 96, height: 64)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
-                Text(title).interfaceFont(11, weight: selected ? .medium : nil)
+                Text(mode.title).interfaceFont(11, weight: selected ? .medium : nil)
                     .foregroundStyle(selected ? AppTheme.label : AppTheme.secondaryLabel)
-                    .fixedSize()
+                    .padding(.top, 5)
+                if mode == .dark { Text("Default").interfaceFont(10.5).foregroundStyle(AppTheme.secondaryLabel) }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(title)
+        .accessibilityLabel(mode == .dark ? "Dark, default" : mode.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

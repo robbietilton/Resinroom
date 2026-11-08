@@ -618,8 +618,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let discardAndQuit = Notification.Name("com.robbietilton.Resinroom.discardAndQuit")
     private var discarding = false
 
+    func applicationWillFinishLaunching(_ notification: Notification) { EditMenuCleanup.start() }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        EditMenuCleanup.start()
         // Apply the bundled artwork directly; development builds can retain a stale Dock icon.
         if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: url) {
@@ -892,18 +893,20 @@ private struct SidebarEdge: View {
 }
 
 /// macOS adds Writing Tools, AutoFill, Dictation and Emoji & Symbols to any Edit menu, and adds them back when the
-/// menu is rebuilt, so they're taken off whenever the Edit menu gains items.
+/// menu is rebuilt. Dictation and Emoji are turned off before the menu exists. The rest are taken off after every pass
+/// of the event loop and just before a menu opens, so they're gone before anyone can see them.
 @MainActor
 enum EditMenuCleanup {
     private static let titles: Set<String> = ["Writing Tools", "AutoFill", "Start Dictation…", "Start Dictation...", "Emoji & Symbols"]
     private static let actions: Set<String> = ["startDictation:", "orderFrontCharacterPalette:"]
 
     static func start() {
-        NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { note in
-            guard (note.object as? NSMenu)?.title == "Edit" else { return }
-            DispatchQueue.main.async { prune() } // Not while AppKit is still adding items.
+        UserDefaults.standard.register(defaults: ["NSDisabledDictationMenuItem": true, "NSDisabledCharacterPaletteMenuItem": true])
+        for name in [NSApplication.didUpdateNotification, NSMenu.didBeginTrackingNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                MainActor.assumeIsolated { prune() }
+            }
         }
-        prune()
     }
 
     private static func prune() {
