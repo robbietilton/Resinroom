@@ -278,6 +278,8 @@ final class PrintPreview: ObservableObject {
         let file = file, plate = plate, area = detailArea, plateSize = aspect
         rendering = true
         let index = layerIndex, revision = generation
+        // The background check already found this layer's islands, so it's red from its first frame.
+        let hasIslands = issues.contains { $0.layer == index && $0.message.contains("unsupported island") }
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], CGImage?, CGRect?), Error> in
                 Result {
@@ -290,8 +292,9 @@ final class PrintPreview: ObservableObject {
                         try Self.sharpLayer(index, area: $0, plate: plate, full: full,
                                             plateWidth: Double(plateSize.width), plateHeight: Double(plateSize.height))
                     }
-                    let detail = sharp.flatMap(Self.opaqueImage)
-                    return (Self.image(raster), raster.litPixels, raster.basicIssues, detail, detail == nil ? nil : area)
+                    let islands = hasIslands ? try IslandAnalysis.inspect(raster, previous: index == 0 ? nil : try Self.coarseLayer(index - 1, plate: plate, file: file)) : nil
+                    let detail = sharp.flatMap { sharp in area.flatMap { Self.detailImage(sharp, area: $0, coarse: raster, islands: islands) } }
+                    return (Self.image(raster, islands: islands?.mask ?? []), raster.litPixels, raster.basicIssues, detail, detail == nil ? nil : area)
                 }
             }.value
             rendering = false
@@ -345,19 +348,7 @@ final class PrintPreview: ObservableObject {
             if let area {
                 guard let sharp = try Self.sharpLayer(index, area: area, plate: plate, full: full,
                                                       plateWidth: Double(plateSize.width), plateHeight: Double(plateSize.height)) else { return nil }
-                if islands.count == 0 {
-                    detail = Self.opaqueImage(sharp)
-                } else {
-                    // Islands were found on the coarse layer; carry them over so they stay red here too.
-                    let columnMap = (0..<sharp.width).map { min(Int((area.minX + (Double($0) + 0.5) / Double(sharp.width) * area.width) * Double(raster.width)), raster.width - 1) }
-                    var mask = [UInt8](repeating: 0, count: sharp.width * sharp.height)
-                    for y in 0..<sharp.height {
-                        let cy = min(Int((area.minY + (Double(y) + 0.5) / Double(sharp.height) * area.height) * Double(raster.height)), raster.height - 1)
-                        let coarseRow = cy * raster.width, row = y * sharp.width
-                        for x in 0..<sharp.width { mask[row + x] = islands.mask[coarseRow + columnMap[x]] }
-                    }
-                    detail = Self.image(sharp, islands: mask, opaque: true)
-                }
+                detail = Self.detailImage(sharp, area: area, coarse: raster, islands: islands)
             }
             return (islands.count > 0 ? Self.image(raster, islands: islands.mask) : nil, raster.litPixels,
                     warnings, locations, detail, detail == nil ? nil : area)
@@ -399,6 +390,19 @@ final class PrintPreview: ObservableObject {
     }
 
     /// Unlit pixels are transparent: the 3D view's cut face uses that to leave out empty areas.
+    /// The sharp image of the zoomed area. Islands were found on the coarse layer; carry them over so they stay red here too.
+    nonisolated private static func detailImage(_ sharp: LayerRaster, area: CGRect, coarse: LayerRaster, islands: IslandAnalysis?) -> CGImage? {
+        guard let islands, islands.count > 0 else { return opaqueImage(sharp) }
+        let columnMap = (0..<sharp.width).map { min(Int((area.minX + (Double($0) + 0.5) / Double(sharp.width) * area.width) * Double(coarse.width)), coarse.width - 1) }
+        var mask = [UInt8](repeating: 0, count: sharp.width * sharp.height)
+        for y in 0..<sharp.height {
+            let cy = min(Int((area.minY + (Double(y) + 0.5) / Double(sharp.height) * area.height) * Double(coarse.height)), coarse.height - 1)
+            let coarseRow = cy * coarse.width, row = y * sharp.width
+            for x in 0..<sharp.width { mask[row + x] = islands.mask[coarseRow + columnMap[x]] }
+        }
+        return image(sharp, islands: mask, opaque: true)
+    }
+
     nonisolated private static func image(_ raster: LayerRaster, islands: [UInt8] = [], opaque: Bool = false) -> CGImage? {
         var pixels = [UInt8](repeating: 0,count: raster.pixels.count*4)
         raster.pixels.withUnsafeBufferPointer { source in
