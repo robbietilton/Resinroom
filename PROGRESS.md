@@ -2268,3 +2268,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): Island faces at the cut are dark red instead of pink so the red mark reads on them; red halos are slightly stronger. Trying this before a lighter pink (option B); colour not checked by me.
 - 2026-11-08 (Claude): Island faces at the cut tried as a lighter pink in place of dark red, with the red halo back to its normal strength.
 - 2026-11-08 (Claude): Layers the background check already found islands on are tinted on their first render instead of after the settle pause, so stepping onto one no longer flashes (`PrintPreview.detailImage` shared by both passes). Island pink is slightly darker. A layer not yet reached by the background check still tints after settling.
+- 2026-11-08 (Claude): Island faces at the cut set to shader red (0.83, 0, 0), aiming for about 220, 54, 54 on screen.
