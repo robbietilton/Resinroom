@@ -45,7 +45,10 @@ final class PrinterStore: ObservableObject {
     }
 
     static func validate(host: String) -> String? {
-        IPv4Address(host.trimmingCharacters(in: .whitespaces)) == nil ? "Enter the IPv4 address shown on the printer, like 192.168.1.50." : nil
+        // IPv4Address alone also accepts shorthand like "1" (0.0.0.1), which is never what's on the printer's screen.
+        let address = host.trimmingCharacters(in: .whitespaces)
+        return address.split(separator: ".", omittingEmptySubsequences: false).count == 4 && IPv4Address(address) != nil
+            ? nil : "Enter the IPv4 address shown on the printer, like 192.168.1.50."
     }
 
     /// Adds a printer, selects it, and connects (the user just asked for it).

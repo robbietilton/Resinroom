@@ -2163,7 +2163,7 @@ struct PrinterSheet: View {
                     ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
                     VStack(alignment: .leading) { Text(model.rawValue).font(.headline); Text(model.details).font(.caption).foregroundStyle(.secondary) }
                     Spacer()
-                    if editing == nil { Button("Change") { self.model = nil } }
+                    if editing == nil { DialogActionButton(title: "Change") { self.model = nil } }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("On the printer").font(.headline)
