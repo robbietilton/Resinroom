@@ -1949,19 +1949,23 @@ struct HeaderPrinterControl: View {
                 VStack(spacing: 0) {
                     ForEach(store.printers) { config in printerRow(config, height: rowHeight) }
                 }
-                .padding(4)
+                .padding(Self.inset)
                 AppTheme.propertySeparator.frame(height: 1)
             }
             Button { isOpen = false; openSettings() } label: {
                 Text("Manage printers…").frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8).frame(height: rowHeight)
+                    .padding(.horizontal, 10).frame(height: rowHeight)
             }
-            .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
-            .padding(4)
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius))
+            .padding(Self.inset)
         }
         .interfaceFont(12)
-        .frame(width: 280)
+        .frame(minWidth: 180)
+        .fixedSize() // As wide as the longest row, not a fixed width.
     }
+
+    /// Rows sit concentric with the popover's rounded corners: its radius minus the inset.
+    private static let inset: CGFloat = 6, rowRadius: CGFloat = 10
 
     /// Pick a printer. Connecting is the header's job.
     private func printerRow(_ config: PrinterConfig, height: CGFloat) -> some View {
@@ -1979,9 +1983,9 @@ struct HeaderPrinterControl: View {
                         .foregroundStyle(AppTheme.secondaryLabel).lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8).frame(height: height)
+                .padding(.horizontal, 10).frame(height: height)
             }
-            .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius, selected: selected))
             .help(selected ? "" : "Use this printer")
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
