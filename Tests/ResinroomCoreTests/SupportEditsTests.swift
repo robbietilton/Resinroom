@@ -220,7 +220,9 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertEqual(both.supports,one.supports*2)
         XCTAssertEqual(both.resin,one.resin*2,accuracy: 0.001)
         XCTAssertEqual(one.summary,"\(one.supports) supports · about \(one.resin.formatted(.number.precision(.fractionLength(1)))) ml of support resin")
-        XCTAssertTrue(one.warnings.contains("Big flat area may fail to print. Tilt the part."))
+        let flat = try XCTUnwrap(entries[0].plan.diagnostics)
+        XCTAssertGreaterThan(flat.largestFlatStep,SupportReport.largeFlatLayer)
+        XCTAssertNotNil(flat.largestFlatPoint)
         XCTAssertNil(SupportReport.make(parts: [UUID()],entries: entries))
     }
     func testReportSplitsPartsPlannedTogether() throws {
@@ -244,8 +246,8 @@ final class SupportEditsTests: XCTestCase {
         let center = underside(object)
         object.supports?.edits.paint([.init(center: center,radius: 5,kind: .noSupports)])
         let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
-        let warnings = try XCTUnwrap(SupportReport.make(parts: [object.id],entries: [entry])).warnings
-        XCTAssertTrue(warnings.contains { $0.hasPrefix("Your edits left about ") })
+        let notices = SupportReport.notices(part: object.id,entries: [entry])
+        XCTAssertTrue(notices.contains { $0.advice.hasPrefix("Your edits left about ") })
     }
     /// Samples across a square 20 mm plane that faces down by `down`, with no supports registered.
     private func uncovered(down: Double, size: Double = 20) throws -> Int {
@@ -544,13 +546,12 @@ final class SupportEditsTests: XCTestCase {
             [9,8,12],[9,12,13],[10,9,13],[10,13,14],[11,10,14],[11,14,15],[8,11,15],[8,15,12]]
         XCTAssertEqual(try cups(try Mesh(positions: p,indices: t.flatMap { $0 })).count,0)
     }
-    func testCupShowsAsAWarningForItsOwnPartOnly() throws {
+    func testCupIsReportedWithItsLocation() throws {
         var object = SceneObject(name: "Cup",mesh: try cupMesh())
         object.centerOnPlate()
         object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
         let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
-        let report = try XCTUnwrap(SupportReport.make(parts: [object.id],entries: [entry]))
-        XCTAssertTrue(report.warnings.contains { $0.contains("suction cup") })
+        XCTAssertFalse(try XCTUnwrap(entry.plan.diagnostics).cupPoints.isEmpty)
     }
     // MARK: Bundling
     private func bundled(rotation: SIMD3<Float> = SIMD3(35,0,0), preset: SLASupports.Settings.Preset = .medium, x: Float = 0) throws -> (SceneObject,SLASupports.Plan) {

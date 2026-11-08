@@ -32,7 +32,9 @@ enum AdaptiveSupportPlanner {
             let contactArea = area(plan)
             plan.diagnostics?.contactArea = contactArea
             plan.diagnostics?.contactAreaTarget = target
-            plan.diagnostics?.largestFlatStep = analysis.largestFlatStep
+            let flat = analysis.largestFlat
+            plan.diagnostics?.largestFlatStep = flat.area
+            plan.diagnostics?.largestFlatPoint = flat.point
             plan.diagnostics?.cupPoints = analysis.cups.map(\.point)
             return plan
         }

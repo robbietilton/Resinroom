@@ -9,6 +9,8 @@ struct AdaptiveSupportAnalysis {
         var lower, upper, center: SIMD2<Double>
         var area: Double
         var expansion: Double
+        /// Area this region has beyond the regions below it.
+        var added: Double
         var roots: [Int]
     }
     struct Root {
@@ -22,14 +24,19 @@ struct AdaptiveSupportAnalysis {
     var cups: [SuctionCups.Cup] = []
     /// Largest total cross-section of any layer. Peeling that layer off the film loads the supports most.
     var peakLayerArea: Double { layers.map { $0.reduce(0) { $0+$1.area } }.max() ?? 0 }
-    /// Largest area added in a single layer: a flat underside or ledge that peels all at once.
-    var largestFlatStep: Double {
-        var previous = 0.0, largest = 0.0
+    /// Largest area added in a single layer: a flat underside or ledge that peels all at once. The point is the middle
+    /// of the region that grew most on that layer.
+    var largestFlat: (area: Double, point: SIMD3<Double>?) {
+        var previous = 0.0, largest = 0.0, point: SIMD3<Double>?
         for layer in layers {
             let area = layer.reduce(0) { $0+$1.area }
-            largest = max(largest,area-previous); previous = area
+            if area-previous > largest {
+                largest = area-previous
+                point = layer.max { $0.added < $1.added }.map { SIMD3($0.center.x,$0.center.y,$0.z) }
+            }
+            previous = area
         }
-        return largest
+        return (largest,point)
     }
 
     init(objects: [SceneObject], thickness: Double, isCancelled: @Sendable () -> Bool) throws {
@@ -81,7 +88,7 @@ struct AdaptiveSupportAnalysis {
                 }
                 let parentArea=parents.reduce(0.0) { $0+previousRegions[$1].area }
                 current.append(Region(z:z,lower:lower,upper:upper,center:center,area:area,
-                                      expansion:parentArea>0 ? area/parentArea:1,roots:rootIDs))
+                                      expansion:parentArea>0 ? area/parentArea:1,added:area-parentArea,roots:rootIDs))
             }
             events += current.count
             ancestryLinks += current.reduce(0) { $0+$1.roots.count }

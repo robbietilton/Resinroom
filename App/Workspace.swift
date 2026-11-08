@@ -324,7 +324,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var supportPlacements: [SupportEditing.PlacedPlan] = []
     @Published private(set) var supportEstimateRevision: UUID?
     /// What's on screen now, which can be slightly ahead of or behind the finished plans.
-    private var supportEntries: [SupportPreviewCache.Entry] = []
+    private(set) var supportEntries: [SupportPreviewCache.Entry] = []
     private var instantEdit: Task<Void,Never>?
     private var supportCache = SupportPreviewCache()
     private var supportTask: Task<Void,Never>?
@@ -356,6 +356,12 @@ final class Workspace: ObservableObject {
     /// The single selected object, when exactly one is selected (numeric fields, mesh checks).
     var selected: SceneObject? { selection.count == 1 ? objects.first { $0.isVisible && selection.contains($0.id) } : nil }
     var visibleObjects: [SceneObject] { objects.filter(\.isVisible) }
+    /// What gets sliced. A part even partly off the plate is left out rather than cut at the edge.
+    var onPlateObjects: [SceneObject] { visibleObjects.filter(Self.isOnPlate) }
+    static func isOnPlate(_ object: SceneObject) -> Bool {
+        var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
+        return BuildPlate.contains(physical.worldBounds)
+    }
     var selectedObjects: [SceneObject] { visibleObjects.filter { selection.contains($0.id) } }
     var selectionBounds: Bounds? {
         let boxes = displaySelectedObjects.map(\.worldBounds)

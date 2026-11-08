@@ -247,6 +247,8 @@ public enum SLASupports {
             public var contactAreaTarget: Double = 0
             /// Largest area added in one layer (a flat underside or ledge), in mm².
             public var largestFlatStep: Double = 0
+            /// Roughly where that area is.
+            public var largestFlatPoint: SIMD3<Double>?
             /// Overhang the user's edits left with no support nearby, in mm².
             public var skippedOverhangArea: Double = 0
             /// Supports the user placed that can't be built where they are.
@@ -340,11 +342,14 @@ public enum SLASupports {
             diagnostics.prunedContacts += d.prunedContacts
             diagnostics.contactArea += d.contactArea
             diagnostics.contactAreaTarget += d.contactAreaTarget
-            diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
             diagnostics.skippedOverhangArea += d.skippedOverhangArea
             diagnostics.rejectedPins += d.rejectedPins
-            diagnostics.cupPoints += d.cupPoints
             let delta = SIMD3<Double>(0, 0, plan.lift - lift)
+            if d.largestFlatStep > diagnostics.largestFlatStep {
+                diagnostics.largestFlatStep = d.largestFlatStep
+                diagnostics.largestFlatPoint = d.largestFlatPoint.map { $0 + delta }
+            }
+            diagnostics.cupPoints += d.cupPoints.map { $0 + delta }
             diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
             diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
         }
@@ -381,7 +386,9 @@ public enum SLASupports {
                 diagnostics.prunedContacts += d.prunedContacts
                 diagnostics.contactArea += d.contactArea
                 diagnostics.contactAreaTarget += d.contactAreaTarget
-                diagnostics.largestFlatStep = max(diagnostics.largestFlatStep,d.largestFlatStep)
+                if d.largestFlatStep > diagnostics.largestFlatStep {
+                    diagnostics.largestFlatStep = d.largestFlatStep; diagnostics.largestFlatPoint = d.largestFlatPoint
+                }
                 diagnostics.skippedOverhangArea += d.skippedOverhangArea
                 diagnostics.rejectedPins += d.rejectedPins
                 diagnostics.cupPoints += d.cupPoints

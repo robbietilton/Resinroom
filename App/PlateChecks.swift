@@ -4,7 +4,7 @@ import ResinroomCore
 /// One thing worth a look before printing: from the parts, their supports, or the sliced layers.
 /// Prepare shows these as marks on the model, ticks on the layer bar and the issues chip.
 struct PlateCheck: Identifiable, Equatable {
-    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, screenEdge, emptyLayer, unreadable, plate, part }
+    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, suctionCup, flatArea, screenEdge, emptyLayer, unreadable, plate, part }
     let id: String
     let kind: Kind
     let title: String
@@ -30,19 +30,26 @@ enum PlateChecks {
     static func list(workspace: Workspace, preview: PrintPreview) -> [PlateCheck] {
         var result: [PlateCheck] = []
         if preview.file != nil { return workspace.showExternalPrint ? layerChecks(preview) : [] }
-        if !workspace.visibleObjects.isEmpty, preview.matches(workspace.plateRevision), let error = preview.plateError {
+        if !workspace.onPlateObjects.isEmpty, preview.matches(workspace.plateRevision), let error = preview.plateError {
             result.append(.init(id: "plate", kind: .plate, title: "Can't slice this plate", advice: error, isError: true))
         }
         for object in workspace.visibleObjects {
             var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
-            if !BuildPlate.contains(physical.worldBounds) {
-                result.append(.init(id: "part-outside-\(object.id)", kind: .part, title: "Outside the build area",
-                                    advice: "\(object.name) doesn't fit on the plate. Move or scale it.", isError: true, part: object.id))
+            if !Workspace.isOnPlate(object) {
+                let box = physical.worldBounds, plate = BuildPlate.size
+                let tooBig = box.size.x > plate.x || box.size.y > plate.y || box.size.z > plate.z
+                result.append(.init(id: "part-outside-\(object.id)", kind: .part, title: tooBig ? "Too big for the plate" : "Off the plate",
+                                    advice: tooBig ? "Won't be sliced or printed. Scale it down to fit." : "Won't be sliced or printed. Drag it back on.",
+                                    isError: true, point: (box.minimum + box.maximum) / 2, part: object.id))
             } else if let report = workspace.inspections[object.mesh.id], report.hasEdgeIssues {
                 let edges = report.boundaryEdges + report.nonManifoldEdges + report.inconsistentEdges
                 result.append(.init(id: "part-mesh-\(object.id)", kind: .part, title: "Mesh needs review",
                                     advice: "\(object.name) has \(edges.formatted()) broken edges, so it may slice with holes or gaps.",
                                     isError: false, part: object.id))
+            }
+            for notice in SupportReport.notices(part: object.id, entries: workspace.supportEntries) {
+                result.append(.init(id: "part-supports-\(object.id)-\(notice.title)", kind: .part, title: notice.title,
+                                    advice: notice.advice, isError: false, part: object.id))
             }
         }
         guard preview.matches(workspace.plateRevision) else { return result }
@@ -55,6 +62,15 @@ enum PlateChecks {
             for (index, point) in diagnostics.unresolvedSurfacePoints.enumerated() {
                 result.append(.init(id: "support-surface-\(index)", kind: .unreachedSurface, title: "Underside not supported",
                                     advice: "Supports can't reach here. Add one or reorient the part.",
+                                    isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
+            }
+            for (index, point) in diagnostics.cupPoints.enumerated() {
+                result.append(.init(id: "support-cup-\(index)", kind: .suctionCup, title: "Can trap resin",
+                                    advice: "This hollow can pull like a suction cup. Turn its opening toward the plate, or add a hole near its lowest point.",
+                                    isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
+            }
+            if diagnostics.largestFlatStep > SupportReport.largeFlatLayer, let point = diagnostics.largestFlatPoint {
+                result.append(.init(id: "support-flat", kind: .flatArea, title: "Big flat area", advice: "May fail to print. Tilt the part.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
         }

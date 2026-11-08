@@ -36,7 +36,6 @@ struct WorkspaceView: View {
     @State private var estimateHovered = false
     @State private var exportCheckOpen = false
     /// The issue the Objects pill last went to, so the next click moves on.
-    @State private var issueCursor: (part: UUID, index: Int)?
     @State private var issueMarksHidden = false
     @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
@@ -111,7 +110,7 @@ struct WorkspaceView: View {
             guard !workspace.showExternalPrint else { return }
             try? await Task.sleep(for: .milliseconds(400))
             if !Task.isCancelled {
-                preview.slicePlate(objects: workspace.visibleObjects, material: workspace.material,
+                preview.slicePlate(objects: workspace.onPlateObjects, material: workspace.material,
                                    settings: nil,
                                    revision: workspace.plateRevision)
             }
@@ -334,11 +333,11 @@ struct WorkspaceView: View {
 
     private func refreshPrepareEstimate() async {
         let revision = workspace.plateRevision
-        let objects = workspace.visibleObjects
+        let objects = workspace.onPlateObjects
         guard !objects.isEmpty, !objects.contains(where: \.hollowIsPending) else { return }
         let material = workspace.material
         let plans = !workspace.showSupports || workspace.supportEstimateRevision == revision
-            ? workspace.supportPlacements.map(\.plan) : nil
+            ? workspace.supportEntries.filter { $0.request.objects.allSatisfy(Workspace.isOnPlate) }.map(\.plan) : nil
         do {
             try await Task.sleep(for: .milliseconds(180))
             let worker = Task.detached(priority: .utility) { () throws -> PrepareEstimate? in
@@ -476,7 +475,9 @@ struct WorkspaceView: View {
                     Button("Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
+                    if workspace.onPlateObjects.count == workspace.visibleObjects.count {
+                        Button("Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
+                    }
                     Button("Review") { exportCheckOpen = false; focus(checks[0]) }.keyboardShortcut(.defaultAction)
                 }
             }
@@ -892,6 +893,7 @@ struct WorkspaceView: View {
         if workspace.showExternalPrint { return "Close the print file to send your plate." }
         if workspace.busyMessage != nil { return "Wait for the current operation to finish." }
         if workspace.visibleObjects.isEmpty { return "Add something to the plate to send it." }
+        if let off = workspace.visibleObjects.first(where: { !Workspace.isOnPlate($0) }) { return "Move \(off.name) onto the plate first." }
         return nil
     }
 
@@ -992,28 +994,6 @@ struct WorkspaceView: View {
 
     /// How many issues a part has: red if any is an error, amber otherwise. Hover lists them; each click goes to the
     /// next one, starting from the first.
-    private func issuePill(_ object: SceneObject, checks: [PlateCheck]) -> some View {
-        let isError = checks.contains(where: \.isError), tint = isError ? Color.red : AppTheme.warning
-        return Button {
-            let next = issueCursor?.part == object.id ? ((issueCursor?.index ?? -1) + 1) % checks.count : 0
-            issueCursor = (object.id, next)
-            focus(checks[next])
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: isError ? "exclamationmark.octagon" : "exclamationmark.triangle").interfaceFont(10)
-                Text(checks.count.formatted()).interfaceFont(11, weight: .medium).monospacedDigit()
-            }
-            .foregroundStyle(tint)
-            .padding(.leading, 5).padding(.trailing, 7).padding(.vertical, 1)
-            .background(tint.opacity(0.15), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help(checks.map { $0.title + ($0.layer.map { " · layer \($0 + 1)" } ?? "") }.joined(separator: "\n"))
-        .accessibilityLabel(checks.count == 1 ? checks[0].title : "\(checks.count) issues")
-    }
-
     private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
         let selected = workspace.selection.contains(object.id)
         return HStack(spacing: 10) {
@@ -1030,11 +1010,11 @@ struct WorkspaceView: View {
                     HStack(spacing: 6) {
                         Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
                         Spacer(minLength: 0)
-                        if !checks.isEmpty { issuePill(object, checks: checks) }
+                        if !checks.isEmpty { IssuePill(checks: checks, go: focus) }
                     }
                 }
                 Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
-                Text("Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")")
+                Text(Workspace.isOnPlate(object) || !object.isVisible ? "Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")" : "Off the plate")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
@@ -1600,15 +1580,85 @@ private struct SupportGlyph: Shape {
 }
 
 /// One line per problem, so a warning can't be mistaken for ordinary information.
-private struct SupportWarningList: View {
-    let warnings: [String]
-    var body: some View {
-        ForEach(warnings,id:\.self) { warning in
-            HStack(alignment:.firstTextBaseline,spacing:6) {
-                Image(systemName:"exclamationmark.triangle.fill").interfaceFont(10)
-                Text(warning).interfaceFont(11).fixedSize(horizontal:false,vertical:true)
-            }.foregroundStyle(AppTheme.warning)
+/// A part's issues: the count of different problems, and a click for all of them. Rows with a place on the model go there.
+private struct IssuePill: View {
+    let checks: [PlateCheck]
+    let go: (PlateCheck) -> Void
+    @State private var isOpen = false
+
+    /// One row per kind of problem: 44 unreachable spots are one thing to fix. Errors first.
+    private var groups: [[PlateCheck]] {
+        var order: [String] = [], grouped: [String: [PlateCheck]] = [:]
+        for check in checks {
+            if grouped[check.title] == nil { order.append(check.title) }
+            grouped[check.title, default: []].append(check)
         }
+        let rows = order.compactMap { grouped[$0] }
+        return rows.filter { $0[0].isError } + rows.filter { !$0[0].isError }
+    }
+
+    var body: some View {
+        let rows = groups, isError = checks.contains(where: \.isError), tint = isError ? Color.red : AppTheme.warning
+        Button { isOpen.toggle() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: isError ? "exclamationmark.octagon" : "exclamationmark.triangle").interfaceFont(10)
+                Text(rows.count.formatted()).interfaceFont(11, weight: .medium).monospacedDigit()
+            }
+            .foregroundStyle(tint)
+            .padding(.leading, 5).padding(.trailing, 7).padding(.vertical, 1)
+            .background(tint.opacity(0.15), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel(rows.count == 1 ? rows[0][0].title : "\(rows.count) issues")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows, id: \.first?.id) { row(group: $0) }
+            }
+            .padding(6)
+            .frame(width: 300)
+            .background(AppTheme.panelBackground)
+        }
+    }
+
+    @ViewBuilder private func row(group: [PlateCheck]) -> some View {
+        let check = group[0]
+        if check.layer != nil || check.point != nil {
+            Button {
+                isOpen = false
+                DispatchQueue.main.async { go(check) } // Once the popover is gone, so the 3D view gets the keys.
+            } label: {
+                rowContent(group: group, chevron: true)
+            }
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: 10))
+        } else {
+            rowContent(group: group, chevron: false)
+        }
+    }
+
+    private func rowContent(group: [PlateCheck], chevron: Bool) -> some View {
+        let check = group[0]
+        return HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Circle().fill(check.isError ? Color.red : AppTheme.warning).frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(check.title).interfaceFont(12, weight: .medium)
+                Text(detail(group)).interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if chevron { Image(systemName: "chevron.right").interfaceFont(10).foregroundStyle(.tertiary) }
+        }
+        .padding(8)
+        .contentShape(Rectangle())
+    }
+
+    /// How many or which layer, when the advice doesn't already say.
+    private func detail(_ group: [PlateCheck]) -> String {
+        let check = group[0]
+        guard check.point != nil else { return check.advice }
+        if group.count > 1 { return "\(group.count) spots. \(check.advice)" }
+        return check.layer.map { "Layer \(($0 + 1).formatted()). \(check.advice)" } ?? check.advice
     }
 }
 
@@ -2189,9 +2239,6 @@ struct SupportSettingsView: View {
                 .help(workspace.supportEditTarget == nil ? "Select one object to edit its supports" : "Add, remove, or paint supports")
                 if workspace.tool == .supports {
                     SupportToolPanel(workspace: workspace)
-                }
-                if let report = workspace.selectedSupportReport {
-                    SupportWarningList(warnings: report.warnings)
                 }
                 if !workspace.supportPlanning, let message = workspace.supportMessage {
                     Text(message).interfaceFont(11).foregroundStyle(AppTheme.warning)
