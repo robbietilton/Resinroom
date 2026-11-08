@@ -1244,7 +1244,7 @@ private struct LayerKeyGuide: View {
             let keys = [shortcuts.binding(.nextLayer), shortcuts.binding(.previousLayer)].compactMap { $0?.display }
             if !keys.isEmpty { KeyHint(keys: keys, title: "Step layers", keyColumn: keyColumn) }
             let issueKeys = [shortcuts.binding(.nextIssue), shortcuts.binding(.previousIssue)].compactMap { $0?.display }
-            if hasIssues, !issueKeys.isEmpty { KeyHint(keys: issueKeys, title: "Next/Prev issue", keyColumn: keyColumn) }
+            if hasIssues, !issueKeys.isEmpty { KeyHint(keys: issueKeys, title: "Jump to issue", keyColumn: keyColumn) }
             KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: keyColumn)
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
