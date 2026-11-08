@@ -1270,7 +1270,7 @@ final class IssueMarksOverlay: NSView {
             }
             if atCut(mark) {
                 let halo = circle(isHovered ? 12 : 8.5)
-                color(mark).withAlphaComponent(isHovered ? 0.4 : 0.35).setFill(); halo.fill()
+                color(mark).withAlphaComponent(mark.isError ? (isHovered ? 0.5 : 0.45) : (isHovered ? 0.4 : 0.35)).setFill(); halo.fill()
                 if isHovered { NSColor.white.setStroke(); halo.lineWidth = 2; halo.stroke() }
                 color(mark).setFill(); circle(isHovered ? 4 : 3).fill()
             } else {
@@ -2449,7 +2449,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
             float4 pixel = section.sample(s,(in.plateXY/float2(223,126)+0.5-u.brush.xy)/u.brush.zw);
             if (max(pixel.r,max(pixel.g,pixel.b)) < 0.5) discard_fragment();
-            return (u.paint.x > 0.5 && pixel.r > pixel.g*1.5) ? float4(1,0.12,0.18,u.color.a) : u.color;
+            return (u.paint.x > 0.5 && pixel.r > pixel.g*1.5) ? float4(0.245,0.022,0.035,u.color.a) : u.color;
         }
         if (u.options.x > 3.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
@@ -2465,7 +2465,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if (u.brush.z > 0 && all(f >= u.brush.xy) && all(f <= u.brush.xy+u.brush.zw)) discard_fragment(); // Sharp slice here.
             float4 pixel = section.sample(s,f);
             if (pixel.a < 0.01) discard_fragment();
-            return pixel.r > pixel.g*1.5 ? float4(1,0.12,0.18,u.color.a) : u.color;
+            return pixel.r > pixel.g*1.5 ? float4(0.245,0.022,0.035,u.color.a) : u.color;
         }
         if (u.options.x > 1.5) {
             // Grid and plate share one fragment/depth value: no competing line primitives.

@@ -2265,3 +2265,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): View menu has a divider between Previous Issue and Enter Full Screen.
 - 2026-11-08 (Claude): Layer and issue commands are named by direction in the View menu and Settings: Layer Up/Down, Issue Above/Below.
 - 2026-11-08 (Claude): Importing a model leaves slice view, the same as pressing Esc (`Workspace.importCount`).
+- 2026-11-08 (Claude): Island faces at the cut are dark red instead of pink so the red mark reads on them; red halos are slightly stronger. Trying this before a lighter pink (option B); colour not checked by me.
