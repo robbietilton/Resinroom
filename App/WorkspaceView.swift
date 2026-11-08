@@ -1986,7 +1986,8 @@ struct HeaderPrinterControl: View {
         return HStack(spacing: 6) {
             Button {
                 isOpen = false
-                if !selected { store.select(config.id, connect: config.autoConnect) }
+                // Picking a printer connects to it; the header button shows "Connecting…" meanwhile.
+                if !selected { store.select(config.id, connect: true) }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark").opacity(selected ? 1 : 0)
