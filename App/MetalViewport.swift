@@ -2471,8 +2471,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             float3 color = mix(plateColor,u.gridColor.rgb,grid);
             color = mix(color,u.edgeColor.rgb,edge);
             // Front is -Y, consistent with the camera cube's Front view.
+            // About 2 px wide: at 1 px it vanished on Light's pale plate at a grazing angle.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
-                (1.0-smoothstep(0.5,1.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
+                (1.0-smoothstep(1.5,2.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
             return float4(mix(color,u.accent.rgb,frontEdge),u.color.a);
         }
         if (u.options.x > 0.5) return u.color;
