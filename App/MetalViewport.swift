@@ -26,7 +26,7 @@ struct MetalViewport: NSViewRepresentable {
     var onExitCut: (() -> Void)? = nil
     var onStepLayer: ((Int) -> Void)? = nil
     var onStepIssue: ((Int) -> Void)? = nil
-    /// Issue marks on the model: a dot, opening to an X at the cut layer. Hovering one opens its callout.
+    /// Issue marks on the model: a dot, or a small dot in a soft halo at the cut layer. Hovering one opens its callout.
     var issueMarks: [IssueMark] = []
     var issueMarksHidden = false
     var onSelectIssue: ((String) -> Void)? = nil
@@ -1181,7 +1181,7 @@ struct IssueMark: Equatable {
 
 /// Issue marks over the 3D view, placed in the same screen update as each frame so they stay glued to the model.
 /// A mark is a small dot; hovering highlights it and opens its callout; clicking goes to it. When the model is cut at
-/// a mark's layer the dot opens to an X with a clear centre, so what's at the spot stays visible;
+/// a mark's layer it's a small dot in a see-through halo, so what's at the spot stays visible;
 /// marks above the cut are hidden with the part they sit on.
 final class IssueMarksOverlay: NSView {
     var marks: [IssueMark] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
@@ -1261,52 +1261,49 @@ final class IssueMarksOverlay: NSView {
                     color(mark).setStroke(); path.lineWidth = width; path.stroke()
                 }
             }
-            guard let p = positions[mark.id] else { continue } // Marks made of lines have an X at their anchor to hover.
+            guard let p = positions[mark.id] else { continue } // Marks made of lines have one at their anchor to hover.
             let isHovered = mark.id == hovered
             func circle(_ radius: CGFloat) -> NSBezierPath {
                 NSBezierPath(ovalIn: NSRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
             }
             if atCut(mark) {
-                let outer: CGFloat = isHovered ? 7.5 : 6, inner: CGFloat = 2.5, width: CGFloat = isHovered ? 3 : 2.4
-                let x = NSBezierPath()
-                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] as [(CGFloat, CGFloat)] {
-                    x.move(to: NSPoint(x: p.x + sx * outer, y: p.y + sy * outer))
-                    x.line(to: NSPoint(x: p.x + sx * inner, y: p.y + sy * inner))
-                }
-                x.lineCapStyle = .round
-                color(mark).setStroke(); x.lineWidth = width; x.stroke()
+                let halo = circle(isHovered ? 12 : 8.5)
+                color(mark).withAlphaComponent(isHovered ? 0.4 : 0.35).setFill(); halo.fill()
+                if isHovered { NSColor.white.setStroke(); halo.lineWidth = 2; halo.stroke() }
+                color(mark).setFill(); circle(isHovered ? 4 : 3).fill()
             } else {
-                let dot = circle(Self.radius + (isHovered ? 1.5 : 0))
-                color(mark).setFill(); dot.fill()
+                color(mark).setFill(); circle(isHovered ? 7.5 : Self.radius).fill()
+                if isHovered {
+                    let edge = circle(8.5)
+                    NSColor.white.setStroke(); edge.lineWidth = 2.4; edge.stroke()
+                }
             }
         }
         if let open = visible.first(where: { $0.id == hovered }), let p = positions[open.id] { drawCallout(open, at: p) }
     }
 
-    /// Status dot, then title and advice, in a card only as wide as its text.
+    /// Title and advice in a card only as wide as its text. The mark carries the colour.
     private func drawCallout(_ mark: IssueMark, at anchor: NSPoint) {
-        let leading: CGFloat = 13, trailing: CGFloat = 14, vertical: CGFloat = 9, dot: CGFloat = 7, dotGap: CGFloat = 10, lineGap: CGFloat = 1
-        let limit = NSSize(width: 240, height: 400)
+        let horizontal: CGFloat = 12, vertical: CGFloat = 8, lineGap: CGFloat = 1
+        let limit = NSSize(width: 200, height: 400)
         let title = NSAttributedString(string: mark.title, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .medium), .foregroundColor: NSColor.labelColor])
         let body = NSAttributedString(string: mark.advice, attributes: [
-            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor])
+            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
         let titleSize = title.boundingRect(with: limit, options: [.usesLineFragmentOrigin]).size
         let bodySize = body.boundingRect(with: limit, options: [.usesLineFragmentOrigin]).size
         let textWidth = ceil(max(titleSize.width, bodySize.width))
-        let width = leading + dot + dotGap + textWidth + trailing
+        let width = textWidth + 2 * horizontal
         let height = ceil(titleSize.height) + lineGap + ceil(bodySize.height) + 2 * vertical
-        var origin = NSPoint(x: anchor.x + 16, y: anchor.y - height / 2)
-        if origin.x + width > bounds.maxX - 8 { origin.x = anchor.x - 16 - width }
+        var origin = NSPoint(x: anchor.x + 20, y: anchor.y - height / 2)
+        if origin.x + width > bounds.maxX - 8 { origin.x = anchor.x - 20 - width }
         origin.x = max(bounds.minX + 8, origin.x)
         origin.y = min(max(bounds.minY + 8, origin.y), bounds.maxY - height - 8)
         let box = NSRect(origin: origin, size: NSSize(width: width, height: height))
-        let shape = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 13.5, yRadius: 13.5)
+        let shape = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 12.5, yRadius: 12.5)
         NSColor(AppTheme.panelBackground).setFill(); shape.fill()
         NSColor(AppTheme.propertySeparator).setStroke(); shape.lineWidth = 1; shape.stroke()
-        color(mark).setFill()
-        NSBezierPath(ovalIn: NSRect(x: box.minX + leading, y: box.midY - dot / 2, width: dot, height: dot)).fill()
-        let textX = box.minX + leading + dot + dotGap
+        let textX = box.minX + horizontal
         title.draw(with: NSRect(x: textX, y: box.maxY - vertical - ceil(titleSize.height), width: textWidth, height: ceil(titleSize.height)),
                    options: [.usesLineFragmentOrigin])
         body.draw(with: NSRect(x: textX, y: box.minY + vertical, width: textWidth, height: ceil(bodySize.height)),
