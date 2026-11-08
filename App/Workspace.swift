@@ -985,14 +985,17 @@ final class Workspace: ObservableObject {
         }
     }
 
-    func confirmDiscard() -> Bool {
-        guard !isDirty else {
-            let alert = NSAlert(); alert.messageText = "Discard unsaved changes?"
-            alert.informativeText = "Save your project first if you want to keep this plate."
-            alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Discard Changes")
-            return alert.runModal() == .alertSecondButtonReturn
-        }
-        return true
+    private var documentName: String { projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled" }
+    /// Saves and waits for it to finish. False when the save was cancelled or failed, so nothing gets lost.
+    func saveAndWait() async -> Bool {
+        save()
+        await job?.value
+        return !isDirty
+    }
+    /// Before quitting: Save, Don't Save or Cancel. No question when there's nothing unsaved.
+    func askToSaveBeforeQuitting() -> SaveChangesDialog.Choice {
+        guard isDirty else { return .discard }
+        return SaveChangesDialog.run(name: documentName)
     }
     func openProject() {
         guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty else { return }
@@ -1007,13 +1010,10 @@ final class Workspace: ObservableObject {
             errorMessage = "Bring the Resinroom window forward before opening another project."
             return false
         }
-        let alert = NSAlert(); alert.messageText = "Discard unsaved changes?"
-        alert.informativeText = "Save your project first if you want to keep this plate."
-        alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Discard Changes")
-        return await withCheckedContinuation { continuation in
-            alert.beginSheetModal(for:window) { response in
-                continuation.resume(returning:response == .alertSecondButtonReturn)
-            }
+        switch await SaveChangesDialog.begin(name: documentName, on: window) {
+        case .save: busyMessage = nil; let saved = await saveAndWait(); if saved { busyMessage = "Opening project…" }; return saved
+        case .discard: return true
+        case .cancel: return false
         }
     }
     func openProject(url: URL) {

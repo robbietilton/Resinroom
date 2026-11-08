@@ -650,9 +650,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = "Wait for it to finish, or cancel the import before quitting."
             alert.runModal(); return .terminateCancel
         }
-        guard workspace?.confirmDiscard() != false else { return .terminateCancel }
-        workspace?.clearRecovery() // Saved or deliberately discarded: nothing to recover next launch.
-        return .terminateNow
+        guard let workspace else { return .terminateNow }
+        switch workspace.askToSaveBeforeQuitting() {
+        case .cancel: return .terminateCancel
+        case .discard:
+            workspace.clearRecovery() // Deliberately discarded: nothing to recover next launch.
+            return .terminateNow
+        case .save:
+            Task { @MainActor in
+                let saved = await workspace.saveAndWait()
+                if saved { workspace.clearRecovery() }
+                NSApp.reply(toApplicationShouldTerminate: saved)
+            }
+            return .terminateLater
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
