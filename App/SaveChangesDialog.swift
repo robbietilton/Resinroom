@@ -11,10 +11,13 @@ enum SaveChangesDialog {
     static func run(name: String) -> Choice {
         var choice = Choice.cancel
         let panel = makePanel(name: name) { picked in choice = picked; NSApp.stopModal() }
-        panel.over = NSApp.mainWindow ?? NSApp.keyWindow
+        let parent = NSApp.mainWindow ?? NSApp.keyWindow
+        panel.over = parent
         panel.center() // In the middle of the app window. A modal run calls `center()` again, with the same result.
+        let dim = parent.flatMap(dimming)
         NSApp.runModal(for: panel)
         panel.orderOut(nil)
+        dim?.removeFromSuperview()
         return choice
     }
 
@@ -30,11 +33,21 @@ enum SaveChangesDialog {
         }
     }
 
+    /// A dark wash over the app window while the dialog is up, so the dialog is clearly what needs an answer.
+    /// It sits inside the window, so the window's own rounded corners clip it.
+    private static func dimming(_ parent: NSWindow) -> NSView? {
+        guard let frameView = parent.contentView?.superview else { return nil }
+        let wash = NSView(frame: frameView.bounds); wash.autoresizingMask = [.width, .height]
+        wash.wantsLayer = true; wash.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
+        frameView.addSubview(wash, positioned: .above, relativeTo: nil)
+        return wash
+    }
+
     private static func makePanel(name: String, choose: @escaping (Choice) -> Void) -> CenteredPanel {
         let panel = CenteredPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         panel.titlebarAppearsTransparent = true; panel.titleVisibility = .hidden
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { panel.standardWindowButton(button)?.isHidden = true }
-        panel.isMovableByWindowBackground = true
+        panel.isMovable = false
         var answered = false
         let host = NSHostingView(rootView: SaveChangesView(name: name) { picked in
             guard !answered else { return }
