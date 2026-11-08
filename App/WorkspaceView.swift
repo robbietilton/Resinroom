@@ -190,11 +190,7 @@ struct WorkspaceView: View {
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
                                   onStepLayer: { preview.step($0) },
-                                  onStepIssue: { direction in
-                                      if let layer = PlateChecks.issueLayer(from: preview.layerIndex, direction: direction, in: plateChecks) {
-                                          preview.setCut(layer)
-                                      }
-                                  },
+                                  onStepIssue: { PlateChecks.jumpToIssue(direction: $0, workspace: workspace, preview: preview) },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: check.id, point: check.point, isError: check.isError,

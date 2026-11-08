@@ -615,11 +615,11 @@ final class ViewportView: MTKView {
         guard let onStepLayer, window?.firstResponder === self, NSEvent.pressedMouseButtons == 0 else { return false }
         if event.keyCode == 53, isSlicePreview, let onExitCut { onExitCut(); return true }
         let shortcuts = ShortcutSettings.shared
-        if isSlicePreview, let onStepIssue {
+        if let onStepIssue {
             if shortcuts.matches(.nextIssue, event) { onStepIssue(1); return true }
             if shortcuts.matches(.previousIssue, event) { onStepIssue(-1); return true }
-            if shortcuts.matches(.toggleIssueMarks, event), let onToggleIssueMarks, !event.isARepeat { onToggleIssueMarks(); return true }
         }
+        if isSlicePreview, shortcuts.matches(.toggleIssueMarks, event), let onToggleIssueMarks, !event.isARepeat { onToggleIssueMarks(); return true }
         if shortcuts.matches(.nextLayer, event) { onStepLayer(1); return true }
         if shortcuts.matches(.previousLayer, event) { onStepLayer(-1); return true }
         return false

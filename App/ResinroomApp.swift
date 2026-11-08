@@ -481,13 +481,6 @@ struct ResinroomApp: App {
                 Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).configuredShortcut(.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
             }
-            CommandGroup(after: .sidebar) {
-                Picker("Appearance", selection: $appearance.mode) {
-                    ForEach(AppAppearance.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-            }
             CommandMenu("Viewport") {
                 Button("Frame Selected", action: workspace.frameSelection).configuredShortcut(.frame)
                 Button("Home") { workspace.cameraCommand = .init(action: .home) }

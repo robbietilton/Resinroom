@@ -94,6 +94,13 @@ enum PlateChecks {
         return direction > 0 ? starts.filter { $0 > current }.min() : starts.filter { $0 < current }.max()
     }
 
+    /// Cuts at the nearest issue above (+1) or below (-1). From the whole model, going up starts at the bottom and going down at the top.
+    static func jumpToIssue(direction: Int, workspace: Workspace, preview: PrintPreview) {
+        let inLayers = preview.cutActive || preview.file != nil
+        let from = inLayers ? preview.layerIndex : direction > 0 ? -1 : preview.layerCount
+        if let layer = issueLayer(from: from, direction: direction, in: list(workspace: workspace, preview: preview)) { preview.setCut(layer) }
+    }
+
     private static var halfPlate: (Float, Float) { (BuildPlate.size.x / 2, BuildPlate.size.y / 2) }
 
     /// The plate edges that what's on the plate reaches, from its footprint. All four when the footprint is unknown.

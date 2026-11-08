@@ -470,5 +470,14 @@ struct PrintPreviewCommands: Commands {
             Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true } }
                 .configuredShortcut(.openPrint)
         }
+        CommandGroup(after: .sidebar) {
+            Button("Next Layer") { preview.step(1) }.configuredShortcut(.nextLayer).disabled(preview.layerCount == 0)
+            Button("Previous Layer") { preview.step(-1) }.configuredShortcut(.previousLayer).disabled(preview.layerCount == 0)
+            Divider()
+            Button("Next Issue") { PlateChecks.jumpToIssue(direction: 1, workspace: workspace, preview: preview) }
+                .configuredShortcut(.nextIssue).disabled(preview.layerCount == 0)
+            Button("Previous Issue") { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) }
+                .configuredShortcut(.previousIssue).disabled(preview.layerCount == 0)
+        }
     }
 }
