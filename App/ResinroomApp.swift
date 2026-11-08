@@ -8,7 +8,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     case nerv
 
     var id: String { rawValue }
-    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "NERV" } }
+    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "Nerv" } }
     var colorScheme: ColorScheme { self == .light ? .light : .dark }
     /// Each mode's colour for the 3D view's selection (orange in Dark, blue in Light, yellow in NERV). It's the only
     /// colour that isn't a status: the rest of the interface is greyscale.
