@@ -71,6 +71,13 @@ enum PlateChecks {
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 
+    /// The layer to jump to from `current`: where the nearest issue above (+1) or below (-1) starts. Going down from
+    /// inside a run of layers lands on that run's start first. Nil when there's none that way.
+    static func issueLayer(from current: Int, direction: Int, in checks: [PlateCheck]) -> Int? {
+        let starts = Set(checks.compactMap(\.layer))
+        return direction > 0 ? starts.filter { $0 > current }.min() : starts.filter { $0 < current }.max()
+    }
+
     private static var halfPlate: (Float, Float) { (BuildPlate.size.x / 2, BuildPlate.size.y / 2) }
 
     /// The plate edges that what's on the plate reaches, from its footprint. All four when the footprint is unknown.

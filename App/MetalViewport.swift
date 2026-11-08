@@ -25,6 +25,7 @@ struct MetalViewport: NSViewRepresentable {
     /// Prepare's layer cut: a click on the model or Escape goes back to editing; the arrow keys step layers.
     var onExitCut: (() -> Void)? = nil
     var onStepLayer: ((Int) -> Void)? = nil
+    var onStepIssue: ((Int) -> Void)? = nil
     /// Issue marks on the model. At the cut layer a mark becomes an X with its callout.
     var issueMarks: [IssueMark] = []
     var onSelectIssue: ((String) -> Void)? = nil
@@ -41,7 +42,7 @@ struct MetalViewport: NSViewRepresentable {
     func updateNSView(_ view: ViewportView, context: Context) {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
-        view.onExitCut = onExitCut; view.onStepLayer = onStepLayer
+        view.onExitCut = onExitCut; view.onStepLayer = onStepLayer; view.onStepIssue = onStepIssue
         view.issueOverlay.cutLayer = clipHeight != nil ? cutLayer : nil
         view.issueOverlay.cutHeight = clipHeight
         view.issueOverlay.marks = issueMarks
@@ -80,6 +81,7 @@ final class ViewportView: MTKView {
     var isSlicePreview = false
     var onExitCut: (() -> Void)?
     var onStepLayer: ((Int) -> Void)?
+    var onStepIssue: ((Int) -> Void)?
     var contentInsets = NSEdgeInsets() {
         didSet {
             if oldValue.top != contentInsets.top || oldValue.left != contentInsets.left ||
@@ -609,6 +611,10 @@ final class ViewportView: MTKView {
         guard let onStepLayer, window?.firstResponder === self, NSEvent.pressedMouseButtons == 0 else { return false }
         if event.keyCode == 53, isSlicePreview, let onExitCut { onExitCut(); return true }
         let shortcuts = ShortcutSettings.shared
+        if isSlicePreview, let onStepIssue {
+            if shortcuts.matches(.nextIssue, event) { onStepIssue(1); return true }
+            if shortcuts.matches(.previousIssue, event) { onStepIssue(-1); return true }
+        }
         if shortcuts.matches(.nextLayer, event) { onStepLayer(1); return true }
         if shortcuts.matches(.previousLayer, event) { onStepLayer(-1); return true }
         return false

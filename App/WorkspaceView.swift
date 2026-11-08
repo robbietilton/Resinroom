@@ -188,6 +188,11 @@ struct WorkspaceView: View {
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
                                   onStepLayer: { preview.step($0) },
+                                  onStepIssue: { direction in
+                                      if let layer = PlateChecks.issueLayer(from: preview.layerIndex, direction: direction, in: plateChecks) {
+                                          preview.setCut(layer)
+                                      }
+                                  },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: check.id, point: check.point, isError: check.isError,
@@ -218,7 +223,8 @@ struct WorkspaceView: View {
                             .allowsHitTesting(false)
                     }
                     if showsLayerGuide {
-                        LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount, closesFile: viewingFile)
+                        LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount, closesFile: viewingFile,
+                                      hasIssues: plateChecks.contains { $0.layer != nil })
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -1229,13 +1235,17 @@ private struct LayerKeyGuide: View {
     let layer: Int
     let count: Int
     let closesFile: Bool
+    let hasIssues: Bool
     @ObservedObject private var shortcuts = ShortcutSettings.shared
+    private let keyColumn: CGFloat = 58
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
             Text("Layer \((layer + 1).formatted()) / \(count.formatted())").monospacedDigit()
             let keys = [shortcuts.binding(.nextLayer), shortcuts.binding(.previousLayer)].compactMap { $0?.display }
-            if !keys.isEmpty { KeyHint(keys: keys, title: "Step layers", keyColumn: 40) }
-            KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: 40)
+            if !keys.isEmpty { KeyHint(keys: keys, title: "Step layers", keyColumn: keyColumn) }
+            let issueKeys = [shortcuts.binding(.nextIssue), shortcuts.binding(.previousIssue)].compactMap { $0?.display }
+            if hasIssues, !issueKeys.isEmpty { KeyHint(keys: issueKeys, title: "Next issue", keyColumn: keyColumn) }
+            KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: keyColumn)
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
 }
