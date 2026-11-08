@@ -14,8 +14,8 @@ MainActor.assumeIsolated {
     precondition(retrying.connectionMenuStatus == "Reconnecting…" && retrying.connectionMenuCanDisconnect)
     retrying.phase = .connecting
     precondition(retrying.connectionMenuStatus == "Connecting…" && retrying.connectionMenuCanDisconnect)
-    precondition(retrying.retryPolicy.failed() == 5)
-    precondition(retrying.retryPolicy.failed() == 15)
+    precondition(retrying.retryPolicy.failed() == 2)
+    precondition(retrying.retryPolicy.failed() == 4)
     precondition(retrying.retryPolicy.failed() == 60)
     precondition(retrying.connectionMenuStatus == "Offline" && retrying.connectionMenuCanDisconnect)
     retrying.phase = .connecting

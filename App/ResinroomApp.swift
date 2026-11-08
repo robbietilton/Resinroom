@@ -445,6 +445,10 @@ struct ResinroomApp: App {
                     workspace.loadMaterials(); printers.resume()
                     if !delegate.hasPendingOpenRequests { workspace.offerRecovery() }
                 }
+                // Quitting lets go of the printer cleanly, so another app (or Anycubic's) can use it straight away.
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    printers.link.disconnect()
+                }
                 .frame(minWidth: 1050, minHeight: 680)
                 .preferredColorScheme(appearance.mode.colorScheme)
                 // NERV shares Dark's system appearance, so views drawn in Dark keep their greys until rebuilt.
