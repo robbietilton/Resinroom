@@ -135,7 +135,7 @@ enum AppTheme {
         switch mode {
         case .light:
             return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0.78,0.78,0.78),
-                    "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.22,0.22,0.22)]
+                    "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05)]
         case .nerv:
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
@@ -148,7 +148,7 @@ enum AppTheme {
                 return rgb(Float((n>>16)&255)/255, Float((n>>8)&255)/255, Float(n&255)/255)
             }
             return ["top": hex("top","000000"), "bottom": hex("bottom","1D1D1D"), "plate": rgb(0.06,0.06,0.06),
-                    "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3), "front": rgb(0.62,0.62,0.62)]
+                    "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3), "front": rgb(0.72,0.72,0.72)]
         }
     }
     static let background = surface(light: 246, dark: 0)
