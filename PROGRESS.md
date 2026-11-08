@@ -2246,3 +2246,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): The layer line in the bottom-left guide is grey like the rest of that corner.
 - 2026-11-08 (Claude): Removed the slice height from the layer guide; the corner reads "Layer 112 / 540" only. `PrintPreview.height(of:)` deleted as unused.
 - 2026-11-08 (Claude): In layer view, Shift+Up/Down jump to the start of the nearest issue above/below (`PlateChecks.issueLayer`; going down from inside a run of layers lands on its start first; no issue that way does nothing). New remappable shortcuts `nextIssue`/`previousIssue` under Layers. The corner guide shows them as "Next issue" only when the plate has layer issues.
+- 2026-11-08 (Claude): The issue-jump hint in the corner guide reads "Next/Prev issue".
