@@ -1306,8 +1306,8 @@ private struct DialogActionButton: View {
                 .padding(.horizontal, 13).frame(height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(SurfaceButtonStyle(background: flat ? .clear : AppTheme.controlPressed, cornerRadius: 9, selected: primary,
-                                        hoverBackground: destructive ? .red : flat ? AppTheme.controlPressed : AppTheme.controlSelection, primary: primary))
+        .buttonStyle(SurfaceButtonStyle(background: flat ? .clear : AppTheme.secondaryActionFill, cornerRadius: 9, selected: primary,
+                                        hoverBackground: destructive ? .red : flat ? AppTheme.controlPressed : AppTheme.secondaryActionHover, primary: primary))
         .onHover { hovering = $0 }
         .opacity(isEnabled ? 1 : 0.4)
         .padding(.leading, kind == .plain ? -9 : 0) // Cancel's text lines up with the content; its hover backing reaches past it.

@@ -2292,3 +2292,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): Confirm buttons have a clearer hover: Dark rests at 222, hovers at 255, presses at 195; Light hovers at 70.
 - 2026-11-08 (Claude): Dark confirm buttons rest at 235 and press at 204; hover stays pure white.
 - 2026-11-08 (Claude): Light confirm buttons hover at 60.
+- 2026-11-08 (Claude): In Nerv, confirm buttons are the theme yellow (240, 190, 0; hover 255, 212, 40; pressed 205, 160, 0) and second-choice dialog buttons like Send Anyway are dark amber. Dark and Light are unchanged.

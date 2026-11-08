@@ -169,9 +169,21 @@ enum AppTheme {
     })
     static let propertySeparator = surface(light: 207, dark: 30)
     /// The main action's button. The interface is greyscale; colour is kept for status and the 3D selection.
-    static let primaryFill = surface(light: 28, dark: 235)
-    static let primaryHover = surface(light: 60, dark: 255)
-    static let primaryPressed = surface(light: 10, dark: 204)
+    /// In Nerv it's the theme's yellow instead.
+    static let primaryFill = primary(light: 28, dark: 235, nerv: (240, 190, 0))
+    static let primaryHover = primary(light: 60, dark: 255, nerv: (255, 212, 40))
+    static let primaryPressed = primary(light: 10, dark: 204, nerv: (205, 160, 0))
+    private static func primary(light: CGFloat, dark: CGFloat, nerv: (CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua, isNerv {
+                return NSColor(srgbRed: nerv.0 / 255, green: nerv.1 / 255, blue: nerv.2 / 255, alpha: 1)
+            }
+            return NSColor(calibratedWhite: (appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light) / 255, alpha: 1)
+        })
+    }
+    /// A dialog's second choice, like Send Anyway. Grey, or dark amber in Nerv so it stays in the theme's warm range.
+    static var secondaryActionFill: Color { isNerv ? Color(red: 66/255, green: 36/255, blue: 8/255) : controlPressed }
+    static var secondaryActionHover: Color { isNerv ? Color(red: 92/255, green: 52/255, blue: 12/255) : controlSelection }
     static let primaryLabel = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
     })
