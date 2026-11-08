@@ -619,6 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var discarding = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        EditMenuCleanup.start()
         // Apply the bundled artwork directly; development builds can retain a stale Dock icon.
         if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: url) {
@@ -887,5 +888,30 @@ private struct SidebarEdge: View {
             }
             apply { width = min(range.upperBound, max(range.lowerBound, width + delta)) }
         }
+    }
+}
+
+/// macOS adds Writing Tools, AutoFill, Dictation and Emoji & Symbols to any Edit menu, and adds them back when the
+/// menu is rebuilt, so they're taken off whenever the Edit menu gains items.
+@MainActor
+enum EditMenuCleanup {
+    private static let titles: Set<String> = ["Writing Tools", "AutoFill", "Start Dictation…", "Start Dictation...", "Emoji & Symbols"]
+    private static let actions: Set<String> = ["startDictation:", "orderFrontCharacterPalette:"]
+
+    static func start() {
+        NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: .main) { note in
+            guard (note.object as? NSMenu)?.title == "Edit" else { return }
+            DispatchQueue.main.async { prune() } // Not while AppKit is still adding items.
+        }
+        prune()
+    }
+
+    private static func prune() {
+        guard let menu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu,
+              let first = menu.items.firstIndex(where: { item in
+                  titles.contains(item.title) || item.action.map { actions.contains(NSStringFromSelector($0)) } == true
+              }) else { return }
+        for index in (first..<menu.numberOfItems).reversed() { menu.removeItem(at: index) }
+        while menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.numberOfItems - 1) }
     }
 }
