@@ -193,9 +193,22 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
     var fontSize: CGFloat = 16
     var dotColor: NSColor = .secondaryLabelColor
     var isHovered = false
+    /// "Add printer" matches "Choose resin": 13 pt text with a 12 pt icon before it and a chevron after it.
+    private static let missingFont = NSFont.systemFont(ofSize: 13), missingIcon: CGFloat = 14, missingGap: CGFloat = 5
+    private static let missingChevron = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
     static func controlWidth(for name: String, fontSize: CGFloat, missing: Bool = false) -> CGFloat {
+        if missing {
+            let text = (name as NSString).size(withAttributes:[.font:missingFont]).width
+            return ceil(2*missingPadding+missingIcon+2*missingGap+text+(missingChevron?.size.width ?? 8))
+        }
         let width = (name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:fontSize,weight:.medium)]).width
-        return min(222,ceil(width)+(missing ? 2*missingPadding : horizontalChrome))
+        return min(222,ceil(width)+horizontalChrome)
+    }
+    private static func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
+        NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect); color.set(); rect.fill(using: .sourceAtop); return true
+        }
     }
     override func draw(withFrame rect: NSRect,in controlView: NSView) {
         if missing {
@@ -204,10 +217,19 @@ final class PrinterSelectorCell: NSPopUpButtonCell {
                 context.addPath(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous).path(in:rect).cgPath)
                 context.fillPath()
             }
-            let text = NSAttributedString(string:printerName,attributes:[.font:NSFont.systemFont(ofSize:fontSize,weight:.medium),
-                .foregroundColor:NSColor.systemYellow])
+            var x = rect.minX+Self.missingPadding
+            let icon = Self.tinted(.resinPrinter(size: Self.missingIcon), .systemYellow)
+            icon.draw(in: NSRect(x: x, y: rect.midY-Self.missingIcon/2, width: Self.missingIcon, height: Self.missingIcon),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            x += Self.missingIcon+Self.missingGap
+            let text = NSAttributedString(string:printerName,attributes:[.font:Self.missingFont,.foregroundColor:NSColor.systemYellow])
             let size = text.size()
-            text.draw(at:NSPoint(x:rect.minX+Self.missingPadding,y:rect.midY-size.height/2))
+            text.draw(at:NSPoint(x:x,y:rect.midY-size.height/2))
+            x += ceil(size.width)+Self.missingGap
+            if let chevron = Self.missingChevron {
+                Self.tinted(chevron, .systemYellow).draw(in: NSRect(x: x, y: rect.midY-chevron.size.height/2, width: chevron.size.width, height: chevron.size.height),
+                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
             return
         }
         if isHovered || isHighlighted {
