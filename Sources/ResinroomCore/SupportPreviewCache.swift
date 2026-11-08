@@ -62,7 +62,7 @@ public struct SupportPreviewCache {
             guard object.id == old.id, object.mesh.id == old.mesh.id,
                   object.adjustments == old.adjustments, object.innerShell?.id == old.innerShell?.id,
                   !comparingEdits || object.supports?.edits == old.supports?.edits,
-                  abs(object.transform.position.z - old.transform.position.z) <= 0.00001 else { return nil }
+                  abs(object.transform.position.z - old.transform.position.z) <= 0.001 else { return nil }
             func linear(_ m: simd_float4x4) -> simd_float3x3 {
                 simd_float3x3(columns: (SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z),
                                         SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z),

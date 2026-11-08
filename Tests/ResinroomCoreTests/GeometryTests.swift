@@ -167,6 +167,33 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(objects.map(\.transform), after)
     }
 
+    func testRotateAndScaleSettleRestingPartsButMovesAndLiftedPartsStay() throws {
+        func lowest(_ object: SceneObject) -> Float {
+            object.mesh.positions.map { (object.transform.matrix * SIMD4($0, 1)).z }.min()!
+        }
+        var resting = SceneObject(name: "Resting", mesh: .calibrationBlock())
+        resting.transform.rotation = [45, 0, 0]
+        resting.transform.position.z -= lowest(resting)
+        // Turning back upright about its old origin leaves it hovering; it comes back down.
+        var turned = [resting]; turned[0].transform.rotation = .zero; turned[0].transform.position.z += 9
+        BuildPlate.settleOnPlate(&turned, before: [resting], ids: [resting.id])
+        XCTAssertEqual(lowest(turned[0]), 0, accuracy: 0.001)
+        // Scaling down too.
+        var scaled = [resting]; scaled[0].transform.scale = 0.5; scaled[0].transform.position.z += 5
+        BuildPlate.settleOnPlate(&scaled, before: [resting], ids: [resting.id])
+        XCTAssertEqual(lowest(scaled[0]), 0, accuracy: 0.001)
+        // Moving up with the Move tool is left alone.
+        var moved = [resting]; moved[0].transform.position.z += 12
+        BuildPlate.settleOnPlate(&moved, before: [resting], ids: [resting.id])
+        XCTAssertEqual(moved[0].transform, { var t = resting.transform; t.position.z += 12; return t }())
+        // A part already lifted stays lifted when turned.
+        var lifted = resting; lifted.transform.position.z += 20
+        var liftedTurned = [lifted]; liftedTurned[0].transform.rotation = .zero
+        let expected = liftedTurned[0].transform
+        BuildPlate.settleOnPlate(&liftedTurned, before: [lifted], ids: [lifted.id])
+        XCTAssertEqual(liftedTurned[0].transform, expected)
+    }
+
     func testRaiseToPlateUsesActualLowestVertexRatherThanEmptyBoundingBoxCorner() throws {
         let mesh = try Mesh(positions: [[1,1,0], [0,0,1], [0,1,1]], indices: [0,1,2])
         var object = SceneObject(name: "Triangle", mesh: mesh)

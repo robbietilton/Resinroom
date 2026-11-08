@@ -484,6 +484,7 @@ final class Workspace: ObservableObject {
         var next = objects
         next[i].transform = transform
         BuildPlate.raiseToPlate(&next, ids: [id])
+        BuildPlate.settleOnPlate(&next, before: objects, ids: [id])
         guard next[i].transform != objects[i].transform else { return }
         change { $0 = next }
     }
@@ -499,6 +500,7 @@ final class Workspace: ObservableObject {
         let changedIDs = Set(zip(start.objects, objects).filter { $0.transform != $1.transform }.map { $1.id })
         guard !changedIDs.isEmpty else { return }
         BuildPlate.raiseToPlate(&objects, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
+        BuildPlate.settleOnPlate(&objects, before: start.objects, ids: changedIDs)
         guard zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) else { return }
         undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); isDirty = true; refreshUndo()

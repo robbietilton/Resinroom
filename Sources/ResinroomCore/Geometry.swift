@@ -271,6 +271,22 @@ public enum BuildPlate {
         for i in objects.indices where ids.contains(objects[i].id) { objects[i].transform.position.z -= lowest }
         return -lowest
     }
+    /// After a rotate or scale, each part that was resting on the plate goes back down to it, so turning a part can't
+    /// leave it hovering. Moves never drop a part, and a part already lifted off the plate stays at its height.
+    public static func settleOnPlate(_ objects: inout [SceneObject], before: [SceneObject], ids: Set<UUID>) {
+        func lowest(_ object: SceneObject) -> Float {
+            let matrix = object.transform.matrix
+            return object.mesh.positions.map { (matrix * SIMD4($0, 1)).z }.min() ?? 0
+        }
+        func linear(_ t: Transform) -> [SIMD4<Float>] { let m = t.matrix; return [m.columns.0, m.columns.1, m.columns.2] }
+        let earlier = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for i in objects.indices where ids.contains(objects[i].id) {
+            guard let old = earlier[objects[i].id], linear(old.transform) != linear(objects[i].transform),
+                  lowest(old) <= 0.01 else { continue }
+            let gap = lowest(objects[i])
+            if gap > 0.001 { objects[i].transform.position.z -= gap } // A turn about Z leaves only rounding noise.
+        }
+    }
     public static func contains(_ b: Bounds) -> Bool {
         let e: Float = 0.001
         return b.minimum.x >= -size.x/2-e && b.maximum.x <= size.x/2+e

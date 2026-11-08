@@ -36,6 +36,7 @@ public enum TransformReset {
                 objects[i].transform.position += center-objects[i].worldBounds.center
             }
             BuildPlate.raiseToPlate(&objects,ids:ids)
+            BuildPlate.settleOnPlate(&objects,before:input,ids:ids)
         }
         return objects
     }
