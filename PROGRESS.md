@@ -2263,3 +2263,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): Shift+Up/Down work from the whole model too, cutting at the nearest issue (up starts from the bottom, down from the top; `PlateChecks.jumpToIssue`). The View menu lists Next/Previous Layer and Next/Previous Issue with their shortcuts; Appearance is gone from it (still in Settings).
 - 2026-11-08 (Claude): View menu layer and issue items are always enabled. Their disabled state never updated because the commands struct does not observe the preview; with nothing sliced they do nothing.
 - 2026-11-08 (Claude): View menu has a divider between Previous Issue and Enter Full Screen.
+- 2026-11-08 (Claude): Layer and issue commands are named by direction in the View menu and Settings: Layer Up/Down, Issue Above/Below.

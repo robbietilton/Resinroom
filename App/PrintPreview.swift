@@ -471,12 +471,12 @@ struct PrintPreviewCommands: Commands {
                 .configuredShortcut(.openPrint)
         }
         CommandGroup(after: .sidebar) {
-            Button("Next Layer") { preview.step(1) }.configuredShortcut(.nextLayer)
-            Button("Previous Layer") { preview.step(-1) }.configuredShortcut(.previousLayer)
+            Button("Layer Up") { preview.step(1) }.configuredShortcut(.nextLayer)
+            Button("Layer Down") { preview.step(-1) }.configuredShortcut(.previousLayer)
             Divider()
-            Button("Next Issue") { PlateChecks.jumpToIssue(direction: 1, workspace: workspace, preview: preview) }
+            Button("Issue Above") { PlateChecks.jumpToIssue(direction: 1, workspace: workspace, preview: preview) }
                 .configuredShortcut(.nextIssue)
-            Button("Previous Issue") { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) }
+            Button("Issue Below") { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) }
                 .configuredShortcut(.previousIssue)
             Divider()
         }
