@@ -13,7 +13,7 @@ enum SaveChangesDialog {
         let panel = makePanel(name: name) { picked in choice = picked; NSApp.stopModal() }
         if let parent = NSApp.mainWindow ?? NSApp.keyWindow {
             let frame = parent.frame, size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2 + frame.height / 6))
+            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
         } else { panel.center() }
         NSApp.runModal(for: panel)
         panel.orderOut(nil)
@@ -42,6 +42,7 @@ enum SaveChangesDialog {
             guard !answered else { return }
             answered = true; choose(picked)
         }.themedText())
+        host.safeAreaRegions = [] // The hidden title bar would otherwise push everything down.
         host.setFrameSize(host.fittingSize)
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
@@ -68,7 +69,7 @@ private struct SaveChangesView: View {
             }
             .padding(.top, 18)
         }
-        .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 18)
+        .padding(20)
         .frame(width: 260, alignment: .leading)
         .background(AppTheme.panelBackground)
     }
