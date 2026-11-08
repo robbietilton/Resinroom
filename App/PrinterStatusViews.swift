@@ -230,6 +230,7 @@ struct PrinterStatusPopover: View {
     @Environment(\.openSettings) private var openSettings
 
     private var printer: PrinterLink { store.link }
+    static let width: CGFloat = 340
 
     var body: some View {
         let status = model.status
@@ -248,7 +249,8 @@ struct PrinterStatusPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 340)
+        .frame(width: Self.width)
+        .fixedSize(horizontal: false, vertical: true)
         .themedText()
         .onAppear { startCamera(status) }
         .onDisappear { stopCamera(status) }
@@ -321,7 +323,8 @@ struct PrinterStatusPopover: View {
                 .foregroundStyle(Color(white: 0.55)).padding(16)
             }
         }
-        .aspectRatio(16 / 9, contentMode: .fit)
+        // Full width at 16:9 always; expanded alerts make the popover taller, never the camera smaller.
+        .frame(maxWidth: .infinity).frame(height: ((Self.width - 28) * 9 / 16).rounded())
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .environment(\.colorScheme, .dark)
     }
