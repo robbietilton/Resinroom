@@ -2078,7 +2078,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                                         vp: simd_float4x4, view: MTKView) -> MTLRenderCommandEncoder? {
         let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
         let outlined = reviewedObjects.isEmpty ? selection : reviewedObjects
-        let color = reviewedObjects.isEmpty ? linearAccent : SIMD4<Float>(1, 0.603827, 0, 1)
+        let color = reviewedObjects.isEmpty ? AppTheme.selectionOutlineLinear ?? linearAccent : SIMD4<Float>(1, 0.603827, 0, 1)
         if selectionTexture?.width != width || selectionTexture?.height != height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: max(1,width), height: max(1,height), mipmapped: false)
             descriptor.usage = [.renderTarget,.shaderRead]; descriptor.storageMode = .private

@@ -124,6 +124,7 @@ enum AppTheme {
     static var isLight: Bool { mode == .light }
     /// The plate's FRONT label and edge mark: a neutral a step stronger than the grid, or nil in NERV (its yellow).
     static var plateFrontLinear: SIMD4<Float>? { viewportPalette["front"] }
+    static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
     static var isNerv: Bool { mode == .nerv }
     static func setMode(_ newMode: AppAppearance) {
         mode = newMode
@@ -148,7 +149,8 @@ enum AppTheme {
                 return rgb(Float((n>>16)&255)/255, Float((n>>8)&255)/255, Float(n&255)/255)
             }
             return ["top": hex("top","000000"), "bottom": hex("bottom","1D1D1D"), "plate": rgb(0.06,0.06,0.06),
-                    "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3), "front": rgb(0.72,0.72,0.72)]
+                    "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3), "front": rgb(0.72,0.72,0.72),
+                    "selection": rgb(0.81,0.81,0.83)]
         }
     }
     static let background = surface(light: 246, dark: 0)

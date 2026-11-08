@@ -2272,3 +2272,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): Island faces at the cut are Wine: sRGB 95, 28, 38, shader linear (0.114, 0.0116, 0.0194). The drawable is sRGB, so shader values convert directly; screenshots read higher because they are in Display P3, not because of any lighting lift.
 - 2026-11-08 (Claude): The issue pill in Objects brightens on hover and while its popover is open.
 - 2026-11-08 (Claude): Empty-layer and screen-edge issues now belong to a part (the one spanning that height; for the edge, the one reaching nearest it), so they appear in the Objects pill. Issue marks and transform overlays clip to the 3D view; AppKit no longer clips views to bounds by default, so they were drawing over the panels.
+- 2026-11-08 (Claude): In Dark, the selection outline is soft white (sRGB 0.81, 0.81, 0.83) instead of the accent. Light and NERV are unchanged.
