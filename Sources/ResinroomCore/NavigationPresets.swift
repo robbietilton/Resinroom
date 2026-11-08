@@ -6,14 +6,14 @@ public enum NavigationButton: Sendable { case left, right, middle }
 /// How the 3D view is driven with a mouse, matching the apps people arrive from. Modifiers use the same
 /// numbers as keyboard shortcuts: Command=1, Control=2, Option=4, Shift=8. Command counts as Control.
 public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
-    case blender, fusion, rhino, solidworks, alias, cinema4D, maya, max
+    case blender, plasticity, fusion, solidworks, rhino, alias, cinema4D, maya, max
 
     public static let `default` = NavigationPreset.blender
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .blender: "Blender"; case .fusion: "Fusion"; case .rhino: "Rhino"; case .alias: "Alias"
+        case .blender: "Blender"; case .plasticity: "Plasticity"; case .fusion: "Fusion"; case .rhino: "Rhino"; case .alias: "Alias"
         case .cinema4D: "Cinema 4D"; case .maya: "Maya"; case .max: "3ds Max"; case .solidworks: "SolidWorks"
         }
     }
@@ -21,6 +21,7 @@ public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
     public var summary: String {
         switch self {
         case .blender: "Middle mouse to orbit, Shift-middle to pan."
+        case .plasticity: "Middle mouse to orbit, right to pan."
         case .fusion: "Shift-middle mouse to orbit, middle to pan."
         case .rhino: "Right mouse to orbit, Shift-right to pan."
         case .alias: "Shift-Option with left mouse to orbit, middle to pan, right to zoom."
@@ -38,6 +39,8 @@ public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
         case (.blender, .middle, 0): return .orbit
         case (.blender, .middle, shift): return .pan
         case (.blender, .middle, control): return .zoom
+        case (.plasticity, .middle, 0): return .orbit
+        case (.plasticity, .right, 0): return .pan
         case (.fusion, .middle, shift): return .orbit
         case (.fusion, .middle, 0): return .pan
         case (.rhino, .right, 0): return .orbit

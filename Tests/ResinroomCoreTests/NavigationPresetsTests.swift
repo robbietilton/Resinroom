@@ -23,6 +23,8 @@ final class NavigationPresetsTests: XCTestCase {
         }
     }
     func testPresetsMatchTheirApps() {
+        XCTAssertEqual(NavigationPreset.plasticity.action(button: .middle, modifiers: 0), .orbit)
+        XCTAssertEqual(NavigationPreset.plasticity.action(button: .right, modifiers: 0), .pan)
         XCTAssertEqual(NavigationPreset.fusion.action(button: .middle, modifiers: 0), .pan)
         XCTAssertEqual(NavigationPreset.fusion.action(button: .middle, modifiers: 8), .orbit)
         XCTAssertEqual(NavigationPreset.rhino.action(button: .right, modifiers: 0), .orbit)
