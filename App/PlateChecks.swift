@@ -95,6 +95,19 @@ enum PlateChecks {
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 
+    /// One group per kind of problem, errors first: 44 unreachable spots are one thing to fix. Problems with a whole part
+    /// stay separate per part, since each is its own fix.
+    static func grouped(_ checks: [PlateCheck]) -> [[PlateCheck]] {
+        var order: [String] = [], groups: [String: [PlateCheck]] = [:]
+        for check in checks {
+            let key = check.title + (check.layer == nil ? check.part?.uuidString ?? check.id : "")
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(check)
+        }
+        let rows = order.compactMap { groups[$0] }
+        return rows.filter { $0[0].isError } + rows.filter { !$0[0].isError }
+    }
+
     /// The layer to jump to from `current`: where the nearest issue above (+1) or below (-1) starts. Going down from
     /// inside a run of layers lands on that run's start first. Nil when there's none that way.
     static func issueLayer(from current: Int, direction: Int, in checks: [PlateCheck]) -> Int? {

@@ -35,6 +35,7 @@ struct WorkspaceView: View {
     @State private var estimateDetailsOpen = false
     @State private var estimateHovered = false
     @State private var exportCheckOpen = false
+    @State private var exportAfterCheck = false
     /// The issue the Objects pill last went to, so the next click moves on.
     @State private var issueMarksHidden = false
     @State private var priceText = ""
@@ -152,9 +153,12 @@ struct WorkspaceView: View {
             }.padding(28).frame(width: 400)
         }
         .onChange(of: workspace.exportRequest) { _, _ in
-            if !checksPending && plateChecks.isEmpty { workspace.exportPrint(printer: printers.selected?.name) } else { exportCheckOpen = true }
+            if !checksPending && plateChecks.isEmpty { runExport() } else { exportCheckOpen = true }
         }
-        .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
+        .sheet(isPresented: $exportCheckOpen, onDismiss: {
+            // After the sheet has fully gone: the next step is a modal alert, which would otherwise stall its dismissal.
+            if exportAfterCheck { exportAfterCheck = false; runExport() }
+        }) { exportCheckSheet }
         .alert("Print file", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") {
                 preview.errorMessage = nil
@@ -421,13 +425,18 @@ struct WorkspaceView: View {
         NSApp.keyWindow?.focusViewport()
     }
 
+    /// On the next pass of the run loop: it shows modal alerts, which can't run inside a SwiftUI update.
+    private func runExport() {
+        DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) }
+    }
+
     /// Before exporting: time, resin and cost, and anything still worth a look. Each issue opens where it is.
     private var exportCheckSheet: some View {
-        let checks = plateChecks
+        let checks = plateChecks, groups = PlateChecks.grouped(checks)
         let values = estimateValues(retaining: currentEstimateValues)
         let cost = resinCost(values?.volume)
         let heading = checks.isEmpty ? (checksPending ? "Checking the plate…" : workspace.exportIsSend ? "Ready to send" : "Ready to export")
-            : checks.count == 1 ? "1 thing to check" : "\(checks.count) things to check"
+            : groups.count == 1 ? "1 thing to check" : "\(groups.count) things to check"
         func tile(_ label: String, _ value: String) -> some View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label).interfaceFont(11).foregroundStyle(.secondary)
@@ -447,13 +456,14 @@ struct WorkspaceView: View {
             if !checks.isEmpty {
                 ScrollView {
                     VStack(spacing: 4) {
-                        ForEach(checks) { check in
+                        ForEach(groups, id: \.first?.id) { group in
+                            let check = group[0]
                             Button { exportCheckOpen = false; focus(check) } label: {
                                 HStack(spacing: 8) {
                                     Circle().fill(check.isError ? Color.red : AppTheme.warning).frame(width: 8, height: 8)
                                     Text(check.title).lineLimit(1)
                                     Spacer(minLength: 8)
-                                    Text(checkPlace(check)).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(checkPlace(group)).foregroundStyle(.secondary).lineLimit(1)
                                     Image(systemName: "chevron.right").interfaceFont(10).foregroundStyle(.tertiary)
                                 }
                                 .interfaceFont(12)
@@ -472,13 +482,13 @@ struct WorkspaceView: View {
                 Spacer()
                 Button("Cancel") { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 if checks.isEmpty {
-                    Button(workspace.exportIsSend ? "Send…" : "Export…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
+                    Button(workspace.exportIsSend ? "Send…" : "Export…") { exportAfterCheck = true; exportCheckOpen = false }
                         .keyboardShortcut(.defaultAction)
                 } else {
                     if workspace.onPlateObjects.count == workspace.visibleObjects.count {
-                        Button(workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportCheckOpen = false; DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) } }
+                        Button(workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
                     }
-                    Button("Review") { exportCheckOpen = false; focus(checks[0]) }.keyboardShortcut(.defaultAction)
+                    Button("Review") { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
                 }
             }
         }
@@ -487,7 +497,9 @@ struct WorkspaceView: View {
         .background(AppTheme.panelBackground)
     }
 
-    private func checkPlace(_ check: PlateCheck) -> String {
+    private func checkPlace(_ group: [PlateCheck]) -> String {
+        let check = group[0]
+        if group.count > 1 { return "\(group.count) \(check.point != nil ? "spots" : "places")" }
         if let layers = check.layers {
             return layers.count > 1 ? "Layers \(layers.lowerBound + 1)–\(layers.upperBound + 1)" : "Layer \(layers.lowerBound + 1)"
         }
@@ -1588,19 +1600,8 @@ private struct IssuePill: View {
     @State private var isOpen = false
     @State private var hovering = false
 
-    /// One row per kind of problem: 44 unreachable spots are one thing to fix. Errors first.
-    private var groups: [[PlateCheck]] {
-        var order: [String] = [], grouped: [String: [PlateCheck]] = [:]
-        for check in checks {
-            if grouped[check.title] == nil { order.append(check.title) }
-            grouped[check.title, default: []].append(check)
-        }
-        let rows = order.compactMap { grouped[$0] }
-        return rows.filter { $0[0].isError } + rows.filter { !$0[0].isError }
-    }
-
     var body: some View {
-        let rows = groups, isError = checks.contains(where: \.isError), tint = isError ? Color.red : AppTheme.warning
+        let rows = PlateChecks.grouped(checks), isError = checks.contains(where: \.isError), tint = isError ? Color.red : AppTheme.warning
         Button { isOpen.toggle() } label: {
             HStack(spacing: 3) {
                 Image(systemName: isError ? "exclamationmark.octagon" : "exclamationmark.triangle").interfaceFont(10)
