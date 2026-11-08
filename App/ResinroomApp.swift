@@ -169,9 +169,9 @@ enum AppTheme {
     })
     static let propertySeparator = surface(light: 207, dark: 30)
     /// The main action's button. The interface is greyscale; colour is kept for status and the 3D selection.
-    static let primaryFill = surface(light: 28, dark: 222)
+    static let primaryFill = surface(light: 28, dark: 235)
     static let primaryHover = surface(light: 70, dark: 255)
-    static let primaryPressed = surface(light: 10, dark: 195)
+    static let primaryPressed = surface(light: 10, dark: 204)
     static let primaryLabel = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
     })
