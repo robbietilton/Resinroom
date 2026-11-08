@@ -123,12 +123,19 @@ final class PrinterLink: ObservableObject {
     }
     var connectionMenuCanDisconnect: Bool { wantsConnection || phase == .connecting || phase == .online }
 
-    func connect() { retryPolicy.reset(); beginConnectionAttempt() }
+    /// For Settings › Printers, when working out why a printer won't connect.
+    @Published private(set) var attempts = 0
+    @Published private(set) var lastAttempt: Date?
+    @Published private(set) var nextAttempt: Date?
+    @Published private(set) var lastError: String?
+
+    func connect() { retryPolicy.reset(); attempts = 0; beginConnectionAttempt() }
 
     private func beginConnectionAttempt() {
         let host = host.trimmingCharacters(in: .whitespaces)
         guard let address = IPv4Address(host) else { phase = .failed("Enter the printer’s IPv4 address."); return }
         stop(); wantsConnection = true; phase = .connecting
+        attempts += 1; lastAttempt = Date(); nextAttempt = nil
         let revision = UUID(); generation = revision
         let deadline = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -151,7 +158,7 @@ final class PrinterLink: ObservableObject {
         }
     }
 
-    func disconnect() { wantsConnection = false; retryPolicy.reset(); stop(); phase = .off }
+    func disconnect() { wantsConnection = false; retryPolicy.reset(); nextAttempt = nil; stop(); phase = .off }
 
     private func stop() {
         connectionDeadline?.cancel(); connectionDeadline = nil
@@ -168,8 +175,10 @@ final class PrinterLink: ObservableObject {
         guard generation == revision else { return }
         stop()
         let delay = retryPolicy.failed()
+        lastError = message
         phase = .failed(message)
         guard wantsConnection else { return }
+        nextAttempt = Date().addingTimeInterval(delay)
         let retry = generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.generation == retry, self.wantsConnection else { return }
@@ -269,7 +278,7 @@ final class PrinterLink: ObservableObject {
         case .subAck(_, let codes):
             guard codes.contains(where: { $0 != 0x80 }) else { fail("Printer refused status updates.", revision: revision); return }
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
-            phase = .online; lastUpdate = Date(); queryStatus(); refreshPrint()
+            phase = .online; lastUpdate = Date(); lastError = nil; nextAttempt = nil; queryStatus(); refreshPrint()
             timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }

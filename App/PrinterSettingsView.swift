@@ -31,7 +31,7 @@ struct PrinterSettingsView: View {
                     ForEach(store.printers) { config in printerRow(config) }
                 }
             }
-            Text("The selected printer is shared across Prepare, Preview and Monitor.")
+            Text("Resinroom keeps trying to reach the selected printer while it’s open, and lets go of it when you quit.")
                 .interfaceFont(11).foregroundStyle(.secondary)
         }.padding(24).background(AppTheme.background)
             .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode) }
@@ -64,12 +64,19 @@ struct PrinterSettingsView: View {
                 if config.id == store.selectedID { PrinterStatusBadge(printer:printer) }
                 else { Text("Not connected").interfaceFont(11).foregroundStyle(.secondary) }
             }
+            if config.id == store.selectedID {
+                Divider().overlay(AppTheme.propertySeparator)
+                PrinterConnectionDetails(printer: printer)
+            }
             Divider().overlay(AppTheme.propertySeparator)
             HStack(spacing:8) {
                 if config.id == store.selectedID {
                     if !printer.connectionMenuCanDisconnect {
                         Button("Connect",action:store.connect)
-                    } else { Button("Disconnect",action:store.disconnect) }
+                    } else {
+                        if printer.phase != .online { Button("Try now",action:store.connect) }
+                        Button("Disconnect",action:store.disconnect)
+                    }
                 } else {
                     Button("Use printer") { store.select(config.id) }
                 }
@@ -84,4 +91,62 @@ struct PrinterSettingsView: View {
 enum HeaderControlMetrics {
     static let height: CGFloat = 40
     static let cornerRadius: CGFloat = 12
+}
+
+/// What the connection is doing, for working out why a printer won't connect. The rest of the app just says
+/// "Printer offline"; this is where the detail lives.
+private struct PrinterConnectionDetails: View {
+    @ObservedObject var printer: PrinterLink
+
+    private var headline: String {
+        switch printer.phase {
+        case .online: return "Connected"
+        case .off: return "Not trying: disconnected until you connect or relaunch"
+        case .connecting: return "Trying to connect…"
+        case .failed: return printer.wantsConnection ? "Not answering. Trying again by itself." : "Not connected"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Connection").interfaceFont(11, weight: .semibold).foregroundStyle(.secondary)
+            Text(headline).interfaceFont(12)
+            // Ticks once a second so "next try in" counts down.
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                VStack(alignment: .leading, spacing: 3) {
+                    if printer.phase == .online, let update = printer.lastUpdate {
+                        line("Last heard", update.formatted(date: .omitted, time: .standard))
+                    } else {
+                        if printer.attempts > 0 { line("Tries", printer.attempts.formatted()) }
+                        if let last = printer.lastAttempt { line("Last try", last.formatted(date: .omitted, time: .standard)) }
+                        if let next = printer.nextAttempt {
+                            line("Next try", "in \(max(0, Int(next.timeIntervalSince(context.date).rounded(.up)))) s")
+                        }
+                        if let error = printer.lastError { line("Last error", error) }
+                    }
+                }
+            }
+            if !printer.notices.isEmpty {
+                Text("Recent").interfaceFont(11, weight: .semibold).foregroundStyle(.secondary).padding(.top, 4)
+                ForEach(Array(printer.notices.prefix(6))) { notice in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(notice.date.formatted(date: .omitted, time: .standard))
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(notice.message).interfaceFont(11)
+                            .foregroundStyle(notice.warning ? AppTheme.warning : AppTheme.secondaryLabel)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    private func line(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).interfaceFont(11).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+            Text(value).interfaceFont(11).fixedSize(horizontal: false, vertical: true)
+        }
+    }
 }
