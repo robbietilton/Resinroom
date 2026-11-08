@@ -525,11 +525,12 @@ struct WorkspaceView: View {
         let openDetails = { estimateDetailsOpen.toggle() }
         return Grid(horizontalSpacing: 7, verticalSpacing: 5) {
             // Rows as tall as the key guide's key caps, so the bottom lines share a centre line.
-            GridRow {
-                Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
-                Text(cost ?? "–")
-            }.frame(minHeight: 16)
-            .help(pricedResin == nil ? "Choose a resin to see the cost." : "")
+            if pricedResin != nil { // No price to show until a resin is chosen.
+                GridRow {
+                    Image(systemName: "dollarsign.circle").foregroundStyle(.secondary)
+                    Text(cost ?? "–")
+                }.frame(minHeight: 16)
+            }
             GridRow {
                 Image(systemName: "drop").foregroundStyle(.secondary)
                 Text(volume ?? "–").gridColumnAlignment(.trailing)
@@ -551,7 +552,7 @@ struct WorkspaceView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openDetails() }
-        .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating"), cost \(cost ?? "unknown")")
+        .accessibilityLabel("Resin \(volume ?? "calculating"), print time \(time ?? "calculating")" + (pricedResin == nil ? "" : ", cost \(cost ?? "unknown")"))
         .popover(isPresented: $estimateDetailsOpen, arrowEdge: .leading) {
             estimateDetails.background(AppTheme.panelBackground)
         }
