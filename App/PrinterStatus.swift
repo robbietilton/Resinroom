@@ -72,6 +72,16 @@ final class PrinterStatusModel: ObservableObject {
     @Published private(set) var dismissedAlerts: Set<String> = []
     /// A print that ended and hasn't been looked at yet.
     @Published private(set) var outcome: PrinterStatus?
+    /// Changes each time connecting gives up after its retries, so the viewport can say so once.
+    @Published private(set) var connectionGaveUp: UUID?
+    private var wasTrying = false
+
+    /// Connecting, or between retries, until it gives up (the selector shows "Reconnecting…" meanwhile). After giving
+    /// up the link still checks quietly every minute; those checks don't count, so the button stays "Connect printer".
+    private var stillTrying: Bool {
+        guard !link.isOffline, link.phase != .online else { return false }
+        return link.phase == .connecting || (link.wantsConnection && link.phase != .off)
+    }
 
     private let link: PrinterLink
     private let store: () -> PrinterConfig?
@@ -91,7 +101,7 @@ final class PrinterStatusModel: ObservableObject {
         if debug != .live { return Self.sample(debug, dismissed: dismissedAlerts) }
         var status = PrinterStatus()
         status.connection = store() == nil ? .noPrinter
-            : link.phase == .online ? .online : link.phase == .connecting ? .connecting : .offline
+            : link.phase == .online ? .online : stillTrying ? .connecting : .offline
         if let outcome { return merged(outcome, connection: status.connection) }
         guard status.connection == .online else { return status }
         let job = link.job
@@ -120,6 +130,9 @@ final class PrinterStatusModel: ObservableObject {
 
     /// Follows the job: while it runs, remember it; when it stops, decide whether it finished or failed.
     private func track() {
+        let trying = stillTrying
+        if wasTrying, !trying, link.isOffline { connectionGaveUp = UUID() }
+        wasTrying = trying
         guard link.phase == .online else { return }
         let job = link.job
         if job.isPrinting || job.isPaused, let identity = job.identity {

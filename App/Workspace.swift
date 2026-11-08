@@ -41,6 +41,7 @@ final class Workspace: ObservableObject {
     struct Notice: Identifiable {
         let id = UUID()
         let text: String
+        var seconds = 2.5
     }
     @Published private(set) var preparationSummary: PreparationSummary?
     @Published var operationNotice: Notice?

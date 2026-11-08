@@ -43,7 +43,7 @@ struct HeaderSendControl: View {
             if model.status.isDebug { model.debug = .connecting; return }
             store.connect()
         } label: {
-            Label("Connect printer", systemImage: "cable.connector")
+            Label("Connect printer", systemImage: "powerplug")
                 .interfaceFont(13).padding(.horizontal, 16).frame(height: height)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))

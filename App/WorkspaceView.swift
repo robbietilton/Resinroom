@@ -149,6 +149,9 @@ struct WorkspaceView: View {
             if !checksPending && plateChecks.isEmpty { workspace.exportPrint(printer: printers.selected?.name) } else { exportCheckOpen = true }
         }
         .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
+        .onReceive(printers.status.$connectionGaveUp.dropFirst()) { gaveUp in
+            if gaveUp != nil { workspace.operationNotice = .init(text: "Failed to connect to printer", seconds: 4) }
+        }
         .alert("Print file", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") {
                 preview.errorMessage = nil
@@ -246,7 +249,7 @@ struct WorkspaceView: View {
                                 if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
                             }
                             .task(id: notice.id) {
-                                try? await Task.sleep(for: .seconds(2.5))
+                                try? await Task.sleep(for: .seconds(notice.seconds))
                                 if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
                             }
                     }
