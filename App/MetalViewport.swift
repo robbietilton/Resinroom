@@ -621,7 +621,7 @@ final class ViewportView: MTKView {
         let shortcuts = ShortcutSettings.shared
         guard shortcuts.matches(.cycleTool,event) || shortcuts.reverseCycle(event),
               !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
-              NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
+              NSEvent.pressedMouseButtons == 0, let workspace,
               workspace.busyMessage == nil else { return false }
         if event.isARepeat { return true }
         let next = workspace.tool.cycled(backward:shortcuts.reverseCycle(event))
@@ -642,7 +642,7 @@ final class ViewportView: MTKView {
     /// First press opens numeric controls; the same key with its panel open starts motion.
     private func handleTransformShortcut(_ event: NSEvent) -> Bool {
         guard !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,
-              NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
+              NSEvent.pressedMouseButtons == 0, let workspace,
               workspace.busyMessage == nil else { return false }
         if event.keyCode == 53, workspace.tool.editsPart {
             if !event.isARepeat { cancelStroke(); workspace.cancelSupportEdits() }
@@ -685,7 +685,7 @@ final class ViewportView: MTKView {
     @discardableResult
     private func beginModal(_ operation: KeyboardTransform.Operation,axis: Int? = nil,excluding: Bool = false) -> Bool {
         guard modal == nil, drag == nil, boxDrag == nil, !cameraDrag.isActive, !isSlicePreview,
-              NSEvent.pressedMouseButtons == 0, let workspace, workspace.tab == .prepare,
+              NSEvent.pressedMouseButtons == 0, let workspace,
               workspace.busyMessage == nil, !workspace.selectedObjects.isEmpty, let renderer, let window else { return false }
         picking?.cancel()
         let boxes = workspace.displaySelectedObjects.map(\.worldBounds)

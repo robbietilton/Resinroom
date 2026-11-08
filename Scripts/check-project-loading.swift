@@ -24,7 +24,15 @@ enum Response { case alertFirstButtonReturn,alertSecondButtonReturn }
     }
     static func respond(_ response:Response) { let callback = pending; pending = nil; callback?(response) }
 }
-enum Tab { case prepare,device }
+/// The save-changes sheet, answered through the same inert prompt: first button Cancel, second Don't Save.
+@MainActor enum SaveChangesDialog {
+    enum Choice { case save, discard, cancel }
+    static func begin(name:String,on window:Window) async -> Choice {
+        await withCheckedContinuation { continuation in
+            NSAlert().beginSheetModal(for:window) { continuation.resume(returning:$0 == .alertSecondButtonReturn ? .discard : .cancel) }
+        }
+    }
+}
 struct CameraCommand { enum Action { case home }; let action:Action }
 @MainActor final class Workspace {
     var objects:[SceneObject] = [] { didSet { scheduleSupportPlan(); scheduleInspections() } }
@@ -32,7 +40,7 @@ struct CameraCommand { enum Action { case home }; let action:Action }
     var selection:Set<UUID> = []
     var busyMessage:String?,pendingImport:URL?,errorMessage:String?,transformPanel:Int? = 1
     var importUnitDialogActive = false,importQueue:[URL] = [],interactionStart:Int?
-    var isDirty = true,projectURL:URL?,tab = Tab.device,showExternalPrint = true
+    var isDirty = true,projectURL:URL?,showExternalPrint = true
     var generation = UUID(),openingProjectURL:URL?,documentRevision = UUID()
     var job:Task<Void,Never>?,supportTask:Task<Void,Never>?,inspectionTask:Task<Void,Never>?
     var supportWork:DispatchWorkItem?,supportGeneration = UUID(),installingProject = false
@@ -44,6 +52,8 @@ struct CameraCommand { enum Action { case home }; let action:Action }
     func refreshUndo() { canUndo = !undoStates.isEmpty; canRedo = !redoStates.isEmpty }
     func scheduleSupportPlan() { guard !installingProject else { return }; supportStarts += 1 }
     func scheduleInspections() { guard !installingProject else { return }; inspectionStarts += 1 }
+    var documentName = "Untitled"
+    func saveAndWait() async -> Bool { false }
     func cancel() { generation = UUID(); job?.cancel(); job = nil; busyMessage = nil; openingProjectURL = nil }
 """#
 let checks = #"""
@@ -84,7 +94,7 @@ let checks = #"""
         try await waitFor { workspace.busyMessage == nil }
         precondition(workspace.errorMessage == nil && workspace.openingProjectURL == nil)
         precondition(workspace.objects.map(\.id) == project.objects.map(\.id))
-        precondition(!workspace.isDirty && workspace.projectURL == url && workspace.tab == .prepare)
+        precondition(!workspace.isDirty && workspace.projectURL == url)
         precondition(workspace.objects.map(\.supports) == project.objects.map(\.supports))
         precondition(workspace.selection == [visible.id])
         precondition(workspace.documentRevision != identity && !workspace.canUndo && !workspace.canRedo)

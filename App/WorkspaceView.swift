@@ -27,7 +27,6 @@ struct WorkspaceView: View {
     @State private var objectSelectionCursor: UUID?
     @AppStorage("objectsPanelWidth") private var objectsWidth = 260.0
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
-    @State private var hoveredTab: WorkspaceTab?
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     @State private var guideHeight: CGFloat = 0
     @State private var estimateHeight: CGFloat = 0
@@ -71,7 +70,7 @@ struct WorkspaceView: View {
     /// The model is cut at a layer from the layer bar. Editing waits until the cut is lifted.
     /// An opened print file always shows its current layer, since it has no parts to show.
     private var layerCut: Bool {
-        workspace.tab == .prepare && (viewingFile || (preview.cutActive && preview.plate != nil && !workspace.showExternalPrint))
+        (viewingFile || (preview.cutActive && preview.plate != nil && !workspace.showExternalPrint))
     }
     private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
     private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
@@ -80,49 +79,29 @@ struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            GeometryReader { geometry in
-                // The side groups share the space left by the centered tabs.
-                let sideWidth = max(0, (geometry.size.width - workspaceTabsWidth) / 2 - 8)
-                HStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        HeaderPrinterControl(store: printers, printer: printers.link)
-                        HeaderMaterialControl(workspace: workspace)
-                    }
-                    .padding(.leading, 60)
-                    .frame(width: sideWidth, alignment: .leading)
-
-                    workspaceTabs
-
-                    Group {
-                        switch workspace.tab {
-                        case .prepare:
-                            HStack(spacing: 8) {
-                                autoPrepareButton
-                                sendButton
-                            }
-                        case .device:
-                            HeaderCameraControl(printer: printers.link)
-                        }
-                    }
-                    .frame(width: sideWidth, alignment: .trailing)
+            // Left: your choices for this plate. Right: send it, or what the printer is doing with the last one.
+            HStack(spacing: 8) {
+                HeaderPrinterControl(store: printers, printer: printers.link, status: printers.status)
+                HeaderMaterialControl(workspace: workspace)
+                Spacer(minLength: 16)
+                HeaderSendControl(store: printers, model: printers.status, plateProblem: sendPlateProblem) {
+                    printers.status.markSeen()
+                    workspace.requestExport()
                 }
-                .frame(maxHeight: .infinity)
             }
+            .padding(.leading, 60)
+            .frame(maxHeight: .infinity)
             // The right edge lines up with the Prepare tool strip below; the left leaves room for the window buttons.
             .padding(.leading, 22).padding(.trailing, toolbarEdgeInset)
             .frame(height: 56 + 2 * interfaceSize.extra)
             .background(WindowDragArea())
             AppTheme.propertySeparator.frame(height: 1)
-            if workspace.tab == .device {
-                DeviceView(store:printers,printer:printers.link)
-            } else {
-                prepareWorkspace
-            }
+            prepareWorkspace
         }
 
         // Prepare slices in the background too, after a short pause, so the layer bar and checks stay current.
-        .task(id: workspace.tab == .device || workspace.showExternalPrint ? "" : workspace.plateRevision.uuidString) {
-            guard workspace.tab == .prepare, !workspace.showExternalPrint else { return }
+        .task(id: workspace.showExternalPrint ? "" : workspace.plateRevision.uuidString) {
+            guard !workspace.showExternalPrint else { return }
             try? await Task.sleep(for: .milliseconds(400))
             if !Task.isCancelled {
                 preview.slicePlate(objects: workspace.visibleObjects, material: workspace.material,
@@ -167,7 +146,6 @@ struct WorkspaceView: View {
             }.padding(28).frame(width: 400)
         }
         .onChange(of: workspace.exportRequest) { _, _ in
-            if workspace.tab == .device { workspace.tab = .prepare }
             if !checksPending && plateChecks.isEmpty { workspace.exportPrint(printer: printers.selected?.name) } else { exportCheckOpen = true }
         }
         .sheet(isPresented: $exportCheckOpen) { exportCheckSheet }
@@ -781,40 +759,6 @@ struct WorkspaceView: View {
         }
     }
 
-    private var workspaceTabWidth: CGFloat { 108 + 3 * interfaceSize.extra }
-    private var workspaceTabsWidth: CGFloat {
-        let count = CGFloat(WorkspaceTab.allCases.count)
-        return count * workspaceTabWidth + (count - 1) * 4 + 12
-    }
-
-    private var workspaceTabs: some View {
-        HStack(spacing: 4) {
-            ForEach(WorkspaceTab.allCases) { tab in
-                Button {
-                    // Finish native field editing before Prepare's controls are removed.
-                    NSApp.keyWindow?.focusViewport()
-                    workspace.tab = tab
-                } label: {
-                    Text(tab.rawValue)
-                        .interfaceFont(13, weight: .semibold)
-                        .frame(width: workspaceTabWidth)
-                        .padding(.vertical, 7)
-                        .foregroundStyle(workspace.tab == tab || hoveredTab == tab ? AppTheme.label : AppTheme.secondaryLabel)
-                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                // Neutral: the accent is kept for the main action, not for where you are.
-                .buttonStyle(SurfaceButtonStyle(cornerRadius:14,selected:workspace.tab == tab,hoverBackground:AppTheme.propertySeparator))
-                .onHover { hoveredTab = $0 ? tab : nil }
-                .accessibilityAddTraits(workspace.tab == tab ? .isSelected : [])
-            }
-        }
-        .padding(6)
-        .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .animation(.easeInOut(duration: 0.15), value: workspace.tab)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Workspace")
-    }
-
     private func preparationResult(_ summary: Workspace.PreparationSummary) -> some View {
         let partLabel = summary.reorientedParts == 1 ? "part" : "parts"
         let supportLabel = summary.supportCount == 1 ? "support" : "supports"
@@ -862,6 +806,7 @@ struct WorkspaceView: View {
                         .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
+            autoPrepareButton
             if workspace.tool.isTransform && !workspace.selectedObjects.isEmpty {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
                     .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
@@ -910,23 +855,15 @@ struct WorkspaceView: View {
         .help(help)
         .accessibilityLabel(accessibilityLabel ?? help)
     }
-    /// The key action, so the one orange button. Checks the plate first; sending over Wi-Fi isn't built yet,
-    /// so for now it ends in exporting a print file.
-    private var sendButton: some View {
-        Button {
-            NSApp.keyWindow?.focusViewport()
-            workspace.requestExport()
-        } label: {
-            Label("Send to printer", systemImage: "paperplane")
-                .interfaceFont(13)
-                .padding(.horizontal, 16)
-                .frame(height: headerControlHeight)
-        }
-        .buttonStyle(SurfaceButtonStyle(cornerRadius: HeaderControlMetrics.cornerRadius, selected: true, accented: true))
-        .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil || workspace.showExternalPrint)
-        .help("Check the plate, then export a print file. Sending over Wi-Fi isn't built yet.")
+    /// Why the plate can't be sent as it is. The printer selector can't fix these, so Send only explains them.
+    private var sendPlateProblem: String? {
+        if workspace.showExternalPrint { return "Close the print file to send your plate." }
+        if workspace.busyMessage != nil { return "Wait for the current operation to finish." }
+        if workspace.visibleObjects.isEmpty { return "Add something to the plate to send it." }
+        return nil
     }
 
+    /// Orients, arranges and supports the plate. Lives in the tool strip beside the other plate tools.
     private var autoPrepareButton: some View {
         Button {
             NSApp.keyWindow?.focusViewport()
@@ -934,11 +871,11 @@ struct WorkspaceView: View {
         } label: {
             Label("Auto-Prepare", systemImage: "wand.and.stars")
                 .interfaceFont(13)
-                .padding(.horizontal, 16)
-                .frame(height: headerControlHeight)
+                .padding(.horizontal, 10)
+                .frame(height: toolbarButtonHeight)
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, // Same as the tool strip buttons.
-                                        cornerRadius: HeaderControlMetrics.cornerRadius))
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
+        .padding(2).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 7))
         .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
         .help("Choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.")
     }
@@ -975,6 +912,9 @@ struct WorkspaceView: View {
             }.padding(.horizontal, 12).frame(height: prepareToolbarHeight)
             Color.clear.frame(height: 1)
             objectsList
+            AppTheme.propertySeparator.frame(height: 1)
+            // Temporary, for reviewing the printer states. Remove once the header design is settled.
+            PrinterStateDebugSwitcher(model: printers.status)
             AppTheme.propertySeparator.frame(height: 1)
             HStack(spacing: 8) {
                 stripButton("Import a model (\(shortcuts.title(.importModel)))", accessibilityLabel: "Import model",
@@ -1947,27 +1887,11 @@ extension NSWindow {
 }
 
 /// Persistent printer context: quick selector; full configuration lives in Settings → Printers.
-struct HeaderCameraControl: View {
-    @Environment(\.interfaceSize) private var interfaceSize
-    @ObservedObject var printer: PrinterLink
-    var body: some View {
-        Button { printer.setCameraEnabled(!printer.cameraRequested) } label: {
-            Label(printer.cameraRequested ? "Turn camera off" : "Turn camera on",
-                  systemImage:printer.cameraRequested ? "video.slash" : "video")
-                .interfaceFont(13)
-                .padding(.horizontal,16).frame(height:HeaderControlMetrics.height + 2 * interfaceSize.extra)
-                .foregroundStyle(.primary)
-                .contentShape(RoundedRectangle(cornerRadius:HeaderControlMetrics.cornerRadius,style:.continuous))
-        }.buttonStyle(SurfaceButtonStyle(background:AppTheme.panelBackground,cornerRadius:HeaderControlMetrics.cornerRadius))
-            .disabled(printer.phase != .online && !printer.cameraRequested)
-            .opacity(printer.phase == .online || printer.cameraRequested ? 1 : 0.5)
-            .help(printer.phase == .online ? "Toggle the printer camera" : "Connect the printer to view its camera")
-    }
-}
-
 struct HeaderPrinterControl: View {
     @ObservedObject var store: PrinterStore
     @ObservedObject var printer: PrinterLink
+    /// Watched so the debug switcher's states reach the selector.
+    @ObservedObject var status: PrinterStatusModel
     @Environment(\.interfaceSize) private var interfaceSize
     @Environment(\.openSettings) private var openSettings
     var body: some View {

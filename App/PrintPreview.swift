@@ -472,7 +472,7 @@ struct PrintPreviewCommands: Commands {
     let workspace: Workspace
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true; workspace.tab = .prepare } }
+            Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true } }
                 .configuredShortcut(.openPrint)
         }
     }

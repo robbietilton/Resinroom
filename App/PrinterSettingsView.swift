@@ -112,6 +112,13 @@ struct NativePrinterSelector: NSViewRepresentable {
         case .online: cell.dotColor = ["free","idle"].contains(printer.workState ?? "idle") ? .systemGreen : .systemYellow
         }
         if printer.isOffline { cell.dotColor = .secondaryLabelColor }
+        if let override = store.status.debug.selectorOverride {
+            cell.printerName = override.name; cell.dotColor = override.dot
+        }
+        if context.coordinator.menuRequest != store.menuRequest {
+            context.coordinator.menuRequest = store.menuRequest
+            DispatchQueue.main.async { button.performClick(nil) }
+        }
         button.setAccessibilityLabel("\(cell.printerName), \(printer.statusText). Printer selector")
         button.needsDisplay = true
         let signature = store.printers.map { $0.id.uuidString+":"+$0.name } + [store.selectedID?.uuidString ?? "",printer.statusText,printer.connectionMenuStatus,String(printer.connectionMenuCanDisconnect)]
@@ -137,6 +144,7 @@ struct NativePrinterSelector: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject {
         var parent: NativePrinterSelector
         var signature: [String] = []
+        var menuRequest = 0
         init(_ parent: NativePrinterSelector) { self.parent = parent }
         @objc func printerCommand(_ item: NSMenuItem) {
             guard let value = item.representedObject as? String,let id = UUID(uuidString:value),

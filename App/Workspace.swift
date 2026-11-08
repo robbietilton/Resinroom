@@ -69,9 +69,6 @@ final class Workspace: ObservableObject {
     @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
     @Published var inspections: [UUID: MeshInspection] = [:]
     @Published private(set) var inspectionMessages: [UUID: String] = [:]
-    @Published var tab: WorkspaceTab = .prepare {
-        didSet { if tab != .prepare { transformPanel = nil } }
-    }
     /// Prepare is showing an opened print file, read-only, instead of the plate.
     @Published var showExternalPrint = false
     @Published private(set) var plateRevision = UUID()
@@ -628,7 +625,7 @@ final class Workspace: ObservableObject {
         duplicate()
     }
     func duplicate() {
-        guard busyMessage == nil, tab == .prepare, !selection.isEmpty, interactionStart == nil else { return }
+        guard busyMessage == nil, !selection.isEmpty, interactionStart == nil else { return }
         guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else {
             errorMessage = "Fix the support settings before duplicating with support clearance."; return
         }
@@ -645,7 +642,7 @@ final class Workspace: ObservableObject {
         deleteSelection()
     }
     func deleteSelection() {
-        guard busyMessage == nil, tab == .prepare, !selection.isEmpty, interactionStart == nil else { return }
+        guard busyMessage == nil, !selection.isEmpty, interactionStart == nil else { return }
         let ids = selection
         change { $0.removeAll { ids.contains($0.id) } }; selection = objects.last.map { [$0.id] } ?? []
     }
@@ -677,7 +674,7 @@ final class Workspace: ObservableObject {
         guard files.count == urls.count, !files.isEmpty else {
             errorMessage = "Import local STL, OBJ, FBX, STEP, or STP files."; return
         }
-        tab = .prepare; importedIDs = []; importQueue = files
+        importedIDs = []; importQueue = files
         advanceImportQueue()
     }
     func skipPendingImport() {
@@ -1058,7 +1055,7 @@ final class Workspace: ObservableObject {
         supportCache = SupportPreviewCache(); supportMeshes = []; supportMessage = nil
         inspections = [:]; inspectionMessages = [:]; inspectedIDs = []
         objects = project.objects; material = project.material
-        tab = .prepare; showExternalPrint = false; transformPanel = nil
+        showExternalPrint = false; transformPanel = nil
         selection = objects.first(where: \.isVisible).map { [$0.id] } ?? []
         projectURL = url; isDirty = false
         undoStates.removeAll(); redoStates.removeAll(); refreshUndo()
@@ -1122,7 +1119,3 @@ struct CameraCommand {
 }
 
 
-enum WorkspaceTab: String, CaseIterable, Identifiable {
-    case prepare = "Prepare", device = "Monitor"
-    var id: String { rawValue }
-}

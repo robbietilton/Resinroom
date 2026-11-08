@@ -24,6 +24,11 @@ final class PrinterStore: ObservableObject {
     @Published private(set) var printers: [PrinterConfig] = []
     @Published private(set) var selectedID: UUID?
     let link: PrinterLink
+    /// What the header shows about the printer. Set up in `init`.
+    private(set) var status: PrinterStatusModel!
+    /// Bumped to open the printer selector's menu, from the dimmed Send button.
+    @Published private(set) var menuRequest = 0
+    func openMenu() { menuRequest += 1 }
     private let key = "printers.v1", selectedKey = "printers.selected"
 
     var selected: PrinterConfig? { printers.first { $0.id == selectedID } }
@@ -42,6 +47,7 @@ final class PrinterStore: ObservableObject {
         selectedID = defaults.string(forKey: selectedKey).flatMap(UUID.init(uuidString:)).flatMap { id in printers.first { $0.id == id }?.id }
             ?? printers.first?.id
         save()
+        status = PrinterStatusModel(link: link) { [weak self] in self?.selected }
     }
 
     static func validate(host: String) -> String? {

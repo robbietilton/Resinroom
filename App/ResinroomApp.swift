@@ -480,9 +480,9 @@ struct ResinroomApp: App {
             }
             CommandGroup(after: .pasteboard) {
                 Button("Delete Selected",action:workspace.deleteFromKeyboard).configuredShortcut(.deleteSelection)
-                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil || workspace.tab != .prepare)
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
                 Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).configuredShortcut(.duplicate)
-                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil || workspace.tab != .prepare)
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
             }
             CommandGroup(after: .sidebar) {
                 Picker("Appearance", selection: $appearance.mode) {

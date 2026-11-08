@@ -1,0 +1,406 @@
+import SwiftUI
+import ResinroomCore
+
+/// The header's right end: "Send to printer" while the printer is free, the printer's status while there's a print to
+/// watch. Clicking the status opens the popover with the camera, progress and controls.
+struct HeaderSendControl: View {
+    @ObservedObject var store: PrinterStore
+    @ObservedObject var model: PrinterStatusModel
+    /// Why this plate can't be sent, if it can't (nothing on it, busy, a print file open). The printer can't fix that.
+    let plateProblem: String?
+    let send: () -> Void
+    @Environment(\.interfaceSize) private var interfaceSize
+    @State private var popoverOpen = false
+    /// Uploading over Wi-Fi isn't built yet, so a live printer can't take a plate. Debug states pretend it can.
+    static let canUpload = false
+
+    var body: some View {
+        let status = model.status
+        Group {
+            if status.showsStatus { statusButton(status) } else { sendButton(status) }
+        }
+        .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
+            PrinterStatusPopover(store: store, model: model, close: { popoverOpen = false })
+        }
+        .onChange(of: popoverOpen) { _, open in if !open { model.markSeen() } }
+        .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
+    }
+
+    private var height: CGFloat { HeaderControlMetrics.height + 2 * interfaceSize.extra }
+
+    // MARK: Send
+
+    /// Why Send is dimmed, and whether the printer selector is where to fix it.
+    private func blocker(_ status: PrinterStatus) -> (reason: String, opensPrinterMenu: Bool)? {
+        if let plateProblem { return (plateProblem, false) }
+        switch status.connection {
+        case .noPrinter: return ("Add a printer to send plates to it.", true)
+        case .offline: return ("Connect your printer to send.", true)
+        case .connecting: return ("Connecting to your printer…", true)
+        case .online:
+            if !Self.canUpload && !status.isDebug {
+                return ("Sending over Wi-Fi isn’t available yet. Use File › Export Print File… (⌘E).", false)
+            }
+            return nil
+        }
+    }
+
+    private func sendButton(_ status: PrinterStatus) -> some View {
+        let blocked = blocker(status)
+        return Button {
+            NSApp.keyWindow?.focusViewport()
+            if let blocked { if blocked.opensPrinterMenu { store.openMenu() }; return }
+            send()
+        } label: {
+            Label("Send to printer", systemImage: "paperplane")
+                .interfaceFont(13)
+                .padding(.horizontal, 16)
+                .frame(height: height)
+        }
+        // Dimmed but still answers a click, so it can point at what to fix.
+        .buttonStyle(SurfaceButtonStyle(cornerRadius: HeaderControlMetrics.cornerRadius, selected: true, accented: true))
+        .opacity(blocked == nil ? 1 : 0.4)
+        .help(blocked?.reason ?? "Check the plate, then send it to your printer.")
+        .accessibilityHint(blocked?.reason ?? "")
+    }
+
+    // MARK: Status
+
+    private func statusButton(_ status: PrinterStatus) -> some View {
+        Button { popoverOpen.toggle() } label: {
+            HStack(spacing: 8) {
+                StatusGlyph(status: status)
+                Text(Self.title(status)).interfaceFont(13)
+                if status.activity == .printing || status.activity == .paused {
+                    MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused).frame(width: 56)
+                }
+                if let detail = Self.detail(status) {
+                    Text(detail).interfaceFont(13).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(height: height)
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius,
+                                        selected: popoverOpen))
+        .overlay {
+            if let outline = Self.outline(status) {
+                RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous)
+                    .strokeBorder(outline.opacity(0.7), lineWidth: 1).allowsHitTesting(false)
+            }
+        }
+        .help("Show the printer")
+        .accessibilityLabel("Printer: \(Self.title(status)) \(Self.detail(status) ?? "")")
+    }
+
+    static func title(_ status: PrinterStatus) -> String {
+        switch status.activity {
+        case .idle: "Ready"
+        case .printing: "Printing"
+        case .paused: "Paused"
+        case .finished: "Finished"
+        case .failed: "Print failed"
+        }
+    }
+
+    static func detail(_ status: PrinterStatus) -> String? {
+        switch status.activity {
+        case .idle: return nil
+        case .printing:
+            let percent = status.progress.map { "\(Int(($0 * 100).rounded()))%" }
+            let left = status.remaining.map { "\(PrinterStatusPopover.duration($0))" }
+            return [percent, left].compactMap { $0 }.joined(separator: " · ")
+        case .paused: return status.progress.map { "\(Int(($0 * 100).rounded()))%" }
+        case .finished: return status.jobName.map { "· \($0)" }
+        case .failed: return status.layer.map { "· layer \($0.formatted())" }
+        }
+    }
+
+    /// Colour only when something needs you: an alert, a failure, or a finished print you haven't seen.
+    static func outline(_ status: PrinterStatus) -> Color? {
+        if status.hasError { return .red }
+        if status.hasWarning { return AppTheme.warning }
+        if status.activity == .finished { return .green }
+        return nil
+    }
+}
+
+private struct StatusGlyph: View {
+    let status: PrinterStatus
+    var body: some View {
+        Group {
+            if status.activity == .failed {
+                Image(systemName: "xmark.circle").foregroundStyle(.red)
+            } else if status.alerts.contains(where: \.isError) {
+                Image(systemName: "exclamationmark.octagon").foregroundStyle(.red)
+            } else if status.hasWarning {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(AppTheme.warning)
+            } else if status.activity == .finished {
+                Image(systemName: "checkmark.circle").foregroundStyle(.green)
+            } else if status.activity == .paused {
+                Image(systemName: "pause.fill").foregroundStyle(AppTheme.warning)
+            } else {
+                Circle().fill(.green).frame(width: 7, height: 7)
+            }
+        }
+        .interfaceFont(12)
+        .frame(width: 14)
+    }
+}
+
+private struct MiniProgress: View {
+    let value: Double
+    var dimmed = false
+    var height: CGFloat = 4
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(AppTheme.controlSelection)
+                Capsule().fill(dimmed ? AppTheme.controlTint : Color(white: 0.85))
+                    .frame(width: geometry.size.width * min(max(value, 0), 1))
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+/// The printer, while there's a print to watch: alerts first, then the camera, progress and controls.
+struct PrinterStatusPopover: View {
+    @ObservedObject var store: PrinterStore
+    @ObservedObject var model: PrinterStatusModel
+    let close: () -> Void
+    @StateObject private var camera = PrinterCamera()
+    @State private var expandedAlert: String?
+    @State private var confirmingStop = false
+    @Environment(\.openSettings) private var openSettings
+
+    private var printer: PrinterLink { store.link }
+
+    var body: some View {
+        let status = model.status
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(status.alerts) { alert in alertRow(alert) }
+            if status.activity == .failed { failureBox(status) }
+            cameraBox(status)
+            jobSection(status)
+            controls(status)
+            Divider().overlay(AppTheme.propertySeparator).padding(.horizontal, -14)
+            HStack {
+                if status.isDebug { Text("Debug data · no printer contact").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel) }
+                Spacer()
+                Button("Printer settings…") { close(); openSettings() }
+                    .buttonStyle(.plain).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
+        .themedText()
+        .onAppear { startCamera(status) }
+        .onDisappear { stopCamera(status) }
+        .onChange(of: printer.cameraURL) { _, url in camera.start(url) }
+        .confirmationDialog("Stop this print?", isPresented: $confirmingStop, titleVisibility: .visible) {
+            Button("Stop print", role: .destructive) { stop(status) }
+            Button("Keep printing", role: .cancel) {}
+        } message: { Text("The current print will end. This can’t be undone.") }
+    }
+
+    // MARK: Parts
+
+    private func alertRow(_ alert: PrinterStatus.Alert) -> some View {
+        let open = expandedAlert == alert.id
+        let tint: Color = alert.isError ? .red : AppTheme.warning
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { expandedAlert = open ? nil : alert.id } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: alert.isError ? "exclamationmark.octagon" : "exclamationmark.triangle").foregroundStyle(tint)
+                    Text(alert.title).interfaceFont(12, weight: .medium).multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Image(systemName: open ? "chevron.up" : "chevron.down").interfaceFont(10).foregroundStyle(AppTheme.secondaryLabel)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                if let detail = alert.detail {
+                    Text(detail).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer()
+                    Button("Dismiss") { model.dismiss(alert); expandedAlert = nil }
+                        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 6))
+                        .interfaceFont(12)
+                }
+            }
+        }
+        .padding(10)
+        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(tint.opacity(0.35), lineWidth: 0.5) }
+    }
+
+    private func failureBox(_ status: PrinterStatus) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(status.layer.map { layer in
+                "Stopped at layer \(layer.formatted())" + (status.totalLayers.map { " of \($0.formatted())" } ?? "")
+            } ?? "The print stopped", systemImage: "xmark.circle")
+                .interfaceFont(12, weight: .medium)
+            if let failure = status.failure {
+                Text(failure).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func cameraBox(_ status: PrinterStatus) -> some View {
+        ZStack {
+            Color.black
+            if !status.isDebug { PrinterCameraView(camera: camera) }
+            if status.isDebug || !camera.hasFrame {
+                VStack(spacing: 8) {
+                    Image(systemName: "video").interfaceFont(22, weight: .light)
+                    Text(status.isDebug ? "Camera (debug: not connected)"
+                         : camera.error ?? printer.cameraError ?? (printer.cameraRequested ? "Connecting to camera…" : "Camera is off"))
+                        .interfaceFont(11).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(Color(white: 0.55)).padding(16)
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder private func jobSection(_ status: PrinterStatus) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(status.jobName ?? "Current print").interfaceFont(13, weight: .medium).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                switch status.activity {
+                case .finished: Text("Finished").interfaceFont(12).foregroundStyle(.green)
+                case .failed: Text("Failed").interfaceFont(12).foregroundStyle(.red)
+                default: Text(status.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? "—")
+                        .interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
+                }
+            }
+            if status.activity == .printing || status.activity == .paused {
+                MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, height: 5)
+            }
+            HStack {
+                Text(leftLine(status) ?? "")
+                Spacer()
+                Text(rightLine(status) ?? "")
+            }
+            .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
+        }
+    }
+
+    private func leftLine(_ status: PrinterStatus) -> String? {
+        switch status.activity {
+        case .printing: return layerText(status)
+        case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
+        case .finished: return status.elapsed.map { "Took \(Self.duration($0))" }
+        case .failed: return status.elapsed.map { "Ran for \(Self.duration($0))" }
+        case .idle: return nil
+        }
+    }
+
+    private func rightLine(_ status: PrinterStatus) -> String? {
+        switch status.activity {
+        case .printing:
+            return status.remaining.map { "Done around \(Date().addingTimeInterval($0).formatted(date: .omitted, time: .shortened))" }
+        case .paused: return status.remaining.map { "\(Self.duration($0)) left" }
+        case .finished, .failed:
+            return status.finishedAt.map { "\(status.activity == .finished ? "Done" : "Stopped") at \($0.formatted(date: .omitted, time: .shortened))" }
+        case .idle: return nil
+        }
+    }
+
+    private func layerText(_ status: PrinterStatus) -> String? {
+        guard let layer = status.layer else { return nil }
+        return "Layer \(layer.formatted())" + (status.totalLayers.map { " / \($0.formatted())" } ?? "")
+    }
+
+    @ViewBuilder private func controls(_ status: PrinterStatus) -> some View {
+        HStack(spacing: 8) {
+            switch status.activity {
+            case .printing:
+                controlButton("Pause", "pause.fill", enabled: status.isDebug || printer.canPause) { pause(status, true) }
+                controlButton("Stop", "stop.fill", destructive: true, enabled: status.isDebug || printer.canStop) { confirmingStop = true }
+            case .paused:
+                controlButton("Resume", "play.fill", accented: true, enabled: status.isDebug || printer.canResume) { pause(status, false) }
+                controlButton("Stop", "stop.fill", destructive: true, enabled: status.isDebug || printer.canStop) { confirmingStop = true }
+            case .finished, .failed:
+                controlButton("Done", nil, enabled: true) { close() }
+            case .idle:
+                EmptyView()
+            }
+        }
+        if let pending = printer.pendingControl, !status.isDebug {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("\(pending.capitalized) requested…").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+            }
+        }
+    }
+
+    private func controlButton(_ title: String, _ symbol: String?, accented: Bool = false, destructive: Bool = false,
+                               enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Group {
+                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            }
+            .interfaceFont(13)
+            .foregroundStyle(destructive ? Color.red.opacity(0.9) : (accented ? AppTheme.accentForeground(AppTheme.mode.accent) : AppTheme.label))
+            .frame(maxWidth: .infinity).frame(height: 30)
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 8, selected: accented, accented: accented))
+        .environment(\.interfaceAccent, AppTheme.mode.accent)
+        .disabled(!enabled)
+    }
+
+    // MARK: Actions
+
+    private func pause(_ status: PrinterStatus, _ pausing: Bool) {
+        if status.isDebug { model.debug = pausing ? .paused : .printing; return }
+        printer.control(pausing ? .pause : .resume)
+    }
+
+    private func stop(_ status: PrinterStatus) {
+        if status.isDebug { model.debug = .failed; return }
+        printer.control(.stop)
+    }
+
+    private func startCamera(_ status: PrinterStatus) {
+        guard !status.isDebug, printer.phase == .online, status.activity == .printing || status.activity == .paused else { return }
+        printer.setCameraEnabled(true)
+        camera.start(printer.cameraURL)
+    }
+
+    private func stopCamera(_ status: PrinterStatus) {
+        camera.stop()
+        if !status.isDebug, printer.cameraRequested { printer.setCameraEnabled(false) }
+    }
+
+    static func duration(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
+    }
+}
+
+/// Temporary: picks a made-up printer state so every header and popover state can be reviewed without a printer.
+/// Lives at the bottom of Objects; delete once the design is settled.
+struct PrinterStateDebugSwitcher: View {
+    @ObservedObject var model: PrinterStatusModel
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "ladybug").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+            Picker("Printer state", selection: $model.debug) {
+                ForEach(PrinterStatusModel.DebugState.allCases) { state in Text(state.rawValue).tag(state) }
+            }
+            .labelsHidden().pickerStyle(.menu).controlSize(.small)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .help("Debug: preview printer states with made-up data. Nothing is sent to the printer.")
+    }
+}
