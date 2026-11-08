@@ -404,7 +404,7 @@ struct PrinterStatusPopover: View {
                 controlButton("Pause", "pause.fill", enabled: status.isDebug || printer.canPause) { pause(status, true) }
                 controlButton("Stop", "stop.fill", destructive: true, enabled: status.isDebug || printer.canStop) { confirmingStop = true }
             case .paused:
-                controlButton("Resume", "play.fill", accented: true, enabled: status.isDebug || printer.canResume) { pause(status, false) }
+                controlButton("Resume", "play.fill", primary: true, enabled: status.isDebug || printer.canResume) { pause(status, false) }
                 controlButton("Stop", "stop.fill", destructive: true, enabled: status.isDebug || printer.canStop) { confirmingStop = true }
             case .sending:
                 controlButton("Cancel", nil, enabled: true) { if status.isDebug { model.debug = .ready } }
@@ -422,18 +422,17 @@ struct PrinterStatusPopover: View {
         }
     }
 
-    private func controlButton(_ title: String, _ symbol: String?, accented: Bool = false, destructive: Bool = false,
+    private func controlButton(_ title: String, _ symbol: String?, primary: Bool = false, destructive: Bool = false,
                                enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Group {
                 if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
             }
             .interfaceFont(13)
-            .foregroundStyle(destructive ? Color.red.opacity(0.9) : (accented ? AppTheme.accentForeground(AppTheme.mode.accent) : AppTheme.label))
+            .foregroundStyle(destructive ? Color.red.opacity(0.9) : (primary ? AppTheme.primaryLabel : AppTheme.label))
             .frame(maxWidth: .infinity).frame(height: 30)
         }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 8, selected: accented, accented: accented))
-        .environment(\.interfaceAccent, AppTheme.mode.accent)
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 8, selected: primary, primary: primary))
         .disabled(!enabled)
     }
 

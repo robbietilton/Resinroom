@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// "Save changes to …?" before closing, quitting or opening another project: Save in the colour mode's accent,
+/// "Save changes to …?" before closing, quitting or opening another project: Save as the light main button,
 /// then Don't Save and Cancel, stacked full width, with no app icon. Return saves, Escape cancels, ⌘D doesn't save.
 @MainActor
 enum SaveChangesDialog {
@@ -107,7 +107,6 @@ private struct DialogButton: View {
                 .frame(maxWidth: .infinity).frame(height: 28)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 14,
-                                        selected: primary, accented: primary))
-        .environment(\.interfaceAccent, AppTheme.mode.accent)
+                                        selected: primary, primary: primary))
     }
 }

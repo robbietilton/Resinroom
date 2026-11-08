@@ -10,7 +10,8 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "NERV" } }
     var colorScheme: ColorScheme { self == .light ? .light : .dark }
-    /// Each mode has its own accent: orange in Dark, blue in Light, yellow in NERV.
+    /// Each mode's colour for the 3D view's selection (orange in Dark, blue in Light, yellow in NERV). It's the only
+    /// colour that isn't a status: the rest of the interface is greyscale.
     var accent: SIMD4<Float> {
         switch self {
         case .dark: AppTheme.defaultAccent
@@ -103,7 +104,7 @@ final class AppearanceSettings: ObservableObject {
     }
 }
 
-/// Shared accent for SwiftUI controls and Metal viewport highlights.
+/// Theme colours. The accent is only for the 3D view's selection; controls are greyscale.
 enum AppTheme {
     static let defaultAccent = SIMD4<Float>(0.96, 0.24, 0.075, 1)
 
@@ -116,10 +117,6 @@ enum AppTheme {
               Float(linearChannel(Double(rgba.z))), 1)
     }
 
-    static func accentForeground(_ rgba: SIMD4<Float>) -> Color {
-        let linear = linearAccent(rgba)
-        return linear.x * 0.2126 + linear.y * 0.7152 + linear.z * 0.0722 > 0.32 ? .black : .white
-    }
     /// The colour mode, stored when it's chosen so drawing never has to look it up.
     private(set) static var mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
     /// The 3D view's colours (top, bottom, plate, grid, outline) in linear light, built once per mode.
@@ -167,6 +164,13 @@ enum AppTheme {
         return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
     })
     static let propertySeparator = surface(light: 207, dark: 30)
+    /// The main action's button. The interface is greyscale; colour is kept for status and the 3D selection.
+    static let primaryFill = surface(light: 28, dark: 232)
+    static let primaryHover = surface(light: 48, dark: 245)
+    static let primaryPressed = surface(light: 10, dark: 205)
+    static let primaryLabel = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
+    })
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     static let warning = Color(nsColor: .systemYellow)
     static let subtleSurface = Color.primary.opacity(0.08)
@@ -213,21 +217,14 @@ private struct ButtonSurface: ViewModifier {
     let background: Color
     let cornerRadius: CGFloat
     var selected = false
-    var accented = false
+    var primary = false
     var pressed = false
     var hoverBackground: Color = AppTheme.controlPressed
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.interfaceAccent) private var accent
     @State private var hovered = false
     private var fill: Color {
         if selected {
-            if accented {
-                if enabled, accent == AppTheme.defaultAccent {
-                    if pressed { return Color(red: 0.82, green: 0.19, blue: 0.05) }
-                    if hovered { return Color(red: 1, green: 0.30, blue: 0.12) }
-                }
-                return AppTheme.accentColor(accent)
-            }
+            if primary { return enabled && pressed ? AppTheme.primaryPressed : (enabled && hovered ? AppTheme.primaryHover : AppTheme.primaryFill) }
             return enabled && (pressed || hovered) ? AppTheme.controlSelection : AppTheme.controlPressed
         }
         if !enabled { return background }
@@ -237,12 +234,6 @@ private struct ButtonSurface: ViewModifier {
         content
             .background {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
-                    .overlay {
-                        if enabled, selected, accented, accent != AppTheme.defaultAccent {
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .fill(pressed ? Color.black.opacity(0.15) : Color.white.opacity(hovered ? 0.08 : 0))
-                        }
-                    }
             }
             .contentShape(RoundedRectangle(cornerRadius:cornerRadius,style:.continuous))
             .onHover { hovered = $0 }
@@ -253,13 +244,13 @@ struct SurfaceButtonStyle: ButtonStyle {
     var cornerRadius: CGFloat = 7
     var selected = false
     var hoverBackground: Color = AppTheme.controlPressed
-    var accented = false
-    @Environment(\.interfaceAccent) private var accent
+    /// The main action: greyscale, light on Dark and dark on Light, so colour stays free to mean status.
+    var primary = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.foregroundStyle(selected && accented ? AppTheme.accentForeground(accent) : AppTheme.label)
+        configuration.label.foregroundStyle(selected && primary ? AppTheme.primaryLabel : AppTheme.label)
             .modifier(ButtonSurface(background: background, cornerRadius: cornerRadius,
-                                    selected: selected, accented: accented,
+                                    selected: selected, primary: primary,
                                     pressed: configuration.isPressed, hoverBackground: hoverBackground))
     }
 }
@@ -509,14 +500,13 @@ struct ResinroomApp: App {
                 .frame(width:760,height:560)
                 .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode == .nerv).tint(AppTheme.controlTint)
                 .environment(\.interfaceSize, appearance.interfaceSize)
-                .environment(\.interfaceAccent, appearance.accent)
                 .buttonStyle(NeutralButtonStyle())
         }
     }
 }
 
 /// Settings with our own tab row. The native toolbar always draws its selection in the system accent;
-/// this one uses the colour mode's accent, and otherwise looks the same: icon over label, rounded backing.
+/// this one stays greyscale like the rest of the interface, and otherwise looks the same: icon over label, rounded backing.
 struct SettingsRootView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case printers = "Printers", keyboard = "Keyboard Shortcuts", appearance = "Appearance", updates = "Updates"
@@ -526,7 +516,6 @@ struct SettingsRootView: View {
     @ObservedObject var appearance: AppearanceSettings
     @AppStorage("settingsTab") private var tab: Tab = .printers
     @State private var hovered: Tab?
-    @Environment(\.interfaceAccent) private var accent
 
     var body: some View {
         VStack(spacing: 0) {
@@ -559,7 +548,7 @@ struct SettingsRootView: View {
                 icon(item).frame(width: 28, height: 26)
                 Text(item.rawValue).font(.system(size: 13))
             }
-            .foregroundStyle(selected ? AppTheme.accentColor(accent) : AppTheme.secondaryLabel)
+            .foregroundStyle(selected ? AppTheme.label : AppTheme.secondaryLabel)
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(Color.primary.opacity(selected ? 0.1 : hovered == item ? 0.05 : 0),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))
