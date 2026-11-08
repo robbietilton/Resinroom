@@ -37,6 +37,10 @@ struct WorkspaceView: View {
     @State private var exportCheckOpen = false
     /// The issue the Objects pill last went to, so the next click moves on.
     @State private var issueCursor: (part: UUID, index: Int)?
+    /// The issue picked with the arrows or a click, while the cut stays on its layer. Hovering a mark shows that one instead.
+    @State private var activeIssueID: String?
+    @State private var hoveredIssueID: String?
+    @State private var issueMarksHidden = false
     @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
     private let viewportCornerInset: CGFloat = 20
@@ -79,7 +83,8 @@ struct WorkspaceView: View {
     private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
     private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
 
-    private let prepareMessageBottomInset: CGFloat = 50
+    /// Messages at the bottom of the 3D view sit above the issue bar when it's there.
+    private var prepareMessageBottomInset: CGFloat { shownIssue(in: plateChecks) != nil ? 84 : 50 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -190,19 +195,22 @@ struct WorkspaceView: View {
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
                                   onStepLayer: { preview.step($0) },
-                                  onStepIssue: { direction in
-                                      if let layer = PlateChecks.issueLayer(from: preview.layerIndex, direction: direction, in: plateChecks) {
-                                          preview.setCut(layer)
-                                      }
-                                  },
+                                  onStepIssue: { stepIssue($0) },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: check.id, point: check.point, isError: check.isError,
-                                                       title: check.title, advice: check.advice, layers: check.layers,
+                                                       layers: check.layers,
                                                        outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
+                                  activeIssue: shownIssue(in: plateChecks)?.id,
+                                  issueMarksHidden: issueMarksHidden && layerCut,
                                   onSelectIssue: { id in
                                       if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
+                                  },
+                                  onHoverIssue: { hoveredIssueID = $0 },
+                                  onToggleIssueMarks: {
+                                      guard plateChecks.contains(where: { $0.layer != nil }) else { return }
+                                      issueMarksHidden.toggle(); hoveredIssueID = nil
                                   })
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil && !workspace.showExternalPrint {
@@ -226,11 +234,17 @@ struct WorkspaceView: View {
                     }
                     if showsLayerGuide {
                         LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount, closesFile: viewingFile,
-                                      hasIssues: plateChecks.contains { $0.layer != nil })
+                                      hasIssues: plateChecks.contains { $0.layer != nil },
+                                      marksHidden: issueMarksHidden,
+                                      onIssueLayer: plateChecks.contains { $0.layers?.contains(preview.layerIndex) == true })
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                             .allowsHitTesting(false)
+                    }
+                    if let bar = issueBarContent(plateChecks) {
+                        bar.padding(.bottom, viewportCornerInset - 8)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
                     if workspace.showExternalPrint { printFileBanner }
                     if showsPlateTools {
@@ -260,7 +274,8 @@ struct WorkspaceView: View {
                     } else if let notice = workspace.operationNotice {
                         Text(notice.text).interfaceFont(12)
                             .padding(10).background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 8))
-                            .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, shownIssue(in: plateChecks) != nil ? 84 : 12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                             .onDisappear {
                                 if workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
                             }
@@ -298,6 +313,9 @@ struct WorkspaceView: View {
         .task(id: EstimateRequest(revision: workspace.plateRevision,
                                   supportsReady: !workspace.showSupports || workspace.supportEstimateRevision == workspace.plateRevision)) {
             await refreshPrepareEstimate()
+        }
+        .onChange(of: layerCut) { _, cut in
+            if !cut { activeIssueID = nil; hoveredIssueID = nil; issueMarksHidden = false }
         }
         .onChange(of: currentEstimateValues, initial: true) { _, values in
             lastEstimateValues = estimateValues(retaining: values)
@@ -402,7 +420,42 @@ struct WorkspaceView: View {
         preview.isOpening || preview.isChecking || (!viewingFile && !preview.matches(workspace.plateRevision))
     }
 
+    /// What the issue bar describes: the mark under the pointer, else the one picked on this layer, else this layer's worst.
+    private func shownIssue(in checks: [PlateCheck]) -> PlateCheck? {
+        if let hovered = checks.first(where: { $0.id == hoveredIssueID }) { return hovered }
+        return issueAtCut(in: checks)
+    }
+
+    private func issueAtCut(in checks: [PlateCheck]) -> PlateCheck? {
+        guard layerCut else { return nil }
+        let here = checks.filter { $0.layers?.contains(preview.layerIndex) == true }
+        return here.first { $0.id == activeIssueID } ?? here.first(where: \.isError) ?? here.first
+    }
+
+    private func stepIssue(_ direction: Int) {
+        let checks = plateChecks
+        guard let next = PlateChecks.stepped(from: issueAtCut(in: checks)?.id, layer: preview.layerIndex, direction: direction, in: checks),
+              let layer = next.layer else { return }
+        activeIssueID = next.id; hoveredIssueID = nil
+        preview.setCut(layer)
+    }
+
+    private func issueBarContent(_ checks: [PlateCheck]) -> IssueBar? {
+        guard let check = shownIssue(in: checks) else { return nil }
+        let list = checks.filter { $0.layer != nil }
+        let current = issueAtCut(in: checks)?.id
+        func canStep(_ direction: Int) -> Bool {
+            PlateChecks.stepped(from: current, layer: preview.layerIndex, direction: direction, in: checks) != nil
+        }
+        return IssueBar(check: check, position: (list.firstIndex { $0.id == check.id } ?? 0) + 1, total: list.count,
+                        canStepDown: canStep(-1), canStepUp: canStep(1)) { direction in
+            stepIssue(direction)
+            NSApp.keyWindow?.focusViewport() // So the keys keep working after clicking an arrow.
+        }
+    }
+
     private func focus(_ check: PlateCheck) {
+        activeIssueID = check.id; hoveredIssueID = nil
         if let layer = check.layer { preview.setCut(layer) }
         else {
             preview.setCut(nil)
@@ -1252,6 +1305,8 @@ private struct LayerKeyGuide: View {
     let count: Int
     let closesFile: Bool
     let hasIssues: Bool
+    let marksHidden: Bool
+    let onIssueLayer: Bool
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     private let keyColumn: CGFloat = 58
     var body: some View {
@@ -1261,8 +1316,56 @@ private struct LayerKeyGuide: View {
             if !keys.isEmpty { KeyHint(keys: keys, title: "Step layers", keyColumn: keyColumn) }
             let issueKeys = [shortcuts.binding(.nextIssue), shortcuts.binding(.previousIssue)].compactMap { $0?.display }
             if hasIssues, !issueKeys.isEmpty { KeyHint(keys: issueKeys, title: "Jump to issue", keyColumn: keyColumn) }
+            if hasIssues, onIssueLayer || marksHidden, let key = shortcuts.binding(.toggleIssueMarks)?.display {
+                KeyHint(keys: [key], title: marksHidden ? "Show marks" : "Hide marks", keyColumn: keyColumn)
+            }
             KeyHint(keys: ["Esc"], title: closesFile ? "Close file" : "Exit layer view", keyColumn: keyColumn)
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+    }
+}
+
+/// What's wrong at the mark being looked at, docked at the bottom of the 3D view so it never covers the model. The arrows
+/// step through every issue on the plate, moving to its layer.
+private struct IssueBar: View {
+    let check: PlateCheck
+    let position: Int
+    let total: Int
+    let canStepDown: Bool
+    let canStepUp: Bool
+    let step: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color(nsColor: check.isError ? .systemRed : .systemYellow)).frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(check.title).interfaceFont(13, weight: .medium).lineLimit(1)
+                Text(check.advice).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading) // A steady width, so the arrows stay put while stepping.
+            if total > 1 {
+                Text("\(position) of \(total)").interfaceFont(12).monospacedDigit().foregroundStyle(AppTheme.secondaryLabel)
+                    .fixedSize().padding(.leading, 6)
+                HStack(spacing: 2) {
+                    arrow("chevron.up", direction: 1, enabled: canStepUp, label: "Next issue")
+                    arrow("chevron.down", direction: -1, enabled: canStepDown, label: "Previous issue")
+                }
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, total > 1 ? 8 : 14).padding(.vertical, 9)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(AppTheme.propertySeparator, lineWidth: 1))
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 12)
+    }
+
+    private func arrow(_ symbol: String, direction: Int, enabled: Bool, label: String) -> some View {
+        Button { step(direction) } label: {
+            Image(systemName: symbol).interfaceFont(11, weight: .semibold).frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(SurfaceButtonStyle(background: .clear, cornerRadius: 8))
+        .disabled(!enabled).opacity(enabled ? 1 : 0.35)
+        .help(label).accessibilityLabel(label)
     }
 }
 

@@ -26,9 +26,13 @@ struct MetalViewport: NSViewRepresentable {
     var onExitCut: (() -> Void)? = nil
     var onStepLayer: ((Int) -> Void)? = nil
     var onStepIssue: ((Int) -> Void)? = nil
-    /// Issue marks on the model. At the cut layer a mark becomes an X with its callout.
+    /// Issue marks on the model: a dot, opening to a ring at the cut layer. The issue bar says what each one is.
     var issueMarks: [IssueMark] = []
+    var activeIssue: String? = nil
+    var issueMarksHidden = false
     var onSelectIssue: ((String) -> Void)? = nil
+    var onHoverIssue: ((String?) -> Void)? = nil
+    var onToggleIssueMarks: (() -> Void)? = nil
     func makeNSView(context: Context) -> ViewportView {
         let view = ViewportView(frame: .zero, device: MTLCreateSystemDefaultDevice())
         view.workspace = workspace
@@ -42,11 +46,14 @@ struct MetalViewport: NSViewRepresentable {
     func updateNSView(_ view: ViewportView, context: Context) {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
         view.isSlicePreview = clipHeight != nil
-        view.onExitCut = onExitCut; view.onStepLayer = onStepLayer; view.onStepIssue = onStepIssue
+        view.onExitCut = onExitCut; view.onStepLayer = onStepLayer; view.onStepIssue = onStepIssue; view.onToggleIssueMarks = onToggleIssueMarks
         view.issueOverlay.cutLayer = clipHeight != nil ? cutLayer : nil
         view.issueOverlay.cutHeight = clipHeight
         view.issueOverlay.marks = issueMarks
+        view.issueOverlay.active = activeIssue
+        view.issueOverlay.isHidden = issueMarksHidden
         view.issueOverlay.onSelect = onSelectIssue
+        view.issueOverlay.onHover = onHoverIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         view.interfaceSize = interfaceSize
@@ -82,6 +89,7 @@ final class ViewportView: MTKView {
     var onExitCut: (() -> Void)?
     var onStepLayer: ((Int) -> Void)?
     var onStepIssue: ((Int) -> Void)?
+    var onToggleIssueMarks: (() -> Void)?
     var contentInsets = NSEdgeInsets() {
         didSet {
             if oldValue.top != contentInsets.top || oldValue.left != contentInsets.left ||
@@ -614,6 +622,7 @@ final class ViewportView: MTKView {
         if isSlicePreview, let onStepIssue {
             if shortcuts.matches(.nextIssue, event) { onStepIssue(1); return true }
             if shortcuts.matches(.previousIssue, event) { onStepIssue(-1); return true }
+            if shortcuts.matches(.toggleIssueMarks, event), let onToggleIssueMarks, !event.isARepeat { onToggleIssueMarks(); return true }
         }
         if shortcuts.matches(.nextLayer, event) { onStepLayer(1); return true }
         if shortcuts.matches(.previousLayer, event) { onStepLayer(-1); return true }
@@ -1166,8 +1175,6 @@ struct IssueMark: Equatable {
     /// A dot on the model. Nil for checks drawn only at the cut, as lines on the plate.
     var point: SIMD3<Float>?
     let isError: Bool
-    let title: String
-    let advice: String
     let layers: ClosedRange<Int>?
     var outline: [[SIMD2<Float>]] = []
     var dashed = false
@@ -1175,16 +1182,19 @@ struct IssueMark: Equatable {
 }
 
 /// Issue marks over the 3D view, placed in the same screen update as each frame so they stay glued to the model.
-/// A mark is a small dot; hovering shows its callout; clicking goes to it. When the model is cut at a mark's layer
-/// the dot becomes an X and its callout stays open; marks above the cut are hidden with the part they sit on.
+/// A mark is a small dot; hovering or stepping to it highlights it and the issue bar describes it; clicking goes to it.
+/// When the model is cut at a mark's layer the dot opens to a ring around the spot, so what's there stays visible;
+/// marks above the cut are hidden with the part they sit on.
 final class IssueMarksOverlay: NSView {
     var marks: [IssueMark] = [] { didSet { if marks != oldValue { needsDisplay = true } } }
     var cutLayer: Int? { didSet { if cutLayer != oldValue { needsDisplay = true } } }
     var cutHeight: Float?
+    var active: String? { didSet { if active != oldValue { needsDisplay = true } } }
     var onSelect: ((String) -> Void)?
+    var onHover: ((String?) -> Void)?
     private var positions: [String: NSPoint] = [:]
     private var outlines: [String: [[NSPoint]]] = [:]
-    private var hovered: String? { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var hovered: String? { didSet { if hovered != oldValue { onHover?(hovered) } } }
     private static let radius: CGFloat = 6
 
     override var isOpaque: Bool { false }
@@ -1243,52 +1253,31 @@ final class IssueMarksOverlay: NSView {
                     let path = NSBezierPath(); path.move(to: line[0]); line.dropFirst().forEach { path.line(to: $0) }
                     path.lineCapStyle = .round; path.lineJoinStyle = .round
                     if mark.dashed { path.setLineDash([6, 5], count: 2, phase: 0) }
-                    NSColor.black.withAlphaComponent(0.5).setStroke(); path.lineWidth = 4; path.stroke()
-                    color(mark).setStroke(); path.lineWidth = 2; path.stroke()
+                    let width: CGFloat = mark.id == active ? 3 : 2
+                    NSColor.black.withAlphaComponent(0.5).setStroke(); path.lineWidth = width + 2; path.stroke()
+                    color(mark).setStroke(); path.lineWidth = width; path.stroke()
                 }
                 continue
             }
             guard let p = positions[mark.id] else { continue }
+            let isActive = mark.id == active
+            func circle(_ radius: CGFloat) -> NSBezierPath {
+                NSBezierPath(ovalIn: NSRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
+            }
             if atCut(mark) {
-                let x = NSBezierPath(); let r: CGFloat = 5
-                x.move(to: NSPoint(x: p.x - r, y: p.y - r)); x.line(to: NSPoint(x: p.x + r, y: p.y + r))
-                x.move(to: NSPoint(x: p.x - r, y: p.y + r)); x.line(to: NSPoint(x: p.x + r, y: p.y - r))
-                x.lineCapStyle = .round
-                NSColor.black.withAlphaComponent(0.6).setStroke(); x.lineWidth = 5; x.stroke()
-                color(mark).setStroke(); x.lineWidth = 2.5; x.stroke()
+                let ring = circle(isActive ? 10 : 8), width: CGFloat = isActive ? 2.5 : 1.75
+                if isActive { color(mark).withAlphaComponent(0.22).setFill(); ring.fill() }
+                NSColor.black.withAlphaComponent(0.6).setStroke(); ring.lineWidth = width + 2.5; ring.stroke()
+                color(mark).setStroke(); ring.lineWidth = width; ring.stroke()
+                let center = circle(isActive ? 2.5 : 2)
+                color(mark).setFill(); center.fill()
+                NSColor.black.withAlphaComponent(0.7).setStroke(); center.lineWidth = 1; center.stroke()
             } else {
-                let dot = NSBezierPath(ovalIn: NSRect(x: p.x - Self.radius, y: p.y - Self.radius, width: 2 * Self.radius, height: 2 * Self.radius))
+                let dot = circle(Self.radius + (isActive ? 1.5 : 0))
                 color(mark).setFill(); dot.fill()
                 NSColor.black.withAlphaComponent(0.7).setStroke(); dot.lineWidth = 1.5; dot.stroke()
             }
         }
-        // One callout: the hovered mark, else the first one at the cut.
-        let open = visible.first { $0.id == hovered } ?? visible.first(where: atCut)
-        if let open, let p = positions[open.id] { drawCallout(open, at: p) }
-    }
-
-    private func drawCallout(_ mark: IssueMark, at anchor: NSPoint) {
-        let width: CGFloat = 230, pad: CGFloat = 8
-        let title = NSAttributedString(string: mark.title + (mark.layers.map { " · layer \($0.lowerBound + 1)" } ?? ""), attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color(mark)])
-        let body = NSAttributedString(string: mark.advice, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
-        let textWidth = width - 2 * pad
-        let titleSize = title.boundingRect(with: NSSize(width: textWidth, height: 200), options: [.usesLineFragmentOrigin]).size
-        let bodySize = body.boundingRect(with: NSSize(width: textWidth, height: 400), options: [.usesLineFragmentOrigin]).size
-        let height = ceil(titleSize.height) + 3 + ceil(bodySize.height) + 2 * pad
-        var origin = NSPoint(x: anchor.x + 14, y: anchor.y - height / 2)
-        if origin.x + width > bounds.maxX - 8 { origin.x = anchor.x - 14 - width }
-        origin.x = max(bounds.minX + 8, origin.x)
-        origin.y = min(max(bounds.minY + 8, origin.y), bounds.maxY - height - 8)
-        let box = NSRect(origin: origin, size: NSSize(width: width, height: height))
-        let shape = NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8)
-        NSColor(AppTheme.panelBackground).setFill(); shape.fill()
-        NSColor(AppTheme.propertySeparator).setStroke(); shape.lineWidth = 1; shape.stroke()
-        title.draw(with: NSRect(x: box.minX + pad, y: box.maxY - pad - ceil(titleSize.height), width: textWidth, height: ceil(titleSize.height)),
-                   options: [.usesLineFragmentOrigin])
-        body.draw(with: NSRect(x: box.minX + pad, y: box.minY + pad, width: textWidth, height: ceil(bodySize.height)),
-                  options: [.usesLineFragmentOrigin])
     }
 }
 

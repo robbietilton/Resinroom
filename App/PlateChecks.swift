@@ -54,7 +54,7 @@ enum PlateChecks {
             }
             for (index, point) in diagnostics.unresolvedSurfacePoints.enumerated() {
                 result.append(.init(id: "support-surface-\(index)", kind: .unreachedSurface, title: "Underside not supported",
-                                    advice: "Supports can't reach this part of the underside. Add a support or reorient the part.",
+                                    advice: "Supports can't reach here. Add one or reorient the part.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
         }
@@ -71,11 +71,15 @@ enum PlateChecks {
         return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 
-    /// The layer to jump to from `current`: where the nearest issue above (+1) or below (-1) starts. Going down from
-    /// inside a run of layers lands on that run's start first. Nil when there's none that way.
-    static func issueLayer(from current: Int, direction: Int, in checks: [PlateCheck]) -> Int? {
-        let starts = Set(checks.compactMap(\.layer))
-        return direction > 0 ? starts.filter { $0 > current }.min() : starts.filter { $0 < current }.max()
+    /// The issue before (-1) or after (+1) `active` on the plate, bottom to top. With no issue showing, the nearest
+    /// one that way from `layer`. Nil at either end.
+    static func stepped(from active: String?, layer: Int, direction: Int, in checks: [PlateCheck]) -> PlateCheck? {
+        let list = checks.filter { $0.layer != nil }
+        if let index = list.firstIndex(where: { $0.id == active }) {
+            let next = index + direction
+            return list.indices.contains(next) ? list[next] : nil
+        }
+        return direction > 0 ? list.first { $0.layer! > layer } : list.last { $0.layer! < layer }
     }
 
     private static var halfPlate: (Float, Float) { (BuildPlate.size.x / 2, BuildPlate.size.y / 2) }
@@ -140,7 +144,7 @@ enum PlateChecks {
             switch kind {
             case .island:
                 result.append(.init(id: "island-\(issue.layer)", kind: .island, title: "Unsupported island",
-                                    advice: "Something starts in mid-air on layer \(issue.layer + 1) and will drift in the resin. Add a support under it.",
+                                    advice: "Starts in mid-air and will drift in the resin. Add a support under it.",
                                     isError: true, layers: issue.layer...issue.layer, point: preview.modelPoint(issue.location, layer: issue.layer)))
             default:
                 result.append(.init(id: "layer-\(issue.layer)", kind: .unreadable, title: "Layer can't be checked",
