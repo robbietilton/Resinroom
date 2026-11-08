@@ -4,7 +4,7 @@ import ResinroomCore
 /// One thing worth a look before printing: from the parts, their supports, or the sliced layers.
 /// Prepare shows these as marks on the model, ticks on the layer bar and the issues chip.
 struct PlateCheck: Identifiable, Equatable {
-    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, suctionCup, flatArea, screenEdge, emptyLayer, unreadable, plate, part }
+    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, suctionCup, flatArea, screenEdge, emptyLayer, unreadable, plate, part, offPlate }
     let id: String
     let kind: Kind
     let title: String
@@ -38,9 +38,9 @@ enum PlateChecks {
             if !Workspace.isOnPlate(object) {
                 let box = physical.worldBounds, plate = BuildPlate.size
                 let tooBig = box.size.x > plate.x || box.size.y > plate.y || box.size.z > plate.z
-                result.append(.init(id: "part-outside-\(object.id)", kind: .part, title: tooBig ? "Too big for the plate" : "Off the plate",
+                result.append(.init(id: "part-outside-\(object.id)", kind: .offPlate, title: tooBig ? "Too big for the plate" : "Off the plate",
                                     advice: tooBig ? "Won't be sliced or printed. Scale it down to fit." : "Won't be sliced or printed. Drag it back on.",
-                                    isError: true, point: (box.minimum + box.maximum) / 2, part: object.id))
+                                    isError: true, part: object.id))
             } else if let report = workspace.inspections[object.mesh.id], report.hasEdgeIssues {
                 let edges = report.boundaryEdges + report.nonManifoldEdges + report.inconsistentEdges
                 result.append(.init(id: "part-mesh-\(object.id)", kind: .part, title: "Mesh needs review",

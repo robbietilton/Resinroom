@@ -1861,7 +1861,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
             var physical = object; physical.transform.position.z += plateDrop
-            let color: SIMD4<Float> = !BuildPlate.contains(physical.worldBounds) ? SIMD4(0.95,0.42,0.20,1) : objectColor
+            let color: SIMD4<Float> = !BuildPlate.contains(physical.worldBounds) ? SIMD4(0.85,0.05,0.04,1) : objectColor
             let holes = holeCylinders[object.id]?.cylinders ?? []
             uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && color == objectColor)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)

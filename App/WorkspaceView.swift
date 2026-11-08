@@ -416,7 +416,10 @@ struct WorkspaceView: View {
         if let layer = check.layer { preview.setCut(layer) }
         else {
             preview.setCut(nil)
-            if let part = check.part { workspace.select(part) }
+            if let part = check.part {
+                workspace.select(part)
+                if check.kind == .offPlate { workspace.frameSelection() } // It may be well out of view.
+            }
         }
         NSApp.keyWindow?.focusViewport()
     }
@@ -1624,7 +1627,7 @@ private struct IssuePill: View {
 
     @ViewBuilder private func row(group: [PlateCheck]) -> some View {
         let check = group[0]
-        if check.layer != nil || check.point != nil {
+        if check.layer != nil || check.point != nil || check.kind == .offPlate {
             Button {
                 isOpen = false
                 DispatchQueue.main.async { go(check) } // Once the popover is gone, so the 3D view gets the keys.
