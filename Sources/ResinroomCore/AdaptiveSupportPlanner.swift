@@ -66,7 +66,7 @@ enum AdaptiveSupportPlanner {
     private static func dimensions(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings) -> (tip:Double,stem:Double) {
         let anchor=role == .anchor, strong=anchor || role == .reinforcement
         let tipBase = strong ? max(0.3,s.tipRadius*1.5) : (role == .stabilization ? s.tipRadius:s.tipRadius*0.75)
-        let stemBase = strong ? s.maximumPillarRadius : (role == .stabilization ? s.pillarRadius:s.pillarRadius*0.8)
+        let stemBase = strong ? s.maximumPillarRadius : s.pillarRadius
         let stem=min(s.maximumPillarRadius,max(0.35,stemBase)+min(0.15,max(0,p.z)*0.0015))
         // A tiny start should not acquire a touchpoint wider than its own sampled footprint.
         return (min(stem*0.8,min(1,max(0.075,min(tipBase,area.map { sqrt($0/Double.pi)*0.7 } ?? tipBase)))),stem)

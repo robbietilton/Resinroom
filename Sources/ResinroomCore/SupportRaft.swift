@@ -71,7 +71,7 @@ enum SupportRaft {
         var pieces: [Piece] = []
         for key in groups.keys.sorted() {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let centers = closingHoles(groups[key]!,radius: radius)
+            let centers = closingHoles(smoothed(groups[key]!,radius: radius,isCancelled: isCancelled),radius: radius)
             let low = centers.reduce(centers[0],simd_min)-SIMD2(repeating: radius)
             let high = centers.reduce(centers[0],simd_max)+SIMD2(repeating: radius)
             let pivot = (low+high)/2, extent = max((high.x-low.x)/2,(high.y-low.y)/2)
@@ -84,6 +84,40 @@ enum SupportRaft {
             pieces.append(Piece(centers: centers,edges: edges,pivot: pivot,bottomScale: scale,area: area))
         }
         return Layout(pieces: pieces,radius: radius,height: height)
+    }
+    /// Evens out the pad's edge so a scraper meets one continuous line, not a row of scallops. Outer neighbours are joined
+    /// by straight rows of discs: two centres are on the outline when a circle of radius `alpha` through them has no other
+    /// centre inside. The outline follows the part, cutting across only notches narrower than twice `alpha`.
+    static func smoothed(_ centers: [SIMD2<Double>],radius: Double,alpha: Double = 12,
+                         isCancelled: @Sendable () -> Bool = { false }) -> [SIMD2<Double>] {
+        let points = Set(centers).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
+        guard points.count > 1, radius > 0, alpha > 0 else { return points }
+        let reach = alpha*2
+        var cells: [SIMD2<Int>: [Int]] = [:]
+        func cell(_ p: SIMD2<Double>) -> SIMD2<Int> { SIMD2(Int(floor(p.x/reach)),Int(floor(p.y/reach))) }
+        for (i,p) in points.enumerated() { cells[cell(p),default: []].append(i) }
+        var added: [SIMD2<Double>] = []
+        for (i,p) in points.enumerated() {
+            if isCancelled() || Task.isCancelled { return points }
+            let home = cell(p)
+            var near: [Int] = []
+            for dx in -1...1 { for dy in -1...1 {
+                near += (cells[home &+ SIMD2(dx,dy)] ?? []).filter { $0 != i && simd_distance(p,points[$0]) <= reach }
+            } }
+            for j in near where j > i {
+                let q = points[j], chord = q-p, length = simd_length(chord)
+                guard length > radius*0.4 else { continue } // Discs this close already make a smooth edge.
+                let middle = (p+q)/2, height = sqrt(max(alpha*alpha-length*length/4,0))
+                let normal = SIMD2(-chord.y,chord.x)/length
+                let open = [middle+normal*height,middle-normal*height].contains { centre in
+                    !near.contains { $0 != j && simd_distance(points[$0],centre) < alpha-1e-6 }
+                }
+                guard open else { continue }
+                let steps = Int(ceil(length/(radius*0.4)))
+                for k in 1..<steps { added.append(p+chord*(Double(k)/Double(steps))) }
+            }
+        }
+        return points+added
     }
     /// Shafts can stand further apart than one pad disc reaches, notably shared trunks. Separate small feet hold the
     /// plate less well and can tip during peeling, so nearby pieces are joined into one slab by a row of discs along

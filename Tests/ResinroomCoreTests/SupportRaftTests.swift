@@ -27,6 +27,28 @@ final class SupportRaftTests: XCTestCase {
         }
         return hits
     }
+    private func covered(_ point: SIMD2<Double>, by centers: [SIMD2<Double>], radius: Double) -> Bool {
+        centers.contains { simd_distance($0,point) <= radius }
+    }
+    func testSmoothingFillsScallopsAlongAStraightEdge() {
+        let row = (0..<6).map { SIMD2(Double($0)*5,0) }
+        XCTAssertFalse(covered(SIMD2(2.5,2.9),by: row,radius: 3),"Plain discs leave a notch between them")
+        let smooth = SupportRaft.smoothed(row,radius: 3)
+        for x in stride(from: 0.0,through: 25,by: 0.25) {
+            XCTAssertTrue(covered(SIMD2(x,2.9),by: smooth,radius: 3),"\(x)")
+            XCTAssertFalse(covered(SIMD2(x,3.1),by: smooth,radius: 3),"The edge stays where the discs reached")
+        }
+    }
+    func testSmoothingFollowsAnLShapeInsteadOfFillingIt() {
+        var centers: [SIMD2<Double>] = []
+        for x in stride(from: 0.0,through: 60,by: 5) { for y in stride(from: 0.0,through: 60,by: 5) where x <= 15 || y <= 15 { centers.append(SIMD2(x,y)) } }
+        let smooth = SupportRaft.smoothed(centers,radius: 3)
+        XCTAssertFalse(covered(SIMD2(45,45),by: smooth,radius: 3),"A wide notch stays open")
+        XCTAssertLessThan(smooth.map { max($0.x,$0.y) }.max()!,60.001,"Nothing grows past the part")
+    }
+    func testSmoothingLeavesTinyPadsAlone() {
+        XCTAssertEqual(SupportRaft.smoothed([.zero],radius: 3),[.zero])
+    }
     func testDuplicatePadsAreOneSurfaceAndDisconnectedPadsStaySeparate() throws {
         let single = try raft([.zero])
         XCTAssertEqual(try topArea(raft([.zero,.zero])),topArea(single),accuracy: 0.0001)

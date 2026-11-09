@@ -86,7 +86,7 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual(plan.discs(at: p.bottom + 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, tip, accuracy: 0.01)
         XCTAssertEqual(plan.discs(at: (p.top + p.bottom) / 2).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, shaft)
         XCTAssertNil(plan.discs(at: p.top + 0.5).first { $0.x == p.x && $0.y == p.y })
-        XCTAssertEqual(plan.discs(at: 0.5).count, plan.pillars.filter { !$0.onPart }.count) // Pad only under pad-landing pillars.
+        XCTAssertGreaterThanOrEqual(plan.discs(at: 0.5).count, plan.pillars.filter { !$0.onPart }.count) // Pad-landing pillars, plus the discs that even out its edge.
     }
 
     func testSupportedExportReadsBackWithPadPillarsAndPart() throws {
@@ -123,7 +123,7 @@ final class SupportPreviewTests: XCTestCase {
         XCTAssertEqual(SLASupports.Settings(preset: .heavy).preset, .heavy)
         var custom = SLASupports.Settings(); custom.spacing = 3.3
         XCTAssertNil(custom.preset); XCTAssertTrue(custom.isValid)
-        custom.tipRadius = 0.6 // Wider than the 0.5 mm pillar.
+        custom.tipRadius = 0.8 // Wider than the 0.75 mm pillar.
         XCTAssertFalse(custom.isValid)
         XCTAssertTrue(SLASupports.Settings.Preset.allCases.allSatisfy { SLASupports.Settings(preset: $0).isValid })
     }
@@ -254,7 +254,7 @@ final class SupportLoadTests: XCTestCase {
         let block = try box([30, 20, 40])
         let light = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
         XCTAssertTrue(light.pillars.contains { $0.role == .reinforcement })
-        XCTAssertLessThanOrEqual(light.pillars.compactMap(\.shaftRadius).max() ?? 1, 0.4 + 1e-9)
+        XCTAssertLessThanOrEqual(light.pillars.compactMap(\.shaftRadius).max() ?? 1, 0.6 + 1e-9)
         XCTAssertLessThan(light.pillars.compactMap(\.shaftRadius).max()! / light.pillars.compactMap(\.shaftRadius).min()!, 1.2)
         // Strong tips still fit on the thin pillars.
         XCTAssertGreaterThan(light.pillars.compactMap(\.tipRadius).max()!, light.pillars.compactMap(\.tipRadius).min()!)

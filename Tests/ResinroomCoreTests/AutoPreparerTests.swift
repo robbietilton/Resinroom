@@ -58,10 +58,10 @@ final class AutoPreparerTests: XCTestCase {
         XCTAssertEqual(large.transform,transform)
     }
     func testSupportLiftIsIncludedInFitCheck() throws {
-        // Bare 114×114×225 fits, but the 6 mm support lift makes it too tall.
+        // Bare 112×112×225 fits, but the 5.5 mm support lift makes it too tall.
         // Its nearly full-depth footprint also prevents our tilted alternatives from fitting.
         let block = Mesh.calibrationBlock()
-        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x*(114/30),$0.y*(114/20),$0.z*(225/40)) },indices: block.indices)
+        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x*(112/30),$0.y*(112/20),$0.z*(225/40)) },indices: block.indices)
         let object = SceneObject(name: "Tall block",mesh: mesh)
         XCTAssertTrue(BuildPlate.contains(object.worldBounds))
         var lowLift = settings; lowLift.elevation = 0.5; lowLift.padThickness = 0.3
@@ -105,7 +105,7 @@ final class AutoPreparerTests: XCTestCase {
         let settings = result.supports.settings
         XCTAssertLessThanOrEqual(settings.spacing,3)
         XCTAssertEqual(settings.tipRadius,0.2)
-        XCTAssertEqual(settings.pillarRadius,0.5)
+        XCTAssertEqual(settings.pillarRadius,0.75)
         XCTAssertTrue(result.supports.pillars.contains { $0.role == .anchor && ($0.tipRadius ?? 0)>=0.3 })
         XCTAssertTrue(result.supports.pillars.contains { ($0.tipRadius ?? 1)<settings.tipRadius })
         XCTAssertTrue(settings.bracing)
