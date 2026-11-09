@@ -223,6 +223,10 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertEqual(Set(row.map { ($0.y * 1000).rounded() }).count, 1, "All on the same line")
         let gaps = zip(row, row.dropFirst()).map { $1.x - $0.x }
         XCTAssertEqual(gaps.max()!, gaps.min()!, accuracy: 0.01, "Evenly spaced")
+        let lowest = Double(low.0) + low.1
+        let beside = plan.pillars.filter { $0.contactPoint.z > lowest + 0.01 && $0.contactPoint.z < lowest + 2.5 }
+        XCTAssertGreaterThanOrEqual(beside.count, 2 * row.count - 6, "A row up each side")
+        XCTAssertFalse(plan.pillars.contains { $0.contactPoint.z > lowest + 0.01 && $0.contactPoint.z < lowest + 1 }, "Nothing crowding the edge")
     }
 
     func testPresetsUseTheSizesKnownToWorkOnThePrinter() throws {

@@ -298,6 +298,7 @@ enum AdaptiveSupportPlanner {
         let pinnedCount=pillars.count
 
         var deleted:[SIMD3<Double>]=[]
+        var lowestRows:[(points:[SIMD3<Double>],along:SIMD3<Double>)]=[]
         if let base {
             // Keep everything the edits don't touch. Coverage below fills only what's newly uncovered.
             for pillar in base {
@@ -353,7 +354,9 @@ enum AdaptiveSupportPlanner {
             let length=simd_distance(a,b),inset=min(0.5,length/4),start=a+(b-a)*(inset/length),run=length-2*inset
             var steps=max(2,2*Int((run/(2*lowestPointRing)).rounded()))
             if steps>2 && run/Double(steps)<2*s.pillarRadius+0.3 { steps -= 2 }
-            for i in 0...steps { add(start+(b-a)*(run/length*Double(i)/Double(steps)),role:.stabilization,distance:min(1.5,run/Double(steps)*0.9),clear:true,straight:true) }
+            let row=(0...steps).map { start+(b-a)*(run/length*Double($0)/Double(steps)) }
+            for point in row { add(point,role:.stabilization,distance:min(1.5,run/Double(steps)*0.9),clear:true,straight:true) }
+            lowestRows.append((row,simd_normalize(b-a)))
         }
 
         }
@@ -448,6 +451,20 @@ enum AdaptiveSupportPlanner {
         // rather than the sampling grid, so the ring stays even. It only reaches surfaces no steeper than its own tilt limit.
         if base == nil {
             let ring=lowestPointRing
+            // A lowest edge also gets a row up each face beside it, this far along the surface.
+            for row in lowestRows {
+                let side=simd_normalize(SIMD3(-row.along.y,row.along.x,0))
+                for point in row.points { for sign in [1.0,-1.0] {
+                    try check()
+                    let probe=point+side*sign*0.5
+                    guard let near=world.lowestSurface(aboveX:probe.x,y:probe.y,z:point.z-0.001),!near.facesUp else { continue }
+                    let target=point+side*sign*(ring/sqrt(1+pow((near.z-point.z)/0.5,2)))
+                    guard let hit=world.lowestSurface(aboveX:target.x,y:target.y,z:point.z-0.001),!hit.facesUp else { continue }
+                    let contact=SIMD3(target.x,target.y,hit.z)
+                    guard let normal=world.surfaceNormal(near:contact),-normal.z>=sin(selfSupportingFromVertical) else { continue }
+                    if add(contact,role:.stabilization,distance:ring*0.9,clear:true) { try coverage.register(contact,isCancelled:isCancelled) }
+                } }
+            }
             for anchor in anchorPoints {
                 try check()
                 for k in 0..<6 {
