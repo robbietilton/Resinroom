@@ -257,6 +257,9 @@ enum AdaptiveSupportPlanner {
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
         let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.7,2*s.pillarRadius+0.3)
+        // Tilted faces take tips further apart, easing in so a part tilted a degree or two isn't suddenly sparse.
+        let tiltedCover=max(cover,s.spacing*1.5)
+        func faceCover(_ downward:Double) -> Double { cover+(tiltedCover-cover)*min(1,max(0,(0.98-downward)/0.13)) }
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
@@ -268,21 +271,21 @@ enum AdaptiveSupportPlanner {
         let shaftGap=0.3,shaftCell=2*s.pillarRadius+shaftGap
         var shafts:[SIMD2<Int>:[SLASupports.Pillar]]=[:],gridded=0
         func shaftKey(_ p:SLASupports.Pillar) -> SIMD2<Int> { SIMD2(Int(floor(p.x/shaftCell)),Int(floor(p.y/shaftCell))) }
-        func hasRoom(_ pillar:SLASupports.Pillar) -> Bool {
+        func hasRoom(_ pillar:SLASupports.Pillar,atAnyHeight:Bool=false) -> Bool {
             while gridded<pillars.count { shafts[shaftKey(pillars[gridded]),default:[]].append(pillars[gridded]);gridded += 1 }
             let home=shaftKey(pillar),radius=pillar.shaftRadius ?? s.pillarRadius
             for dx in -1...1 { for dy in -1...1 { for other in shafts[home &+ SIMD2(dx,dy)] ?? [] {
                 let reach=radius+(other.shaftRadius ?? s.pillarRadius)+shaftGap
-                if abs(pillar.top-other.top)<s.tipLength,max(pillar.bottom,other.bottom)<min(pillar.top,other.top),
+                if atAnyHeight || abs(pillar.top-other.top)<s.tipLength,max(pillar.bottom,other.bottom)<min(pillar.top,other.top),
                    simd_distance(SIMD2(pillar.x,pillar.y),SIMD2(other.x,other.y))<reach { return false }
             } } }
             return true
         }
-        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false) -> Bool {
+        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
             guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world) : automaticPillar(at:p,role:role,area:area,settings:s,world:world) else { return false }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
-            if flat && !pinned && role != .anchor && !edits.moreSupports.contains(p) && !hasRoom(pillar) { return false }
+            if !pinned && role != .anchor && !edits.moreSupports.contains(p) && ((flat && !hasRoom(pillar)) || (clear && !hasRoom(pillar,atAnyHeight:true))) { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
             pillars.append(pillar)
             return true
@@ -429,7 +432,7 @@ enum AdaptiveSupportPlanner {
         var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
             let slope=1+1.5*max(0,1-c.downward/normalThreshold)
             let density=edits.moreSupports.contains(c.point) ? 0.5:1
-            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:cover*slope*density)
+            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:faceCover(c.downward)*slope*density)
         },pitch:samplePitch,isCancelled:isCancelled)
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
@@ -448,7 +451,7 @@ enum AdaptiveSupportPlanner {
                     guard let hit=world.lowestSurface(aboveX:x,y:y,z:anchor.z-0.001),!hit.facesUp,hit.z-anchor.z<=ring,
                           let normal=world.surfaceNormal(near:SIMD3(x,y,hit.z)) else { continue }
                     let point=SIMD3(x,y,hit.z)
-                    if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98) { try coverage.register(point,isCancelled:isCancelled) }
+                    if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98,clear:true) { try coverage.register(point,isCancelled:isCancelled) }
                 }
             }
         }
@@ -462,8 +465,10 @@ enum AdaptiveSupportPlanner {
             if nearStart {role = .stabilization}
             else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
             else {role = .overhang}
-            let flat=ordered[index].downward>=0.98
-            let placed=add(p,role:role,distance:!flat ? 0.02:edits.moreSupports.contains(p) ? cover*0.4:flatDistance,flat:flat)
+            let downward=ordered[index].downward,flat=downward>=0.98
+            let painted=edits.moreSupports.contains(p)
+            // A shaft that would overlap a neighbour waits: the fallback below still reaches anything left uncovered.
+            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? flatDistance:faceCover(downward)*0.85,flat:flat,clear:true)
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed
         }

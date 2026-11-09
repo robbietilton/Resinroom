@@ -558,8 +558,19 @@ final class SupportEditsTests: XCTestCase {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = rotation; object.centerOnPlate(); object.transform.position.x += x
         var settings = SLASupports.Settings(preset: preset); settings.bundling = true
+        settings.spacing = 2 // Close enough together for neighbours to share.
         object.supports = ObjectSupports(enabled: true,settings: settings)
         return (object,try SLASupports.plan([object],settings: settings,thickness: 0.05))
+    }
+    func testTiltedFacesAreSpacedWiderWithoutLeavingGaps() throws {
+        for preset in SLASupports.Settings.Preset.allCases {
+            var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+            object.transform.rotation = SIMD3(45,0,0); object.centerOnPlate()
+            let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
+            XCTAssertTrue((60...160).contains(plan.pillars.count),"\(preset): \(plan.pillars.count) tips")
+            XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0,"\(preset)")
+            XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0,"\(preset)")
+        }
     }
     func testNearbyTallSupportsShareTrunksWithoutMovingContacts() throws {
         let (object,plan) = try bundled()
