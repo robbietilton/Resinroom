@@ -287,6 +287,18 @@ final class SupportLoadTests: XCTestCase {
             }
         } }
     }
+    func testInteriorTipsOnAFlatFaceAreSpreadOut() throws {
+        let block = try box([30, 30, 10])
+        for preset in SLASupports.Settings.Preset.allCases {
+            let settings = SLASupports.Settings(preset: preset)
+            let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
+            let inner = plan.pillars.filter { $0.role == .overhang || $0.role == .reinforcement }
+            XCTAssertFalse(inner.isEmpty, preset.rawValue)
+            for (i, a) in inner.enumerated() { for b in inner[(i+1)...] {
+                XCTAssertGreaterThanOrEqual(simd_distance(a.contactPoint, b.contactPoint), settings.spacing * 2 / 3 - 1e-6, preset.rawValue)
+            } }
+        }
+    }
     func testFlatFaceGetsAnEvenRowOfTipsAlongItsEdge() throws {
         let block = try box([30, 30, 10])
         let plan = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
