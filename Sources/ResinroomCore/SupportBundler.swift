@@ -38,7 +38,7 @@ enum SupportBundler {
         }
         struct Member { var index: Int, junction: SIMD3<Double>, reach: Double }
         var cells: [SIMD2<Int>: [Member]] = [:]
-        for (i,p) in pillars.enumerated() where !p.onPart && (p.role == .overhang || p.role == .stabilization) {
+        for (i,p) in pillars.enumerated() where !p.onPart && !p.ownPillar && (p.role == .overhang || p.role == .stabilization) {
             let contact = p.contactPoint, surface = contact-down
             guard contact.z-s.padThickness >= minimumHeight,
                   !pinned.contains(where: { simd_distance($0,surface) < 0.01 }),
@@ -132,9 +132,10 @@ enum SupportBundler {
             for key in groups.keys.sorted() where groups[key]!.count > 1 {
                 let group = groups[key]!, hosts = group.compactMap { shafts[$0].trunk }, members = group.compactMap { shafts[$0].pillar }
                 guard hosts.count <= 1 else { continue }
-                // Between them is the natural place for the shared pillar. If a tip can't reach it, try where each already stands.
+                // The shared pillar goes where one of them already stands, earliest placed first: those are the ones in rows
+                // along an edge, and keeping them put keeps the row of pillars straight. Between them is the last resort.
                 let places = hosts.first.map { [SIMD2(trunks[$0].x,trunks[$0].y)] }
-                    ?? [members.reduce(SIMD2<Double>.zero) { $0+SIMD2(pillars[$1].x,pillars[$1].y) }/Double(members.count)]+members.map { SIMD2(pillars[$0].x,pillars[$0].y) }
+                    ?? members.map { SIMD2(pillars[$0].x,pillars[$0].y) }+[members.reduce(SIMD2<Double>.zero) { $0+SIMD2(pillars[$1].x,pillars[$1].y) }/Double(members.count)]
                 var axis = places[0], branches: [(Int,SLASupports.Pillar)] = []
                 for place in places where branches.count < members.count {
                     let found = members.compactMap { m in branch(pillars[m],to: place,settings: s,world: world).map { (m,$0) } }

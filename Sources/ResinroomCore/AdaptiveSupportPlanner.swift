@@ -63,22 +63,23 @@ enum AdaptiveSupportPlanner {
     static let minimumTipLean=10.0 * .pi/180
     /// A support the user placed: the tip leans toward the surface, as far as is printable and clear of the
     /// part, so it can reach sloped faces and side walls. A surface that faces up can't take one.
-    /// Samples for an evenly spaced row about half a millimetre inside the edge of each near-flat face. Tilted and small
-    /// faces get none: they're already reached by ordinary coverage.
-    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing:Double,closest:Double=0) -> [SIMD3<Double>] {
+    /// Samples for an evenly spaced row about half a millimetre inside every edge of each face, outer edges and the rims of
+    /// openings alike. Faces steeper than `steepest` and small faces get none: they're reached by ordinary coverage.
+    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing level:Double,tilted:Double?=nil,
+                             steepest:Double=0.98,closest:Double=0) -> [(point:SIMD3<Double>,spacing:Double)] {
         struct Key:Hashable { let x,y,patch:Int }
         var cells:[Key:Int]=[:]
-        for i in points.indices where downward[i]>=0.98 {
+        for i in points.indices where downward[i]>=steepest {
             cells[Key(x:Int((points[i].x/pitch).rounded()),y:Int((points[i].y/pitch).rounded()),patch:patches[i])]=i
         }
         let sides=[(1,0),(-1,0),(0,1),(0,-1)]
         func neighbour(_ k:Key,_ d:(Int,Int)) -> Key? {
             let n=Key(x:k.x+d.0,y:k.y+d.1,patch:k.patch)
-            guard let a=cells[k],let b=cells[n],abs(points[a].z-points[b].z)<=pitch else {return nil}
+            guard let a=cells[k],let b=cells[n],abs(points[a].z-points[b].z)<=pitch*1.5 else {return nil}
             return n
         }
         // Each connected face, flood filled, with the distance of every cell from its edge.
-        var seen=Set<Key>(),row:[SIMD3<Double>]=[]
+        var seen=Set<Key>(),row:[(point:SIMD3<Double>,spacing:Double)]=[]
         let inset=max(1,Int((0.5/pitch).rounded()))
         for start in cells.keys.sorted(by:{($0.patch,$0.y,$0.x)<($1.patch,$1.y,$1.x)}) where !seen.contains(start) {
             seen.insert(start)
@@ -87,6 +88,9 @@ enum AdaptiveSupportPlanner {
                 let k=face[head];head += 1
                 for d in sides { if let n=neighbour(k,d),seen.insert(n).inserted {face.append(n)} }
             }
+            // Tips sit further apart along the edge of a tilted face, easing in from level.
+            let slope=face.reduce(0) {$0+downward[cells[$1]!]}/Double(face.count)
+            let spacing=level+((tilted ?? level)-level)*min(1,max(0,(0.98-slope)/0.13))
             guard Double(face.count)*pitch*pitch>=pow(spacing*3,2) else {continue}
             var depth:[Key:Int]=[:],layer=face.filter {k in sides.contains {neighbour(k,$0)==nil}}
             for k in layer {depth[k]=0}
@@ -142,7 +146,7 @@ enum AdaptiveSupportPlanner {
                     if run<=0 {run += total}
                     var count=max(1,Int((run/spacing).rounded()))
                     if count>1 && run/Double(count)<closest {count -= 1}
-                    for m in 0..<count {row.append(point(at:along[stop]+run*Double(m)/Double(count)))}
+                    for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),spacing))}
                 }
             }
         }
@@ -370,15 +374,19 @@ enum AdaptiveSupportPlanner {
 
         // A long lowest edge prints first as a thin strip, and one anchor would hold it only at its centre.
         // Give it a protected row of contacts. Edges of flat bottoms are left to surface coverage below.
-        let flatFaces=world.triangles.filter { t in
-            let n=simd_cross(t.1-t.0,t.2-t.0),length=simd_length(n)
-            return length>1e-12 && -n.z/length>cos(5.0 * .pi/180)
-        }
         for (a,b) in world.localMinima().edges {
             try check()
-            // Geometric, so a flat bottom gets the same supports however it is triangulated.
-            let middle=(a+b)/2
-            if flatFaces.contains(where:{ SupportGeometry.height(of:$0,x:middle.x,y:middle.y).map { abs($0-middle.z)<1e-4 } ?? false }) { continue }
+            // Only a real crease counts: one where the part rises away on both sides. A line between two triangles of the
+            // same level face is just how the mesh happens to be cut up, and so is the rim of a flat bottom. Checked on
+            // the surface itself, a little to each side, so the answer doesn't depend on the triangulation.
+            let middle=(a+b)/2,along=SIMD2(b.x-a.x,b.y-a.y)
+            if simd_length(along)>1e-9 {
+                let side=SIMD2(-along.y,along.x)/simd_length(along)*0.3
+                let level=[side,-side].contains { offset in
+                    world.lowestSurface(aboveX:middle.x+offset.x,y:middle.y+offset.y,z:middle.z-0.05).map { abs($0.z-middle.z)<0.02 } ?? false
+                }
+                if level { continue }
+            }
             // Straight pillars right under the edge, inset from its ends. An even number of gaps puts the middle tip on the start anchor.
             // An edge only a few millimetres long is held by its start tip. A row there would crowd tips on top of each other.
             guard simd_distance(a,b)>=2*lowestPointRing else { continue }
@@ -474,8 +482,10 @@ enum AdaptiveSupportPlanner {
         // Keeps tips across a flat face from clumping. Reach is measured along the sampling grid, so it reads a little long:
         // this stays well under it, so an uncovered spot always has room for one.
         let flatDistance=min(s.spacing*2/3,cover*0.85)
-        let edgeRow=base != nil ? []:perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
-                                                  pitch:samplePitch,spacing:edgeSpacing,closest:2*s.pillarRadius+shaftGap)
+        let edgeRows=base != nil ? []:perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
+                                                   pitch:samplePitch,spacing:edgeSpacing,tilted:s.spacing*2,
+                                                   steepest:cos(50.0 * .pi/180),closest:2*s.pillarRadius+shaftGap)
+        let edgeRow=edgeRows.map(\.point)
         if !edgeRow.isEmpty {
             let room=edgeSpacing*0.75
             pillars=Array(pillars.prefix(pinnedCount))+pillars.dropFirst(pinnedCount).filter {pillar in
@@ -493,8 +503,25 @@ enum AdaptiveSupportPlanner {
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}
-        for point in edgeRow where add(point,role:.stabilization,distance:0.02,flat:true) {
-            try coverage.register(point,isCancelled:isCancelled)
+        // Along the edge of a level face each tip keeps a pillar of its own, so the pillars stand in a line that follows the
+        // edge too. On a tilt the pillars are tall, and sharing them saves far more resin than the line is worth.
+        for row in edgeRows {
+            var point=row.point
+            // Put it exactly on the surface: a point between samples on a tilted or curved face sits a little off it.
+            if let hit=world.lowestSurface(aboveX:point.x,y:point.y,z:point.z-0.4),!hit.facesUp,abs(hit.z-point.z)<0.8 { point.z=hit.z }
+            let normal=world.surfaceNormal(near:point) ?? SIMD3(0,0,-1),level=normal.z <= -0.98
+            // An edge row belongs where the underside really ends. Where the same surface carries on all round, this is only
+            // the line where it runs into another part of the model, and nothing peels from there.
+            let carriesOn=(0..<8).allSatisfy { k in
+                let angle=Double(k) * .pi/4,dx=1.6*cos(angle),dy=1.6*sin(angle)
+                let expected=point.z-(normal.x*dx+normal.y*dy)/min(normal.z,-0.2)
+                return world.lowestSurface(aboveX:point.x+dx,y:point.y+dy,z:expected-0.05).map { !$0.facesUp && abs($0.z-expected)<0.08 } ?? false
+            }
+            if carriesOn { continue }
+            if add(point,role:.stabilization,distance:level ? 0.02:row.spacing*0.6,flat:level,clear:!level) {
+                try coverage.register(point,isCancelled:isCancelled)
+                if level {pillars[pillars.count-1].ownPillar=true}
+            }
         }
         // A lowest point carries the most pull for the least resin, so a ring of ordinary tips surrounds it. Exact points
         // rather than the sampling grid, so the ring stays even. It only reaches surfaces no steeper than its own tilt limit.

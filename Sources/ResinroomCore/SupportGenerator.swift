@@ -88,6 +88,8 @@ public enum SLASupports {
         public var isTrunk = false
         /// This tip runs to a shared trunk at (x, y) instead of having its own shaft.
         public var joined = false
+        /// One of a row along an edge: it keeps its own pillar, so the pillars stand in a line that follows the edge.
+        public var ownPillar = false
         /// All in print coordinates. `tip` is `contact` pushed slightly into the part.
         public struct Head: Sendable, Equatable { public var knee, contact, tip: SIMD3<Double> }
         /// Where this support touches the part, in print coordinates.

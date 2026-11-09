@@ -334,6 +334,8 @@ final class SupportLoadTests: XCTestCase {
         }
         let row = plan.pillars.filter { !$0.isTrunk && edge($0.contactPoint) < 1.2 }
         XCTAssertGreaterThanOrEqual(row.count, 34, "About 116 mm of ring at 3 mm spacing")
+        XCTAssertTrue(row.allSatisfy { $0.ownPillar && !$0.joined }, "Each edge tip keeps its own pillar, so the pillars follow the edge too")
+        XCTAssertFalse(plan.pillars.contains { $0.ownPillar && edge($0.contactPoint) > 3 }, "No edge row out in the middle of the face")
         // Along one side, neighbours are evenly spaced.
         let side = row.filter { $0.contactPoint.y - Double(b.minimum.y) < 1.2 }.map(\.contactPoint.x).sorted()
         let gaps = zip(side, side.dropFirst()).map { $1 - $0 }
