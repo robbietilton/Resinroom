@@ -51,7 +51,7 @@ final class SupportGeneratorTests: XCTestCase {
 
     func testFlatBottomIsCoveredByPillarsToThePad() throws {
         let plan = try SLASupports.plan([try box([30, 20, 4])], settings: s, thickness: 0.05)
-        XCTAssertEqual(plan.lift, 5.5) // 0.6 mm pad + 4.9 mm elevation.
+        XCTAssertEqual(plan.lift, 5.5) // 1 mm pad + 4.5 mm elevation.
         XCTAssertTrue((40...120).contains(plan.pillars.count), "\(plan.pillars.count) pillars")
         XCTAssertTrue(plan.pillars.allSatisfy { !$0.onPart && $0.bottom == s.padThickness && abs(($0.contactZ ?? $0.top) - plan.lift) < 1e-9 })
         XCTAssertTrue(plan.pillars.allSatisfy { abs($0.x) <= 15.01 && abs($0.y) <= 10.01 })

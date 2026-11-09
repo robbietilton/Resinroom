@@ -8,8 +8,8 @@ import simd
 public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
         public var padRadius: Double { max(pillarRadius+padMargin,spacing*0.75) }
-        public var elevation = 4.9      // mm between the pad top and the part's lowest point
-        public var padThickness = 0.6   // mm
+        public var elevation = 4.5      // mm between the pad top and the part's lowest point
+        public var padThickness = 1.0   // mm
         public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.75  // mm
