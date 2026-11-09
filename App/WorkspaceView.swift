@@ -2076,22 +2076,14 @@ struct HeaderPrinterControl: View {
         let missing = override == nil ? store.selected == nil : status.debug == .noPrinter
         let name = override ?? store.selected?.name ?? "Add printer"
         Button { isOpen.toggle() } label: {
-            Group {
-                if missing {
-                    HStack(spacing: 5) {
-                        Image(nsImage: .resinPrinter(size: 14)).renderingMode(.template)
-                        Text(name).interfaceFont(13).lineLimit(1)
-                        Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
-                    }
-                    .foregroundStyle(AppTheme.warning)
-                    .padding(.horizontal, 14)
-                } else {
-                    // No status dot: the connection shows on the header's Send/status button.
-                    Text(name).interfaceFont(16, weight: .medium).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(AppTheme.label)
-                        .padding(.horizontal, 14)
-                }
+            // Looks the same chosen or not, except for the yellow. The connection shows on the header's Send/status button.
+            HStack(spacing: 5) {
+                Image(nsImage: .resinPrinter(size: 14)).renderingMode(.template)
+                Text(name).interfaceFont(13).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
             }
+            .foregroundStyle(missing ? AppTheme.warning : AppTheme.label)
+            .padding(.horizontal, 14)
             .frame(maxWidth: 222)
             .frame(height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
             .background(missing ? AppTheme.warning.opacity(hovered || isOpen ? 0.18 : 0.12)

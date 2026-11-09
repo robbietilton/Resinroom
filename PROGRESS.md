@@ -2295,3 +2295,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): In Nerv, confirm buttons are the theme yellow (240, 190, 0; hover 255, 212, 40; pressed 205, 160, 0) and second-choice dialog buttons like Send Anyway are dark amber. Dark and Light are unchanged.
 - 2026-11-08 (Claude): The price row in the bottom-right summary is hidden until a resin is chosen.
 - 2026-11-08 (Claude): The summary popover no longer selects the price field when it opens (`PopoverFocusHolder` takes initial focus).
+- 2026-11-08 (Claude): The header printer selector looks the same chosen or empty apart from the yellow: printer icon, 13 pt name, chevron, matching the resin selector.
