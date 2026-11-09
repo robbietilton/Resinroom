@@ -71,7 +71,7 @@ enum SupportRaft {
         var pieces: [Piece] = []
         for key in groups.keys.sorted() {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let centers = closingHoles(smoothed(groups[key]!,radius: radius,isCancelled: isCancelled),radius: radius)
+            var centers = closingHoles(smoothed(groups[key]!,radius: radius,isCancelled: isCancelled),radius: radius)
             let low = centers.reduce(centers[0],simd_min)-SIMD2(repeating: radius)
             let high = centers.reduce(centers[0],simd_max)+SIMD2(repeating: radius)
             let pivot = (low+high)/2, extent = max((high.x-low.x)/2,(high.y-low.y)/2)
@@ -79,7 +79,14 @@ enum SupportRaft {
             // each stem. Cap the contraction at 20% for tiny/disconnected pads.
             let inset = beveled ? max(0,min(0.6,height*0.6,(radius-pillarRadius-0.4)/sqrt(2))) : 0
             let scale = max(0.8,1-inset/extent)
-            let edges = try boundary(centers: centers,radius: radius,sides: 32)
+            var edges = try boundary(centers: centers,radius: radius,sides: 32)
+            // Pinholes too small for the grid in closingHoles still show in the exact outline. The pad is one solid slab.
+            for _ in 0..<8 {
+                let holes = innerLoopCentres(edges)
+                if holes.isEmpty { break }
+                centers += holes
+                edges = try boundary(centers: centers,radius: radius,sides: 32)
+            }
             let area = abs(edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2
             pieces.append(Piece(centers: centers,edges: edges,pivot: pivot,bottomScale: scale,area: area))
         }
@@ -118,6 +125,19 @@ enum SupportRaft {
             }
         }
         return points+added
+    }
+    /// The middle of every closed loop in an outline except the largest, which is the outside edge.
+    static func innerLoopCentres(_ edges: [Edge]) -> [SIMD2<Double>] {
+        var loops: [[Edge]] = [[]]
+        for edge in edges {
+            if let last = loops[loops.count-1].last, simd_distance(last.b,edge.a) > 1e-6 { loops.append([]) }
+            loops[loops.count-1].append(edge)
+        }
+        func area(_ loop: [Edge]) -> Double { abs(loop.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2 }
+        guard loops.count > 1, let outer = loops.indices.max(by: { area(loops[$0]) < area(loops[$1]) }) else { return [] }
+        return loops.indices.filter { $0 != outer }.map { i in
+            loops[i].reduce(SIMD2<Double>.zero) { $0+$1.a }/Double(loops[i].count)
+        }
     }
     /// Shafts can stand further apart than one pad disc reaches, notably shared trunks. Separate small feet hold the
     /// plate less well and can tip during peeling, so nearby pieces are joined into one slab by a row of discs along

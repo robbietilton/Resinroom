@@ -46,6 +46,14 @@ final class SupportRaftTests: XCTestCase {
         XCTAssertFalse(covered(SIMD2(45,45),by: smooth,radius: 3),"A wide notch stays open")
         XCTAssertLessThan(smooth.map { max($0.x,$0.y) }.max()!,60.001,"Nothing grows past the part")
     }
+    func testPadHasNoPinholes() throws {
+        // Three discs that almost meet in the middle leave a gap far smaller than the hole-closing grid.
+        let side = 5.25, radius = 3.0
+        let centers = [SIMD2(0,0),SIMD2(side,0),SIMD2(side/2,side*sqrt(3)/2)]
+        let pad = try SupportRaft.layout(centers: centers,radius: radius,height: 1,pillarRadius: 0.5,beveled: true)
+        XCTAssertEqual(pad.pieces.count,1)
+        XCTAssertTrue(SupportRaft.innerLoopCentres(pad.pieces[0].edges).isEmpty)
+    }
     func testSmoothingLeavesTinyPadsAlone() {
         XCTAssertEqual(SupportRaft.smoothed([.zero],radius: 3),[.zero])
     }
