@@ -55,12 +55,12 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertTrue((40...120).contains(plan.pillars.count), "\(plan.pillars.count) pillars")
         XCTAssertTrue(plan.pillars.allSatisfy { !$0.onPart && $0.bottom == s.padThickness && abs(($0.contactZ ?? $0.top) - plan.lift) < 1e-9 })
         XCTAssertTrue(plan.pillars.allSatisfy { abs($0.x) <= 15.01 && abs($0.y) <= 10.01 })
-        // Every point of the underside is within the cover distance (0.75 × spacing) of a tip, plus grid rounding.
+        // Every point of the underside is within the cover distance of a tip, plus grid rounding.
         var worst = 0.0
         for x in stride(from: -14.9, through: 14.9, by: 0.5) { for y in stride(from: -9.9, through: 9.9, by: 0.5) {
             worst = max(worst, plan.pillars.map { hypot($0.x - x, $0.y - y) }.min()!)
         } }
-        XCTAssertLessThan(worst, s.spacing * 0.75 + 0.3)
+        XCTAssertLessThan(worst, max(s.spacing * 0.75, s.pillarRadius + s.maximumPillarRadius + 0.5) + 0.4)
     }
 
     func testOverhangsGetSupportsButTheStemDoesNot() throws {
@@ -275,7 +275,11 @@ final class SupportLoadTests: XCTestCase {
         // Along one side, neighbours are evenly spaced.
         let side = row.filter { $0.contactPoint.y - Double(b.minimum.y) < 1.2 }.map(\.contactPoint.x).sorted()
         let gaps = zip(side, side.dropFirst()).map { $1 - $0 }
-        XCTAssertLessThan(gaps.max()!, 4.5)
+        XCTAssertLessThan(gaps.max()! - gaps.min()!, 1, "Evenly spaced: \(gaps)")
+        // A tip in each corner, so the base stays square.
+        for corner in [SIMD2(b.minimum.x, b.minimum.y), SIMD2(b.maximum.x, b.minimum.y), SIMD2(b.minimum.x, b.maximum.y), SIMD2(b.maximum.x, b.maximum.y)] {
+            XCTAssertTrue(row.contains { simd_distance(SIMD2($0.contactPoint.x, $0.contactPoint.y), SIMD2<Double>(corner)) < 2 }, "\(corner)")
+        }
     }
     func testLightKeepsEveryPillarThinWhileHeavierLevelsStrengthenThem() throws {
         let block = try box([30, 20, 40])

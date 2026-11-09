@@ -82,7 +82,7 @@ enum AdaptiveSupportPlanner {
     /// part, so it can reach sloped faces and side walls. A surface that faces up can't take one.
     /// Samples for an evenly spaced row about half a millimetre inside the edge of each near-flat face. Tilted and small
     /// faces get none: they're already reached by ordinary coverage.
-    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing:Double) -> [Int] {
+    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing:Double) -> [SIMD3<Double>] {
         struct Key:Hashable { let x,y,patch:Int }
         var cells:[Key:Int]=[:]
         for i in points.indices where downward[i]>=0.98 {
@@ -95,7 +95,7 @@ enum AdaptiveSupportPlanner {
             return n
         }
         // Each connected face, flood filled, with the distance of every cell from its edge.
-        var seen=Set<Key>(),row:[Int]=[]
+        var seen=Set<Key>(),row:[SIMD3<Double>]=[]
         let inset=max(1,Int((0.5/pitch).rounded()))
         for start in cells.keys.sorted(by:{($0.patch,$0.y,$0.x)<($1.patch,$1.y,$1.x)}) where !seen.contains(start) {
             seen.insert(start)
@@ -132,12 +132,33 @@ enum AdaptiveSupportPlanner {
                 for (a,b) in zip(path,path.dropFirst()) {along.append(along.last!+simd_distance(a,b))}
                 let closing=simd_distance(path[0],path[path.count-1]),total=along.last!+closing
                 guard total>=spacing*2 else {continue}
-                let count=Int((total/spacing).rounded())
-                var j=0
-                for n in 0..<count {
-                    let target=total*Double(n)/Double(count)
-                    while j<along.count-1 && along[j+1]<=target {j += 1}
-                    row.append(cells[chain[j]]!)
+                // Corners get a tip each, and every straight run between them divides evenly.
+                let window=max(2,Int((2/pitch).rounded())),n=path.count
+                var turn=[Double](repeating:0,count:n)
+                if n>window*2 { for i in 0..<n {
+                    let before=path[i]-path[(i-window+n)%n],after=path[(i+window)%n]-path[i]
+                    turn[i]=acos(max(-1,min(1,simd_dot(simd_normalize(before),simd_normalize(after)))))
+                } }
+                var corners:[Int]=[]
+                for i in 0..<n where turn[i]>0.6 {
+                    let isPeak=(1...window).allSatisfy {turn[i]>=turn[(i+$0)%n] && turn[i]>turn[(i-$0+n)%n]}
+                    if isPeak {corners.append(i)}
+                }
+                // Exact points along the ring, not the nearest sample, so gaps don't snap to the sampling grid.
+                func point(at distance:Double) -> SIMD3<Double> {
+                    let d=distance.truncatingRemainder(dividingBy:total)
+                    guard let next=along.firstIndex(where:{$0>d}),next>0 else {
+                        return simd_mix(path[n-1],path[0],SIMD3(repeating:closing>0 ? min(1,max(0,(d-along[n-1])/closing)):0))
+                    }
+                    return simd_mix(path[next-1],path[next],SIMD3(repeating:(d-along[next-1])/(along[next]-along[next-1])))
+                }
+                let stops=corners.isEmpty ? [0]:corners
+                for (k,stop) in stops.enumerated() {
+                    let next=stops[(k+1)%stops.count]
+                    var run=along[next]-along[stop]
+                    if run<=0 {run += total}
+                    let count=max(1,Int((run/spacing).rounded()))
+                    for m in 0..<count {row.append(point(at:along[stop]+run*Double(m)/Double(count)))}
                 }
             }
         }
@@ -244,7 +265,7 @@ enum AdaptiveSupportPlanner {
         try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
-        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.75,s.pillarRadius+s.maximumPillarRadius+0.3)
+        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.75,s.pillarRadius+s.maximumPillarRadius+0.5)
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
@@ -279,6 +300,7 @@ enum AdaptiveSupportPlanner {
         // The user's own supports come first, so nothing automatic takes their place.
         var rejectedPins=0
         for pin in edits.pins where !add(pin,role:.stabilization,distance:0.02,pinned:true) { rejectedPins += 1 }
+        let pinnedCount=pillars.count
 
         var deleted:[SIMD3<Double>]=[]
         if let base {
@@ -396,6 +418,17 @@ enum AdaptiveSupportPlanner {
             (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
         }
         var reinforced:[SIMD3<Double>]=[]
+        // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
+        // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
+        let edgeRow=base != nil ? []:perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
+                                                  pitch:samplePitch,spacing:min(3,s.spacing))
+        if !edgeRow.isEmpty {
+            let room=min(3,s.spacing)*0.75
+            pillars=Array(pillars.prefix(pinnedCount))+pillars.dropFirst(pinnedCount).filter {pillar in
+                !edgeRow.contains {simd_distance($0,pillar.contactPoint-SIMD3(0,0,lift))<room}
+            }
+            shafts=[:];gridded=0
+        }
         var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
             let slope=1+1.5*max(0,1-c.downward/normalThreshold)
             let density=edits.moreSupports.contains(c.point) ? 0.5:1
@@ -404,13 +437,8 @@ enum AdaptiveSupportPlanner {
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}
-        // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. A hand edit keeps what's there.
-        if base == nil {
-            let row=perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
-                                 pitch:samplePitch,spacing:min(3,s.spacing))
-            for index in row where add(ordered[index].point,role:.stabilization,distance:0.02) {
-                try coverage.register(ordered[index].point,sample:index,isCancelled:isCancelled)
-            }
+        for point in edgeRow where add(point,role:.stabilization,distance:0.02) {
+            try coverage.register(point,isCancelled:isCancelled)
         }
         try coverage.fill(isCancelled:isCancelled) { index in
             let p=ordered[index].point,demand=analysis.demand(at:p)

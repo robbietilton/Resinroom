@@ -106,14 +106,14 @@ enum SupportRaft {
             } }
             for j in near where j > i {
                 let q = points[j], chord = q-p, length = simd_length(chord)
-                guard length > radius*0.4 else { continue } // Discs this close already make a smooth edge.
+                guard length > radius*0.15 else { continue } // Discs this close already make a smooth edge.
                 let middle = (p+q)/2, height = sqrt(max(alpha*alpha-length*length/4,0))
                 let normal = SIMD2(-chord.y,chord.x)/length
                 let open = [middle+normal*height,middle-normal*height].contains { centre in
                     !near.contains { $0 != j && simd_distance(points[$0],centre) < alpha-1e-6 }
                 }
                 guard open else { continue }
-                let steps = Int(ceil(length/(radius*0.4)))
+                let steps = Int(ceil(length/(radius*0.15))) // Close enough that the row reads as a straight line.
                 for k in 1..<steps { added.append(p+chord*(Double(k)/Double(steps))) }
             }
         }
