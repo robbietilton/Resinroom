@@ -59,7 +59,7 @@ public enum SLASupports {
             switch preset {
             case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.6; contactAreaRatio = 100; reinforcedPillarScale = 1
             case .medium: break
-            case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.8; contactAreaRatio = 30
+            case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.8; contactAreaRatio = 30; reinforcedPillarScale = 1.2
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.

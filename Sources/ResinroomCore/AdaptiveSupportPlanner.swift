@@ -243,16 +243,34 @@ enum AdaptiveSupportPlanner {
         func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
         try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
-        let lift=s.padThickness+s.elevation,cover=s.spacing*0.75
+        // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
+        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.75,s.pillarRadius+s.maximumPillarRadius+0.3)
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
         var missingStarts=0
         let edits=SupportEditRegions(objects:objects,reach:cover)
 
+        // Shafts in a grid, so tips at about the same height never merge: they're hard to remove. Shafts starting further
+        // apart in height may still meet lower down, as on a tilted face, where nearby ones share a trunk anyway.
+        let shaftGap=0.3,shaftCell=2*min(2,s.maximumPillarRadius)+shaftGap
+        var shafts:[SIMD2<Int>:[SLASupports.Pillar]]=[:],gridded=0
+        func shaftKey(_ p:SLASupports.Pillar) -> SIMD2<Int> { SIMD2(Int(floor(p.x/shaftCell)),Int(floor(p.y/shaftCell))) }
+        func hasRoom(_ pillar:SLASupports.Pillar) -> Bool {
+            while gridded<pillars.count { shafts[shaftKey(pillars[gridded]),default:[]].append(pillars[gridded]);gridded += 1 }
+            let home=shaftKey(pillar),radius=pillar.shaftRadius ?? s.pillarRadius
+            for dx in -1...1 { for dy in -1...1 { for other in shafts[home &+ SIMD2(dx,dy)] ?? [] {
+                let reach=radius+(other.shaftRadius ?? s.pillarRadius)+shaftGap
+                if abs(pillar.top-other.top)<s.tipLength,max(pillar.bottom,other.bottom)<min(pillar.top,other.top),
+                   simd_distance(SIMD2(pillar.x,pillar.y),SIMD2(other.x,other.y))<reach { return false }
+            } } }
+            return true
+        }
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
             guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world,thickness:thickness) : automaticPillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
+            // A start that would drift away still gets its anchor. Where the user placed or painted for more, they decide.
+            if !pinned && role != .anchor && !edits.moreSupports.contains(p) && !hasRoom(pillar) { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
             pillars.append(pillar)
             return true

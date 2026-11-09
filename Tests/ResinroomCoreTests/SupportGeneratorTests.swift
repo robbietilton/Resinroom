@@ -250,6 +250,19 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertEqual(SupportRaft.closingHoles([SIMD2(0, 0), SIMD2(10, 0)], radius: r).count, 2)
     }
 
+    func testAutomaticPillarsNeverTouchOnAFlatFace() throws {
+        let block = try box([30, 30, 10])
+        for preset in SLASupports.Settings.Preset.allCases {
+            let settings = SLASupports.Settings(preset: preset)
+            let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
+            let shafts = plan.pillars.filter { !$0.joined }
+            for (i, a) in shafts.enumerated() { for b in shafts[(i+1)...] {
+                let gap = simd_distance(SIMD2(a.x, a.y), SIMD2(b.x, b.y)) - (a.shaftRadius ?? settings.pillarRadius) - (b.shaftRadius ?? settings.pillarRadius)
+                XCTAssertGreaterThan(gap, 0, "\(preset.rawValue) pillars touch")
+            } }
+            XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0, preset.rawValue)
+        }
+    }
     func testFlatFaceGetsAnEvenRowOfTipsAlongItsEdge() throws {
         let block = try box([30, 30, 10])
         let plan = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
@@ -274,6 +287,6 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertGreaterThan(light.pillars.compactMap(\.tipRadius).max()!, light.pillars.compactMap(\.tipRadius).min()!)
         XCTAssertTrue(light.pillars.allSatisfy { ($0.tipRadius ?? 0) < ($0.shaftRadius ?? 0) })
         let heavy = try SLASupports.plan([block], settings: .init(preset: .heavy), thickness: 0.05)
-        XCTAssertGreaterThan(heavy.pillars.compactMap(\.shaftRadius).max()! / heavy.pillars.compactMap(\.shaftRadius).min()!, 1.2)
+        XCTAssertGreaterThan(heavy.pillars.compactMap(\.shaftRadius).max()! / heavy.pillars.compactMap(\.shaftRadius).min()!, 1.15)
     }
 }
