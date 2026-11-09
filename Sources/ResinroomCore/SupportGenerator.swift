@@ -17,7 +17,7 @@ public enum SLASupports {
         public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.75  // mm
-        public var tipRadius = 0.2      // mm where a tip touches the part
+        public var tipRadius = 0.21     // mm where a tip touches the part
         public var tipLength = 2.0      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
@@ -57,7 +57,7 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: spacing = 4; tipRadius = 0.15; pillarRadius = 0.6; contactAreaRatio = 100; reinforcedPillarScale = 1
+            case .light: spacing = 3.5; tipRadius = 0.15; pillarRadius = 0.6; contactAreaRatio = 100; reinforcedPillarScale = 1
             case .medium: break
             case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.8; contactAreaRatio = 30; reinforcedPillarScale = 1.2
             }

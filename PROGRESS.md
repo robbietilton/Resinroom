@@ -2309,3 +2309,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): The perimeter row only replaces automatic supports on a truly level face. On a slight tilt it was removing the anchor at the lowest point, leaving an island on the first part layer. Sweeping a 30 mm cube from 0 to 14 degrees on two axes in all presets (192 cases) finds no islands.
 - 2026-11-08 (Claude): The supports panel shows no warnings. A real planning failure appears in the Objects pill as "Supports could not be planned", and not while a part is being dragged.
 - 2026-11-09 (Claude): The perimeter row is tighter (at most 2.4 mm between tips), and automatic tips on flat faces keep at least two thirds of the preset spacing apart, so the interior no longer clumps. Not print tested.
+- 2026-11-09 (Claude): Light spacing is 3.5 mm and Medium tips are 0.42 mm, so both clear their contact-area targets on a 30 mm cube. Not print tested.
