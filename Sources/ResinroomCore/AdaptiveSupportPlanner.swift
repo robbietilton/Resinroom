@@ -258,8 +258,11 @@ enum AdaptiveSupportPlanner {
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
         let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.7,2*s.pillarRadius+0.3)
         // Tilted faces take tips further apart, easing in so a part tilted a degree or two isn't suddenly sparse.
-        let tiltedCover=max(cover,s.spacing*1.5)
-        func faceCover(_ downward:Double) -> Double { cover+(tiltedCover-cover)*min(1,max(0,(0.98-downward)/0.13)) }
+        // Within a row they sit wider than the rows do going up, because each new row is what holds the layers above it.
+        let tiltedCover=max(cover,s.spacing*2.2),tiltedRise=2.0
+        func tilt(_ downward:Double) -> Double { min(1,max(0,(0.98-downward)/0.13)) }
+        func faceCover(_ downward:Double) -> Double { cover+(tiltedCover-cover)*tilt(downward) }
+        func faceRise(_ downward:Double) -> Double { 1+(tiltedRise-1)*tilt(downward) }
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
@@ -439,7 +442,7 @@ enum AdaptiveSupportPlanner {
         var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
             let slope=1+1.5*max(0,1-c.downward/normalThreshold)
             let density=edits.moreSupports.contains(c.point) ? 0.5:1
-            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:faceCover(c.downward)*slope*density)
+            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:faceCover(c.downward)*slope*density,rise:faceRise(c.downward))
         },pitch:samplePitch,isCancelled:isCancelled)
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
@@ -489,7 +492,7 @@ enum AdaptiveSupportPlanner {
             let downward=ordered[index].downward,flat=downward>=0.98
             let painted=edits.moreSupports.contains(p)
             // A shaft that would overlap a neighbour waits: the fallback below still reaches anything left uncovered.
-            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? flatDistance:faceCover(downward)*0.85,flat:flat,clear:true)
+            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? flatDistance:faceCover(downward)/faceRise(downward)*0.85,flat:flat,clear:true)
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed
         }

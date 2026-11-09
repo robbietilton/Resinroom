@@ -572,6 +572,18 @@ final class SupportEditsTests: XCTestCase {
             XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0,"\(preset)")
         }
     }
+    func testATiltedFaceIsHeldEveryFewMillimetresOfHeight() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(45,0,0); object.centerOnPlate()
+        let plan = try SLASupports.plan([object],settings: .init(preset: .medium),thickness: 0.05)
+        let middle = Double(object.worldBounds.center.y)
+        for side in [1.0,-1.0] {
+            let heights = plan.pillars.map(\.contactPoint).filter { ($0.y-middle)*side > 0.01 }.map(\.z).sorted()
+            XCTAssertGreaterThan(heights.count,10)
+            let gap = zip(heights,heights.dropFirst()).map { $1-$0 }.max() ?? 0
+            XCTAssertLessThan(gap,3.5,"No more than about 70 layers pass without a new support")
+        }
+    }
     func testNearbyTallSupportsShareTrunksWithoutMovingContacts() throws {
         let (object,plan) = try bundled()
         var separate = object.supports!.settings; separate.bundling = false

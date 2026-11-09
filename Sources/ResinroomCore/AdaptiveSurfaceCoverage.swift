@@ -10,6 +10,14 @@ struct AdaptiveSurfaceCoverage {
         var normal:SIMD3<Double>
         var patch:Int
         var reach:Double
+        /// Distances up or down the slope count this many times over, so rows up a tilted face sit closer than tips within a row.
+        var rise:Double=1
+        func stretched(_ delta:SIMD3<Double>) -> Double {
+            let up=SIMD3<Double>(0,0,1)-normal*normal.z,length=simd_length(up)
+            guard rise>1,length>1e-6 else { return simd_length(delta) }
+            let along=simd_dot(delta,up/length)
+            return sqrt(simd_length_squared(delta)+(rise*rise-1)*along*along)
+        }
     }
     let samples:[Sample]
     let pitch:Double
@@ -65,7 +73,7 @@ struct AdaptiveSurfaceCoverage {
                                   abs(simd_dot(delta,s.normal))<=pitch*0.45,
                                   abs(simd_dot(delta,other.normal))<=pitch*0.45,
                                   simd_dot(s.normal,other.normal)>0.5 else { continue }
-                            links.append((j,distance/min(s.reach,other.reach)))
+                            links.append((j,max(s.stretched(delta),other.stretched(delta))/min(s.reach,other.reach)))
                         }
                     } } }
                     return links
