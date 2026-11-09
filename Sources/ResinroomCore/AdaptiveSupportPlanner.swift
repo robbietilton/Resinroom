@@ -9,10 +9,13 @@ enum AdaptiveSupportPlanner {
     static func plan(_ objects:[SceneObject],settings:SLASupports.Settings,thickness:Double,
                      isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         if isCancelled() || Task.isCancelled { throw CancellationError() }
+        // The checks below use slices no finer than `checkStep`, so the layer height asked for is vetted here.
+        let tallest = objects.map { Double($0.worldBounds.maximum.z) }.max() ?? 0
+        guard tallest/thickness <= 20_000 else { throw ModelError.invalid("Adaptive analysis exceeds its layer budget. Check layer height and model size.") }
         let world = SupportGeometry(objects)
         // Editing supports doesn't change the part, so its slices carry over from the last plan.
         let analysis = try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
-            try AdaptiveSupportAnalysis(objects:objects,thickness:thickness,isCancelled:isCancelled)
+            try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),isCancelled:isCancelled)
         }
         let edited = objects.contains { $0.supports?.edits.isEmpty == false }
         let unedited = !edited ? objects : objects.map { object in
@@ -54,6 +57,11 @@ enum AdaptiveSupportPlanner {
     /// How far above a face's lowest point its tips stay close together, and how close, in mm.
     static let startHeight=3.0
     static let startSpacing=2.0
+    /// The part is checked for starts and trapped resin on a half-millimetre grid, so slices closer together than this
+    /// add time without finding anything more, in mm.
+    static let checkStep=0.1
+    /// An unreached patch smaller than this isn't reported, in mm².
+    static let smallestGap=6.0
     /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
     static let maximumTipLean=45.0 * .pi/180
     /// Faces closer to vertical than this don't ask for automatic supports. Otherwise a part tilted a degree
@@ -347,7 +355,8 @@ enum AdaptiveSupportPlanner {
         } else {
         // Collapse flat minimum patches before placing their first anchor. Triangle
         // tessellation vertices on one plateau must not become independent anchors.
-        for cluster in minimumClusters(world) {
+        let minima=world.localMinima()
+        for cluster in minimumClusters(world,minima:minima) {
             try check()
             let lo=cluster.reduce(cluster[0],simd_min),hi=cluster.reduce(cluster[0],simd_max)
             let center=(lo+hi)/2
@@ -374,7 +383,7 @@ enum AdaptiveSupportPlanner {
 
         // A long lowest edge prints first as a thin strip, and one anchor would hold it only at its centre.
         // Give it a protected row of contacts. Edges of flat bottoms are left to surface coverage below.
-        for (a,b) in world.localMinima().edges {
+        for (a,b) in minima.edges where simd_distance(a,b)>=2*lowestPointRing {
             try check()
             // Only a real crease counts: one where the part rises away on both sides. A line between two triangles of the
             // same level face is just how the mesh happens to be cut up, and so is the rim of a flat bottom. Checked on
@@ -388,8 +397,7 @@ enum AdaptiveSupportPlanner {
                 if level { continue }
             }
             // Straight pillars right under the edge, inset from its ends. An even number of gaps puts the middle tip on the start anchor.
-            // An edge only a few millimetres long is held by its start tip. A row there would crowd tips on top of each other.
-            guard simd_distance(a,b)>=2*lowestPointRing else { continue }
+            // (An edge only a few millimetres long is held by its start tip: a row there would crowd tips on top of each other.)
             let length=simd_distance(a,b),inset=min(0.5,length/4),start=a+(b-a)*(inset/length),run=length-2*inset
             var steps=max(2,2*Int((run/(2*lowestPointRing)).rounded()))
             if steps>2 && run/Double(steps)<2*s.pillarRadius+0.3 { steps -= 2 }
@@ -620,7 +628,7 @@ enum AdaptiveSupportPlanner {
         let bundled=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
         provisional.trunks=bundled.trunks
-        let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
+        let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,isCancelled:isCancelled)
         var repairs=0
         for issue in issues {
             try check()
@@ -632,9 +640,11 @@ enum AdaptiveSupportPlanner {
         let shared=SupportBundler.sharingWhereCrowded(bundled.pillars+pillars.dropFirst(separate.count),trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
         plan.trunks=shared.trunks;plan.unbundled=pillars
-        let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
+        let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
-        let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:1,isCancelled:isCancelled)
+        // A patch this small is at most a millimetre or so from where it joins the part, which prints without a tip.
+        // One that starts in mid-air is caught separately, whatever its size.
+        let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:smallestGap,isCancelled:isCancelled)
         let tips=SupportEditRegions.Zones(pillars.map { ($0.contactPoint-SIMD3(0,0,lift),cover) })
         let skipped=exempted.filter { $0.downward>=normalThreshold && !tips.contains($0.point) }
         plan.objectIDs=Set(objects.map(\.id))
@@ -666,8 +676,7 @@ enum AdaptiveSupportPlanner {
         return parent.indices.map {root($0)}
     }
 
-    private static func minimumClusters(_ world:SupportGeometry) -> [[SIMD3<Double>]] {
-        let minima=world.localMinima()
+    private static func minimumClusters(_ world:SupportGeometry,minima:(points:[SIMD3<Double>],edges:[(SIMD3<Double>,SIMD3<Double>)])) -> [[SIMD3<Double>]] {
         func key(_ p:SIMD3<Double>) -> SIMD3<Int64> { SIMD3(Int64((p.x*1e4).rounded()),Int64((p.y*1e4).rounded()),Int64((p.z*1e4).rounded())) }
         let indices=Dictionary(uniqueKeysWithValues:minima.points.enumerated().map { (key($0.element),$0.offset) })
         var parent=Array(minima.points.indices)

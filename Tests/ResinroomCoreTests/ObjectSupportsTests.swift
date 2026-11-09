@@ -43,14 +43,14 @@ final class ObjectSupportsTests: XCTestCase {
         c.supports = .init(enabled: false, settings: defaults)
         let objects = [a, b, c], lift = SupportScene.lift(objects: objects, defaults: defaults)
         let display = SupportScene.displayObjects(objects, defaults: defaults)
-        XCTAssertEqual(lift, 11)
-        for (object, expected) in zip(display, [5.5, 11.0, 0.0]) {
+        XCTAssertEqual(lift, 10.6, accuracy: 1e-9)
+        for (object, expected) in zip(display, [5.5, 10.6, 0.0]) {
             XCTAssertEqual(Double(object.worldBounds.minimum.z) + lift, expected, accuracy: 0.0001)
         }
         let plate = try PlateSlice(objects: objects, thickness: 0.1, supports: defaults, width: 223, height: 126)
         XCTAssertEqual(plate.lift, lift)
         XCTAssertEqual(plate.supports?.objectIDs, Set([a.id, b.id]))
-        XCTAssertEqual(plate.count, 190)
+        XCTAssertEqual(plate.count, 186)
         XCTAssertGreaterThan(try plate.layer(0).pixels.filter { $0 != 0 }.count, 0)
         let mesh = try XCTUnwrap(plate.supports?.mesh())
         XCTAssertEqual(Double(mesh.bounds.minimum.z) + lift, 0, accuracy: 0.0001)
@@ -101,9 +101,9 @@ final class ObjectSupportsTests: XCTestCase {
         c.supports = .init(enabled: false, settings: .init())
         let objects = [a,b,c]
         let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports(objects, template: template, settings: nil, antialias: false)))
-        XCTAssertEqual(file.layers.count, 38)
+        XCTAssertEqual(file.layers.count, 37)
         // Independent physical coordinates verify the shared-origin conversion across every exported layer.
-        a.transform.position.z += 5.5; b.transform.position.z += 11
+        a.transform.position.z += 5.5; b.transform.position.z += 10.6
         let physical = try MeshSlicer(objects: [a,b,c])
         let children = try [SLASupports.plan([objects[0]], settings: light, thickness: 0.5),
                             SLASupports.plan([objects[1]], settings: tall, thickness: 0.5)]

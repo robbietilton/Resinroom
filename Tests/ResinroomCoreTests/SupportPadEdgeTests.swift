@@ -62,7 +62,7 @@ final class SupportPadEdgeTests: XCTestCase {
         XCTAssertEqual(tapered.pillars,straight.pillars)
         XCTAssertLessThan(SLASupports.volume(tapered),SLASupports.volume(straight))
         let slice = try PlateSlice(objects: objects,thickness: 0.05,supports: taperedSettings,width: 512,height: 256)
-        let low = try slice.layer(0), high = try slice.layer(19)
+        let low = try slice.layer(0), high = try slice.layer(10) // Both inside the 0.6 mm base.
         XCTAssertLessThan(low.pixels.filter { $0 > 0 }.count,high.pixels.filter { $0 > 0 }.count)
         XCTAssertFalse(tapered.discs(at: -0.01).contains { $0.r > 0 })
     }
