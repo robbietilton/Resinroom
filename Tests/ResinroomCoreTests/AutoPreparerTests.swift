@@ -114,7 +114,7 @@ final class AutoPreparerTests: XCTestCase {
         let result = try AutoPreparer.prepare([object],settings:sparse)
         let settings = result.supports.settings
         XCTAssertLessThanOrEqual(settings.spacing,3)
-        XCTAssertEqual(settings.tipRadius,0.21)
+        XCTAssertEqual(settings.tipRadius,0.175)
         XCTAssertEqual(settings.pillarRadius,0.75)
         XCTAssertTrue(result.supports.pillars.contains { $0.role == .anchor && $0.tipRadius == settings.tipRadius })
         XCTAssertTrue(settings.bracing)

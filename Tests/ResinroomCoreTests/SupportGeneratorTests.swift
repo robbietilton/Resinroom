@@ -60,13 +60,13 @@ final class SupportGeneratorTests: XCTestCase {
         for x in stride(from: -14.9, through: 14.9, by: 0.5) { for y in stride(from: -9.9, through: 9.9, by: 0.5) {
             worst = max(worst, plan.pillars.map { hypot($0.x - x, $0.y - y) }.min()!)
         } }
-        XCTAssertLessThan(worst, max(s.spacing * 0.75, s.pillarRadius + s.pillarRadius + 0.5) + 0.4)
+        XCTAssertLessThan(worst, max(s.spacing * 0.7, s.pillarRadius + s.pillarRadius + 0.3) + 0.4)
     }
 
     func testOverhangsGetSupportsButTheStemDoesNot() throws {
         // A 4 × 4 stem (z 0–20) under a 20 × 20 cap (z 20–22). The stem sits on supports too: it starts at z 0.
         let plan = try SLASupports.plan([try box([4, 4, 20]), try box([20, 20, 2], at: [0, 0, 20])], settings: s, thickness: 0.1)
-        let capContacts = plan.pillars.filter { abs($0.top - (20 + plan.lift)) < 0.15 }
+        let capContacts = plan.pillars.filter { abs(($0.contactZ ?? $0.top) - (20 + plan.lift)) < 0.15 }
         XCTAssertGreaterThan(capContacts.count, 10)
         XCTAssertTrue(capContacts.allSatisfy { max(abs($0.x), abs($0.y)) > 2 }, "no cap pillar inside the stem")
         XCTAssertTrue(capContacts.allSatisfy { !$0.onPart }) // Nothing below the cap's overhang but the pad.
@@ -75,7 +75,7 @@ final class SupportGeneratorTests: XCTestCase {
     func testFloatingPartLandsOnThePartBelow() throws {
         let base = try box([20, 20, 2]), cap = try box([10, 10, 1], at: [0, 0, 8]) // Separate parts, cap floating at z 8.
         let plan = try SLASupports.plan([base, cap], settings: s, thickness: 0.1)
-        let capPillars = plan.pillars.filter { abs($0.top - (8 + plan.lift)) < 0.15 }
+        let capPillars = plan.pillars.filter { abs(($0.contactZ ?? $0.top) - (8 + plan.lift)) < 0.15 }
         XCTAssertFalse(capPillars.isEmpty)
         XCTAssertTrue(capPillars.allSatisfy { $0.onPart && abs($0.bottom - (2 + plan.lift)) < 0.15 })
         // Discs: pad below the pad top, tips taper to the contact radius at both ends, nothing above the contact.
@@ -133,7 +133,7 @@ final class SupportPreviewTests: XCTestCase {
         let plan = try SLASupports.plan([cap], settings: .init(), thickness: 0.05)
         let mesh = try XCTUnwrap(try plan.mesh())
         XCTAssertEqual(mesh.bounds.minimum.z, Float(-plan.lift), accuracy: 1e-4) // Pad bottom at the lowered plate.
-        XCTAssertEqual(mesh.bounds.maximum.z, 0, accuracy: 0.1)                   // Tips embed slightly into the underside.
+        XCTAssertEqual(mesh.bounds.maximum.z, Float(plan.settings.tipDepth), accuracy: 0.01) // Tips run into the underside.
         XCTAssertGreaterThan(SLASupports.volume(plan), 0)
         XCTAssertNil(try SLASupports.Plan(settings: .init(), lift: 6, pillars: []).mesh())
     }
@@ -212,20 +212,30 @@ final class SupportLoadTests: XCTestCase {
         plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi * pow($1.tipRadius ?? plan.settings.tipRadius, 2) }
     }
 
-    func testLargeFlatPartsMeetEachLevelsContactTarget() throws {
+    func testPresetsUseTheSizesKnownToWorkOnThePrinter() throws {
         let block = try box([30, 20, 40]) // 600 mm² flat underside.
-        var previous = 0.0
+        let expected: [SLASupports.Settings.Preset: (tip: Double, depth: Double, pillar: Double)] =
+            [.light: (0.3, 0.3, 1.2), .medium: (0.35, 0.3, 1.5), .heavy: (0.35, 0.4, 1.6)]
         for preset in SLASupports.Settings.Preset.allCases {
-            let settings = SLASupports.Settings(preset: preset)
+            let settings = SLASupports.Settings(preset: preset), want = try XCTUnwrap(expected[preset])
+            XCTAssertEqual(settings.tipRadius * 2, want.tip, accuracy: 1e-9)
+            XCTAssertEqual(settings.tipDepth, want.depth, accuracy: 1e-9)
+            XCTAssertEqual(settings.pillarRadius * 2, want.pillar, accuracy: 1e-9)
+            XCTAssertEqual(settings.spacing, 3)
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
-            let area = contactArea(plan), target = 600 / settings.contactAreaRatio
-            XCTAssertGreaterThanOrEqual(area, target * 0.95, "\(preset)")
-            XCTAssertGreaterThan(area, previous, "levels must increase contact area")
             XCTAssertEqual(plan.settings, settings) // The chosen level is preserved for the panel and caches.
             XCTAssertEqual(plan.diagnostics?.largestFlatStep ?? 0, 600, accuracy: 40)
             XCTAssertTrue(plan.pillars.contains { $0.role == .reinforcement }, "a large flat start keeps its spread of contacts")
-            previous = area
         }
+    }
+
+    func testATipStaysAtItsContactWidthThroughThePart() throws {
+        let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .init(preset: .light), thickness: 0.05)
+        let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil })
+        let surface = try XCTUnwrap(pillar.contactZ)
+        XCTAssertEqual(pillar.top - surface, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(pillar.radius(at: surface, settings: plan.settings)), 0.15, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(pillar.radius(at: pillar.top, settings: plan.settings)), 0.15, accuracy: 1e-9)
     }
 
     func testSmallPartsAreNotInflatedAndTiltingReducesTheFlatStep() throws {
@@ -295,7 +305,7 @@ final class SupportLoadTests: XCTestCase {
             let inner = plan.pillars.filter { $0.role == .overhang || $0.role == .reinforcement }
             XCTAssertFalse(inner.isEmpty, preset.rawValue)
             for (i, a) in inner.enumerated() { for b in inner[(i+1)...] {
-                XCTAssertGreaterThanOrEqual(simd_distance(a.contactPoint, b.contactPoint), settings.spacing * 2 / 3 - 1e-6, preset.rawValue)
+                XCTAssertGreaterThanOrEqual(simd_distance(a.contactPoint, b.contactPoint), min(settings.spacing * 2 / 3, max(settings.spacing * 0.7, 2 * settings.pillarRadius + 0.3) * 0.85) - 1e-6, preset.rawValue)
             } }
         }
     }

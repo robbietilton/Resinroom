@@ -5,33 +5,23 @@ import simd
 /// No mechanical force margins or print-success certification are inferred from connectivity.
 enum AdaptiveSupportPlanner {
     struct Candidate { var point: SIMD3<Double>; var downward: Double;var normal:SIMD3<Double>;var patch:Int }
-    /// Plans contacts, then raises them until the supports reaching the pad meet the area target for the
-    /// part's largest layer. Tips get closer together first, and larger only once the pillars can't get any closer.
-    /// The target is a provisional geometric ratio, not a force calculation.
+    /// Plans contacts at the spacing and sizes the preset asks for, however large the part is.
     static func plan(_ objects:[SceneObject],settings:SLASupports.Settings,thickness:Double,
                      isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         if isCancelled() || Task.isCancelled { throw CancellationError() }
         let world = SupportGeometry(objects)
-        // Editing supports doesn't change the part, so its slices and density carry over from the last plan.
+        // Editing supports doesn't change the part, so its slices carry over from the last plan.
         let analysis = try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
             try AdaptiveSupportAnalysis(objects:objects,thickness:thickness,isCancelled:isCancelled)
         }
-        let target = analysis.peakLayerArea/settings.contactAreaRatio
-        var effective = settings
-        // Density is settled from the part alone, so one hand edit can't reshuffle every other support.
         let edited = objects.contains { $0.supports?.edits.isEmpty == false }
         let unedited = !edited ? objects : objects.map { object in
             var copy = object; copy.supports?.edits = .init(); return copy
         }
-        func area(_ plan:SLASupports.Plan) -> Double {
-            plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi*pow($1.tipRadius ?? settings.tipRadius,2) }
-        }
         func finished(_ input:SLASupports.Plan) -> SLASupports.Plan {
             var plan = input
-            plan.settings = settings // Consumers and caches key on what the user chose.
-            let contactArea = area(plan)
-            plan.diagnostics?.contactArea = contactArea
-            plan.diagnostics?.contactAreaTarget = target
+            plan.settings = settings
+            plan.diagnostics?.contactArea = plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi*pow($1.tipRadius ?? settings.tipRadius,2) }
             let flat = analysis.largestFlat
             plan.diagnostics?.largestFlatStep = flat.area
             plan.diagnostics?.largestFlatPoint = flat.point
@@ -42,27 +32,16 @@ enum AdaptiveSupportPlanner {
         // because planning again from scratch can move hundreds of unrelated supports.
         var plan: SLASupports.Plan
         if let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) {
-            guard edited else { return known.plan }
-            effective = known.density
-            plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,base:known.plan.unbundled,isCancelled:isCancelled)
+            guard edited else { return known }
+            plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:known.unbundled,isCancelled:isCancelled)
         } else {
-            plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
-            // Within 5% is close enough for a provisional target, and each pass replans the part.
-            let closest = max(minimumSpacing,(2*effective.pillarRadius+0.5)/0.75)
-            for _ in 0..<4 where area(plan)<target*0.95 {
-                let step = sqrt(target/max(area(plan),1e-6))
-                if effective.spacing>closest { effective.spacing = max(closest,effective.spacing/step) }
-                else if effective.tipRadius<effective.pillarRadius*0.8 { effective.tipRadius = min(effective.pillarRadius*0.8,effective.tipRadius*step) }
-                else { break }
-                plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
-            }
+            plan = try contacts(unedited,settings:settings,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
             let base = plan
-            if edited { plan = try contacts(objects,settings:effective,thickness:thickness,world:world,analysis:analysis,base:base.unbundled,isCancelled:isCancelled) }
-            AdaptivePlanMemo.shared.remember(plan:finished(base),density:effective,objects:objects,thickness:thickness,settings:settings)
+            if edited { plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:base.unbundled,isCancelled:isCancelled) }
+            AdaptivePlanMemo.shared.remember(plan:finished(base),objects:objects,thickness:thickness,settings:settings)
         }
         return finished(plan)
     }
-    static let minimumSpacing = 1.5
 
     /// Tip and shaft radius. Every support is the same, so they all take the same pressure to remove. Strength comes from
     /// more tips, not bigger ones. The one exception is a tiny start, whose tip can't be wider than the start itself.
@@ -83,7 +62,7 @@ enum AdaptiveSupportPlanner {
     /// part, so it can reach sloped faces and side walls. A surface that faces up can't take one.
     /// Samples for an evenly spaced row about half a millimetre inside the edge of each near-flat face. Tilted and small
     /// faces get none: they're already reached by ordinary coverage.
-    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing:Double) -> [SIMD3<Double>] {
+    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing:Double,closest:Double=0) -> [SIMD3<Double>] {
         struct Key:Hashable { let x,y,patch:Int }
         var cells:[Key:Int]=[:]
         for i in points.indices where downward[i]>=0.98 {
@@ -158,42 +137,54 @@ enum AdaptiveSupportPlanner {
                     let next=stops[(k+1)%stops.count]
                     var run=along[next]-along[stop]
                     if run<=0 {run += total}
-                    let count=max(1,Int((run/spacing).rounded()))
+                    var count=max(1,Int((run/spacing).rounded()))
+                    if count>1 && run/Double(count)<closest {count -= 1}
                     for m in 0..<count {row.append(point(at:along[stop]+run*Double(m)/Double(count)))}
                 }
             }
         }
         return row
     }
-    static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+    /// How far a tip runs into the part at `p`: the preset's depth, less on a thin wall so it can't show through.
+    static func tipDepth(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry) -> Double {
+        let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z+1e-5)
+        return min(s.tipDepth,above.map { max(0.001,($0.z-p.z)*0.3) } ?? s.tipDepth)
+    }
+    /// The same for a leaning tip, which goes in at an angle and could come out through a nearby face.
+    static func leaningTipDepth(at p:SIMD3<Double>,out:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry) -> Double {
+        var depth=tipDepth(at:p,settings:s,world:world)
+        while depth>0.05 && !world.contains(p-out*depth) { depth/=2 }
+        return depth
+    }
+    static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry) -> SLASupports.Pillar? {
         guard let normal=world.surfaceNormal(near:p),normal.z<=0.05 else { return nil }
-        return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
-            ?? pillar(at:p,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
+        return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world)
+            ?? pillar(at:p,role:.stabilization,area:nil,settings:s,world:world)
     }
     /// An automatic support. The tip leans first, because a straight tip's width decides whether it fits a steep
     /// face, and every level must reach the same surfaces. Starts and reinforcement carry the most load and
     /// stay straight until a test print says otherwise.
     private static func automaticPillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                                        world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+                                        world:SupportGeometry) -> SLASupports.Pillar? {
         guard role == .overhang || role == .stabilization,let normal=world.surfaceNormal(near:p),normal.z<=0.05 else {
-            return pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness)
+            return pillar(at:p,role:role,area:area,settings:s,world:world)
         }
-        return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,thickness:thickness)
-            ?? pillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness)
+        return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world)
+            ?? pillar(at:p,role:role,area:area,settings:s,world:world)
     }
     /// Leans as far as the surface asks and the limit allows, then less if that's blocked. Nil means no lean fits or is needed.
     private static func leaningPillar(at p:SIMD3<Double>,normal:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,
-                                      settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+                                      settings s:SLASupports.Settings,world:SupportGeometry) -> SLASupports.Pillar? {
         let offVertical=acos(min(1,max(-1,-normal.z))),ideal=min(offVertical,maximumTipLean),degree=Double.pi/180
         guard ideal>=minimumTipLean else { return nil }
         let sideways=simd_normalize(SIMD2(normal.x,normal.y))
         for lean in [ideal]+[30*degree,15*degree].filter({ $0<ideal-degree }) {
-            if let bent=bentPillar(at:p,toward:sideways,lean:lean,role:role,area:area,settings:s,world:world,thickness:thickness) { return bent }
+            if let bent=bentPillar(at:p,toward:sideways,lean:lean,role:role,area:area,settings:s,world:world) { return bent }
         }
         return nil
     }
     private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
-                                   settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+                                   settings s:SLASupports.Settings,world:SupportGeometry) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(area:area,settings:s)
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
         let length=max(s.tipLength,stem*3),knee=p+out*length
@@ -208,7 +199,7 @@ enum AdaptiveSupportPlanner {
         var pillar=SLASupports.Pillar(x:knee.x,y:knee.y,top:top,bottom:bottom,onPart:hit != nil)
         pillar.tipRadius=tip;pillar.shaftRadius=stem;pillar.role=role;pillar.contactZ=p.z+lift
         let raised=SIMD3<Double>(0,0,lift)
-        pillar.head = .init(knee:knee+raised,contact:p+raised,tip:p-out*min(0.1,thickness*1.5)+raised)
+        pillar.head = .init(knee:knee+raised,contact:p+raised,tip:p-out*leaningTipDepth(at:p,out:out,settings:s,world:world)+raised)
         if let hit {
             let lower=world.highestSurface(belowX:knee.x,y:knee.y,z:hit.z-1e-5,radius:0)
             pillar.bottom -= min(0.075,lower.map { max(0.001,(hit.z-$0.z)*0.3) } ?? 0.075)
@@ -235,7 +226,7 @@ enum AdaptiveSupportPlanner {
     }
     /// Builds one support from a surface point down to the part below or the pad. Nil if it can't stand there.
     static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                       world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
+                       world:SupportGeometry) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation
         let (tip,stem)=dimensions(area:area,settings:s)
         let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0)
@@ -244,8 +235,7 @@ enum AdaptiveSupportPlanner {
         if hit != nil && top-bottom<0.15 { return nil } // A tiny existing gap needs no separate pillar.
         guard top>bottom+1e-4 else { return nil }
         // Extend the tip into the solid, bounded by the local wall thickness.
-        let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z+1e-5)
-        let engagement=min(0.1,min(thickness*1.5,above.map { max(0.001,($0.z-p.z)*0.3) } ?? 0.1))
+        let engagement=tipDepth(at:p,settings:s,world:world)
         var pillar=SLASupports.Pillar(x:p.x,y:p.y,top:top+engagement,bottom:bottom,onPart:hit != nil)
         pillar.tipRadius=tip;pillar.shaftRadius=stem;pillar.role=role;pillar.contactZ=top
         if let hit {
@@ -266,7 +256,7 @@ enum AdaptiveSupportPlanner {
         try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
-        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.75,2*s.pillarRadius+0.5)
+        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.7,2*s.pillarRadius+0.3)
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
@@ -290,7 +280,7 @@ enum AdaptiveSupportPlanner {
         }
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world,thickness:thickness) : automaticPillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
+            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world) : automaticPillar(at:p,role:role,area:area,settings:s,world:world) else { return false }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
             if flat && !pinned && role != .anchor && !edits.moreSupports.contains(p) && !hasRoom(pillar) { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
@@ -421,11 +411,12 @@ enum AdaptiveSupportPlanner {
         var reinforced:[SIMD3<Double>]=[]
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
         // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
-        let edgeSpacing=min(2.4,s.spacing)
-        // Keeps tips across a flat face from clumping. Reach is at least this, so an uncovered spot always has room for one.
-        let flatDistance=s.spacing*2/3
+        let edgeSpacing=min(2,s.spacing)
+        // Keeps tips across a flat face from clumping. Reach is measured along the sampling grid, so it reads a little long:
+        // this stays well under it, so an uncovered spot always has room for one.
+        let flatDistance=min(s.spacing*2/3,cover*0.85)
         let edgeRow=base != nil ? []:perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
-                                                  pitch:samplePitch,spacing:edgeSpacing)
+                                                  pitch:samplePitch,spacing:edgeSpacing,closest:2*s.pillarRadius+shaftGap)
         if !edgeRow.isEmpty {
             let room=edgeSpacing*0.75
             pillars=Array(pillars.prefix(pinnedCount))+pillars.dropFirst(pinnedCount).filter {pillar in
@@ -472,7 +463,7 @@ enum AdaptiveSupportPlanner {
             else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
             else {role = .overhang}
             let flat=ordered[index].downward>=0.98
-            let placed=add(p,role:role,distance:flat ? flatDistance:0.02,flat:flat)
+            let placed=add(p,role:role,distance:!flat ? 0.02:edits.moreSupports.contains(p) ? cover*0.4:flatDistance,flat:flat)
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed
         }
@@ -504,7 +495,7 @@ enum AdaptiveSupportPlanner {
         // Re-slice the actual model together with its pillar profiles. Repair
         // missed starts once, then independently check the replacement result.
         let separate=pillars
-        let bundled=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world,thickness:thickness):(pillars:separate,trunks:[])
+        let bundled=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
         provisional.trunks=bundled.trunks
         let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
@@ -574,7 +565,7 @@ final class AdaptivePlanMemo: @unchecked Sendable {
     static let shared = AdaptivePlanMemo()
     private struct Item {
         var parts: [SceneObject], thickness: Double, analysis: AdaptiveSupportAnalysis
-        var plans: [(settings: SLASupports.Settings,plan: SLASupports.Plan,density: SLASupports.Settings)] = []
+        var plans: [(settings: SLASupports.Settings,plan: SLASupports.Plan)] = []
         func matches(_ objects: [SceneObject], _ thickness: Double) -> Bool {
             self.thickness == thickness && parts.count == objects.count && zip(parts,objects).allSatisfy {
                 $0.id == $1.id && $0.mesh.id == $1.mesh.id && $0.transform == $1.transform
@@ -597,17 +588,17 @@ final class AdaptivePlanMemo: @unchecked Sendable {
         }
         return value
     }
-    /// The plan this part gets with no edits, and the density it settled on.
-    func plan(objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) -> (plan: SLASupports.Plan,density: SLASupports.Settings)? {
+    /// The plan this part gets with no edits.
+    func plan(objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) -> SLASupports.Plan? {
         lock.lock(); defer { lock.unlock() }
         guard let known = items.first(where: { $0.matches(objects,thickness) })?.plans.first(where: { $0.settings == settings }) else { return nil }
-        return (known.plan,known.density)
+        return known.plan
     }
-    func remember(plan: SLASupports.Plan, density: SLASupports.Settings, objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) {
+    func remember(plan: SLASupports.Plan, objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) {
         lock.lock(); defer { lock.unlock() }
         guard let i = items.firstIndex(where: { $0.matches(objects,thickness) }),
               !items[i].plans.contains(where: { $0.settings == settings }) else { return }
-        items[i].plans.append((settings,plan,density))
+        items[i].plans.append((settings,plan))
         if items[i].plans.count > Self.capacity { items[i].plans.removeFirst() }
     }
 }

@@ -13,12 +13,11 @@ public enum SLASupports {
         public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.75  // mm
-        public var tipRadius = 0.21     // mm where a tip touches the part
+        public var tipRadius = 0.175    // mm where a tip touches the part
+        public var tipDepth = 0.3       // mm a tip runs into the part, at its contact width
         public var tipLength = 2.0      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
-        /// Largest-layer area each mm² of tip contact may carry. A provisional target until calibrated by prints.
-        public var contactAreaRatio = 60.0
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
         public var bundling = true      // nearby tall supports share one trunk
         public var braceRadius = 0.35   // mm
@@ -27,8 +26,8 @@ public enum SLASupports {
         public init() {}
 
         enum CodingKeys: String, CodingKey {
-            case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, contactAreaRatio
+            case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -39,7 +38,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.contactAreaRatio, &contactAreaRatio)
+            try load(.tipDepth, &tipDepth)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -53,9 +52,9 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: spacing = 3.5; tipRadius = 0.165; pillarRadius = 0.6; contactAreaRatio = 100
+            case .light: tipRadius = 0.15; pillarRadius = 0.6
             case .medium: break
-            case .heavy: spacing = 2.2; tipRadius = 0.27; pillarRadius = 0.8; contactAreaRatio = 30
+            case .heavy: tipDepth = 0.4; pillarRadius = 0.8; overhangAngle = 50
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
@@ -69,7 +68,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (5...500).contains(contactAreaRatio)
+                && (0...1).contains(tipDepth)
         }
     }
 
@@ -105,9 +104,18 @@ public enum SLASupports {
                 if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:shaft)) }
                 return result
             }
-            if top-cone > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top-cone,radius:shaft)) }
+            // The taper finishes at the surface. What runs on into the part stays at the contact width.
+            let surface = min(top,contactZ ?? top)
+            if surface-cone > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:surface-cone,radius:shaft)) }
+            if surface > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:surface,radius:tip)) }
             if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:tip)) }
             return result
+        }
+        /// A leaning tip is one straight taper, so it ends narrower inside the part for its width at the surface to be right.
+        public func headEndRadius(settings s: Settings) -> Double {
+            let tip = tipRadius ?? s.tipRadius, shaft = shaftRadius ?? s.pillarRadius
+            guard let head else { return tip }
+            return max(0.05,tip-(shaft-tip)*simd_distance(head.contact,head.tip)/max(simd_distance(head.knee,head.contact),1e-9))
         }
         public func radius(at z: Double, settings s: Settings) -> Double? {
             guard z >= bottom, z <= top else { return nil }
@@ -184,7 +192,7 @@ public enum SLASupports {
                         }
                         return start
                     }
-                    let base = around(head.knee,p.shaftRadius ?? s.pillarRadius), end = around(head.tip,p.tipRadius ?? s.tipRadius)
+                    let base = around(head.knee,p.shaftRadius ?? s.pillarRadius), end = around(head.tip,p.headEndRadius(settings:s))
                     band(base,end)
                     cap(base,head.knee.x,head.knee.y,head.knee.z,up:false)
                     cap(end,head.tip.x,head.tip.y,head.tip.z,up:true)
@@ -240,7 +248,6 @@ public enum SLASupports {
             public var prunedContacts: Int = 0
             /// Total tip area on pad-landing supports, and what the largest layer asks for, in mm².
             public var contactArea: Double = 0
-            public var contactAreaTarget: Double = 0
             /// Largest area added in one layer (a flat underside or ledge), in mm².
             public var largestFlatStep: Double = 0
             /// Roughly where that area is.
@@ -284,7 +291,7 @@ public enum SLASupports {
             for p in pillars {
                 guard let head = p.head, z >= head.knee.z, z <= head.tip.z else { continue }
                 let axis = head.tip-head.knee, t = (z-head.knee.z)/axis.z, c = head.knee+axis*t
-                let shaft = p.shaftRadius ?? s.pillarRadius, r = shaft+((p.tipRadius ?? s.tipRadius)-shaft)*t
+                let shaft = p.shaftRadius ?? s.pillarRadius, r = shaft+(p.headEndRadius(settings:s)-shaft)*t
                 let run = SIMD2(axis.x,axis.y), length = simd_length(run)
                 let d = length > 1e-9 ? run/length*(simd_length(axis)/axis.z-1)*r : .zero
                 for k in [-1.0,0,1] { rods.append(MeshSlicer.Disc(x: c.x+d.x*k,y: c.y+d.y*k,r: r)) }
@@ -309,7 +316,7 @@ public enum SLASupports {
         }
         for p in plan.pillars {
             if let head = p.head {
-                let a = p.shaftRadius ?? s.pillarRadius, b = p.tipRadius ?? s.tipRadius
+                let a = p.shaftRadius ?? s.pillarRadius, b = p.headEndRadius(settings:s)
                 total += Double.pi*simd_distance(head.knee,head.tip)/3*(a*a+a*b+b*b)
             }
         }
@@ -337,7 +344,6 @@ public enum SLASupports {
             diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
             diagnostics.prunedContacts += d.prunedContacts
             diagnostics.contactArea += d.contactArea
-            diagnostics.contactAreaTarget += d.contactAreaTarget
             diagnostics.skippedOverhangArea += d.skippedOverhangArea
             diagnostics.rejectedPins += d.rejectedPins
             let delta = SIMD3<Double>(0, 0, plan.lift - lift)
@@ -381,7 +387,6 @@ public enum SLASupports {
                 diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints
                 diagnostics.prunedContacts += d.prunedContacts
                 diagnostics.contactArea += d.contactArea
-                diagnostics.contactAreaTarget += d.contactAreaTarget
                 if d.largestFlatStep > diagnostics.largestFlatStep {
                     diagnostics.largestFlatStep = d.largestFlatStep; diagnostics.largestFlatPoint = d.largestFlatPoint
                 }

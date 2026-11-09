@@ -14,7 +14,7 @@ enum SupportBundler {
     static let maximumOffSquare = 60.0 * .pi/180
 
     static func bundle(_ pillars: [SLASupports.Pillar], keepAlone pinned: [SIMD3<Double>], objects: [SceneObject],
-                       settings s: SLASupports.Settings, world: SupportGeometry, thickness: Double)
+                       settings s: SLASupports.Settings, world: SupportGeometry)
     -> (pillars: [SLASupports.Pillar], trunks: [SLASupports.Pillar]) {
         guard pillars.count >= 2 else { return (pillars,[]) }
         let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
@@ -72,7 +72,7 @@ enum SupportBundler {
                 let contact = p.contactPoint, out = simd_normalize(member.junction-contact)
                 p.x = axis.x; p.y = axis.y; p.top = member.junction.z; p.bottom = member.junction.z; p.joined = true
                 p.contactZ = contact.z
-                p.head = .init(knee: member.junction,contact: contact,tip: contact-out*min(0.1,thickness*1.5))
+                p.head = .init(knee: member.junction,contact: contact,tip: contact-out*AdaptiveSupportPlanner.leaningTipDepth(at: contact-down,out: out,settings: s,world: world))
                 result[member.index] = p
             }
         }

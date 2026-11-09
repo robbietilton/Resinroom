@@ -142,8 +142,7 @@ public enum SupportEditing {
         var plan = entry.plan
         let p = SIMD3<Double>(entry.placement.unapply(contact))
         guard !plan.pillars.contains(where: { simd_distance($0.contactPoint-SIMD3(0,0,plan.lift),p) < 0.02 }),
-              let pillar = AdaptiveSupportPlanner.placedPillar(at: p,settings: plan.settings,world: SupportGeometry(entry.request.objects),
-                                                               thickness: entry.request.thickness) else { return nil }
+              let pillar = AdaptiveSupportPlanner.placedPillar(at: p,settings: plan.settings,world: SupportGeometry(entry.request.objects)) else { return nil }
         plan.pillars.append(pillar)
         try plan.refreshPad()
         return plan
@@ -280,14 +279,12 @@ public struct SupportReport: Equatable, Sendable {
     }
     /// What's wrong with `part`'s supports as a whole, with no one spot to point at.
     public static func notices(part: UUID, entries: [SupportPreviewCache.Entry]) -> [Notice] {
-        var rejected = 0, skipped = 0.0, weak = false
+        var rejected = 0, skipped = 0.0
         for entry in entries where entry.request.objects.contains(where: { $0.id == part }) {
             guard let d = entry.plan.diagnostics else { continue }
             rejected += d.rejectedPins; skipped += d.skippedOverhangArea
-            weak = weak || d.contactArea < d.contactAreaTarget*0.9
         }
         var notices: [Notice] = []
-        if weak { notices.append(.init(title: "Supports may be too weak", advice: "Try a stronger level or tilt the part.")) }
         // Tiny leftovers around a deleted support aren't worth a warning.
         if skipped >= 1 { notices.append(.init(title: "Overhang left unsupported", advice: "Your edits left about \(Int(skipped.rounded())) mm² with no support.")) }
         if rejected > 0 {
