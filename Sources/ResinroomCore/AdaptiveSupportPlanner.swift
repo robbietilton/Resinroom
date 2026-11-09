@@ -51,6 +51,9 @@ enum AdaptiveSupportPlanner {
     }
     /// How far from a lowest point its ring of six extra tips sits, which is also how far apart they are.
     static let lowestPointRing=2.1
+    /// How far above a face's lowest point its tips stay close together, and how close, in mm.
+    static let startHeight=3.0
+    static let startSpacing=2.0
     /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
     static let maximumTipLean=45.0 * .pi/180
     /// Faces closer to vertical than this don't ask for automatic supports. Otherwise a part tilted a degree
@@ -422,6 +425,24 @@ enum AdaptiveSupportPlanner {
             (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
         }
         var reinforced:[SIMD3<Double>]=[]
+        // Which face each start is on, and the lowest start of each face. Small dips higher up, like the rim of a hole,
+        // are starts too, but only the lowest is where the face begins printing.
+        var nearby:[SIMD2<Int>:[Int]]=[:]
+        if !anchorPoints.isEmpty { for i in ordered.indices { nearby[SIMD2(Int(floor(ordered[i].point.x)),Int(floor(ordered[i].point.y))),default:[]].append(i) } }
+        func face(_ p:SIMD3<Double>) -> Int? {
+            var best:Int?,distance=1.0
+            for dx in -1...1 { for dy in -1...1 { for i in nearby[SIMD2(Int(floor(p.x))+dx,Int(floor(p.y))+dy)] ?? [] {
+                let d=simd_distance(ordered[i].point,p)
+                if d<distance { distance=d;best=ordered[i].patch }
+            } } }
+            return best
+        }
+        let faces=anchorPoints.map(face)
+        var lowest:[Int:Double]=[:]
+        for (anchor,face) in zip(anchorPoints,faces) { if let face { lowest[face]=min(lowest[face] ?? .infinity,anchor.z) } }
+        // The first few millimetres of a face hold everything above them while there's the least to hold with, so tips
+        // there sit closer together, whatever the slope.
+        func isStart(_ c:Candidate) -> Bool { c.downward<0.98 && lowest[c.patch].map { c.point.z <= $0+startHeight } ?? false }
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
         // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
         let edgeSpacing=min(2,s.spacing)
@@ -468,7 +489,7 @@ enum AdaptiveSupportPlanner {
                     if add(contact,role:.stabilization,distance:ring*0.9,clear:true) { try coverage.register(contact,isCancelled:isCancelled) }
                 } }
             }
-            for anchor in anchorPoints {
+            for (anchor,face) in zip(anchorPoints,faces) where face.flatMap({ lowest[$0] }).map({ anchor.z<=$0+0.5 }) ?? true {
                 try check()
                 for k in 0..<6 {
                     let angle=Double(k) * .pi/3,x=anchor.x+ring*cos(angle),y=anchor.y+ring*sin(angle)
@@ -477,6 +498,15 @@ enum AdaptiveSupportPlanner {
                     let point=SIMD3(x,y,hit.z)
                     if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98,clear:true) { try coverage.register(point,isCancelled:isCancelled) }
                 }
+            }
+        }
+        // Lowest first, and never closer than their pillars can stand side by side, which on a slope is further apart
+        // along the surface. These are extra, so one that doesn't fit is simply left out.
+        if base == nil && !lowest.isEmpty {
+            for i in ordered.indices where isStart(ordered[i]) {
+                if i.isMultiple(of:256) { try check() }
+                let c=ordered[i],gap=max(startSpacing,(2*s.pillarRadius+0.3)/max(c.downward,0.2))
+                if add(c.point,role:.stabilization,distance:gap,clear:true) { try coverage.register(c.point,sample:i,isCancelled:isCancelled) }
             }
         }
         try coverage.fill(isCancelled:isCancelled) { index in

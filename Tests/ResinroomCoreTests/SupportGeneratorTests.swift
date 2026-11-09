@@ -264,17 +264,16 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertLessThan(plan.diagnostics?.largestFlatStep ?? 1000, 50)
     }
 
-    func testPadGapsAreClosedButOutlineIsKept() {
+    func testPadGapsAreClosedButOutlineIsKept() throws {
         // Three discs just touching around a central gap.
         let r = 2.7, d = 2 * r * 0.98
         let ring = [SIMD2(0, 0), SIMD2(d, 0), SIMD2(d / 2, d * 0.866)]
-        let closed = SupportRaft.closingHoles(ring, radius: r)
-        XCTAssertGreaterThan(closed.count, 3)
-        let middle = SIMD2(d / 2, d * 0.2887)
-        XCTAssertTrue(closed.contains { simd_distance($0, middle) <= r })
-        XCTAssertTrue(ring.allSatisfy { closed.contains($0) })
-        // Separate discs enclose nothing and gain nothing.
-        XCTAssertEqual(SupportRaft.closingHoles([SIMD2(0, 0), SIMD2(10, 0)], radius: r).count, 2)
+        let pad = try SupportRaft.layout(centers: ring, radius: r, height: 1, pillarRadius: 0.5, beveled: true)
+        XCTAssertEqual(pad.pieces.count, 1)
+        let discs = pad.pieces[0].centers
+        XCTAssertTrue(discs.contains { simd_distance($0, SIMD2(d / 2, d * 0.2887)) <= r }, "The gap in the middle is covered")
+        XCTAssertTrue(ring.allSatisfy { discs.contains($0) }, "Every pillar keeps a disc of its own")
+        XCTAssertFalse(discs.contains { simd_distance($0, SIMD2(d / 2, -2 * r)) <= r }, "Nothing grows well past the pillars")
     }
 
     func testAutomaticPillarsNeverTouchOnAFlatFace() throws {

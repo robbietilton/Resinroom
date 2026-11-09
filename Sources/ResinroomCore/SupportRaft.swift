@@ -2,8 +2,8 @@ import Foundation
 import CoreGraphics
 import simd
 
-/// Shared tapered pad layout. Preview lofts each merged boundary; slicing transforms
-/// the same component's analytic discs at each height. No perforations are added.
+/// Shared tapered pad layout. Preview lofts each piece's boundary; slicing transforms
+/// the same piece's discs at each height. No perforations are added.
 enum SupportRaft {
     struct Edge: Sendable {
         let a, b: SIMD2<Double>
@@ -44,181 +44,217 @@ enum SupportRaft {
             return positions.isEmpty ? nil : try Mesh(positions: positions,indices: indices)
         }
     }
-    /// Group touching pad circles using a spatial hash. Each disconnected pad gets its own
-    /// taper center, so remote parts never pull each other's raft footprint sideways.
+    /// One clean slab under all the pillars. The outline is worked out on a half-millimetre grid: every pillar gets its
+    /// margin, gaps and notches narrower than twice `closing` are filled in, small enclosed holes are filled, and the edge
+    /// is then straightened into a few long runs with rounded corners. Large openings stay open to save resin.
     static func layout(centers: [SIMD2<Double>],radius: Double,height: Double,pillarRadius: Double,beveled: Bool,
                        isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
-        let points = Set(bridged(centers,radius: radius)).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
-        var parent = Array(points.indices), cells: [SIMD2<Int>: [Int]] = [:]
-        func root(_ index: Int) -> Int {
-            var i = index
-            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
-            return i
+        guard let first = centers.first, radius > 0 else { return Layout(pieces: [],radius: radius,height: height) }
+        // Fine enough for the smallest pad a setting allows, and never coarser than half a millimetre.
+        let pitch = min(0.5,radius/5), straightening = min(straightening,radius*0.2), margin = radius+closing+2*pitch
+        let low = centers.reduce(first,simd_min)-SIMD2(repeating: margin), high = centers.reduce(first,simd_max)+SIMD2(repeating: margin)
+        let width = Int(ceil((high.x-low.x)/pitch))+1, rows = Int(ceil((high.y-low.y)/pitch))+1
+        guard width*rows <= 4_000_000 else { throw ModelError.invalid("The support base is too large to build.") }
+        func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
+        func cells(_ mm: Double) -> Double { let c = mm/pitch; return c*c }
+        var seeds = [Bool](repeating: false,count: width*rows), homes: [Int] = []
+        let distinct = Array(Set(centers)).sorted { ($0.x,$0.y) < ($1.x,$1.y) }
+        for c in distinct {
+            let i = Int(((c.y-low.y)/pitch).rounded())*width+Int(((c.x-low.x)/pitch).rounded())
+            seeds[i] = true; homes.append(i)
         }
-        let diameter = radius*2
-        for (i,p) in points.enumerated() {
-            if isCancelled() || Task.isCancelled { throw CancellationError() }
-            let cell = SIMD2(Int(floor(p.x/diameter)),Int(floor(p.y/diameter)))
-            for dx in -1...1 { for dy in -1...1 {
-                for j in cells[cell &+ SIMD2(dx,dy)] ?? [] where simd_distance_squared(p,points[j]) < diameter*diameter {
-                    let a = root(i), b = root(j); if a != b { parent[max(a,b)] = min(a,b) }
+        // Pillar margins grown and shrunk back by `closing`: the same shape with its gaps and notches filled.
+        let grown = distances(from: seeds,width: width,rows: rows).map { $0 <= cells(radius+closing) }
+        try check()
+        var slab = distances(from: grown.map { !$0 },width: width,rows: rows).map { $0 > cells(closing) }
+        try check()
+        // Small enclosed holes are filled. Anything reachable from the outside, or big enough to be worth the resin, stays open.
+        var state = slab.map { UInt8($0 ? 1:0) } // 0 open, 1 slab, 2 visited.
+        func flood(_ start: Int) -> [Int] {
+            var found = [start], head = 0; state[start] = 2
+            while head < found.count {
+                let i = found[head], x = i%width, y = i/width; head += 1
+                for (nx,ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx >= 0 && ny >= 0 && nx < width && ny < rows && state[ny*width+nx] == 0 {
+                    state[ny*width+nx] = 2; found.append(ny*width+nx)
                 }
-            } }
-            cells[cell,default: []].append(i)
-        }
-        var groups: [Int:[SIMD2<Double>]] = [:]
-        for i in points.indices { groups[root(i),default: []].append(points[i]) }
-        var pieces: [Piece] = []
-        for key in groups.keys.sorted() {
-            if isCancelled() || Task.isCancelled { throw CancellationError() }
-            var centers = closingHoles(smoothed(groups[key]!,radius: radius,isCancelled: isCancelled),radius: radius)
-            let low = centers.reduce(centers[0],simd_min)-SIMD2(repeating: radius)
-            let high = centers.reduce(centers[0],simd_max)+SIMD2(repeating: radius)
-            let pivot = (low+high)/2, extent = max((high.x-low.x)/2,(high.y-low.y)/2)
-            // Gentle outward flare, capped at 0.6 mm per side, and a broad footing under
-            // each stem. Cap the contraction at 20% for tiny/disconnected pads.
-            let inset = beveled ? max(0,min(0.6,height*0.6,(radius-pillarRadius-0.4)/sqrt(2))) : 0
-            let scale = max(0.8,1-inset/extent)
-            var edges = try boundary(centers: centers,radius: radius,sides: 32)
-            // Pinholes too small for the grid in closingHoles still show in the exact outline. The pad is one solid slab.
-            for _ in 0..<8 {
-                let holes = innerLoopCentres(edges)
-                if holes.isEmpty { break }
-                centers += holes
-                edges = try boundary(centers: centers,radius: radius,sides: 32)
             }
+            return found
+        }
+        _ = flood(0)
+        for i in state.indices where state[i] == 0 {
+            let hole = flood(i)
+            if Double(hole.count)*pitch*pitch < smallestOpening { for j in hole { slab[j] = true } }
+        }
+        try check()
+        // Where disc centres may go: the slab pulled in by a disc's radius. `straightening` is given back so that
+        // straightening the edge never leaves a pillar with less than its margin.
+        var core = distances(from: slab.map { !$0 },width: width,rows: rows).map { $0 > cells(radius-straightening) }
+        for i in homes { core[i] = true }
+        try check()
+        // Each connected part of the core is one piece. Its outline is traced along cell edges with the piece on the left.
+        var label = [Int](repeating: -1,count: width*rows), count = 0
+        for start in core.indices where core[start] && label[start] < 0 {
+            var stack = [start]; label[start] = count
+            while let i = stack.popLast() {
+                let x = i%width, y = i/width
+                for (nx,ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx >= 0 && ny >= 0 && nx < width && ny < rows {
+                    let j = ny*width+nx
+                    if core[j] && label[j] < 0 { label[j] = count; stack.append(j) }
+                }
+            }
+            count += 1
+        }
+        func inside(_ x: Int,_ y: Int) -> Bool { x >= 0 && y >= 0 && x < width && y < rows && core[y*width+x] }
+        struct Step { var to: SIMD2<Int>, piece: Int, used = false }
+        var steps: [SIMD2<Int>: [Step]] = [:]
+        for y in 0..<rows { for x in 0..<width where core[y*width+x] {
+            let piece = label[y*width+x]
+            if !inside(x,y-1) { steps[SIMD2(x,y),default: []].append(Step(to: SIMD2(x+1,y),piece: piece)) }
+            if !inside(x+1,y) { steps[SIMD2(x+1,y),default: []].append(Step(to: SIMD2(x+1,y+1),piece: piece)) }
+            if !inside(x,y+1) { steps[SIMD2(x+1,y+1),default: []].append(Step(to: SIMD2(x,y+1),piece: piece)) }
+            if !inside(x-1,y) { steps[SIMD2(x,y+1),default: []].append(Step(to: SIMD2(x,y),piece: piece)) }
+        } }
+        var loops = [[[SIMD2<Double>]]](repeating: [],count: count)
+        for start in steps.keys.sorted(by: { ($0.y,$0.x) < ($1.y,$1.x) }) {
+            for k in steps[start]!.indices where !steps[start]![k].used {
+                try check()
+                var loop = [start], at = start, pick = k, heading = SIMD2<Int>.zero
+                let piece = steps[start]![k].piece
+                while true {
+                    steps[at]![pick].used = true
+                    let next = steps[at]![pick].to
+                    heading = next &- at; at = next
+                    if at == start { break }
+                    loop.append(at)
+                    // Where two cells touch only at a corner, turn left to stay with this one.
+                    guard let choice = steps[at]?.indices.filter({ !steps[at]![$0].used }).max(by: { a,b in
+                        let da = steps[at]![a].to &- at, db = steps[at]![b].to &- at
+                        return heading.x*da.y-heading.y*da.x < heading.x*db.y-heading.y*db.x
+                    }) else { break }
+                    pick = choice
+                }
+                let points = loop.map { low+(SIMD2(Double($0.x),Double($0.y))-0.5)*pitch } // A cell is centred on its grid point.
+                loops[piece].append(straightened(points,tolerance: straightening))
+            }
+        }
+        var owned = [[SIMD2<Double>]](repeating: [],count: count)
+        for (c,home) in zip(distinct,homes) { owned[label[home]].append(c) }
+        // Gentle outward flare, capped at 0.6 mm per side, and a broad footing under
+        // each stem. Cap the contraction at 20% for tiny/disconnected pads.
+        let inset = beveled ? max(0,min(0.6,height*0.6,(radius-pillarRadius-0.4)/sqrt(2))) : 0
+        var pieces: [Piece] = []
+        for (outline,pillars) in zip(loops,owned) where !outline.isEmpty {
+            try check()
+            // A pillar on its own stands on a plain round foot.
+            if pillars.count == 1 {
+                let edges = try boundary(centers: pillars,radius: radius,sides: 32)
+                let area = abs(edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2
+                pieces.append(Piece(centers: pillars,edges: edges,pivot: pillars[0],bottomScale: max(0.8,1-inset/radius),area: area))
+                continue
+            }
+            // Discs along every edge, close enough to read as a straight line, and a lattice of them across the middle.
+            var discs = pillars
+            for loop in outline {
+                for (a,b) in zip(loop,loop.dropFirst()+[loop[0]]) {
+                    let count = max(1,Int(ceil(simd_distance(a,b)/(radius*0.15))))
+                    for k in 0..<count { discs.append(a+(b-a)*(Double(k)/Double(count))) }
+                }
+            }
+            let all = outline.flatMap { $0 }
+            let from = all.reduce(all[0],simd_min), to = all.reduce(all[0],simd_max)
+            var y = from.y+radius/2
+            while y < to.y {
+                // Crossings of this row with the outline, paired off left to right.
+                var crossings: [Double] = []
+                for loop in outline { for (a,b) in zip(loop,loop.dropFirst()+[loop[0]]) where (a.y <= y) != (b.y <= y) {
+                    crossings.append(a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y))
+                } }
+                crossings.sort()
+                for pair in stride(from: 0,to: crossings.count-1,by: 2) {
+                    var x = (crossings[pair]/radius).rounded(.up)*radius
+                    while x < crossings[pair+1] { discs.append(SIMD2(x,y)); x += radius }
+                }
+                y += radius
+            }
+            let edges = try boundary(outline: outline,radius: radius)
+            let pivot = (from+to)/2, extent = max((to.x-from.x)/2,(to.y-from.y)/2)+radius
             let area = abs(edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2
-            pieces.append(Piece(centers: centers,edges: edges,pivot: pivot,bottomScale: scale,area: area))
+            pieces.append(Piece(centers: discs,edges: edges,pivot: pivot,bottomScale: max(0.8,1-inset/extent),area: area))
         }
         return Layout(pieces: pieces,radius: radius,height: height)
     }
-    /// Evens out the pad's edge so a scraper meets one continuous line, not a row of scallops. Outer neighbours are joined
-    /// by straight rows of discs: two centres are on the outline when a circle of radius `alpha` through them has no other
-    /// centre inside. The outline follows the part, cutting across only notches narrower than twice `alpha`.
-    static func smoothed(_ centers: [SIMD2<Double>],radius: Double,alpha: Double = 12,
-                         isCancelled: @Sendable () -> Bool = { false }) -> [SIMD2<Double>] {
-        let points = Set(centers).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
-        guard points.count > 1, radius > 0, alpha > 0 else { return points }
-        let reach = alpha*2
-        var cells: [SIMD2<Int>: [Int]] = [:]
-        func cell(_ p: SIMD2<Double>) -> SIMD2<Int> { SIMD2(Int(floor(p.x/reach)),Int(floor(p.y/reach))) }
-        for (i,p) in points.enumerated() { cells[cell(p),default: []].append(i) }
-        var added: [SIMD2<Double>] = []
-        for (i,p) in points.enumerated() {
-            if isCancelled() || Task.isCancelled { return points }
-            let home = cell(p)
-            var near: [Int] = []
-            for dx in -1...1 { for dy in -1...1 {
-                near += (cells[home &+ SIMD2(dx,dy)] ?? []).filter { $0 != i && simd_distance(p,points[$0]) <= reach }
-            } }
-            for j in near where j > i {
-                let q = points[j], chord = q-p, length = simd_length(chord)
-                guard length > radius*0.15 else { continue } // Discs this close already make a smooth edge.
-                let middle = (p+q)/2, height = sqrt(max(alpha*alpha-length*length/4,0))
-                let normal = SIMD2(-chord.y,chord.x)/length
-                let open = [middle+normal*height,middle-normal*height].contains { centre in
-                    !near.contains { $0 != j && simd_distance(points[$0],centre) < alpha-1e-6 }
+    /// Gaps and notches narrower than twice this are filled in, in mm.
+    static let closing = 10.0
+    /// Enclosed openings smaller than this are filled in, in mm².
+    static let smallestOpening = 300.0
+    /// How far the straightened edge may stray from the exact outline, in mm.
+    static let straightening = 0.6
+    /// Squared distance, in cells, from every cell to the nearest seed (Felzenszwalb and Huttenlocher's exact transform).
+    static func distances(from seeds: [Bool],width: Int,rows: Int) -> [Double] {
+        let far = 1e12
+        var field = seeds.map { $0 ? 0:far }
+        func pass(_ values: inout [Double],_ n: Int) {
+            var v = [Int](repeating: 0,count: n), z = [Double](repeating: 0,count: n+1), k = 0
+            let f = values
+            z[0] = -Double.infinity; z[1] = .infinity
+            for q in 1..<max(n,1) {
+                var s = 0.0
+                while true {
+                    let p = v[k]
+                    s = ((f[q]+Double(q*q))-(f[p]+Double(p*p)))/Double(2*q-2*p)
+                    if s <= z[k] && k > 0 { k -= 1 } else { break }
                 }
-                guard open else { continue }
-                let steps = Int(ceil(length/(radius*0.15))) // Close enough that the row reads as a straight line.
-                for k in 1..<steps { added.append(p+chord*(Double(k)/Double(steps))) }
+                k += 1; v[k] = q; z[k] = s; z[k+1] = .infinity
+            }
+            k = 0
+            for q in 0..<n {
+                while z[k+1] < Double(q) { k += 1 }
+                let p = v[k]
+                values[q] = Double((q-p)*(q-p))+f[p]
             }
         }
-        return points+added
+        var column = [Double](repeating: 0,count: rows)
+        for x in 0..<width {
+            for y in 0..<rows { column[y] = field[y*width+x] }
+            pass(&column,rows)
+            for y in 0..<rows { field[y*width+x] = column[y] }
+        }
+        var row = [Double](repeating: 0,count: width)
+        for y in 0..<rows {
+            row = Array(field[y*width..<(y+1)*width])
+            pass(&row,width)
+            field.replaceSubrange(y*width..<(y+1)*width,with: row)
+        }
+        return field
     }
-    /// The middle of every closed loop in an outline except the largest, which is the outside edge.
-    static func innerLoopCentres(_ edges: [Edge]) -> [SIMD2<Double>] {
-        var loops: [[Edge]] = [[]]
-        for edge in edges {
-            if let last = loops[loops.count-1].last, simd_distance(last.b,edge.a) > 1e-6 { loops.append([]) }
-            loops[loops.count-1].append(edge)
+    /// A closed loop reduced to the fewest corners that stay within `tolerance` of it (Douglas and Peucker).
+    static func straightened(_ loop: [SIMD2<Double>],tolerance: Double) -> [SIMD2<Double>] {
+        guard loop.count > 3 else { return loop }
+        let far = loop.indices.max { simd_distance_squared(loop[$0],loop[0]) < simd_distance_squared(loop[$1],loop[0]) }!
+        func reduce(_ points: ArraySlice<SIMD2<Double>>) -> [SIMD2<Double>] {
+            guard points.count > 2, let a = points.first, let b = points.last else { return Array(points) }
+            let chord = b-a, length = simd_length(chord)
+            var worst = 0.0, at = points.startIndex
+            for i in points.indices.dropFirst().dropLast() {
+                let d = length > 1e-9 ? abs(chord.x*(points[i].y-a.y)-chord.y*(points[i].x-a.x))/length : simd_distance(points[i],a)
+                if d > worst { worst = d; at = i }
+            }
+            guard worst > tolerance else { return [a,b] }
+            return reduce(points[points.startIndex...at]).dropLast()+reduce(points[at...])
         }
-        func area(_ loop: [Edge]) -> Double { abs(loop.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2 }
-        guard loops.count > 1, let outer = loops.indices.max(by: { area(loops[$0]) < area(loops[$1]) }) else { return [] }
-        return loops.indices.filter { $0 != outer }.map { i in
-            loops[i].reduce(SIMD2<Double>.zero) { $0+$1.a }/Double(loops[i].count)
-        }
+        let result = reduce(loop[0...far]).dropLast()+reduce((loop[far...]+[loop[0]])[...]).dropLast()
+        return result.count >= 3 ? Array(result) : loop
     }
-    /// Shafts can stand further apart than one pad disc reaches, notably shared trunks. Separate small feet hold the
-    /// plate less well and can tip during peeling, so nearby pieces are joined into one slab by a row of discs along
-    /// the shortest links between them. Pieces further apart than `reach` diameters stay separate.
-    static func bridged(_ centers: [SIMD2<Double>], radius: Double, reach: Double = 4) -> [SIMD2<Double>] {
-        let points = Set(centers).sorted { $0.x == $1.x ? $0.y < $1.y : $0.x < $1.x }
-        guard points.count > 1, radius > 0 else { return points }
-        var parent = Array(points.indices)
-        func root(_ index: Int) -> Int {
-            var i = index
-            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
-            return i
+    /// The slab's edge: the outline grown by `radius`, with rounded corners.
+    private static func boundary(outline: [[SIMD2<Double>]],radius: Double) throws -> [Edge] {
+        let path = CGMutablePath()
+        for loop in outline {
+            path.move(to: CGPoint(x: loop[0].x,y: loop[0].y))
+            for p in loop.dropFirst() { path.addLine(to: CGPoint(x: p.x,y: p.y)) }
+            path.closeSubpath()
         }
-        let diameter = radius*2, longest = diameter*reach
-        var cells: [SIMD2<Int>: [Int]] = [:]
-        for (i,p) in points.enumerated() { cells[SIMD2(Int(floor(p.x/longest)),Int(floor(p.y/longest))),default: []].append(i) }
-        var links: [(Double,Int,Int)] = []
-        for (i,p) in points.enumerated() {
-            let cell = SIMD2(Int(floor(p.x/longest)),Int(floor(p.y/longest)))
-            for dx in -1...1 { for dy in -1...1 {
-                for j in cells[cell &+ SIMD2(dx,dy)] ?? [] where j > i {
-                    let d = simd_distance(p,points[j])
-                    if d < longest { links.append((d,i,j)) }
-                }
-            } }
-        }
-        // Overlapping discs are one piece; the shortest remaining links join pieces, like a spanning tree.
-        links.sort { ($0.0,$0.1,$0.2) < ($1.0,$1.1,$1.2) }
-        var added: [SIMD2<Double>] = []
-        for (d,i,j) in links {
-            let a = root(i), b = root(j)
-            guard a != b else { continue }
-            parent[max(a,b)] = min(a,b)
-            // Discs that only just touch meet at a thin neck, which is weak, so those get a bridge too.
-            guard d >= diameter*0.75 else { continue }
-            let steps = Int(ceil(d/(radius*0.8)))
-            for k in 1..<steps { added.append(points[i]+(points[j]-points[i])*(Double(k)/Double(steps))) }
-        }
-        return points+added
-    }
-    /// Irregular contact spacing can leave small enclosed gaps between pad discs. Add a disc over each one so
-    /// the pad is a solid slab. Gaps open to the outside are left alone: they're part of the pad's outline.
-    static func closingHoles(_ centers: [SIMD2<Double>],radius: Double) -> [SIMD2<Double>] {
-        var centers = centers
-        let pitch = max(radius/8,0.1)
-        for _ in 0..<8 {
-            let low = centers.reduce(centers[0],simd_min)-SIMD2(repeating: radius+pitch)
-            let high = centers.reduce(centers[0],simd_max)+SIMD2(repeating: radius+pitch)
-            let width = Int(ceil((high.x-low.x)/pitch))+1, height = Int(ceil((high.y-low.y)/pitch))+1
-            guard width*height <= 4_000_000 else { return centers }
-            func point(_ x: Int,_ y: Int) -> SIMD2<Double> { low+SIMD2(Double(x),Double(y))*pitch }
-            var state = [UInt8](repeating: 0,count: width*height) // 0 uncovered, 1 covered, 2 reachable from outside.
-            let reach = Int(ceil(radius/pitch))
-            for c in centers {
-                let cx = Int((c.x-low.x)/pitch), cy = Int((c.y-low.y)/pitch)
-                for y in max(0,cy-reach)...min(height-1,cy+reach) { for x in max(0,cx-reach)...min(width-1,cx+reach)
-                where simd_distance_squared(point(x,y),c) <= radius*radius { state[y*width+x] = 1 } }
-            }
-            var stack = [0]; state[0] = 2
-            while let i = stack.popLast() {
-                let x = i%width, y = i/width
-                for (nx,ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx>=0 && ny>=0 && nx<width && ny<height && state[ny*width+nx] == 0 {
-                    state[ny*width+nx] = 2; stack.append(ny*width+nx)
-                }
-            }
-            // Fill one enclosed gap per pass from its centre, then re-check.
-            var added = false
-            for seed in state.indices where state[seed] == 0 {
-                var gap = [seed], head = 0; state[seed] = 3
-                while head < gap.count {
-                    let i = gap[head], x = i%width, y = i/width; head += 1
-                    for (nx,ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx>=0 && ny>=0 && nx<width && ny<height && state[ny*width+nx] == 0 {
-                        state[ny*width+nx] = 3; gap.append(ny*width+nx)
-                    }
-                }
-                let middle = gap.reduce(SIMD2<Double>.zero) { $0+point($1%width,$1/width) }/Double(gap.count)
-                centers.append(middle); added = true
-            }
-            if !added { break }
-        }
-        return centers
+        let band = path.copy(strokingWithWidth: radius*2,lineCap: .round,lineJoin: .round,miterLimit: 1)
+        return try edges(of: path.union(band,using: .winding).flattened(threshold: 0.02))
     }
     static func mesh(centers: [SIMD2<Double>], radius: Double, bottom: Double, top: Double, sides: Int) throws -> Mesh? {
         guard !centers.isEmpty else { return nil }
@@ -234,7 +270,9 @@ enum SupportRaft {
             }
             path.closeSubpath()
         }
-        let union = path.normalized(using: .winding)
+        return try edges(of: path.normalized(using: .winding))
+    }
+    private static func edges(of union: CGPath) throws -> [Edge] {
         var edges: [Edge] = [], start = SIMD2<Double>.zero, previous = start
         var unexpectedCurve = false
         union.applyWithBlock { element in

@@ -584,6 +584,17 @@ final class SupportEditsTests: XCTestCase {
             XCTAssertLessThan(gap,3.5,"No more than about 70 layers pass without a new support")
         }
     }
+    func testWhereATiltedPartStartsGetsCloserTips() throws {
+        var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(20,10,0); object.centerOnPlate()
+        let plan = try SLASupports.plan([object],settings: .init(preset: .medium),thickness: 0.05)
+        XCTAssertGreaterThanOrEqual(plan.pillars.filter { $0.contactPoint.z-plan.lift < 3 }.count,12,"The first 3 mm above the lowest corner")
+        let shafts = plan.shafts.filter { !$0.onPart }
+        for (i,a) in shafts.enumerated() { for b in shafts[(i+1)...] {
+            XCTAssertGreaterThanOrEqual(hypot(a.x-b.x,a.y-b.y),2*plan.settings.pillarRadius,"Their pillars still stand apart")
+        } }
+        XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
+    }
     func testNearbyTallSupportsShareTrunksWithoutMovingContacts() throws {
         let (object,plan) = try bundled()
         var separate = object.supports!.settings; separate.bundling = false
@@ -871,12 +882,12 @@ final class SupportEditsTests: XCTestCase {
             XCTAssertEqual(plan.pad?.pieces.count,1,"\(preset)")
         }
     }
-    func testDistantPadPiecesStaySeparate() {
-        let near = SupportRaft.bridged([SIMD2(0,0),SIMD2(9,0)],radius: 3)
-        XCTAssertGreaterThan(near.count,2,"A short gap gets bridged")
-        let far = SupportRaft.bridged([SIMD2(0,0),SIMD2(60,0)],radius: 3)
-        XCTAssertEqual(far.count,2,"Parts far apart keep their own pads")
-        XCTAssertEqual(SupportRaft.bridged([SIMD2(0,0),SIMD2(4,0)],radius: 3).count,2,"Well-overlapping discs need nothing")
-        XCTAssertGreaterThan(SupportRaft.bridged([SIMD2(0,0),SIMD2(5.8,0)],radius: 3).count,2,"Discs that barely touch get a bridge")
+    func testDistantPadPiecesStaySeparate() throws {
+        func pieces(_ centers: [SIMD2<Double>]) throws -> Int {
+            try SupportRaft.layout(centers: centers,radius: 3,height: 1,pillarRadius: 0.5,beveled: true).pieces.count
+        }
+        XCTAssertEqual(try pieces([SIMD2(0,0),SIMD2(9,0)]),1,"A short gap is filled in")
+        XCTAssertEqual(try pieces([SIMD2(0,0),SIMD2(5.8,0)]),1,"Discs that barely touch become one slab")
+        XCTAssertEqual(try pieces([SIMD2(0,0),SIMD2(60,0)]),2,"Parts far apart keep their own pads")
     }
 }

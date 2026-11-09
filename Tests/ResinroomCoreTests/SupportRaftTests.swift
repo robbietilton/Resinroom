@@ -30,32 +30,47 @@ final class SupportRaftTests: XCTestCase {
     private func covered(_ point: SIMD2<Double>, by centers: [SIMD2<Double>], radius: Double) -> Bool {
         centers.contains { simd_distance($0,point) <= radius }
     }
-    func testSmoothingFillsScallopsAlongAStraightEdge() {
+    private func pad(_ centers: [SIMD2<Double>]) throws -> SupportRaft.Layout {
+        try SupportRaft.layout(centers: centers,radius: 3,height: 1,pillarRadius: 0.5,beveled: true)
+    }
+    private func loops(_ piece: SupportRaft.Piece) -> Int {
+        1+zip(piece.edges,piece.edges.dropFirst()).filter { simd_distance($0.b,$1.a) > 1e-6 }.count
+    }
+    func testAStraightRowOfPillarsGetsAStraightEdge() throws {
         let row = (0..<6).map { SIMD2(Double($0)*5,0) }
         XCTAssertFalse(covered(SIMD2(2.5,2.9),by: row,radius: 3),"Plain discs leave a notch between them")
-        let smooth = SupportRaft.smoothed(row,radius: 3)
+        let discs = try pad(row).pieces[0].centers
         for x in stride(from: 0.0,through: 25,by: 0.25) {
-            XCTAssertTrue(covered(SIMD2(x,2.9),by: smooth,radius: 3),"\(x)")
-            XCTAssertFalse(covered(SIMD2(x,3.1),by: smooth,radius: 3),"The edge stays where the discs reached")
+            XCTAssertTrue(covered(SIMD2(x,2.9),by: discs,radius: 3),"\(x)")
+            XCTAssertFalse(covered(SIMD2(x,4.2),by: discs,radius: 3),"The edge stays close to where the pillars' margins reach")
         }
     }
-    func testSmoothingFollowsAnLShapeInsteadOfFillingIt() {
+    func testPadFollowsAnLShapeInsteadOfFillingIt() throws {
         var centers: [SIMD2<Double>] = []
         for x in stride(from: 0.0,through: 60,by: 5) { for y in stride(from: 0.0,through: 60,by: 5) where x <= 15 || y <= 15 { centers.append(SIMD2(x,y)) } }
-        let smooth = SupportRaft.smoothed(centers,radius: 3)
-        XCTAssertFalse(covered(SIMD2(45,45),by: smooth,radius: 3),"A wide notch stays open")
-        XCTAssertLessThan(smooth.map { max($0.x,$0.y) }.max()!,60.001,"Nothing grows past the part")
+        let layout = try pad(centers)
+        XCTAssertEqual(layout.pieces.count,1)
+        let discs = layout.pieces[0].centers
+        XCTAssertFalse(covered(SIMD2(45,45),by: discs,radius: 3),"A wide notch stays open")
+        XCTAssertLessThan(discs.map { max($0.x,$0.y) }.max()!,61,"Nothing grows past the part")
+        XCTAssertEqual(loops(layout.pieces[0]),1)
     }
     func testPadHasNoPinholes() throws {
-        // Three discs that almost meet in the middle leave a gap far smaller than the hole-closing grid.
-        let side = 5.25, radius = 3.0
-        let centers = [SIMD2(0,0),SIMD2(side,0),SIMD2(side/2,side*sqrt(3)/2)]
-        let pad = try SupportRaft.layout(centers: centers,radius: radius,height: 1,pillarRadius: 0.5,beveled: true)
-        XCTAssertEqual(pad.pieces.count,1)
-        XCTAssertTrue(SupportRaft.innerLoopCentres(pad.pieces[0].edges).isEmpty)
+        // Three discs that almost meet in the middle leave a tiny gap between them.
+        let side = 5.25
+        let layout = try pad([SIMD2(0,0),SIMD2(side,0),SIMD2(side/2,side*sqrt(3)/2)])
+        XCTAssertEqual(layout.pieces.count,1)
+        XCTAssertEqual(loops(layout.pieces[0]),1)
     }
-    func testSmoothingLeavesTinyPadsAlone() {
-        XCTAssertEqual(SupportRaft.smoothed([.zero],radius: 3),[.zero])
+    func testALargeOpeningStaysOpenWithNothingInsideIt() throws {
+        let ring = (0..<60).map { SIMD2(30*cos(Double($0) * .pi/30),30*sin(Double($0) * .pi/30)) }
+        let layout = try pad(ring)
+        XCTAssertEqual(layout.pieces.count,1,"No stray island in the middle")
+        XCTAssertEqual(loops(layout.pieces[0]),2,"An outside edge and one opening")
+        XCTAssertFalse(covered(.zero,by: layout.pieces[0].centers,radius: 3))
+    }
+    func testALonePillarStandsOnARoundFoot() throws {
+        XCTAssertEqual(try pad([SIMD2(4.3,-1.7)]).pieces[0].centers,[SIMD2(4.3,-1.7)])
     }
     func testDuplicatePadsAreOneSurfaceAndDisconnectedPadsStaySeparate() throws {
         let single = try raft([.zero])
