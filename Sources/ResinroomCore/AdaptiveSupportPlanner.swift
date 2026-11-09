@@ -425,7 +425,9 @@ enum AdaptiveSupportPlanner {
         if !edgeRow.isEmpty {
             let room=min(3,s.spacing)*0.75
             pillars=Array(pillars.prefix(pinnedCount))+pillars.dropFirst(pinnedCount).filter {pillar in
-                !edgeRow.contains {simd_distance($0,pillar.contactPoint-SIMD3(0,0,lift))<room}
+                let contact=pillar.contactPoint-SIMD3(0,0,lift)
+                // On a slight tilt a start marks the very lowest point, which the row sits above and can't replace.
+                return !edgeRow.contains {simd_distance($0,contact)<room && abs($0.z-contact.z)<0.01}
             }
             shafts=[:];gridded=0
         }

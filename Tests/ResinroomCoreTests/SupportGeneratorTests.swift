@@ -272,6 +272,21 @@ final class SupportLoadTests: XCTestCase {
             XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0, "\(preset.rawValue) at \(angle)°")
         } }
     }
+    func testSlightlyTiltedCubeHasNoIslands() throws {
+        for preset in SLASupports.Settings.Preset.allCases { for rotation: SIMD3<Float> in [[8, 3, 0], [3, 8, 0], [10, 0, 0], [6, 6, 0]] {
+            let settings = SLASupports.Settings(preset: preset)
+            var cube = SceneObject(name: "Cube", mesh: try box([30, 30, 30]).mesh)
+            cube.transform.rotation = rotation; cube.centerOnPlate(); cube.dropToPlate()
+            cube.supports = ObjectSupports(enabled: true, settings: settings)
+            let slice = try PlateSlice(objects: [cube], thickness: 0.05, supports: settings)
+            var previous: LayerRaster?
+            for layer in 0..<min(slice.count, 200) {
+                let raster = try slice.layer(layer)
+                XCTAssertEqual(try IslandAnalysis.inspect(raster, previous: previous).count, 0, "\(preset.rawValue) \(rotation) layer \(layer)")
+                previous = raster
+            }
+        } }
+    }
     func testFlatFaceGetsAnEvenRowOfTipsAlongItsEdge() throws {
         let block = try box([30, 30, 10])
         let plan = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
