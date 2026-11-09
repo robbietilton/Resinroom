@@ -57,6 +57,16 @@ final class AutoPreparerTests: XCTestCase {
         XCTAssertThrowsError(try AutoPreparer.prepare([large],settings: settings))
         XCTAssertEqual(large.transform,transform)
     }
+    func testACubeIsTiltedSoItsFaceDoesNotStartAllAtOnce() throws {
+        let block = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x,$0.y*1.5,$0.z*0.75) },indices: block.indices)
+        var cube = SceneObject(name: "Cube",mesh: mesh); cube.centerOnPlate(); cube.dropToPlate()
+        for preset in SLASupports.Settings.Preset.allCases {
+            let plan = try AutoPreparer.prepare([cube],settings: .init(preset: preset)).supports
+            XCTAssertLessThanOrEqual(try XCTUnwrap(plan.diagnostics).largestFlatStep,SupportReport.largeFlatLayer,preset.rawValue)
+            XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0,preset.rawValue)
+        }
+    }
     func testSupportLiftIsIncludedInFitCheck() throws {
         // Bare 112×112×225 fits, but the 5.5 mm support lift makes it too tall.
         // Its nearly full-depth footprint also prevents our tilted alternatives from fitting.

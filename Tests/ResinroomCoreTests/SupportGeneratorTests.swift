@@ -263,6 +263,15 @@ final class SupportLoadTests: XCTestCase {
             XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0, preset.rawValue)
         }
     }
+    func testTiltedCubeIsFullyReached() throws {
+        for preset in SLASupports.Settings.Preset.allCases { for angle: Float in [20, 30, 45, 60] {
+            var cube = SceneObject(name: "Cube", mesh: try box([30, 30, 30]).mesh)
+            cube.transform.rotation = SIMD3(angle, 0, 0); cube.centerOnPlate(); cube.dropToPlate()
+            let plan = try SLASupports.plan([cube], settings: .init(preset: preset), thickness: 0.05)
+            XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0, "\(preset.rawValue) at \(angle)°")
+            XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0, "\(preset.rawValue) at \(angle)°")
+        } }
+    }
     func testFlatFaceGetsAnEvenRowOfTipsAlongItsEdge() throws {
         let block = try box([30, 30, 10])
         let plan = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)

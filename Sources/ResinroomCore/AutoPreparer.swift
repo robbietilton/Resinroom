@@ -17,6 +17,7 @@ public enum AutoPreparer {
         var object: SceneObject
         var score: Float
         var size: SIMD3<Float>
+        var tilted = false
     }
     public static func prepare(_ objects: [SceneObject], settings: SLASupports.Settings,
                                thickness: Double = 0.05,
@@ -79,6 +80,14 @@ public enum AutoPreparer {
             } catch is CancellationError { throw CancellationError() }
             catch { /* Try the next deterministic set of fitting orientations. */ }
         }
+        // On a compact part every flat turn can outrank any tilt, and only a tilt avoids a face starting all at once.
+        var tiltedLayout:[SceneObject]?
+        do {
+            let selected = choices.map { options in options.first(where: \.tilted) ?? options[0] }
+            let arranged = try PlateArranger.arrange(selected.map(\.object),spacing: spacing,margin: margin)
+            layouts.append((arranged,selected.reduce(0) { $0+$1.score })); tiltedLayout = arranged
+        } catch is CancellationError { throw CancellationError() }
+        catch { /* A tilted layout doesn't fit; the others still stand. */ }
         let rankedLayouts = layouts.enumerated().sorted {
             $0.element.score == $1.element.score ? $0.offset<$1.offset:$0.element.score<$1.element.score
         }.map(\.element)
@@ -90,8 +99,9 @@ public enum AutoPreparer {
             if !candidates.contains(where:{ $0.map(\.transform)==layout.objects.map(\.transform) }) { candidates.append(layout.objects) }
             if candidates.count==8 { break }
         }
+        if let tiltedLayout,!candidates.contains(where:{ $0.map(\.transform)==tiltedLayout.map(\.transform) }) { candidates.append(tiltedLayout) }
         var prepared:([SceneObject],SLASupports.Plan)?
-        var bestScore=Double.infinity
+        var bestScore=Double.infinity,bestLeavesWarning=false
         let modelVolume = max(1, try objects.reduce(0.0) { total, object in
             let volume = try PrintEstimate.enclosedMillimetresCubed(object.mesh, checkCancellation: check)
             return total + volume * Double(abs(simd_determinant(object.transform.matrix))) / 1000
@@ -118,12 +128,15 @@ public enum AutoPreparer {
                 // Full sampled coverage wins. If straight-shaft routing cannot
                 // reach every region, retain the best explicitly flagged layout
                 // rather than silently claiming that it is print-ready.
-                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)+0.25*log1p(Double(gaps))
+                // An orientation that leaves the "large area starts at once" warning is one the user would have to fix themselves.
+                let suddenArea=(plan.diagnostics?.largestFlatStep ?? 0)>SupportReport.largeFlatLayer ? 1.5:0.0
+                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)+0.25*log1p(Double(gaps))+suddenArea
                 if (complete && !bestHasCoverage) || (complete==bestHasCoverage && score<bestScore) {
-                    bestHasCoverage=complete;bestScore=score;prepared=(objects,plan)
+                    bestHasCoverage=complete;bestScore=score;prepared=(objects,plan);bestLeavesWarning=suddenArea>0
                 }
                 if complete {completeLayouts += 1}
-                if completeLayouts==3 { break }
+                // Three good layouts are enough, unless the best still leaves that warning.
+                if completeLayouts>=3 && !bestLeavesWarning { break }
             } catch is CancellationError { throw CancellationError() }
             catch { lastFailure=error.localizedDescription }
         }
@@ -217,7 +230,7 @@ public enum AutoPreparer {
                     let shellPenalty:Float = thinShell ? 8*pow(inclination-cos(40*Float.pi/180),2):0
                     let score = shellPenalty + (tilt == 0 ? 0.6:0) + 2.8*flat/area + 0.8*down/area + 1.1*supportHeight/area +
                                 3.0*pow(size.z/diagonal,2) + 0.1*size.x*size.y/(diagonal*diagonal)
-                    candidates.append(Candidate(object: proposed,score: score,size: size))
+                    candidates.append(Candidate(object: proposed,score: score,size: size,tilted: tilt > 0))
                 }
             }
         }

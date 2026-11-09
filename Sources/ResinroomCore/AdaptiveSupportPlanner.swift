@@ -272,8 +272,8 @@ enum AdaptiveSupportPlanner {
         var missingStarts=0
         let edits=SupportEditRegions(objects:objects,reach:cover)
 
-        // Shafts in a grid, so tips at about the same height never merge: they're hard to remove. Shafts starting further
-        // apart in height may still meet lower down, as on a tilted face, where nearby ones share a trunk anyway.
+        // Shafts in a grid, so tips on a flat face never merge: they're hard to remove. A tilted face packs contacts closer
+        // when seen from above and needs them all to be reached; nearby shafts there share a trunk instead.
         let shaftGap=0.3,shaftCell=2*min(2,s.maximumPillarRadius)+shaftGap
         var shafts:[SIMD2<Int>:[SLASupports.Pillar]]=[:],gridded=0
         func shaftKey(_ p:SLASupports.Pillar) -> SIMD2<Int> { SIMD2(Int(floor(p.x/shaftCell)),Int(floor(p.y/shaftCell))) }
@@ -287,11 +287,11 @@ enum AdaptiveSupportPlanner {
             } } }
             return true
         }
-        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false) -> Bool {
+        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
             guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world,thickness:thickness) : automaticPillar(at:p,role:role,area:area,settings:s,world:world,thickness:thickness) else { return false }
-            // A start that would drift away still gets its anchor. Where the user placed or painted for more, they decide.
-            if !pinned && role != .anchor && !edits.moreSupports.contains(p) && !hasRoom(pillar) { return false }
+            // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
+            if flat && !pinned && role != .anchor && !edits.moreSupports.contains(p) && !hasRoom(pillar) { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
             pillars.append(pillar)
             return true
@@ -437,7 +437,7 @@ enum AdaptiveSupportPlanner {
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}
-        for point in edgeRow where add(point,role:.stabilization,distance:0.02) {
+        for point in edgeRow where add(point,role:.stabilization,distance:0.02,flat:true) {
             try coverage.register(point,isCancelled:isCancelled)
         }
         try coverage.fill(isCancelled:isCancelled) { index in
@@ -450,7 +450,7 @@ enum AdaptiveSupportPlanner {
             if nearStart {role = .stabilization}
             else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
             else {role = .overhang}
-            let placed=add(p,role:role,distance:0.02)
+            let placed=add(p,role:role,distance:0.02,flat:ordered[index].downward>=0.98)
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed
         }
@@ -462,7 +462,7 @@ enum AdaptiveSupportPlanner {
             for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
                 routeAttempts += 1
                 let p=ordered[j].point
-                if add(p,role:.overhang,distance:0.02) {
+                if add(p,role:.overhang,distance:0.02,flat:ordered[j].downward>=0.98) {
                     try coverage.register(p,sample:j,isCancelled:isCancelled)
                     if coverage.counts[i]>0 {break}
                 }
