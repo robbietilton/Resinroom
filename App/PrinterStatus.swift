@@ -50,6 +50,7 @@ final class PrinterStatusModel: ObservableObject {
     enum DebugState: String, CaseIterable, Identifiable {
         case live = "Live (real printer)"
         case noPrinter = "No printer"
+        case noPrinterNoResin = "No printer, no resin"
         case offline = "Offline"
         case ready = "Ready"
         case sending = "Sending"
@@ -65,7 +66,7 @@ final class PrinterStatusModel: ObservableObject {
         var selectorName: String? {
             switch self {
             case .live: nil
-            case .noPrinter: "Add printer"
+            case .noPrinter, .noPrinterNoResin: "Add printer"
             default: "Photon P1"
             }
         }
@@ -163,7 +164,7 @@ final class PrinterStatusModel: ObservableObject {
                                           isError: true)
         switch state {
         case .live, .ready: s.activity = .idle
-        case .noPrinter: s = PrinterStatus(connection: .noPrinter, isDebug: true)
+        case .noPrinter, .noPrinterNoResin: s = PrinterStatus(connection: .noPrinter, isDebug: true)
         case .offline: s = PrinterStatus(connection: .offline, isDebug: true)
         case .sending:
             s.activity = .sending; s.progress = 0.45; s.sentBytes = 12_400_000; s.totalBytes = 27_600_000

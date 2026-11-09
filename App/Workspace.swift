@@ -63,7 +63,18 @@ final class Workspace: ObservableObject {
     @Published var cameraCommand: CameraCommand = .init(action: .home)
     @Published var canUndo = false
     @Published var canRedo = false
-    @Published var materials: [MaterialProfile] = []
+    @Published var materials: [MaterialProfile] = [] { didSet { startWithLastResin() } }
+    private let lastResinKey = "lastResin"
+    private var offeredLastResin = false
+    /// A new project starts with the resin you last chose. A saved project keeps its own.
+    private func startWithLastResin() {
+        guard !offeredLastResin, !materials.isEmpty else { return }
+        offeredLastResin = true
+        guard material == nil, projectURL == nil, let id = UserDefaults.standard.string(forKey: lastResinKey) else { return }
+        material = materials.first { $0.id == id }
+    }
+    /// Temporary, for the debug switcher: back to no resin. The remembered one still returns on the next launch.
+    func clearResinForDebug() { material = nil }
     @Published var isLoadingMaterials = false
     @Published var materialLibraryError: String?
     private var attemptedMaterialLoad = false
@@ -432,6 +443,7 @@ final class Workspace: ObservableObject {
         let next = materials.first { $0.id == id } ?? (material?.id == id ? material : nil)
         guard next != material else { return }
         change { _ in }; material = next
+        UserDefaults.standard.set(next?.id, forKey: lastResinKey)
     }
     func loadMaterials() {
         guard !attemptedMaterialLoad else { return }

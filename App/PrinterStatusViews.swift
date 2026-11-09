@@ -468,6 +468,7 @@ struct PrinterStatusPopover: View {
 /// Lives at the bottom of Objects; delete once the design is settled.
 struct PrinterStateDebugSwitcher: View {
     @ObservedObject var model: PrinterStatusModel
+    let clearResin: () -> Void
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "ladybug").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
@@ -476,6 +477,7 @@ struct PrinterStateDebugSwitcher: View {
             }
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
         }
+        .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .help("Debug: preview printer states with made-up data. Nothing is sent to the printer.")
     }

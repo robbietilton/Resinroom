@@ -955,7 +955,7 @@ struct WorkspaceView: View {
             objectsList
             AppTheme.propertySeparator.frame(height: 1)
             // Temporary, for reviewing the printer states. Remove once the header design is settled.
-            PrinterStateDebugSwitcher(model: printers.status)
+            PrinterStateDebugSwitcher(model: printers.status, clearResin: workspace.clearResinForDebug)
             AppTheme.propertySeparator.frame(height: 1)
             HStack(spacing: 8) {
                 stripButton("Import a model (\(shortcuts.title(.importModel)))", accessibilityLabel: "Import model",
@@ -2072,7 +2072,7 @@ struct HeaderPrinterControl: View {
 
     var body: some View {
         let override = status.debug.selectorName
-        let missing = override == nil ? store.selected == nil : status.debug == .noPrinter
+        let missing = override == nil ? store.selected == nil : status.debug == .noPrinter || status.debug == .noPrinterNoResin
         let name = override ?? store.selected?.name ?? "Add printer"
         Button { isOpen.toggle() } label: {
             // Looks the same chosen or not, except for the yellow. The connection shows on the header's Send/status button.
