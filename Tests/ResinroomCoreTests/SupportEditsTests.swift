@@ -557,8 +557,9 @@ final class SupportEditsTests: XCTestCase {
     private func bundled(rotation: SIMD3<Float> = SIMD3(35,0,0), preset: SLASupports.Settings.Preset = .medium, x: Float = 0) throws -> (SceneObject,SLASupports.Plan) {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = rotation; object.centerOnPlate(); object.transform.position.x += x
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: preset))
-        return (object,try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05))
+        var settings = SLASupports.Settings(preset: preset); settings.bundling = true
+        object.supports = ObjectSupports(enabled: true,settings: settings)
+        return (object,try SLASupports.plan([object],settings: settings,thickness: 0.05))
     }
     func testNearbyTallSupportsShareTrunksWithoutMovingContacts() throws {
         let (object,plan) = try bundled()
@@ -651,9 +652,9 @@ final class SupportEditsTests: XCTestCase {
     func testBundlesAreDeterministicAndOldSettingsStillDecode() throws {
         XCTAssertEqual(try bundled().1.trunks.map(\.x),try bundled().1.trunks.map(\.x))
         let data = Data(#"{"spacing":3}"#.utf8)
-        XCTAssertTrue(try JSONDecoder().decode(SLASupports.Settings.self,from: data).bundling)
-        var off = SLASupports.Settings(preset: .light); off.bundling = false
-        XCTAssertEqual(off.preset,.light,"Turning it off doesn't make the level Custom")
+        XCTAssertFalse(try JSONDecoder().decode(SLASupports.Settings.self,from: data).bundling)
+        var on = SLASupports.Settings(preset: .light); on.bundling = true
+        XCTAssertEqual(on.preset,.light,"Turning it on doesn't make the level Custom")
     }
     // MARK: Holes
     private func holed(_ mesh: Mesh, _ hole: PartAdjustments.Hole) -> SceneObject {
@@ -841,7 +842,8 @@ final class SupportEditsTests: XCTestCase {
         for preset in SLASupports.Settings.Preset.allCases {
             var object = SceneObject(name: "Block",mesh: .calibrationBlock())
             object.centerOnPlate(); object.transform.position.z += 20
-            let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
+            var settings = SLASupports.Settings(preset: preset); settings.bundling = true
+            let plan = try SLASupports.plan([object],settings: settings,thickness: 0.05)
             XCTAssertFalse(plan.trunks.isEmpty)
             XCTAssertEqual(plan.pad?.pieces.count,1,"\(preset)")
         }

@@ -19,7 +19,7 @@ public enum SLASupports {
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
-        public var bundling = true      // nearby tall supports share one trunk
+        public var bundling = false     // nearby tall supports share one thicker trunk
         public var braceRadius = 0.35   // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
         public var braceMinHeight = 6.0 // mm of shared straight pillar needed before bracing
