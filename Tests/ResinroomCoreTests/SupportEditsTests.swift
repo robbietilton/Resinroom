@@ -595,6 +595,19 @@ final class SupportEditsTests: XCTestCase {
         } }
         XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
     }
+    func testNoTwoPillarsOverlapAndEveryPillarIsOneWidth() throws {
+        for (rotation,preset) in [(SIMD3<Float>(45,0,0),SLASupports.Settings.Preset.light),(SIMD3(20,10,0),.medium),(SIMD3(12,30,0),.heavy)] {
+            var object = SceneObject(name: "Block",mesh: .calibrationBlock())
+            object.transform.rotation = rotation; object.centerOnPlate()
+            let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
+            let shafts = plan.shafts.filter { !$0.onPart }
+            XCTAssertEqual(Set(shafts.compactMap(\.shaftRadius)),[plan.settings.pillarRadius],"\(preset)")
+            for (i,a) in shafts.enumerated() { for b in shafts[(i+1)...] {
+                XCTAssertGreaterThanOrEqual(hypot(a.x-b.x,a.y-b.y),2*plan.settings.pillarRadius,"\(preset) \(rotation)")
+            } }
+            XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
+        }
+    }
     func testNearbyTallSupportsShareTrunksWithoutMovingContacts() throws {
         let (object,plan) = try bundled()
         var separate = object.supports!.settings; separate.bundling = false
@@ -604,7 +617,7 @@ final class SupportEditsTests: XCTestCase {
         for (a,b) in zip(plan.pillars,alone.pillars) { XCTAssertLessThan(simd_distance(a.contactPoint,b.contactPoint),1e-6) }
         XCTAssertLessThan(plan.shafts.count,alone.shafts.count)
         XCTAssertLessThan(SLASupports.volume(plan),SLASupports.volume(alone))
-        XCTAssertTrue(alone.trunks.isEmpty && alone.pillars.allSatisfy { !$0.joined },"The switch turns it off")
+        XCTAssertLessThan(alone.trunks.count,plan.trunks.count,"Turned off, pillars are shared only where they would overlap")
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
         XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
     }
@@ -686,9 +699,9 @@ final class SupportEditsTests: XCTestCase {
     func testBundlesAreDeterministicAndOldSettingsStillDecode() throws {
         XCTAssertEqual(try bundled().1.trunks.map(\.x),try bundled().1.trunks.map(\.x))
         let data = Data(#"{"spacing":3}"#.utf8)
-        XCTAssertFalse(try JSONDecoder().decode(SLASupports.Settings.self,from: data).bundling)
-        var on = SLASupports.Settings(preset: .light); on.bundling = true
-        XCTAssertEqual(on.preset,.light,"Turning it on doesn't make the level Custom")
+        XCTAssertTrue(try JSONDecoder().decode(SLASupports.Settings.self,from: data).bundling)
+        var off = SLASupports.Settings(preset: .light); off.bundling = false
+        XCTAssertEqual(off.preset,.light,"Turning it off doesn't make the level Custom")
     }
     // MARK: Holes
     private func holed(_ mesh: Mesh, _ hole: PartAdjustments.Hole) -> SceneObject {

@@ -500,13 +500,12 @@ enum AdaptiveSupportPlanner {
                 }
             }
         }
-        // Lowest first, and never closer than their pillars can stand side by side, which on a slope is further apart
-        // along the surface. These are extra, so one that doesn't fit is simply left out.
+        // Lowest first. These are extra, so one whose pillar has no room to stand is simply left out.
         if base == nil && !lowest.isEmpty {
             for i in ordered.indices where isStart(ordered[i]) {
                 if i.isMultiple(of:256) { try check() }
-                let c=ordered[i],gap=max(startSpacing,(2*s.pillarRadius+0.3)/max(c.downward,0.2))
-                if add(c.point,role:.stabilization,distance:gap,clear:true) { try coverage.register(c.point,sample:i,isCancelled:isCancelled) }
+                let c=ordered[i]
+                if add(c.point,role:.stabilization,distance:startSpacing,clear:true) { try coverage.register(c.point,sample:i,isCancelled:isCancelled) }
             }
         }
         try coverage.fill(isCancelled:isCancelled) { index in
@@ -566,8 +565,9 @@ enum AdaptiveSupportPlanner {
             if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
         }
         // Repairs are extra anchors, added after bundling and never joined to a trunk.
-        var plan=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars+pillars.dropFirst(separate.count))
-        plan.trunks=bundled.trunks;plan.unbundled=pillars
+        let shared=SupportBundler.sharingWhereCrowded(bundled.pillars+pillars.dropFirst(separate.count),trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
+        var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
+        plan.trunks=shared.trunks;plan.unbundled=pillars
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:thickness,pitch:analysis.pitch,isCancelled:isCancelled)
         missingStarts=remaining.count
         let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:1,isCancelled:isCancelled)

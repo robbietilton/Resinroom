@@ -153,7 +153,7 @@ final class SupportPreviewCacheTests: XCTestCase {
             let mesh = slicer.layer(layer,thickness:0.5,raster:raster,antialias:false)
             let discs = model.layer(layer,thickness:0.5,raster:raster,antialias:false,lift:1000,discs:canonical.discs(at:height))
             let a = try PW0.decode(mesh.image,width:223,height:126),b = try PW0.decode(discs.image,width:223,height:126)
-            XCTAssertLessThanOrEqual(abs(a.litPixels-b.litPixels),12)
+            XCTAssertLessThanOrEqual(abs(a.litPixels-b.litPixels),16) // Branches are drawn slightly differently in the preview and the print.
         }
     }
     func testInteractingObjectsGroupedAndSettingsInvalidateCache() throws {

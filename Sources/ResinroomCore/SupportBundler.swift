@@ -3,11 +3,13 @@ import simd
 
 /// Lets nearby tall supports share one trunk: each tip runs from its contact down to a trunk on a hexagonal grid.
 /// Fewer shafts means less resin, a smaller pad and easier removal. Contacts don't move, so surface coverage is
-/// unaffected. Trunk size, member count and reach are provisional until test prints.
+/// unaffected. A trunk is the same width as any other pillar. Member count and reach are provisional until test prints.
 enum SupportBundler {
     /// Below this, a shaft costs little and a straight support is simpler.
     static let minimumHeight = 8.0
     static let maximumMembers = 6
+    /// Shared pillars stand at least this far apart, in mm.
+    static let gridPitch = 9.0
     /// Tips lean at most this far from vertical on the way to a trunk.
     static let lean = 45.0 * .pi/180
     /// How far off square to the surface a tip may arrive.
@@ -20,7 +22,7 @@ enum SupportBundler {
         let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
         // Anchored to the parts, not the plate, so moving them doesn't change the result.
         let bounds = Bounds(points: objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
-        let origin = SIMD2(Double(bounds.minimum.x),Double(bounds.minimum.y)), pitch = s.spacing*2, rowPitch = pitch*sqrt(3)/2
+        let origin = SIMD2(Double(bounds.minimum.x),Double(bounds.minimum.y)), pitch = max(s.spacing*2,gridPitch), rowPitch = pitch*sqrt(3)/2
         func center(_ row: Int, _ column: Int) -> SIMD2<Double> {
             origin+SIMD2((Double(column)+(row.isMultiple(of: 2) ? 0:0.5))*pitch,Double(row)*rowPitch)
         }
@@ -53,13 +55,22 @@ enum SupportBundler {
             cells[key,default: []].append(Member(index: i,junction: knee+down,reach: reach))
         }
         var result = pillars, trunks: [SLASupports.Pillar] = []
+        // Where every pillar stands, so a shared one is never put where it would overlap a pillar that isn't joining it.
+        let room = 4*s.pillarRadius
+        var standing: [SIMD2<Int>: [Int]] = [:]
+        for (i,p) in pillars.enumerated() where !p.onPart { standing[SIMD2(Int(floor(p.x/room)),Int(floor(p.y/room))),default: []].append(i) }
         for key in cells.keys.sorted(by: { ($0.x,$0.y) < ($1.x,$1.y) }) {
             let members = cells[key]!.sorted { ($0.reach,$0.index) < ($1.reach,$1.index) }.prefix(maximumMembers)
             guard members.count >= 2 else { continue }
             let axis = center(key.x,key.y), stem = members.map { pillars[$0.index].shaftRadius ?? s.pillarRadius }.max() ?? s.pillarRadius
-            // Scaled by volume rather than area: a thicker column is much stiffer for the resin it uses.
-            let radius = min(2,stem*cbrt(Double(members.count)))
+            let radius = stem
             let high = members.map(\.junction.z).max()!+radius*0.5
+            let joining = Set(members.map(\.index)), home = SIMD2(Int(floor(axis.x/room)),Int(floor(axis.y/room)))
+            var crowded = false
+            for dx in -1...1 { for dy in -1...1 { for i in standing[home &+ SIMD2(dx,dy)] ?? [] where !joining.contains(i) {
+                if hypot(pillars[i].x-axis.x,pillars[i].y-axis.y) < radius+(pillars[i].shaftRadius ?? s.pillarRadius) { crowded = true }
+            } } }
+            if crowded { continue }
             let halfX = Double(BuildPlate.size.x/2), halfY = Double(BuildPlate.size.y/2)
             guard abs(axis.x)+s.padRadius <= halfX,abs(axis.y)+s.padRadius <= halfY,
                   world.highestSurface(belowX: axis.x,y: axis.y,z: high-lift,radius: 0) == nil else { continue }
@@ -77,5 +88,76 @@ enum SupportBundler {
             }
         }
         return (result,trunks)
+    }
+    /// A tip rebuilt as a branch running to a shared pillar at `axis`. Nil if it can't get there within the lean limit.
+    static func branch(_ p: SLASupports.Pillar, to axis: SIMD2<Double>, settings s: SLASupports.Settings, world: SupportGeometry) -> SLASupports.Pillar? {
+        let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
+        let contact = p.contactPoint, surface = contact-down
+        let reach = simd_distance(axis,SIMD2(contact.x,contact.y))
+        let stem = p.shaftRadius ?? s.pillarRadius, tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3)
+        let drop = max(reach/tan(lean),sqrt(max(0,length*length-reach*reach)))
+        let knee = SIMD3(axis.x,axis.y,surface.z-drop), out = simd_normalize(knee-surface)
+        guard knee.z+lift > s.padThickness+0.5,
+              AdaptiveSupportPlanner.tipIsClear(from: surface,out: out,length: simd_distance(knee,surface),tip: tip,stem: stem,world: world) else { return nil }
+        var q = p
+        q.x = axis.x; q.y = axis.y; q.top = knee.z+lift; q.bottom = q.top; q.joined = true; q.contactZ = contact.z
+        q.head = .init(knee: knee+down,contact: contact,tip: contact-out*AdaptiveSupportPlanner.leaningTipDepth(at: surface,out: out,settings: s,world: world))
+        return q
+    }
+    /// Pillars that would stand overlapping fuse into a lump that's hard to break off. Each such group becomes one
+    /// pillar instead, with every tip a short branch from it. This runs whether or not sharing is turned on.
+    static func sharingWhereCrowded(_ pillars: [SLASupports.Pillar], trunks: [SLASupports.Pillar], keepAlone pinned: [SIMD3<Double>] = [],
+                                    settings s: SLASupports.Settings, world: SupportGeometry) -> (pillars: [SLASupports.Pillar], trunks: [SLASupports.Pillar]) {
+        var pillars = pillars, trunks = trunks
+        let lift = s.padThickness+s.elevation, cellSize = 4*s.pillarRadius
+        struct Shaft { var pillar: Int?, trunk: Int?, at: SIMD2<Double>, radius: Double }
+        for _ in 0..<4 {
+            var shafts: [Shaft] = []
+            // A support the user placed keeps the pillar they gave it.
+            for (i,p) in pillars.enumerated() where !p.joined && !p.onPart && !pinned.contains(where: { simd_distance($0,p.contactPoint-SIMD3(0,0,lift)) < 0.01 }) { shafts.append(Shaft(pillar: i,trunk: nil,at: SIMD2(p.x,p.y),radius: p.shaftRadius ?? s.pillarRadius)) }
+            for (i,t) in trunks.enumerated() { shafts.append(Shaft(pillar: nil,trunk: i,at: SIMD2(t.x,t.y),radius: t.shaftRadius ?? s.pillarRadius)) }
+            var parent = Array(shafts.indices), cells: [SIMD2<Int>: [Int]] = [:]
+            func root(_ index: Int) -> Int { var i = index; while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }; return i }
+            for (i,a) in shafts.enumerated() {
+                let home = SIMD2(Int(floor(a.at.x/cellSize)),Int(floor(a.at.y/cellSize)))
+                for dx in -1...1 { for dy in -1...1 { for j in cells[home &+ SIMD2(dx,dy)] ?? []
+                where simd_distance(a.at,shafts[j].at) < a.radius+shafts[j].radius {
+                    let x = root(i), y = root(j); if x != y { parent[max(x,y)] = min(x,y) }
+                } } }
+                cells[home,default: []].append(i)
+            }
+            var groups: [Int: [Int]] = [:]
+            for i in shafts.indices { groups[root(i),default: []].append(i) }
+            var changed = false
+            for key in groups.keys.sorted() where groups[key]!.count > 1 {
+                let group = groups[key]!, hosts = group.compactMap { shafts[$0].trunk }, members = group.compactMap { shafts[$0].pillar }
+                guard hosts.count <= 1 else { continue }
+                // Between them is the natural place for the shared pillar. If a tip can't reach it, try where each already stands.
+                let places = hosts.first.map { [SIMD2(trunks[$0].x,trunks[$0].y)] }
+                    ?? [members.reduce(SIMD2<Double>.zero) { $0+SIMD2(pillars[$1].x,pillars[$1].y) }/Double(members.count)]+members.map { SIMD2(pillars[$0].x,pillars[$0].y) }
+                var axis = places[0], branches: [(Int,SLASupports.Pillar)] = []
+                for place in places where branches.count < members.count {
+                    let found = members.compactMap { m in branch(pillars[m],to: place,settings: s,world: world).map { (m,$0) } }
+                    if found.count > branches.count { axis = place; branches = found }
+                }
+                guard branches.count >= (hosts.isEmpty ? 2:1) else { continue }
+                let high = branches.map(\.1.top).max()!+s.pillarRadius*0.5
+                if let host = hosts.first {
+                    var taller = trunks[host]; taller.top = max(taller.top,high)
+                    guard world.isClear(taller,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: taller.top-lift+s.tipLength) else { continue }
+                    trunks[host] = taller
+                } else {
+                    var trunk = SLASupports.Pillar(x: axis.x,y: axis.y,top: high,bottom: s.padThickness,onPart: false)
+                    trunk.shaftRadius = s.pillarRadius; trunk.tipRadius = s.pillarRadius; trunk.isTrunk = true
+                    guard world.highestSurface(belowX: axis.x,y: axis.y,z: high-lift,radius: 0) == nil,
+                          world.isClear(trunk,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: high-lift+s.tipLength) else { continue }
+                    trunks.append(trunk)
+                }
+                for (m,joined) in branches { pillars[m] = joined }
+                changed = true
+            }
+            if !changed { break }
+        }
+        return (pillars,trunks)
     }
 }
