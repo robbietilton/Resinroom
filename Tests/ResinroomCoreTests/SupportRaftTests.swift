@@ -62,18 +62,14 @@ final class SupportRaftTests: XCTestCase {
         XCTAssertEqual(layout.pieces.count,1)
         XCTAssertEqual(loops(layout.pieces[0]),1)
     }
-    func testAnOpeningIsFilledAndGetsCutouts() throws {
+    func testALargeOpeningStaysOpenWithNothingInsideIt() throws {
         let ring = (0..<60).map { SIMD2(30*cos(Double($0) * .pi/30),30*sin(Double($0) * .pi/30)) }
         let layout = try pad(ring)
-        XCTAssertEqual(layout.pieces.count,1,"One base right across the opening")
-        let piece = layout.pieces[0]
-        XCTAssertGreaterThan(loops(piece),3,"An outside edge and several cutouts")
-        XCTAssertFalse(piece.web.isEmpty,"Strips of base between the cutouts")
-        // No cutout reaches a pillar's footing: full-size discs still stand under every pillar.
-        for pillar in ring { XCTAssertTrue(piece.centers.contains(pillar)) }
-        let solid = try pad((0..<12).flatMap { x in (0..<12).map { y in SIMD2(Double(x)*3,Double(y)*3) } })
-        XCTAssertEqual(loops(solid.pieces[0]),1,"No cutouts where pillars stand close together")
-        XCTAssertLessThan(piece.area,Double.pi*33*33*0.8,"Cutouts save resin")
+        XCTAssertEqual(layout.pieces.count,1,"No stray island in the middle")
+        XCTAssertEqual(loops(layout.pieces[0]),2,"An outside edge and one opening")
+        XCTAssertFalse(covered(.zero,by: layout.pieces[0].centers,radius: 3))
+        let small = (0..<24).map { SIMD2(9*cos(Double($0) * .pi/12),9*sin(Double($0) * .pi/12)) }
+        XCTAssertEqual(loops(try pad(small).pieces[0]),1,"A small hole is filled in")
     }
     func testBaseEdgeFollowsThePartNotThePillars() throws {
         // A 40 x 20 part with three pillars scattered under it.
