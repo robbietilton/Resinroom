@@ -60,7 +60,7 @@ final class SupportGeneratorTests: XCTestCase {
         for x in stride(from: -14.9, through: 14.9, by: 0.5) { for y in stride(from: -9.9, through: 9.9, by: 0.5) {
             worst = max(worst, plan.pillars.map { hypot($0.x - x, $0.y - y) }.min()!)
         } }
-        XCTAssertLessThan(worst, max(s.spacing * 0.75, s.pillarRadius + s.maximumPillarRadius + 0.5) + 0.4)
+        XCTAssertLessThan(worst, max(s.spacing * 0.75, s.pillarRadius + s.pillarRadius + 0.5) + 0.4)
     }
 
     func testOverhangsGetSupportsButTheStemDoesNot() throws {
@@ -223,7 +223,7 @@ final class SupportLoadTests: XCTestCase {
             XCTAssertGreaterThan(area, previous, "levels must increase contact area")
             XCTAssertEqual(plan.settings, settings) // The chosen level is preserved for the panel and caches.
             XCTAssertEqual(plan.diagnostics?.largestFlatStep ?? 0, 600, accuracy: 40)
-            XCTAssertTrue(plan.pillars.contains { $0.role == .reinforcement }, "a large flat start gets stronger contacts")
+            XCTAssertTrue(plan.pillars.contains { $0.role == .reinforcement }, "a large flat start keeps its spread of contacts")
             previous = area
         }
     }
@@ -317,16 +317,19 @@ final class SupportLoadTests: XCTestCase {
             XCTAssertTrue(row.contains { simd_distance(SIMD2($0.contactPoint.x, $0.contactPoint.y), SIMD2<Double>(corner)) < 2 }, "\(corner)")
         }
     }
-    func testLightKeepsEveryPillarThinWhileHeavierLevelsStrengthenThem() throws {
+    func testEverySupportIsOneSizeAndLowestPointsGetMoreTips() throws {
         let block = try box([30, 20, 40])
-        let light = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
-        XCTAssertTrue(light.pillars.contains { $0.role == .reinforcement })
-        XCTAssertLessThanOrEqual(light.pillars.compactMap(\.shaftRadius).max() ?? 1, 0.6 + 1e-9)
-        XCTAssertLessThan(light.pillars.compactMap(\.shaftRadius).max()! / light.pillars.compactMap(\.shaftRadius).min()!, 1.2)
-        // Strong tips still fit on the thin pillars.
-        XCTAssertGreaterThan(light.pillars.compactMap(\.tipRadius).max()!, light.pillars.compactMap(\.tipRadius).min()!)
-        XCTAssertTrue(light.pillars.allSatisfy { ($0.tipRadius ?? 0) < ($0.shaftRadius ?? 0) })
-        let heavy = try SLASupports.plan([block], settings: .init(preset: .heavy), thickness: 0.05)
-        XCTAssertGreaterThan(heavy.pillars.compactMap(\.shaftRadius).max()! / heavy.pillars.compactMap(\.shaftRadius).min()!, 1.15)
+        for preset in SLASupports.Settings.Preset.allCases {
+            let settings = SLASupports.Settings(preset: preset)
+            let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
+            XCTAssertEqual(Set(plan.pillars.compactMap(\.shaftRadius)), [settings.pillarRadius], "\(preset)")
+            XCTAssertEqual(Set(plan.pillars.compactMap(\.tipRadius)), [settings.tipRadius], "\(preset)")
+            let anchor = try XCTUnwrap(plan.pillars.first { $0.role == .anchor })
+            let around = plan.pillars.filter {
+                let distance = simd_distance($0.contactPoint, anchor.contactPoint)
+                return distance > 0 && distance <= 2.2
+            }
+            XCTAssertEqual(around.count, 6, "\(preset) gets a ring of tips at its lowest point")
+        }
     }
 }

@@ -6,8 +6,8 @@ import simd
 enum AdaptiveSupportPlanner {
     struct Candidate { var point: SIMD3<Double>; var downward: Double;var normal:SIMD3<Double>;var patch:Int }
     /// Plans contacts, then raises them until the supports reaching the pad meet the area target for the
-    /// part's largest layer. Half the increase goes to tip size and half to density. The target is a
-    /// provisional geometric ratio, not a force calculation.
+    /// part's largest layer. Tips get closer together first, and larger only once the pillars can't get any closer.
+    /// The target is a provisional geometric ratio, not a force calculation.
     static func plan(_ objects:[SceneObject],settings:SLASupports.Settings,thickness:Double,
                      isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         if isCancelled() || Task.isCancelled { throw CancellationError() }
@@ -48,10 +48,12 @@ enum AdaptiveSupportPlanner {
         } else {
             plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
             // Within 5% is close enough for a provisional target, and each pass replans the part.
-            for _ in 0..<3 where area(plan)<target*0.95 && effective.spacing>minimumSpacing {
-                let step = pow(target/max(area(plan),1e-6),0.25)
-                effective.tipRadius = min(effective.pillarRadius*0.8,effective.tipRadius*step)
-                effective.spacing = max(minimumSpacing,effective.spacing/step)
+            let closest = max(minimumSpacing,(2*effective.pillarRadius+0.5)/0.75)
+            for _ in 0..<4 where area(plan)<target*0.95 {
+                let step = sqrt(target/max(area(plan),1e-6))
+                if effective.spacing>closest { effective.spacing = max(closest,effective.spacing/step) }
+                else if effective.tipRadius<effective.pillarRadius*0.8 { effective.tipRadius = min(effective.pillarRadius*0.8,effective.tipRadius*step) }
+                else { break }
                 plan = try contacts(unedited,settings:effective,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
             }
             let base = plan
@@ -62,15 +64,14 @@ enum AdaptiveSupportPlanner {
     }
     static let minimumSpacing = 1.5
 
-    /// Tip and shaft radius of a support at `p`.
-    private static func dimensions(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings) -> (tip:Double,stem:Double) {
-        let anchor=role == .anchor, strong=anchor || role == .reinforcement
-        let tipBase = strong ? max(0.3,s.tipRadius*1.5) : (role == .stabilization ? s.tipRadius:s.tipRadius*0.75)
-        let stemBase = strong ? s.maximumPillarRadius : s.pillarRadius
-        let stem=min(s.maximumPillarRadius,max(0.35,stemBase)+min(0.15,max(0,p.z)*0.0015))
-        // A tiny start should not acquire a touchpoint wider than its own sampled footprint.
-        return (min(stem*0.8,min(1,max(0.075,min(tipBase,area.map { sqrt($0/Double.pi)*0.7 } ?? tipBase)))),stem)
+    /// Tip and shaft radius. Every support is the same, so they all take the same pressure to remove. Strength comes from
+    /// more tips, not bigger ones. The one exception is a tiny start, whose tip can't be wider than the start itself.
+    private static func dimensions(area:Double?,settings s:SLASupports.Settings) -> (tip:Double,stem:Double) {
+        let footprint=area.map { sqrt($0/Double.pi)*0.7 } ?? s.tipRadius
+        return (min(s.pillarRadius*0.8,min(1,max(0.075,min(s.tipRadius,footprint)))),s.pillarRadius)
     }
+    /// How far from a lowest point its ring of six extra tips sits, which is also how far apart they are.
+    static let lowestPointRing=2.1
     /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
     static let maximumTipLean=45.0 * .pi/180
     /// Faces closer to vertical than this don't ask for automatic supports. Otherwise a part tilted a degree
@@ -193,7 +194,7 @@ enum AdaptiveSupportPlanner {
     }
     private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
                                    settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
-        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:role,area:area,settings:s)
+        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(area:area,settings:s)
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
         let length=max(s.tipLength,stem*3),knee=p+out*length
         // The tip's shoulder must fit above the pad.
@@ -236,7 +237,7 @@ enum AdaptiveSupportPlanner {
     static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
                        world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation
-        let (tip,stem)=dimensions(at:p,role:role,area:area,settings:s)
+        let (tip,stem)=dimensions(area:area,settings:s)
         let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0)
         if hit?.facesDown == true { return nil } // Hidden inside an overlapping solid.
         let top=p.z+lift,bottom=hit.map { $0.z+lift } ?? s.padThickness
@@ -265,7 +266,7 @@ enum AdaptiveSupportPlanner {
         try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
-        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.75,s.pillarRadius+s.maximumPillarRadius+0.5)
+        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.75,2*s.pillarRadius+0.5)
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
@@ -274,7 +275,7 @@ enum AdaptiveSupportPlanner {
 
         // Shafts in a grid, so tips on a flat face never merge: they're hard to remove. A tilted face packs contacts closer
         // when seen from above and needs them all to be reached; nearby shafts there share a trunk instead.
-        let shaftGap=0.3,shaftCell=2*min(2,s.maximumPillarRadius)+shaftGap
+        let shaftGap=0.3,shaftCell=2*s.pillarRadius+shaftGap
         var shafts:[SIMD2<Int>:[SLASupports.Pillar]]=[:],gridded=0
         func shaftKey(_ p:SLASupports.Pillar) -> SIMD2<Int> { SIMD2(Int(floor(p.x/shaftCell)),Int(floor(p.y/shaftCell))) }
         func hasRoom(_ pillar:SLASupports.Pillar) -> Bool {
@@ -445,6 +446,21 @@ enum AdaptiveSupportPlanner {
         for point in edgeRow where add(point,role:.stabilization,distance:0.02,flat:true) {
             try coverage.register(point,isCancelled:isCancelled)
         }
+        // A lowest point carries the most pull for the least resin, so a ring of ordinary tips surrounds it. Exact points
+        // rather than the sampling grid, so the ring stays even. It only reaches surfaces no steeper than its own tilt limit.
+        if base == nil {
+            let ring=lowestPointRing
+            for anchor in anchorPoints {
+                try check()
+                for k in 0..<6 {
+                    let angle=Double(k) * .pi/3,x=anchor.x+ring*cos(angle),y=anchor.y+ring*sin(angle)
+                    guard let hit=world.lowestSurface(aboveX:x,y:y,z:anchor.z-0.001),!hit.facesUp,hit.z-anchor.z<=ring,
+                          let normal=world.surfaceNormal(near:SIMD3(x,y,hit.z)) else { continue }
+                    let point=SIMD3(x,y,hit.z)
+                    if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98) { try coverage.register(point,isCancelled:isCancelled) }
+                }
+            }
+        }
         try coverage.fill(isCancelled:isCancelled) { index in
             let p=ordered[index].point,demand=analysis.demand(at:p)
             let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
@@ -513,7 +529,7 @@ enum AdaptiveSupportPlanner {
         plan.diagnostics?.rejectedPins=rejectedPins
         guard !pillars.isEmpty else { return plan }
         plan.pad=try SupportRaft.layout(centers:plan.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
-                                       height:s.padThickness,pillarRadius:s.maximumPillarRadius,beveled:s.padBevel,isCancelled:isCancelled)
+                                       height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,isCancelled:isCancelled)
         if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
         try check()
         return plan

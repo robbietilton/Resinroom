@@ -116,14 +116,13 @@ final class AutoPreparerTests: XCTestCase {
         XCTAssertLessThanOrEqual(settings.spacing,3)
         XCTAssertEqual(settings.tipRadius,0.21)
         XCTAssertEqual(settings.pillarRadius,0.75)
-        XCTAssertTrue(result.supports.pillars.contains { $0.role == .anchor && ($0.tipRadius ?? 0)>=0.3 })
-        XCTAssertTrue(result.supports.pillars.contains { ($0.tipRadius ?? 1)<settings.tipRadius })
+        XCTAssertTrue(result.supports.pillars.contains { $0.role == .anchor && $0.tipRadius == settings.tipRadius })
         XCTAssertTrue(settings.bracing)
         let b = result.objects[0].worldBounds
         XCTAssertLessThan(b.size.z,110,"Do not stand a shallow case nearly upright merely to minimize projected area")
         XCTAssertGreaterThan(b.size.z,25,"Do not leave a broad case flat")
         let comparison = try SLASupports.plan(result.objects,settings:sparse,thickness:0.05)
-        XCTAssertGreaterThan(result.supports.pillars.count,comparison.pillars.count)
+        XCTAssertGreaterThan(try XCTUnwrap(result.supports.diagnostics?.contactArea),try XCTUnwrap(comparison.diagnostics?.contactArea))
     }
 
     func testTwoCaseSizedPartsRetainCompactOrientationAlternatives() throws {

@@ -144,7 +144,7 @@ public struct SupportPreviewCache {
         return batches.flatMap { recipe, parts in
             groups(parts, settings: recipe).map { group in
                 var request = Request(objects: group, settings: recipe, thickness: thickness)
-                let ids = Set(group.map(\.id)), reach = Float(max(recipe.padRadius, recipe.braceSpan) + recipe.maximumPillarRadius)
+                let ids = Set(group.map(\.id)), reach = Float(max(recipe.padRadius, recipe.braceSpan) + recipe.pillarRadius)
                 let bounds = Bounds(points: group.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] })
                 request.obstacles = objects.filter { other in
                     guard other.isVisible, !ids.contains(other.id) else { return false }
@@ -220,7 +220,7 @@ public struct SupportPreviewCache {
     public static func groups(_ input: [SceneObject],settings: SLASupports.Settings) -> [[SceneObject]] {
         let objects = input.filter(\.isVisible).sorted { $0.id.uuidString < $1.id.uuidString }
         let padRadius = settings.padRadius
-        let reach = max(2*padRadius,settings.braceSpan,settings.spacing*0.75,2*settings.maximumPillarRadius)+0.01
+        let reach = max(2*padRadius,settings.braceSpan,settings.spacing*0.75,2*settings.pillarRadius)+0.01
         let bounds = objects.map(\.worldBounds)
         var remaining = Set(objects.indices), result: [[SceneObject]] = []
         while let first = remaining.min() {

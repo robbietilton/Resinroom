@@ -7,11 +7,7 @@ import simd
 /// dimensions. Preview/slicing share their profiles. Not physically calibrated.
 public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
-        /// Anchors and reinforcement use pillars this much thicker than `pillarRadius`. Their extra strength
-        /// comes mainly from larger tips, so Light keeps every pillar thin.
-        public var reinforcedPillarScale = 1.4
-        public var maximumPillarRadius: Double { min(2,pillarRadius*reinforcedPillarScale) }
-        public var padRadius: Double { max(maximumPillarRadius+padMargin,spacing*0.75) }
+        public var padRadius: Double { max(pillarRadius+padMargin,spacing*0.75) }
         public var elevation = 4.5      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
         public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
@@ -32,7 +28,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, contactAreaRatio, reinforcedPillarScale
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, contactAreaRatio
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -43,7 +39,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.contactAreaRatio, &contactAreaRatio); try load(.reinforcedPillarScale, &reinforcedPillarScale)
+            try load(.contactAreaRatio, &contactAreaRatio)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -57,9 +53,9 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: spacing = 3.5; tipRadius = 0.15; pillarRadius = 0.6; contactAreaRatio = 100; reinforcedPillarScale = 1
+            case .light: spacing = 3.5; tipRadius = 0.165; pillarRadius = 0.6; contactAreaRatio = 100
             case .medium: break
-            case .heavy: spacing = 2.2; tipRadius = 0.3; pillarRadius = 0.8; contactAreaRatio = 30; reinforcedPillarScale = 1.2
+            case .heavy: spacing = 2.2; tipRadius = 0.27; pillarRadius = 0.8; contactAreaRatio = 30
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
@@ -73,7 +69,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (5...500).contains(contactAreaRatio) && (1...2).contains(reinforcedPillarScale)
+                && (5...500).contains(contactAreaRatio)
         }
     }
 
@@ -262,7 +258,7 @@ public enum SLASupports {
         mutating func refreshPad() throws {
             let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
             pad = centers.isEmpty ? nil : try SupportRaft.layout(centers: centers,radius: settings.padRadius,height: settings.padThickness,
-                                                                 pillarRadius: settings.maximumPillarRadius,beveled: settings.padBevel,isCancelled: { false })
+                                                                 pillarRadius: settings.pillarRadius,beveled: settings.padBevel,isCancelled: { false })
         }
 
         /// Pad, pillar and tip cross-sections at print height `z`.
@@ -398,7 +394,7 @@ public enum SLASupports {
         result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
         result.pad = try SupportRaft.layout(centers:result.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
             radius:settings.padRadius,height:settings.padThickness,
-            pillarRadius:settings.maximumPillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
+            pillarRadius:settings.pillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
         return result
     }
     private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,

@@ -30,16 +30,16 @@ final class AdaptiveSupportTests: XCTestCase {
         }
         XCTAssertEqual(SLASupports.volume(plan),integrated,accuracy:1e-8)
     }
-    func testFlatPlateHasOneEssentialStartAndMixedLocalSizes() throws {
+    func testFlatPlateHasOneEssentialStartAndOneSizeOfSupport() throws {
         let object=try box([20,12,2])
         let plan=try SLASupports.plan([object],settings:settings,thickness:0.1)
         XCTAssertEqual(plan.pillars.filter {$0.role == .anchor}.count,1)
         XCTAssertTrue(plan.pillars.contains {$0.role == .stabilization})
         XCTAssertTrue(plan.pillars.contains {$0.role == .overhang})
-        XCTAssertGreaterThan(plan.pillars.map {$0.tipRadius!}.max()!,plan.pillars.map {$0.tipRadius!}.min()!)
+        XCTAssertEqual(Set(plan.pillars.map {$0.tipRadius!}),[settings.tipRadius])
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
         XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
-        XCTAssertTrue(plan.pillars.allSatisfy { $0.top > $0.contactZ! && $0.shaftRadius!<=settings.maximumPillarRadius })
+        XCTAssertTrue(plan.pillars.allSatisfy { $0.top > $0.contactZ! && $0.shaftRadius!<=settings.pillarRadius })
         XCTAssertNotNil(try plan.mesh())
     }
     func testSurfaceRetessellationDoesNotChangePlanarCoverage() throws {
