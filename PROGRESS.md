@@ -2296,3 +2296,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): The price row in the bottom-right summary is hidden until a resin is chosen.
 - 2026-11-08 (Claude): The summary popover no longer selects the price field when it opens (`PopoverFocusHolder` takes initial focus).
 - 2026-11-08 (Claude): The header printer selector looks the same chosen or empty apart from the yellow: printer icon, 13 pt name, chevron, matching the resin selector.
+- 2026-11-08 (Claude): The chosen resin in the header is full brightness, matching the printer selector.

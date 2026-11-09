@@ -1478,7 +1478,7 @@ struct HeaderMaterialControl: View {
             showingDetails = false
             isOpen.toggle()
         } label: {
-            // Quiet once a resin is chosen. Without one, a template file's settings are used, so it asks for attention.
+            // Yellow without a resin, because a template file's settings are used. Chosen, it matches the printer selector.
             let missing = workspace.material == nil
             HStack(spacing: 5) {
                 Image(systemName: "drop").interfaceFont(12)
@@ -1487,7 +1487,6 @@ struct HeaderMaterialControl: View {
                 Image(systemName: "chevron.down").interfaceFont(9, weight: .semibold)
             }
             .foregroundStyle(missing ? AppTheme.warning : AppTheme.label)
-            .opacity(missing || hovered || isOpen ? 1 : 0.7)
             // Same height and corners as the printer selector and Send, so the header reads as one row of controls.
             .padding(.horizontal, 14)
             .frame(height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
