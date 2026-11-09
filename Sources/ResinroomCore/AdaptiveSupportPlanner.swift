@@ -420,10 +420,13 @@ enum AdaptiveSupportPlanner {
         var reinforced:[SIMD3<Double>]=[]
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
         // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
+        let edgeSpacing=min(2.4,s.spacing)
+        // Keeps tips across a flat face from clumping. Reach is at least this, so an uncovered spot always has room for one.
+        let flatDistance=s.spacing*2/3
         let edgeRow=base != nil ? []:perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
-                                                  pitch:samplePitch,spacing:min(3,s.spacing))
+                                                  pitch:samplePitch,spacing:edgeSpacing)
         if !edgeRow.isEmpty {
-            let room=min(3,s.spacing)*0.75
+            let room=edgeSpacing*0.75
             pillars=Array(pillars.prefix(pinnedCount))+pillars.dropFirst(pinnedCount).filter {pillar in
                 let contact=pillar.contactPoint-SIMD3(0,0,lift)
                 // On a slight tilt a start marks the very lowest point, which the row sits above and can't replace.
@@ -452,7 +455,8 @@ enum AdaptiveSupportPlanner {
             if nearStart {role = .stabilization}
             else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
             else {role = .overhang}
-            let placed=add(p,role:role,distance:0.02,flat:ordered[index].downward>=0.98)
+            let flat=ordered[index].downward>=0.98
+            let placed=add(p,role:role,distance:flat ? flatDistance:0.02,flat:flat)
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed
         }
@@ -464,7 +468,7 @@ enum AdaptiveSupportPlanner {
             for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
                 routeAttempts += 1
                 let p=ordered[j].point
-                if add(p,role:.overhang,distance:0.02,flat:ordered[j].downward>=0.98) {
+                if add(p,role:.overhang,distance:ordered[j].downward>=0.98 ? flatDistance:0.02,flat:ordered[j].downward>=0.98) {
                     try coverage.register(p,sample:j,isCancelled:isCancelled)
                     if coverage.counts[i]>0 {break}
                 }
