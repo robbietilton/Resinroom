@@ -265,7 +265,8 @@ public enum SLASupports {
         mutating func refreshPad() throws {
             let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
             pad = centers.isEmpty ? nil : try SupportRaft.layout(centers: centers,radius: settings.padRadius,height: settings.padThickness,
-                                                                 pillarRadius: settings.pillarRadius,beveled: settings.padBevel,isCancelled: { false })
+                                                                 pillarRadius: settings.pillarRadius,beveled: settings.padBevel,
+                                                                 footprints: pad?.footprints ?? [],isCancelled: { false })
         }
 
         /// Pad, pillar and tip cross-sections at print height `z`.
@@ -399,7 +400,8 @@ public enum SLASupports {
         result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
         result.pad = try SupportRaft.layout(centers:result.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
             radius:settings.padRadius,height:settings.padThickness,
-            pillarRadius:settings.pillarRadius,beveled:settings.padBevel,isCancelled:isCancelled)
+            pillarRadius:settings.pillarRadius,beveled:settings.padBevel,
+            footprints:plans.flatMap { $0.pad?.footprints ?? [] },isCancelled:isCancelled)
         return result
     }
     private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,

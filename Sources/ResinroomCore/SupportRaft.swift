@@ -18,10 +18,45 @@ enum SupportRaft {
         let bottomScale: Double
         let area: Double
     }
+    /// Where a part stands over the plate, seen from above, on a half-millimetre grid.
+    struct Footprint: Sendable {
+        let low: SIMD2<Double>, pitch: Double, width: Int, rows: Int, cells: [Bool]
+        var high: SIMD2<Double> { low+SIMD2(Double(width-1),Double(rows-1))*pitch }
+        func covers(_ p: SIMD2<Double>) -> Bool {
+            let x = Int(((p.x-low.x)/pitch).rounded()), y = Int(((p.y-low.y)/pitch).rounded())
+            return x >= 0 && y >= 0 && x < width && y < rows && cells[y*width+x]
+        }
+    }
+    /// The outline of `triangles` seen from above. Nil when there's nothing to outline or it's too large for the grid.
+    static func footprint(of triangles: [(SIMD3<Double>,SIMD3<Double>,SIMD3<Double>)],pitch: Double = 0.5) -> Footprint? {
+        guard let first = triangles.first else { return nil }
+        var low = SIMD2(first.0.x,first.0.y), high = low
+        for t in triangles { for p in [t.0,t.1,t.2] { low = simd_min(low,SIMD2(p.x,p.y)); high = simd_max(high,SIMD2(p.x,p.y)) } }
+        let width = Int(ceil((high.x-low.x)/pitch))+1, rows = Int(ceil((high.y-low.y)/pitch))+1
+        guard width*rows <= 4_000_000 else { return nil }
+        var cells = [Bool](repeating: false,count: width*rows)
+        for t in triangles {
+            let a = (SIMD2(t.0.x,t.0.y)-low)/pitch, b = (SIMD2(t.1.x,t.1.y)-low)/pitch, c = (SIMD2(t.2.x,t.2.y)-low)/pitch
+            let area = (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+            guard abs(area) > 1e-9 else { continue }
+            let x0 = max(0,Int(floor(min(a.x,b.x,c.x)))), x1 = min(width-1,Int(ceil(max(a.x,b.x,c.x))))
+            let y0 = max(0,Int(floor(min(a.y,b.y,c.y)))), y1 = min(rows-1,Int(ceil(max(a.y,b.y,c.y))))
+            guard x0 <= x1, y0 <= y1 else { continue }
+            for y in y0...y1 { for x in x0...x1 where !cells[y*width+x] {
+                let p = SIMD2(Double(x),Double(y))
+                let u = ((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x))/area, v = ((c.x-b.x)*(p.y-b.y)-(c.y-b.y)*(p.x-b.x))/area
+                let w = ((a.x-c.x)*(p.y-c.y)-(a.y-c.y)*(p.x-c.x))/area
+                if u >= -1e-9 && v >= -1e-9 && w >= -1e-9 { cells[y*width+x] = true }
+            } }
+        }
+        return Footprint(low: low,pitch: pitch,width: width,rows: rows,cells: cells)
+    }
     struct Layout: Sendable {
         let pieces: [Piece]
         let radius: Double
         let height: Double
+        /// What the outline was drawn around, kept so the base can be redrawn the same way after a hand edit.
+        var footprints: [Footprint] = []
         var volume: Double {
             pieces.reduce(0) { $0+$1.area*height*(1+$1.bottomScale+$1.bottomScale*$1.bottomScale)/3 }
         }
@@ -54,11 +89,12 @@ enum SupportRaft {
     /// is then straightened into a few long runs with rounded corners. Wherever there's room away from the pillars and the
     /// edge, six-sided cutouts save resin and give a scraper somewhere to start.
     static func layout(centers: [SIMD2<Double>],radius: Double,height: Double,pillarRadius: Double,beveled: Bool,
-                       isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
+                       footprints: [Footprint] = [],isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
         guard let first = centers.first, radius > 0 else { return Layout(pieces: [],radius: radius,height: height) }
         // Fine enough for the smallest pad a setting allows, and never coarser than half a millimetre.
         let pitch = min(0.5,radius/5), straightening = min(straightening,radius*0.2), margin = radius+closing+2*pitch
-        let low = centers.reduce(first,simd_min)-SIMD2(repeating: margin), high = centers.reduce(first,simd_max)+SIMD2(repeating: margin)
+        let low = footprints.reduce(centers.reduce(first,simd_min)) { simd_min($0,$1.low) }-SIMD2(repeating: margin)
+        let high = footprints.reduce(centers.reduce(first,simd_max)) { simd_max($0,$1.high) }+SIMD2(repeating: margin)
         let width = Int(ceil((high.x-low.x)/pitch))+1, rows = Int(ceil((high.y-low.y)/pitch))+1
         guard width*rows <= 4_000_000 else { throw ModelError.invalid("The support base is too large to build.") }
         func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
@@ -75,6 +111,18 @@ enum SupportRaft {
         try check()
         var slab = distances(from: grown.map { !$0 },width: width,rows: rows).map { $0 > cells(closing) }
         try check()
+        // The base also reaches past the part's own outline by the same margin a pillar gets, so its edge runs alongside
+        // the part's and not from pillar to pillar.
+        if !footprints.isEmpty {
+            var under = [Bool](repeating: false,count: width*rows)
+            for y in 0..<rows { for x in 0..<width {
+                let p = low+SIMD2(Double(x),Double(y))*pitch
+                if footprints.contains(where: { $0.covers(p) }) { under[y*width+x] = true }
+            } }
+            let near = distances(from: under,width: width,rows: rows)
+            for i in slab.indices where near[i] <= cells(radius) { slab[i] = true }
+            try check()
+        }
         // Enclosed openings are filled, so the base is one piece all the way across. Only what's reachable from outside stays open.
         var state = slab.map { UInt8($0 ? 1:0) } // 0 open, 1 slab, 2 visited.
         func flood(_ start: Int) -> [Int] {
@@ -142,7 +190,8 @@ enum SupportRaft {
                     pick = choice
                 }
                 let points = loop.map { low+(SIMD2(Double($0.x),Double($0.y))-0.5)*pitch } // A cell is centred on its grid point.
-                loops[piece].append(straightened(points,tolerance: straightening))
+                // Around a part the edge is smoothed into its curves. Around pillars alone it's straightened into long runs.
+                loops[piece].append(footprints.isEmpty ? straightened(points,tolerance: straightening):straightened(smoothed(points),tolerance: 0.1))
             }
         }
         var owned = [[SIMD2<Double>]](repeating: [],count: count)
@@ -180,7 +229,7 @@ enum SupportRaft {
         // each stem. Cap the contraction at 20% for tiny/disconnected pads.
         let inset = beveled ? max(0,min(0.6,height*0.6,(radius-pillarRadius-0.4)/sqrt(2))) : 0
         var pieces: [Piece] = []
-        for (index,(outline,pillars)) in zip(loops,owned).enumerated() where !outline.isEmpty {
+        for (index,(outline,pillars)) in zip(loops,owned).enumerated() where !outline.isEmpty && !pillars.isEmpty {
             try check()
             // A pillar on its own stands on a plain round foot.
             if pillars.count == 1 {
@@ -247,7 +296,17 @@ enum SupportRaft {
             let area = abs(signed)-Double(holes.count)*2*sqrt(3)*across*across
             pieces.append(Piece(centers: discs,web: web,edges: edges,pivot: pivot,bottomScale: max(0.8,1-inset/extent),area: area))
         }
-        return Layout(pieces: pieces,radius: radius,height: height)
+        return Layout(pieces: pieces,radius: radius,height: height,footprints: footprints)
+    }
+    /// A closed loop traced along grid cells, with the steps of the grid averaged out.
+    static func smoothed(_ loop: [SIMD2<Double>]) -> [SIMD2<Double>] {
+        var points = loop
+        let n = points.count
+        guard n >= 9 else { return loop }
+        for _ in 0..<3 {
+            points = points.indices.map { i in (points[(i-2+n)%n]+points[(i-1+n)%n]*2+points[i]*3+points[(i+1)%n]*2+points[(i+2)%n])/9 }
+        }
+        return points
     }
     /// Gaps and notches narrower than twice this are filled in, in mm.
     static let closing = 10.0

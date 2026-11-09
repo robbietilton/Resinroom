@@ -75,6 +75,23 @@ final class SupportRaftTests: XCTestCase {
         XCTAssertEqual(loops(solid.pieces[0]),1,"No cutouts where pillars stand close together")
         XCTAssertLessThan(piece.area,Double.pi*33*33*0.8,"Cutouts save resin")
     }
+    func testBaseEdgeFollowsThePartNotThePillars() throws {
+        // A 40 x 20 part with three pillars scattered under it.
+        let corners: [SIMD3<Double>] = [SIMD3(0,0,5),SIMD3(40,0,5),SIMD3(40,20,5),SIMD3(0,20,5)]
+        let footprint = try XCTUnwrap(SupportRaft.footprint(of: [(corners[0],corners[1],corners[2]),(corners[0],corners[2],corners[3])]))
+        XCTAssertTrue(footprint.covers(SIMD2(20,10)))
+        XCTAssertFalse(footprint.covers(SIMD2(45,10)))
+        let layout = try SupportRaft.layout(centers: [SIMD2(6,5),SIMD2(21,13),SIMD2(33,7)],radius: 3,height: 1,pillarRadius: 0.5,beveled: true,footprints: [footprint])
+        XCTAssertEqual(layout.pieces.count,1)
+        let discs = layout.pieces[0].centers
+        // The base reaches every edge of the part plus the margin, and no further.
+        for point in [SIMD2(0.0,10.0),SIMD2(40,10),SIMD2(20,0),SIMD2(20,20),SIMD2(1,1),SIMD2(39,19)] {
+            XCTAssertTrue(covered(point,by: discs,radius: 3),"\(point)")
+        }
+        XCTAssertTrue(covered(SIMD2(20,-2),by: discs,radius: 3))
+        XCTAssertFalse(covered(SIMD2(20,-4.5),by: discs,radius: 3))
+        XCTAssertFalse(covered(SIMD2(45,10),by: discs,radius: 3))
+    }
     func testALonePillarStandsOnARoundFoot() throws {
         XCTAssertEqual(try pad([SIMD2(4.3,-1.7)]).pieces[0].centers,[SIMD2(4.3,-1.7)])
     }

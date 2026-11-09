@@ -71,7 +71,7 @@ final class AdaptiveSupportTests: XCTestCase {
         XCTAssertGreaterThan(analysis.roots[0].peakArea,100)
         XCTAssertGreaterThan(analysis.demand(at:[0,0,0.1]).growth,20)
         let plan=try SLASupports.plan(objects,settings:settings,thickness:0.1)
-        XCTAssertTrue(plan.pillars.contains { $0.role == .reinforcement && ($0.contactZ ?? 0)>9 })
+        XCTAssertTrue(plan.pillars.contains { $0.role != .anchor && ($0.contactZ ?? 0)>9 },"The wide part above the narrow start is held")
     }
     func testAdaptiveDeterministicAndCancellable() throws {
         var object=try box([12,8,3]);object.transform.rotation=[30,10,5];object.dropToPlate()

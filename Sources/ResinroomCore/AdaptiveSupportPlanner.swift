@@ -174,6 +174,17 @@ enum AdaptiveSupportPlanner {
         }
         return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world)
             ?? pillar(at:p,role:role,area:area,settings:s,world:world)
+            ?? detour(at:p,role:role,area:area,settings:s,world:world)
+    }
+    /// When something stands in the way straight below, such as a post or a wall, the tip leans out to the first side
+    /// that has room for its pillar.
+    private static func detour(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
+                               world:SupportGeometry,accept:(SLASupports.Pillar) -> Bool={ _ in true }) -> SLASupports.Pillar? {
+        for lean in [30.0,45.0] { for k in 0..<8 {
+            let angle=Double(k) * .pi/4
+            if let bent=bentPillar(at:p,toward:SIMD2(cos(angle),sin(angle)),lean:lean * .pi/180,role:role,area:area,settings:s,world:world),accept(bent) { return bent }
+        } }
+        return nil
     }
     /// Leans as far as the surface asks and the limit allows, then less if that's blocked. Nil means no lean fits or is needed.
     private static func leaningPillar(at p:SIMD3<Double>,normal:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,
@@ -289,10 +300,22 @@ enum AdaptiveSupportPlanner {
         }
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world)
+            // A tip has to meet the underside of the part right here. A point worked out along an edge or between samples can
+            // land over an opening or on a face that looks up, and a pillar there would hold nothing.
+            if !pinned && !edits.moreSupports.contains(p) {
+                guard let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z-0.05),!above.facesUp,above.z-p.z<0.1 else { return false }
+            }
+            guard var pillar=pinned ? placedPillar(at:p,settings:s,world:world)
                 : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world):nil) ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world) else { return false }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
-            if !pinned && role != .anchor && !edits.moreSupports.contains(p) && ((flat && !hasRoom(pillar)) || (clear && !hasRoom(pillar,atAnyHeight:true))) { return false }
+            if !pinned && role != .anchor && !edits.moreSupports.contains(p) {
+                if flat && !hasRoom(pillar) { return false }
+                if clear && !hasRoom(pillar,atAnyHeight:true) {
+                    // A neighbour's pillar is in the way: lean to a side that has room before giving the spot up.
+                    guard !flat,let other=AdaptiveSupportPlanner.detour(at:p,role:role,area:area,settings:s,world:world,accept:{ hasRoom($0,atAnyHeight:true) }) else { return false }
+                    pillar=other
+                }
+            }
             guard points.insert(p,minimumDistance:distance) else { return false }
             pillars.append(pillar)
             return true
@@ -357,11 +380,13 @@ enum AdaptiveSupportPlanner {
             let middle=(a+b)/2
             if flatFaces.contains(where:{ SupportGeometry.height(of:$0,x:middle.x,y:middle.y).map { abs($0-middle.z)<1e-4 } ?? false }) { continue }
             // Straight pillars right under the edge, inset from its ends. An even number of gaps puts the middle tip on the start anchor.
+            // An edge only a few millimetres long is held by its start tip. A row there would crowd tips on top of each other.
+            guard simd_distance(a,b)>=2*lowestPointRing else { continue }
             let length=simd_distance(a,b),inset=min(0.5,length/4),start=a+(b-a)*(inset/length),run=length-2*inset
             var steps=max(2,2*Int((run/(2*lowestPointRing)).rounded()))
             if steps>2 && run/Double(steps)<2*s.pillarRadius+0.3 { steps -= 2 }
             let row=(0...steps).map { start+(b-a)*(run/length*Double($0)/Double(steps)) }
-            for point in row { add(point,role:.stabilization,distance:min(1.5,run/Double(steps)*0.9),clear:true,straight:true) }
+            for point in row { add(point,role:.stabilization,distance:max(1,min(1.5,run/Double(steps)*0.9)),clear:true,straight:true) }
             lowestRows.append((row,simd_normalize(b-a)))
         }
 
@@ -532,18 +557,24 @@ enum AdaptiveSupportPlanner {
         }
         // A witness beside a wall may reject a vertical shaft although a nearby
         // point on the same surface can carry it. Try bounded alternative landings.
+        // First keeping a level face's usual spacing. If a spot is still unreached, a tip may stand as close as 1 mm to
+        // another: a ledge beside a step can have a tip right next to it on the other level that doesn't hold it. That
+        // is tried with its pillar clear of the others, and only then wherever it fits.
         var routeAttempts=0
-        for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<20_000 {
-            try check()
-            for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
-                routeAttempts += 1
-                let p=ordered[j].point
-                // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
-                if add(p,role:.overhang,distance:ordered[j].downward>=0.98 ? flatDistance:1,flat:ordered[j].downward>=0.98) {
-                    try coverage.register(p,sample:j,isCancelled:isCancelled)
-                    if coverage.counts[i]>0 {break}
+        for attempt in 0..<3 {
+            let strict=attempt==0
+            for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<20_000 {
+                try check()
+                for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
+                    routeAttempts += 1
+                    let p=ordered[j].point,level=strict && ordered[j].downward>=0.98
+                    // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
+                    if add(p,role:.overhang,distance:level ? flatDistance:1,flat:level,clear:attempt==1) {
+                        try coverage.register(p,sample:j,isCancelled:isCancelled)
+                        if coverage.counts[i]>0 {break}
+                    }
+                    if routeAttempts>=20_000 {break}
                 }
-                if routeAttempts>=20_000 {break}
             }
         }
         let unprunedCount=pillars.count
@@ -585,7 +616,8 @@ enum AdaptiveSupportPlanner {
         plan.diagnostics?.rejectedPins=rejectedPins
         guard !pillars.isEmpty else { return plan }
         plan.pad=try SupportRaft.layout(centers:plan.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
-                                       height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,isCancelled:isCancelled)
+                                       height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,
+                                       footprints:SupportRaft.footprint(of:world.triangles).map { [$0] } ?? [],isCancelled:isCancelled)
         if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
         try check()
         return plan

@@ -546,6 +546,16 @@ final class SupportEditsTests: XCTestCase {
             [9,8,12],[9,12,13],[10,9,13],[10,13,14],[11,10,14],[11,14,15],[8,11,15],[8,15,12]]
         XCTAssertEqual(try cups(try Mesh(positions: p,indices: t.flatMap { $0 })).count,0)
     }
+    func testAutoPrepareChoosesAnOrientationThatDoesNotTrapResin() throws {
+        var object = SceneObject(name: "Cup",mesh: try cupMesh())
+        object.centerOnPlate()
+        let asImported = try SLASupports.plan([object],settings: .init(preset: .light),thickness: 0.05)
+        XCTAssertFalse(try XCTUnwrap(asImported.diagnostics).cupPoints.isEmpty,"As imported, this part traps resin")
+        let prepared = try AutoPreparer.prepare([object],settings: .init(preset: .light))
+        let diagnostics = try XCTUnwrap(prepared.supports.diagnostics)
+        XCTAssertTrue(diagnostics.cupPoints.isEmpty,"Auto-prepare turns it so it drains")
+        XCTAssertEqual(diagnostics.unresolvedStarts,0)
+    }
     func testCupIsReportedWithItsLocation() throws {
         var object = SceneObject(name: "Cup",mesh: try cupMesh())
         object.centerOnPlate()
@@ -602,6 +612,12 @@ final class SupportEditsTests: XCTestCase {
             let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
             let shafts = plan.shafts.filter { !$0.onPart }
             XCTAssertEqual(Set(shafts.compactMap(\.shaftRadius)),[plan.settings.pillarRadius],"\(preset)")
+            let world = SupportGeometry([object])
+            for pillar in plan.pillars {
+                let p = pillar.contactPoint-SIMD3(0,0,plan.lift)
+                let above = world.lowestSurface(aboveX: p.x,y: p.y,z: p.z-0.05)
+                XCTAssertTrue(above.map { !$0.facesUp && $0.z-p.z < 0.1 } ?? false,"Every tip meets the underside of the part: \(preset)")
+            }
             let tips = plan.pillars.map(\.contactPoint)
             for (i,a) in tips.enumerated() { for b in tips[(i+1)...] { XCTAssertGreaterThanOrEqual(simd_distance(a,b),0.99,"Tips never print as one: \(preset)") } }
             for (i,a) in shafts.enumerated() { for b in shafts[(i+1)...] {

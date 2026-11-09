@@ -106,7 +106,7 @@ public enum AutoPreparer {
             return total + volume * Double(abs(simd_determinant(object.transform.matrix))) / 1000
         })
         var lastFailure="No fitting orientation produced complete support contacts."
-        var bestHasCoverage=false,completeLayouts=0
+        var completeLayouts=0
         // Joint orientation/support feasibility: a fitting rectangle alone is not
         // enough. Try the next scored layout if its starts cannot be supported.
         func consider(_ objects:[SceneObject],quality:Double,label:String) throws {
@@ -121,20 +121,14 @@ public enum AutoPreparer {
                     return
                 }
                 if plan.pillars.isEmpty { lastFailure="No support contacts were found.";return }
+                // What the user would be left to deal with, worst first: a hollow that traps resin can fail the whole print,
+                // a large area starting at once strains the first layers, and a small spot no pillar can reach is the least.
                 let gaps=plan.diagnostics?.unresolvedSurfaceRegions ?? 0
-                let complete=gaps==0
-                // Full sampled coverage wins. If straight-shaft routing cannot
-                // reach every region, retain the best explicitly flagged layout
-                // rather than silently claiming that it is print-ready.
-                // After that, a layout with nothing left to warn about beats one the user would have to fix themselves:
-                // a large area starting at once, or a hollow that traps resin.
                 let suddenArea=(plan.diagnostics?.largestFlatStep ?? 0)>SupportReport.largeFlatLayer ? 1:0
-                let warnings=suddenArea+(plan.diagnostics?.cupPoints.count ?? 0)
+                let warnings=3*(plan.diagnostics?.cupPoints.count ?? 0)+2*suddenArea+min(gaps,4)
                 let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)+0.25*log1p(Double(gaps))
-                if (complete && !bestHasCoverage) || (complete==bestHasCoverage && (warnings,score)<(bestWarnings,bestScore)) {
-                    bestHasCoverage=complete;bestScore=score;prepared=(objects,plan);bestWarnings=warnings
-                }
-                if complete {completeLayouts += 1}
+                if (warnings,score)<(bestWarnings,bestScore) { bestScore=score;prepared=(objects,plan);bestWarnings=warnings }
+                completeLayouts += 1
             } catch is CancellationError { throw CancellationError() }
             catch { lastFailure=error.localizedDescription }
         }
