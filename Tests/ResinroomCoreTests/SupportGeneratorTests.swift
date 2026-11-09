@@ -113,7 +113,7 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(low.count, 10)
         XCTAssertLessThan(b.pillars.count, a.pillars.count)
         XCTAssertTrue(b.pillars.contains { $0.top > b.lift+5 }, "Steep undersides still need distributed attachment")
-        XCTAssertEqual((low.map(\.x).max() ?? 0) - (low.map(\.x).min() ?? 0), 30, accuracy: 0.5) // Spans the whole edge.
+        XCTAssertEqual((low.map(\.x).max() ?? 0) - (low.map(\.x).min() ?? 0), 29, accuracy: 0.5) // Spans the whole edge.
     }
 }
 
@@ -210,6 +210,19 @@ final class SupportLoadTests: XCTestCase {
     }
     private func contactArea(_ plan: SLASupports.Plan) -> Double {
         plan.pillars.filter { !$0.onPart }.reduce(0) { $0 + .pi * pow($1.tipRadius ?? plan.settings.tipRadius, 2) }
+    }
+
+    func testALowestEdgeGetsAStraightEvenRowRightUnderIt() throws {
+        var object = SceneObject(name: "Block", mesh: .calibrationBlock())
+        object.transform.rotation = SIMD3(45, 0, 0); object.centerOnPlate()
+        let plan = try SLASupports.plan([object], settings: .init(preset: .medium), thickness: 0.05)
+        let low = (object.worldBounds.minimum.z, plan.lift)
+        let row = plan.pillars.filter { abs($0.contactPoint.z - Double(low.0) - low.1) < 0.01 }.sorted { $0.x < $1.x }
+        XCTAssertGreaterThanOrEqual(row.count, 13)
+        XCTAssertTrue(row.allSatisfy { $0.head == nil }, "Every tip goes straight up")
+        XCTAssertEqual(Set(row.map { ($0.y * 1000).rounded() }).count, 1, "All on the same line")
+        let gaps = zip(row, row.dropFirst()).map { $1.x - $0.x }
+        XCTAssertEqual(gaps.max()!, gaps.min()!, accuracy: 0.01, "Evenly spaced")
     }
 
     func testPresetsUseTheSizesKnownToWorkOnThePrinter() throws {

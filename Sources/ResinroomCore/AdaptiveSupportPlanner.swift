@@ -281,9 +281,10 @@ enum AdaptiveSupportPlanner {
             } } }
             return true
         }
-        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false) -> Bool {
+        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world) : automaticPillar(at:p,role:role,area:area,settings:s,world:world) else { return false }
+            guard let pillar=pinned ? placedPillar(at:p,settings:s,world:world)
+                : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world):nil) ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world) else { return false }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
             if !pinned && role != .anchor && !edits.moreSupports.contains(p) && ((flat && !hasRoom(pillar)) || (clear && !hasRoom(pillar,atAnyHeight:true))) { return false }
             guard points.insert(p,minimumDistance:distance) else { return false }
@@ -348,8 +349,11 @@ enum AdaptiveSupportPlanner {
             // Geometric, so a flat bottom gets the same supports however it is triangulated.
             let middle=(a+b)/2
             if flatFaces.contains(where:{ SupportGeometry.height(of:$0,x:middle.x,y:middle.y).map { abs($0-middle.z)<1e-4 } ?? false }) { continue }
-            let steps=max(Int((simd_distance(a,b)/s.spacing).rounded(.up)),1)
-            for i in 0...steps { add(a+(b-a)*(Double(i)/Double(steps)),role:.stabilization,distance:s.spacing/2) }
+            // Straight pillars right under the edge, inset from its ends. An even number of gaps puts the middle tip on the start anchor.
+            let length=simd_distance(a,b),inset=min(0.5,length/4),start=a+(b-a)*(inset/length),run=length-2*inset
+            var steps=max(2,2*Int((run/(2*lowestPointRing)).rounded()))
+            if steps>2 && run/Double(steps)<2*s.pillarRadius+0.3 { steps -= 2 }
+            for i in 0...steps { add(start+(b-a)*(run/length*Double(i)/Double(steps)),role:.stabilization,distance:min(1.5,run/Double(steps)*0.9),clear:true,straight:true) }
         }
 
         }
