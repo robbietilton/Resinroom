@@ -533,7 +533,8 @@ enum AdaptiveSupportPlanner {
             for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
                 routeAttempts += 1
                 let p=ordered[j].point
-                if add(p,role:.overhang,distance:ordered[j].downward>=0.98 ? flatDistance:0.02,flat:ordered[j].downward>=0.98) {
+                // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
+                if add(p,role:.overhang,distance:ordered[j].downward>=0.98 ? flatDistance:1,flat:ordered[j].downward>=0.98) {
                     try coverage.register(p,sample:j,isCancelled:isCancelled)
                     if coverage.counts[i]>0 {break}
                 }

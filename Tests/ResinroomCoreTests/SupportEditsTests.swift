@@ -602,6 +602,8 @@ final class SupportEditsTests: XCTestCase {
             let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
             let shafts = plan.shafts.filter { !$0.onPart }
             XCTAssertEqual(Set(shafts.compactMap(\.shaftRadius)),[plan.settings.pillarRadius],"\(preset)")
+            let tips = plan.pillars.map(\.contactPoint)
+            for (i,a) in tips.enumerated() { for b in tips[(i+1)...] { XCTAssertGreaterThanOrEqual(simd_distance(a,b),0.99,"Tips never print as one: \(preset)") } }
             for (i,a) in shafts.enumerated() { for b in shafts[(i+1)...] {
                 XCTAssertGreaterThanOrEqual(hypot(a.x-b.x,a.y-b.y),2*plan.settings.pillarRadius,"\(preset) \(rotation)")
             } }
