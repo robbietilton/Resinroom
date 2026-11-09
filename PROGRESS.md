@@ -2298,3 +2298,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-08 (Claude): The header printer selector looks the same chosen or empty apart from the yellow: printer icon, 13 pt name, chevron, matching the resin selector.
 - 2026-11-08 (Claude): The chosen resin in the header is full brightness, matching the printer selector.
 - 2026-11-08 (Claude): A new project starts with the last resin chosen (`lastResin` default); saved projects keep their own. The temporary debug switcher has "No printer, no resin", which clears the current resin; the remembered one returns next launch.
+- 2026-11-08 (Claude): Support defaults changed after comparing with Photon Workshop and PreForm on a 30 mm cube: tip length 2.0 mm (was 1.2), pad-to-part gap 4.5 mm (was 5), so 5.5 mm total height below the part. Applies to all presets; not yet print tested. Tests that pinned the old 6 mm lift were updated.

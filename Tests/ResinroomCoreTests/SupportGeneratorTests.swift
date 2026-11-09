@@ -51,7 +51,7 @@ final class SupportGeneratorTests: XCTestCase {
 
     func testFlatBottomIsCoveredByPillarsToThePad() throws {
         let plan = try SLASupports.plan([try box([30, 20, 4])], settings: s, thickness: 0.05)
-        XCTAssertEqual(plan.lift, 6) // 1 mm pad + 5 mm elevation.
+        XCTAssertEqual(plan.lift, 5.5) // 1 mm pad + 4.5 mm elevation.
         XCTAssertTrue((40...120).contains(plan.pillars.count), "\(plan.pillars.count) pillars")
         XCTAssertTrue(plan.pillars.allSatisfy { !$0.onPart && $0.bottom == s.padThickness && abs(($0.contactZ ?? $0.top) - plan.lift) < 1e-9 })
         XCTAssertTrue(plan.pillars.allSatisfy { abs($0.x) <= 15.01 && abs($0.y) <= 10.01 })
@@ -94,7 +94,7 @@ final class SupportGeneratorTests: XCTestCase {
         var settings = s; settings.spacing = 6
         let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([try box([20, 12, 4])], template: template,
                                                                                        settings: settings, antialias: false)))
-        XCTAssertEqual(file.layers.count, 20) // (4 mm part + 6 mm lift) / 0.5 mm.
+        XCTAssertEqual(file.layers.count, 19) // (4 mm part + 5.5 mm lift) / 0.5 mm.
         let pad = try file.layer(0).litPixels, pillars = try file.layer(5).litPixels, part = try file.layer(15).litPixels
         XCTAssertGreaterThan(pad, 20 * 12)          // Pad discs reach past the part's footprint.
         XCTAssertGreaterThan(pillars, 0); XCTAssertLessThan(pillars, 20 * 12 / 2) // Thin pillars only.

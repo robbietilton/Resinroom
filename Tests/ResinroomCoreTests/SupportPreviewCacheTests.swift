@@ -200,7 +200,7 @@ final class SupportPreviewCacheTests: XCTestCase {
         var objects = parts()
         let settings = SLASupports.Settings()
         let baseline = SupportPreviewCache.lift(objects:objects,enabled:true,settings:settings)
-        XCTAssertEqual(baseline,6)
+        XCTAssertEqual(baseline,5.5)
         objects[1].isVisible = false
         XCTAssertEqual(SupportPreviewCache.lift(objects:objects,enabled:true,settings:settings),baseline)
         XCTAssertEqual(SupportPreviewCache.lift(objects:objects,enabled:false,settings:settings),0)

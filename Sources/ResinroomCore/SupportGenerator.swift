@@ -12,13 +12,13 @@ public enum SLASupports {
         public var reinforcedPillarScale = 1.4
         public var maximumPillarRadius: Double { min(2,pillarRadius*reinforcedPillarScale) }
         public var padRadius: Double { max(maximumPillarRadius+padMargin,spacing*0.75) }
-        public var elevation = 5.0      // mm between the pad top and the part's lowest point
+        public var elevation = 4.5      // mm between the pad top and the part's lowest point
         public var padThickness = 1.0   // mm
         public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.5   // mm
         public var tipRadius = 0.2      // mm where a tip touches the part
-        public var tipLength = 1.2      // mm of cone at each contact
+        public var tipLength = 2.0      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
         /// Largest-layer area each mm² of tip contact may carry. A provisional target until calibrated by prints.

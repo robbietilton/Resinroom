@@ -44,7 +44,7 @@ final class ObjectSupportsTests: XCTestCase {
         let objects = [a, b, c], lift = SupportScene.lift(objects: objects, defaults: defaults)
         let display = SupportScene.displayObjects(objects, defaults: defaults)
         XCTAssertEqual(lift, 11)
-        for (object, expected) in zip(display, [6.0, 11.0, 0.0]) {
+        for (object, expected) in zip(display, [5.5, 11.0, 0.0]) {
             XCTAssertEqual(Double(object.worldBounds.minimum.z) + lift, expected, accuracy: 0.0001)
         }
         let plate = try PlateSlice(objects: objects, thickness: 0.1, supports: defaults, width: 223, height: 126)
@@ -103,7 +103,7 @@ final class ObjectSupportsTests: XCTestCase {
         let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports(objects, template: template, settings: nil, antialias: false)))
         XCTAssertEqual(file.layers.count, 38)
         // Independent physical coordinates verify the shared-origin conversion across every exported layer.
-        a.transform.position.z += 6; b.transform.position.z += 11
+        a.transform.position.z += 5.5; b.transform.position.z += 11
         let physical = try MeshSlicer(objects: [a,b,c])
         let children = try [SLASupports.plan([objects[0]], settings: light, thickness: 0.5),
                             SLASupports.plan([objects[1]], settings: tall, thickness: 0.5)]
