@@ -80,6 +80,69 @@ enum AdaptiveSupportPlanner {
     static let minimumTipLean=10.0 * .pi/180
     /// A support the user placed: the tip leans toward the surface, as far as is printable and clear of the
     /// part, so it can reach sloped faces and side walls. A surface that faces up can't take one.
+    /// Samples for an evenly spaced row about half a millimetre inside the edge of each near-flat face. Tilted and small
+    /// faces get none: they're already reached by ordinary coverage.
+    static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing:Double) -> [Int] {
+        struct Key:Hashable { let x,y,patch:Int }
+        var cells:[Key:Int]=[:]
+        for i in points.indices where downward[i]>=0.98 {
+            cells[Key(x:Int((points[i].x/pitch).rounded()),y:Int((points[i].y/pitch).rounded()),patch:patches[i])]=i
+        }
+        let sides=[(1,0),(-1,0),(0,1),(0,-1)]
+        func neighbour(_ k:Key,_ d:(Int,Int)) -> Key? {
+            let n=Key(x:k.x+d.0,y:k.y+d.1,patch:k.patch)
+            guard let a=cells[k],let b=cells[n],abs(points[a].z-points[b].z)<=pitch else {return nil}
+            return n
+        }
+        // Each connected face, flood filled, with the distance of every cell from its edge.
+        var seen=Set<Key>(),row:[Int]=[]
+        let inset=max(1,Int((0.5/pitch).rounded()))
+        for start in cells.keys.sorted(by:{($0.patch,$0.y,$0.x)<($1.patch,$1.y,$1.x)}) where !seen.contains(start) {
+            seen.insert(start)
+            var face=[start],head=0
+            while head<face.count {
+                let k=face[head];head += 1
+                for d in sides { if let n=neighbour(k,d),seen.insert(n).inserted {face.append(n)} }
+            }
+            guard Double(face.count)*pitch*pitch>=pow(spacing*3,2) else {continue}
+            var depth:[Key:Int]=[:],layer=face.filter {k in sides.contains {neighbour(k,$0)==nil}}
+            for k in layer {depth[k]=0}
+            var level=0
+            while level<inset {
+                var next:[Key]=[]
+                for k in layer { for d in sides { if let n=neighbour(k,d),depth[n]==nil {depth[n]=level+1;next.append(n)} } }
+                layer=next;level += 1
+            }
+            // Walk each ring cell to cell, then pick evenly spaced points along it.
+            var remaining=Set(layer)
+            while let first=remaining.min(by:{($0.x+$0.y,$0.x)<($1.x+$1.y,$1.x)}) {
+                remaining.remove(first)
+                var chain=[first]
+                while let last=chain.last {
+                    var best:Key?,bestDistance=Int.max
+                    for dx in -3...3 { for dy in -3...3 {
+                        let n=Key(x:last.x+dx,y:last.y+dy,patch:last.patch),distance=dx*dx+dy*dy
+                        if remaining.contains(n),distance<bestDistance || (distance==bestDistance && (n.x,n.y)<(best!.x,best!.y)) {best=n;bestDistance=distance}
+                    } }
+                    guard let next=best else {break}
+                    remaining.remove(next);chain.append(next)
+                }
+                let path=chain.map {points[cells[$0]!]}
+                var along=[0.0]
+                for (a,b) in zip(path,path.dropFirst()) {along.append(along.last!+simd_distance(a,b))}
+                let closing=simd_distance(path[0],path[path.count-1]),total=along.last!+closing
+                guard total>=spacing*2 else {continue}
+                let count=Int((total/spacing).rounded())
+                var j=0
+                for n in 0..<count {
+                    let target=total*Double(n)/Double(count)
+                    while j<along.count-1 && along[j+1]<=target {j += 1}
+                    row.append(cells[chain[j]]!)
+                }
+            }
+        }
+        return row
+    }
     static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry,thickness:Double) -> SLASupports.Pillar? {
         guard let normal=world.surfaceNormal(near:p),normal.z<=0.05 else { return nil }
         return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world,thickness:thickness)
@@ -323,6 +386,14 @@ enum AdaptiveSupportPlanner {
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}
+        // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. A hand edit keeps what's there.
+        if base == nil {
+            let row=perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
+                                 pitch:samplePitch,spacing:min(3,s.spacing))
+            for index in row where add(ordered[index].point,role:.stabilization,distance:0.02) {
+                try coverage.register(ordered[index].point,sample:index,isCancelled:isCancelled)
+            }
+        }
         try coverage.fill(isCancelled:isCancelled) { index in
             let p=ordered[index].point,demand=analysis.demand(at:p)
             let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}

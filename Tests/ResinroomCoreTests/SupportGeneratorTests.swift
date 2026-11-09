@@ -250,6 +250,20 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertEqual(SupportRaft.closingHoles([SIMD2(0, 0), SIMD2(10, 0)], radius: r).count, 2)
     }
 
+    func testFlatFaceGetsAnEvenRowOfTipsAlongItsEdge() throws {
+        let block = try box([30, 30, 10])
+        let plan = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
+        let b = block.worldBounds
+        func edge(_ p: SIMD3<Double>) -> Double {
+            min(p.x - Double(b.minimum.x), Double(b.maximum.x) - p.x, p.y - Double(b.minimum.y), Double(b.maximum.y) - p.y)
+        }
+        let row = plan.pillars.filter { !$0.isTrunk && edge($0.contactPoint) < 1.2 }
+        XCTAssertGreaterThanOrEqual(row.count, 34, "About 116 mm of ring at 3 mm spacing")
+        // Along one side, neighbours are evenly spaced.
+        let side = row.filter { $0.contactPoint.y - Double(b.minimum.y) < 1.2 }.map(\.contactPoint.x).sorted()
+        let gaps = zip(side, side.dropFirst()).map { $1 - $0 }
+        XCTAssertLessThan(gaps.max()!, 4.5)
+    }
     func testLightKeepsEveryPillarThinWhileHeavierLevelsStrengthenThem() throws {
         let block = try box([30, 20, 40])
         let light = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
