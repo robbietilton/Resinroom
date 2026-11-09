@@ -100,7 +100,7 @@ public enum AutoPreparer {
         }
         if let tiltedLayout,!candidates.contains(where:{ $0.map(\.transform)==tiltedLayout.map(\.transform) }) { candidates.append(tiltedLayout) }
         var prepared:([SceneObject],SLASupports.Plan)?
-        var bestScore=Double.infinity,bestLeavesWarning=false
+        var bestScore=Double.infinity,bestWarnings=Int.max
         let modelVolume = max(1, try objects.reduce(0.0) { total, object in
             let volume = try PrintEstimate.enclosedMillimetresCubed(object.mesh, checkCancellation: check)
             return total + volume * Double(abs(simd_determinant(object.transform.matrix))) / 1000
@@ -109,35 +109,55 @@ public enum AutoPreparer {
         var bestHasCoverage=false,completeLayouts=0
         // Joint orientation/support feasibility: a fitting rectangle alone is not
         // enough. Try the next scored layout if its starts cannot be supported.
-        for (index,objects) in candidates.enumerated() {
+        func consider(_ objects:[SceneObject],quality:Double,label:String) throws {
             try check()
-            progress("Generating adaptive supports · layout \(index+1)/\(candidates.count)…")
+            progress(label)
             do {
                 let plan=try SLASupports.plan(objects,settings:settings,thickness:thickness,
                                              isCancelled:{ isCancelled() || Task.isCancelled })
                 try check()
                 if (plan.diagnostics?.unresolvedStarts ?? 0)>0 {
                     lastFailure="\(plan.diagnostics!.unresolvedStarts) starts could not be supported in a candidate layout."
-                    continue
+                    return
                 }
-                if plan.pillars.isEmpty { lastFailure="No support contacts were found.";continue }
-                let quality=Double(rankedLayouts.first { $0.objects.map(\.transform)==objects.map(\.transform) }!.score)
+                if plan.pillars.isEmpty { lastFailure="No support contacts were found.";return }
                 let gaps=plan.diagnostics?.unresolvedSurfaceRegions ?? 0
                 let complete=gaps==0
                 // Full sampled coverage wins. If straight-shaft routing cannot
                 // reach every region, retain the best explicitly flagged layout
                 // rather than silently claiming that it is print-ready.
-                // An orientation that leaves the "large area starts at once" warning is one the user would have to fix themselves.
-                let suddenArea=(plan.diagnostics?.largestFlatStep ?? 0)>SupportReport.largeFlatLayer ? 1.5:0.0
-                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)+0.25*log1p(Double(gaps))+suddenArea
-                if (complete && !bestHasCoverage) || (complete==bestHasCoverage && score<bestScore) {
-                    bestHasCoverage=complete;bestScore=score;prepared=(objects,plan);bestLeavesWarning=suddenArea>0
+                // After that, a layout with nothing left to warn about beats one the user would have to fix themselves:
+                // a large area starting at once, or a hollow that traps resin.
+                let suddenArea=(plan.diagnostics?.largestFlatStep ?? 0)>SupportReport.largeFlatLayer ? 1:0
+                let warnings=suddenArea+(plan.diagnostics?.cupPoints.count ?? 0)
+                let score=quality+0.8*log1p(SLASupports.volume(plan)/modelVolume)+0.25*log1p(Double(gaps))
+                if (complete && !bestHasCoverage) || (complete==bestHasCoverage && (warnings,score)<(bestWarnings,bestScore)) {
+                    bestHasCoverage=complete;bestScore=score;prepared=(objects,plan);bestWarnings=warnings
                 }
                 if complete {completeLayouts += 1}
-                // Three good layouts are enough, unless the best still leaves that warning.
-                if completeLayouts>=3 && !bestLeavesWarning { break }
             } catch is CancellationError { throw CancellationError() }
             catch { lastFailure=error.localizedDescription }
+        }
+        func quality(_ objects:[SceneObject]) -> Double {
+            Double(rankedLayouts.first { $0.objects.map(\.transform)==objects.map(\.transform) }?.score ?? 0)
+        }
+        for (index,objects) in candidates.enumerated() {
+            try consider(objects,quality:quality(objects),label:"Generating adaptive supports · layout \(index+1)/\(candidates.count)…")
+            // Three good layouts are enough, unless the best still leaves a warning.
+            if completeLayouts>=3 && bestWarnings==0 { break }
+        }
+        // Still a warning: turn each layout over and try again. A hollow that traps resin one way up usually drains the
+        // other, and turning a part over about its own middle keeps the space it takes on the plate.
+        if prepared == nil || bestWarnings>0 {
+            let turned=candidates.prefix(5).map { layout in layout.map { object -> SceneObject in
+                var copy=object
+                copy.transform=object.transform.rotated(by:simd_quatf(angle:.pi,axis:[1,0,0]),about:object.worldBounds.center)
+                copy.dropToPlate()
+                return copy
+            } }
+            for (index,objects) in turned.enumerated() where bestWarnings>0 || prepared == nil {
+                try consider(objects,quality:quality(candidates[index]),label:"Trying layout \(index+1) turned over…")
+            }
         }
         guard let (arranged,plan)=prepared else {
             throw ModelError.invalid("Adaptive preparation could not find a supportable layout. \(lastFailure) Inspect the model or try a manual orientation. Your plate has not been changed.")

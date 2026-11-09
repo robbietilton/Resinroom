@@ -11,6 +11,8 @@ enum SupportRaft {
     }
     struct Piece: Sendable {
         let centers: [SIMD2<Double>]
+        /// Narrower discs that make up the strips between cutouts.
+        var web: [SIMD2<Double>] = []
         let edges: [Edge]
         let pivot: SIMD2<Double>
         let bottomScale: Double
@@ -30,6 +32,9 @@ enum SupportRaft {
                 return piece.centers.map {
                     let p = piece.pivot+($0-piece.pivot)*scale
                     return MeshSlicer.Disc(x: p.x,y: p.y,r: radius*scale)
+                }+piece.web.map {
+                    let p = piece.pivot+($0-piece.pivot)*scale
+                    return MeshSlicer.Disc(x: p.x,y: p.y,r: SupportRaft.webWidth/2*scale)
                 }
             }
         }
@@ -45,8 +50,9 @@ enum SupportRaft {
         }
     }
     /// One clean slab under all the pillars. The outline is worked out on a half-millimetre grid: every pillar gets its
-    /// margin, gaps and notches narrower than twice `closing` are filled in, small enclosed holes are filled, and the edge
-    /// is then straightened into a few long runs with rounded corners. Large openings stay open to save resin.
+    /// margin, gaps and notches narrower than twice `closing` are filled in, enclosed openings are filled, and the edge
+    /// is then straightened into a few long runs with rounded corners. Wherever there's room away from the pillars and the
+    /// edge, six-sided cutouts save resin and give a scraper somewhere to start.
     static func layout(centers: [SIMD2<Double>],radius: Double,height: Double,pillarRadius: Double,beveled: Bool,
                        isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
         guard let first = centers.first, radius > 0 else { return Layout(pieces: [],radius: radius,height: height) }
@@ -64,11 +70,12 @@ enum SupportRaft {
             seeds[i] = true; homes.append(i)
         }
         // Pillar margins grown and shrunk back by `closing`: the same shape with its gaps and notches filled.
-        let grown = distances(from: seeds,width: width,rows: rows).map { $0 <= cells(radius+closing) }
+        let toPillar = distances(from: seeds,width: width,rows: rows)
+        let grown = toPillar.map { $0 <= cells(radius+closing) }
         try check()
         var slab = distances(from: grown.map { !$0 },width: width,rows: rows).map { $0 > cells(closing) }
         try check()
-        // Small enclosed holes are filled. Anything reachable from the outside, or big enough to be worth the resin, stays open.
+        // Enclosed openings are filled, so the base is one piece all the way across. Only what's reachable from outside stays open.
         var state = slab.map { UInt8($0 ? 1:0) } // 0 open, 1 slab, 2 visited.
         func flood(_ start: Int) -> [Int] {
             var found = [start], head = 0; state[start] = 2
@@ -83,12 +90,13 @@ enum SupportRaft {
         _ = flood(0)
         for i in state.indices where state[i] == 0 {
             let hole = flood(i)
-            if Double(hole.count)*pitch*pitch < smallestOpening { for j in hole { slab[j] = true } }
+            for j in hole { slab[j] = true }
         }
         try check()
         // Where disc centres may go: the slab pulled in by a disc's radius. `straightening` is given back so that
         // straightening the edge never leaves a pillar with less than its margin.
-        var core = distances(from: slab.map { !$0 },width: width,rows: rows).map { $0 > cells(radius-straightening) }
+        let inward = distances(from: slab.map { !$0 },width: width,rows: rows)
+        var core = inward.map { $0 > cells(radius-straightening) }
         for i in homes { core[i] = true }
         try check()
         // Each connected part of the core is one piece. Its outline is traced along cell edges with the piece on the left.
@@ -139,11 +147,40 @@ enum SupportRaft {
         }
         var owned = [[SIMD2<Double>]](repeating: [],count: count)
         for (c,home) in zip(distinct,homes) { owned[label[home]].append(c) }
+        // Cutouts sit on a honeycomb. One is kept only with solid base all round it: clear of the edge and of every pillar's footing.
+        let across = cutoutPitch/2-webWidth/2, corner = across/cos(Double.pi/6), rowStep = cutoutPitch*sqrt(3)/2
+        func place(_ i: Int,_ j: Int) -> SIMD2<Double> { low+SIMD2((Double(i)+(j.isMultiple(of: 2) ? 0:0.5))*cutoutPitch,Double(j)*rowStep) }
+        func cell(_ p: SIMD2<Double>) -> Int? {
+            let x = Int(((p.x-low.x)/pitch).rounded()), y = Int(((p.y-low.y)/pitch).rounded())
+            return x >= 0 && y >= 0 && x < width && y < rows ? y*width+x : nil
+        }
+        var cutouts = [[SIMD2<Int>]](repeating: [],count: count), isCutout = Set<SIMD2<Int>>()
+        if radius >= 2 {
+            for j in 0...Int((high.y-low.y)/rowStep) { for i in 0...Int((high.x-low.x)/cutoutPitch) {
+                guard let at = cell(place(i,j)),label[at] >= 0,inward[at] >= cells(radius+corner+1),
+                      toPillar[at] >= cells(corner+pillarRadius+1.5) else { continue }
+                cutouts[label[at]].append(SIMD2(i,j)); isCutout.insert(SIMD2(i,j))
+            } }
+        }
+        /// How far `p` is outside the nearest kept cutout's six edges. Negative inside one.
+        func clearance(_ p: SIMD2<Double>,except skip: SIMD2<Int>? = nil) -> Double {
+            let j0 = Int(((p.y-low.y)/rowStep).rounded())
+            var least = Double.infinity
+            for j in j0-2...j0+2 {
+                let i0 = Int(((p.x-low.x)/cutoutPitch-(j.isMultiple(of: 2) ? 0:0.5)).rounded())
+                for i in i0-2...i0+2 where isCutout.contains(SIMD2(i,j)) && SIMD2(i,j) != skip {
+                    let v = p-place(i,j)
+                    let d = (0..<3).map { k -> Double in let a = Double(k) * .pi/3; return abs(v.x*cos(a)+v.y*sin(a)) }.max()!-across
+                    least = min(least,d)
+                }
+            }
+            return least
+        }
         // Gentle outward flare, capped at 0.6 mm per side, and a broad footing under
         // each stem. Cap the contraction at 20% for tiny/disconnected pads.
         let inset = beveled ? max(0,min(0.6,height*0.6,(radius-pillarRadius-0.4)/sqrt(2))) : 0
         var pieces: [Piece] = []
-        for (outline,pillars) in zip(loops,owned) where !outline.isEmpty {
+        for (index,(outline,pillars)) in zip(loops,owned).enumerated() where !outline.isEmpty {
             try check()
             // A pillar on its own stands on a plain round foot.
             if pillars.count == 1 {
@@ -153,7 +190,29 @@ enum SupportRaft {
                 continue
             }
             // Discs along every edge, close enough to read as a straight line, and a lattice of them across the middle.
-            var discs = pillars
+            var discs = pillars, web: [SIMD2<Double>] = [], taken = Set<SIMD2<Int>>()
+            let holes = cutouts[index]
+            for id in holes {
+                let c = place(id.x,id.y)
+                for k in 0..<6 {
+                    let a = Double.pi/6+Double(k) * .pi/3, b = a+Double.pi/3
+                    // The strip between this cutout and the next: narrow discs along the line halfway between them.
+                    let far = cutoutPitch/sqrt(3), p = c+SIMD2(cos(a),sin(a))*far, q = c+SIMD2(cos(b),sin(b))*far
+                    let steps = max(1,Int(ceil(simd_distance(p,q)/(webWidth*0.25))))
+                    for m in 0...steps {
+                        let at = p+(q-p)*(Double(m)/Double(steps))
+                        if taken.insert(SIMD2(Int((at.x*20).rounded()),Int((at.y*20).rounded()))).inserted { web.append(at) }
+                    }
+                    // Solid base right up to its edge everywhere else: full discs just touching it, unless they'd reach into a neighbour.
+                    let near = (across+radius)/cos(Double.pi/6), u = c+SIMD2(cos(a),sin(a))*near, v = c+SIMD2(cos(b),sin(b))*near
+                    let count = max(1,Int(ceil(simd_distance(u,v)/(radius*0.3))))
+                    for m in 0..<count {
+                        let at = u+(v-u)*(Double(m)/Double(count))
+                        guard let i = cell(at),inward[i] >= cells(radius),clearance(at,except: id) >= radius else { continue }
+                        discs.append(at)
+                    }
+                }
+            }
             for loop in outline {
                 for (a,b) in zip(loop,loop.dropFirst()+[loop[0]]) {
                     let count = max(1,Int(ceil(simd_distance(a,b)/(radius*0.15))))
@@ -172,21 +231,29 @@ enum SupportRaft {
                 crossings.sort()
                 for pair in stride(from: 0,to: crossings.count-1,by: 2) {
                     var x = (crossings[pair]/radius).rounded(.up)*radius
-                    while x < crossings[pair+1] { discs.append(SIMD2(x,y)); x += radius }
+                    while x < crossings[pair+1] { if clearance(SIMD2(x,y)) >= radius { discs.append(SIMD2(x,y)) }; x += radius }
                 }
                 y += radius
             }
-            let edges = try boundary(outline: outline,radius: radius)
+            var edges = try boundary(outline: outline,radius: radius)
             let pivot = (from+to)/2, extent = max((to.x-from.x)/2,(to.y-from.y)/2)+radius
-            let area = abs(edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2
-            pieces.append(Piece(centers: discs,edges: edges,pivot: pivot,bottomScale: max(0.8,1-inset/extent),area: area))
+            let signed = edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y }/2
+            // Each cutout's six edges run the opposite way round to the outside edge, which is what marks it as an opening.
+            for id in holes {
+                let c = place(id.x,id.y)
+                let corners = (0..<6).map { k -> SIMD2<Double> in let a = Double.pi/6+Double(signed > 0 ? -k:k) * .pi/3; return c+SIMD2(cos(a),sin(a))*corner }
+                for k in 0..<6 { edges.append(Edge(a: corners[k],b: corners[(k+1)%6])) }
+            }
+            let area = abs(signed)-Double(holes.count)*2*sqrt(3)*across*across
+            pieces.append(Piece(centers: discs,web: web,edges: edges,pivot: pivot,bottomScale: max(0.8,1-inset/extent),area: area))
         }
         return Layout(pieces: pieces,radius: radius,height: height)
     }
     /// Gaps and notches narrower than twice this are filled in, in mm.
     static let closing = 10.0
-    /// Enclosed openings smaller than this are filled in, in mm².
-    static let smallestOpening = 300.0
+    /// Cutouts are this far apart, centre to centre, with a strip of base this wide left between them, in mm.
+    static let cutoutPitch = 10.0
+    static let webWidth = 2.0
     /// How far the straightened edge may stray from the exact outline, in mm.
     static let straightening = 0.6
     /// Squared distance, in cells, from every cell to the nearest seed (Felzenszwalb and Huttenlocher's exact transform).
