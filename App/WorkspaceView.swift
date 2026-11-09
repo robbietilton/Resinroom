@@ -2277,10 +2277,6 @@ struct SupportSettingsView: View {
                 if workspace.tool == .supports {
                     SupportToolPanel(workspace: workspace)
                 }
-                if !workspace.supportPlanning, let message = workspace.supportMessage {
-                    Text(message).interfaceFont(11).foregroundStyle(AppTheme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
             .font(.caption)
         }

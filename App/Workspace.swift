@@ -346,6 +346,8 @@ final class Workspace: ObservableObject {
     }
     @Published private(set) var supportMessage: String?
     var supportPlanning: Bool { supportMessage == "Planning supports…" }
+    /// Why supports couldn't be planned. Mid-drag a part can pass through the plate, so that doesn't count until it's let go.
+    var supportProblem: String? { supportPlanning || interactionStart != nil ? nil : supportMessage }
     private var supportWork: DispatchWorkItem?
     private var supportGeneration = UUID()
     private struct HistoryState {

@@ -33,6 +33,10 @@ enum PlateChecks {
         if !workspace.onPlateObjects.isEmpty, preview.matches(workspace.plateRevision), let error = preview.plateError {
             result.append(.init(id: "plate", kind: .plate, title: "Can't slice this plate", advice: error, isError: true))
         }
+        if let problem = workspace.supportProblem {
+            result.append(.init(id: "supports-failed", kind: .part, title: "Supports couldn't be planned", advice: problem, isError: true,
+                                part: workspace.visibleObjects.first { $0.supports?.enabled == true }?.id))
+        }
         for object in workspace.visibleObjects {
             var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
             if !Workspace.isOnPlate(object) {
