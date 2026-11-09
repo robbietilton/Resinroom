@@ -110,6 +110,14 @@ struct AdaptiveSurfaceCoverage {
         influences.append(influence)
         for i in influence {counts[i] += 1}
     }
+    /// Visits samples in `order` and offers each one that nothing reaches yet. Given print order, that puts a tip where
+    /// the part first needs one and the next a full reach along, so tips line up in rows that follow the part as it grows.
+    mutating func fill(inOrder order:[Int],isCancelled:@Sendable () -> Bool,add:(Int) throws -> Bool) throws {
+        for (step,i) in order.enumerated() where counts[i]==0 {
+            if step.isMultiple(of:256) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
+            if try add(i) {try register(samples[i].point,sample:i,isCancelled:isCancelled)}
+        }
+    }
     /// Lazy greedy set cover favors contacts that cover the most remaining
     /// witnesses, rather than marching dense rows across an already served face.
     mutating func fill(isCancelled:@Sendable () -> Bool,add:(Int) throws -> Bool) throws {

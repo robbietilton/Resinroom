@@ -259,10 +259,10 @@ enum AdaptiveSupportPlanner {
         try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
-        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.7,2*s.pillarRadius+0.3)
+        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.9,2*s.pillarRadius+0.3)
         // Tilted faces take tips further apart, easing in so a part tilted a degree or two isn't suddenly sparse.
         // Within a row they sit wider than the rows do going up, because each new row is what holds the layers above it.
-        let tiltedCover=max(cover,s.spacing*2.2),tiltedRise=2.0
+        let tiltedCover=max(cover,s.spacing*2.5),tiltedRise=2.0
         func tilt(_ downward:Double) -> Double { min(1,max(0,(0.98-downward)/0.13)) }
         func faceCover(_ downward:Double) -> Double { cover+(tiltedCover-cover)*tilt(downward) }
         func faceRise(_ downward:Double) -> Double { 1+(tiltedRise-1)*tilt(downward) }
@@ -508,7 +508,12 @@ enum AdaptiveSupportPlanner {
                 if add(c.point,role:.stabilization,distance:startSpacing,clear:true) { try coverage.register(c.point,sample:i,isCancelled:isCancelled) }
             }
         }
-        try coverage.fill(isCancelled:isCancelled) { index in
+        // In print order: lowest first, and along each height from one side to the other.
+        let printOrder=ordered.indices.sorted {a,b in
+            let p=ordered[a].point,q=ordered[b].point,pz=(p.z/0.2).rounded(.down),qz=(q.z/0.2).rounded(.down)
+            return (pz,p.y,p.x,a)<(qz,q.y,q.x,b)
+        }
+        try coverage.fill(inOrder:printOrder,isCancelled:isCancelled) { index in
             let p=ordered[index].point,demand=analysis.demand(at:p)
             let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
             let role:SLASupports.ContactRole

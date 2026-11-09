@@ -60,7 +60,7 @@ final class SupportGeneratorTests: XCTestCase {
         for x in stride(from: -14.9, through: 14.9, by: 0.5) { for y in stride(from: -9.9, through: 9.9, by: 0.5) {
             worst = max(worst, plan.pillars.map { hypot($0.x - x, $0.y - y) }.min()!)
         } }
-        XCTAssertLessThan(worst, max(s.spacing * 0.7, s.pillarRadius + s.pillarRadius + 0.3) + 0.4)
+        XCTAssertLessThan(worst, max(s.spacing * 0.9, s.pillarRadius + s.pillarRadius + 0.3) + 0.4)
     }
 
     func testOverhangsGetSupportsButTheStemDoesNot() throws {
@@ -321,7 +321,7 @@ final class SupportLoadTests: XCTestCase {
             let inner = plan.pillars.filter { $0.role == .overhang || $0.role == .reinforcement }
             XCTAssertFalse(inner.isEmpty, preset.rawValue)
             for (i, a) in inner.enumerated() { for b in inner[(i+1)...] {
-                XCTAssertGreaterThanOrEqual(simd_distance(a.contactPoint, b.contactPoint), min(settings.spacing * 2 / 3, max(settings.spacing * 0.7, 2 * settings.pillarRadius + 0.3) * 0.85) - 1e-6, preset.rawValue)
+                XCTAssertGreaterThanOrEqual(simd_distance(a.contactPoint, b.contactPoint), min(settings.spacing * 2 / 3, max(settings.spacing * 0.9, 2 * settings.pillarRadius + 0.3) * 0.85) - 1e-6, preset.rawValue)
             } }
         }
     }
