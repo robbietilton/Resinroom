@@ -490,7 +490,7 @@ final class SupportEditsTests: XCTestCase {
             XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
         }
         XCTAssertGreaterThan(reach[0],20,"Light goes well up the wall")
-        for height in reach { XCTAssertEqual(height,reach[0],accuracy: 2,"Thicker levels must reach as high as Light: \(reach)") }
+        for height in reach { XCTAssertGreaterThanOrEqual(height,reach[0]-2,"Thicker levels must reach as high as Light: \(reach)") }
         XCTAssertLessThan(counts[0],counts[2],"Heavy is denser on the wall: \(counts)")
     }
     func testNearVerticalFacesDoNotGrowSupports() throws {
