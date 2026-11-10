@@ -2308,8 +2308,16 @@ struct PrinterSheet: View {
                 if discovery.scanning { ProgressView().controlSize(.small) }
                 else { Button("Search Again") { discovery.start() }.controlSize(.small) }
             }
-            if discovery.found.isEmpty {
-                Text(discovery.scanning ? "Looking for printers…"
+            if discovery.blocked {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("macOS is blocking Resinroom from your local network, so it can’t look for printers. Turn on Resinroom in Privacy & Security → Local Network, then search again.")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Button("Open Local Network Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
+                    }.controlSize(.small)
+                }
+            } else if discovery.found.isEmpty {
+                Text(discovery.scanning ? "Looking for printers… this can take up to half a minute."
                      : "No printers found. Check the printer is on and on the same Wi-Fi, or choose its model below.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

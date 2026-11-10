@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 import ResinroomCore
 
 /// Finds printers on the local network so nobody has to type an IP.
@@ -19,20 +20,31 @@ final class PrinterDiscovery: ObservableObject {
 
     @Published private(set) var found: [Found] = []
     @Published private(set) var scanning = false
+    /// macOS refused this app local network access, so nothing could be reached.
+    @Published private(set) var blocked = false
     private var scan: Task<Void, Never>?
+    private static let log = Logger(subsystem: "com.robbietilton.Resinroom", category: "discovery")
 
     func start() {
-        scan?.cancel(); scanning = true
+        scan?.cancel(); scanning = true; blocked = false; found = []
         scan = Task {
             async let elegoo = Task.detached { Self.elegooQuery(to: Self.broadcastAddresses(), wait: 2) }.value
-            async let anycubic = Self.findP1s()
-            let printers = await elegoo.map(Self.describe) + anycubic
+            // Each P1 shows up as soon as it answers; a sweep of a large home network takes several seconds.
+            let sweep = await Self.findP1s { [weak self] printer in Task { @MainActor in self?.add([printer]) } }
+            let elegoos = await elegoo
             guard !Task.isCancelled else { return }
-            found = printers.sorted { ($0.model == nil ? 1 : 0, $0.name, $0.host) < ($1.model == nil ? 1 : 0, $1.name, $1.host) }
+            add(elegoos.map(Self.describe))
+            blocked = found.isEmpty && sweep.blocked
             scanning = false
+            Self.log.notice("Printer search: \(sweep.tried) addresses, \(sweep.answered) P1 answers, \(elegoos.count) Elegoo replies, errors \(sweep.errors, privacy: .public)")
         }
     }
     func stop() { scan?.cancel(); scan = nil; scanning = false }
+
+    private func add(_ printers: [Found]) {
+        let merged = found.filter { old in !printers.contains { $0.host == old.host } } + printers
+        found = merged.sorted { ($0.model == nil ? 1 : 0, $0.name, $0.host) < ($1.model == nil ? 1 : 0, $1.name, $1.host) }
+    }
 
     // MARK: Elegoo
 
@@ -89,35 +101,59 @@ final class PrinterDiscovery: ObservableObject {
 
     // MARK: Photon P1
 
-    private static func findP1s() async -> [Found] {
+    struct Sweep: Sendable { var tried = 0, answered = 0, blocked = false, errors: [String: Int] = [:] }
+
+    /// Asks every address on this Mac's network for a P1's `/info`, reporting each printer as it answers.
+    private static func findP1s(_ report: @escaping @Sendable (Found) -> Void) async -> Sweep {
         let hosts = localHosts()
-        guard !hosts.isEmpty else { return [] }
+        guard !hosts.isEmpty else { return Sweep() }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 1.5; configuration.urlCache = nil
         configuration.httpMaximumConnectionsPerHost = 1
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
-        return await withTaskGroup(of: Found?.self) { group in
-            var results: [Found] = [], next = 0
+        enum Outcome: Sendable { case printer(Found), other, failed(String) }
+        return await withTaskGroup(of: Outcome.self) { group in
+            var sweep = Sweep(tried: hosts.count), next = 0
             func add() {
                 guard next < hosts.count else { return }
                 let host = hosts[next]; next += 1
                 group.addTask {
-                    guard let url = URL(string: "http://\(host):\(AnycubicLAN.httpPort)/info"),
-                          let (data, _) = try? await session.data(from: url),
-                          let info = try? JSONDecoder().decode(AnycubicLAN.Info.self, from: data),
-                          let name = info.modelName, name.localizedCaseInsensitiveContains("Photon P1") else { return nil }
-                    return Found(host: host, model: .photonP1, name: name,
-                                 note: info.isLANMode ? nil : "Turn on LAN Mode on the printer to connect")
+                    guard let url = URL(string: "http://\(host):\(AnycubicLAN.httpPort)/info") else { return .other }
+                    let data: Data
+                    do { data = try await session.data(from: url).0 } catch { return .failed(describe(error)) }
+                    guard let info = try? JSONDecoder().decode(AnycubicLAN.Info.self, from: data),
+                          let name = info.modelName, name.localizedCaseInsensitiveContains("Photon P1") else { return .other }
+                    return .printer(Found(host: host, model: .photonP1, name: name,
+                                          note: info.isLANMode ? nil : "Turn on LAN Mode on the printer to connect"))
                 }
             }
-            for _ in 0..<64 { add() } // At most 64 at once.
-            for await result in group {
-                if let result { results.append(result) }
+            for _ in 0..<128 { add() } // At most 128 at once.
+            for await outcome in group {
+                switch outcome {
+                case .printer(let found): sweep.answered += 1; report(found)
+                case .failed(let kind): sweep.errors[kind, default: 0] += 1
+                case .other: break
+                }
                 add()
             }
-            return results
+            // Timeouts are normal (no device there). Local network refusals on (nearly) every address are not.
+            let refused = sweep.errors["refused by macOS", default: 0]
+            sweep.blocked = refused > 0 && refused * 10 >= hosts.count * 9
+            return sweep
         }
+    }
+
+    private nonisolated static func describe(_ error: Error) -> String {
+        let ns = error as NSError, underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        if ns.code == NSURLErrorTimedOut { return "timed out" }
+        if ns.code == NSURLErrorCannotConnectToHost { return "no service" }
+        // Local Network privacy shows up as "not connected" or a POSIX unreachable/permission error.
+        if ns.code == NSURLErrorNotConnectedToInternet
+            || [EHOSTUNREACH, ENETUNREACH, EPERM, EACCES].contains(Int32(underlying?.code ?? 0)) && underlying?.domain == NSPOSIXErrorDomain {
+            return "refused by macOS"
+        }
+        return "\(ns.domain) \(ns.code)"
     }
 
     /// Every other address on this Mac's IPv4 networks; a network bigger than 1,024 addresses is narrowed to the
