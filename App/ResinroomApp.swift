@@ -934,10 +934,15 @@ enum EditMenuCleanup {
                 MainActor.assumeIsolated { prune() }
             }
         }
-        // Removing inside the add notification would mutate the menu mid-insert, so do it on the next run loop
-        // turn, in every mode, including the one a menu runs in while it's open.
-        NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: nil) { _ in
+        // Take the new item off right away, before the open menu can draw it (waiting a run-loop turn showed it for a
+        // frame). Only the added item is removed here; a full tidy follows on the next turn, in menu-tracking mode too.
+        NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: nil) { note in
             MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu, menu === editMenu,
+                      let index = note.userInfo?["NSMenuItemIndex"] as? Int, menu.items.indices.contains(index) else { return }
+                // A separator added at the very end is the one macOS puts before its own items; ours never end the menu.
+                let item = menu.items[index]
+                if unwanted(item) || (item.isSeparatorItem && index == menu.numberOfItems - 1) { menu.removeItem(at: index) }
                 guard !pending else { return }
                 pending = true
                 RunLoop.main.perform(inModes: [.common, .eventTracking]) { MainActor.assumeIsolated { pending = false; prune() } }
@@ -949,9 +954,10 @@ enum EditMenuCleanup {
         titles.contains(item.title.lowercased()) || item.action.map { actions.contains(NSStringFromSelector($0)) } == true
     }
 
+    private static var editMenu: NSMenu? { NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu }
+
     private static func prune() {
-        guard let menu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu,
-              menu.items.contains(where: unwanted) else { return }
+        guard let menu = editMenu, menu.items.contains(where: unwanted) || menu.items.last?.isSeparatorItem == true else { return }
         for index in menu.items.indices.reversed() where unwanted(menu.items[index]) { menu.removeItem(at: index) }
         // Tidy separators left doubled or trailing by the removals.
         var index = menu.numberOfItems - 1
