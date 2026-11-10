@@ -1327,10 +1327,16 @@ private struct DialogActionButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(SurfaceButtonStyle(background: flat ? .clear : AppTheme.secondaryActionFill, cornerRadius: 9, selected: primary,
-                                        hoverBackground: destructive ? .red : flat ? AppTheme.controlPressed : AppTheme.secondaryActionHover, primary: primary))
+                                        hoverBackground: destructive ? .red : kind == .plain ? AppTheme.quietButtonOutline : AppTheme.secondaryActionHover,
+                                        primary: primary))
+        // Cancel is a faint outline at rest, so it reads as a button and stays inside the content edge. Hovering fills it.
+        .overlay {
+            if kind == .plain {
+                RoundedRectangle(cornerRadius: 9,style: .continuous).strokeBorder(AppTheme.quietButtonOutline,lineWidth: 1).allowsHitTesting(false)
+            }
+        }
         .onHover { hovering = $0 }
         .opacity(isEnabled ? 1 : 0.4)
-        .padding(.leading, kind == .plain ? -9 : 0) // Cancel's text lines up with the content; its hover backing reaches past it.
     }
 }
 

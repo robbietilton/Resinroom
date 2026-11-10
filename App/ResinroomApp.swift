@@ -162,6 +162,8 @@ enum AppTheme {
     static let controlPressed = surface(light: 210, dark: 51)
     static let controlSelection = surface(light: 190, dark: 74)
     static let controlTint = surface(light: 92, dark: 112)
+    /// The faint outline of a quiet button such as Cancel. Hovering fills it with the same grey.
+    static let quietButtonOutline = surface(light: 214, dark: 47)
     static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let value: CGFloat = (dark ? 27 : 184) / 255
