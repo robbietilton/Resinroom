@@ -46,6 +46,7 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertEqual(data["filepath"] as? String,"/") // The folder: the file's own path fails with code 113.
         XCTAssertEqual(data["filename"] as? String,"rr-a-plain.pp1"); XCTAssertEqual(data["modelname"] as? String,"rr-a-plain")
         XCTAssertEqual(data["md5"] as? String,"900150983cd24fb0d6963f7d28e17f72"); XCTAssertEqual(data["filesize"] as? Int,3)
+        XCTAssertEqual((data["task_settings"] as? [String:Int])?["autoTop"],1) // Lift the plate out of the vat when done.
     }
     func testInProgressCodesAreNotFailures() throws {
         func report(_ json: String) throws -> PrinterReport { try XCTUnwrap(PrinterReport.decode(Data(json.utf8))) }
