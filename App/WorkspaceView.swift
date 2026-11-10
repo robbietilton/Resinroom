@@ -2306,15 +2306,15 @@ struct SupportSettingsView: View {
                 Text("Mixed settings · Edits apply to the selected objects.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            field("Tip diameter", \.tipRadius, unit: "mm", scale: 2)
+            field("Tip diameter", \.tipRadius, unit: "mm", scale: 2, range: 0.2...0.8, step: 0.05)
                 .help("How wide each tip is where it touches the part.")
-            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2)
-            field("Spacing", \.spacing, unit: "mm")
+            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2, range: 0.8...2.5, step: 0.1)
+            field("Spacing", \.spacing, unit: "mm", range: 1.5...6, step: 0.1)
                 .help("How far apart supports are. The row along an edge is two thirds of this.")
-            field("Lift above base", \.elevation, unit: "mm")
-            field("Base thickness", \.padThickness, unit: "mm")
+            field("Lift above base", \.elevation, unit: "mm", range: 2...10, step: 0.5)
+            field("Base thickness", \.padThickness, unit: "mm", range: 0.3...3, step: 0.1)
                 .help("A thicker base comes off the plate in one piece. A thinner one uses less resin.")
-            field("Overhang angle", \.overhangAngle, unit: "°")
+            field("Overhang angle", \.overhangAngle, unit: "°", range: 30...70, step: 1)
                 .help("Downward faces up to this angle use full support density.")
             supportToggle("Share pillars", \.bundling)
                 .help("Lets nearby tall supports branch from one pillar.")
@@ -2376,7 +2376,8 @@ struct SupportSettingsView: View {
     private var groupDivider: some View {
         Rectangle().fill(AppTheme.propertySeparator).frame(height:1)
     }
-    private func field(_ label: String, _ path: WritableKeyPath<SLASupports.Settings, Double>, unit: String, scale: Double = 1) -> some View {
+    private func field(_ label: String, _ path: WritableKeyPath<SLASupports.Settings, Double>, unit: String, scale: Double = 1,
+                       range: ClosedRange<Double>, step: Double) -> some View {
         HStack {
             Text(label)
             Spacer(minLength: 12)
@@ -2387,30 +2388,85 @@ struct SupportSettingsView: View {
                                                    if mixed, value == workspace.editedSupportSettings[keyPath: path] * scale { return }
                                                    workspace.editSupportSettings { $0[keyPath: path] = value / scale }
                                                }),
-                               label: label,unit:unit,mixed:mixed)
+                               label: label,unit:unit,mixed:mixed,range:range,step:step)
         }
     }
 }
 
 
+/// A number you can drag or type. Dragging left or right moves it through its usual range, and the fill behind the number
+/// shows where it sits in that range; supports are replanned when you let go. Clicking turns it into an ordinary text
+/// field, which also takes values outside the range.
 private struct SupportNumberInput: View {
     @Binding var value: Double
     let label: String
     let unit: String
     var mixed = false
+    let range: ClosedRange<Double>
+    let step: Double
     @FocusState private var focused: Bool
+    @State private var editing = false
+    @State private var dragged: Double?
+    @State private var dragStart: Double?
+    @State private var hovering = false
+    private let width: CGFloat = 104
+    private var shown: Double { dragged ?? value }
+    private var fraction: CGFloat {
+        guard !mixed || dragged != nil else { return 0 }
+        return CGFloat(min(1,max(0,(shown-range.lowerBound)/(range.upperBound-range.lowerBound))))
+    }
     var body: some View {
         HStack(spacing:4) {
-            TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
-                .textFieldStyle(.plain).multilineTextAlignment(.trailing)
-                .foregroundStyle(mixed && !focused ? Color.clear : AppTheme.label).focused($focused).accessibilityLabel(label)
-                .overlay(alignment: .trailing) {
-                    if mixed && !focused { Text("Mixed").foregroundStyle(.secondary).allowsHitTesting(false) }
+            ZStack(alignment: .trailing) {
+                if editing {
+                    TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
+                        .textFieldStyle(.plain).multilineTextAlignment(.trailing)
+                        .foregroundStyle(AppTheme.label).focused($focused).accessibilityLabel(label)
+                        .onSubmit { editing = false }
+                } else if mixed && dragged == nil {
+                    Text("Mixed").foregroundStyle(.secondary)
+                } else {
+                    Text(shown,format:.number.precision(.fractionLength(0...2))).foregroundStyle(AppTheme.label).monospacedDigit()
                 }
+            }.frame(maxWidth: .infinity,alignment: .trailing)
             Text(unit).interfaceFont(10).foregroundStyle(.secondary)
                 .frame(width:20,alignment:.trailing).allowsHitTesting(false)
-        }.padding(.horizontal,8).frame(width:104,height:26)
-            .modifier(PanelInputSurface(focused:focused))
+        }.padding(.horizontal,8).frame(width:width,height:26)
+            .background(alignment: .leading) {
+                Rectangle().fill(AppTheme.label.opacity(0.1)).frame(width: width*fraction)
+                    .clipShape(RoundedRectangle(cornerRadius:7,style:.continuous).size(width: width,height: 26))
+                    .allowsHitTesting(false)
+            }
+            .modifier(PanelInputSurface(focused:editing && focused))
+            .contentShape(Rectangle())
+            .gesture(editing ? nil : DragGesture(minimumDistance: 3).onChanged { drag in
+                let start = dragStart ?? (mixed ? (range.lowerBound+range.upperBound)/2 : value)
+                dragStart = start
+                let moved = start+Double(drag.translation.width/width)*(range.upperBound-range.lowerBound)
+                dragged = min(range.upperBound,max(range.lowerBound,(moved/step).rounded()*step))
+            }.onEnded { _ in
+                if let dragged, dragged != value || mixed { value = dragged }
+                dragged = nil; dragStart = nil
+            })
+            .simultaneousGesture(editing ? nil : TapGesture().onEnded {
+                editing = true
+                DispatchQueue.main.async { focused = true }
+            })
+            .onChange(of: focused) { _, isFocused in if !isFocused { editing = false } }
+            .onHover { inside in
+                guard inside != hovering else { return }
+                hovering = inside
+                if inside && !editing { NSCursor.resizeLeftRight.push() } else if !inside { NSCursor.pop() }
+            }
+            .onDisappear { if hovering { NSCursor.pop(); hovering = false } }
+            .accessibilityElement(children: editing ? .contain : .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(mixed ? "Mixed" : "\(shown.formatted(.number.precision(.fractionLength(0...2)))) \(unit)")
+            .accessibilityAdjustableAction { direction in
+                guard !editing else { return }
+                let next = (mixed ? range.lowerBound : value)+(direction == .increment ? step : -step)
+                value = min(range.upperBound,max(range.lowerBound,(next/step).rounded()*step))
+            }
     }
 }
 
