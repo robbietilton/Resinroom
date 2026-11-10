@@ -1931,13 +1931,16 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         let objectColor = SIMD4<Float>(0.38,0.38,0.38,1)
+        // A selected part is a step lighter all over, so it stands out even when its outline is hidden or the plate is busy.
+        let selectedColor = SIMD4<Float>(0.52,0.52,0.52,1)
         let warmLight = AppTheme.isNerv
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
             var physical = object; physical.transform.position.z += plateDrop
-            let color: SIMD4<Float> = !BuildPlate.contains(physical.worldBounds) ? SIMD4(0.85,0.05,0.04,1) : objectColor
+            let offPlate = !BuildPlate.contains(physical.worldBounds)
+            let color: SIMD4<Float> = offPlate ? SIMD4(0.85,0.05,0.04,1) : selection.contains(object.id) ? selectedColor : objectColor
             let holes = holeCylinders[object.id]?.cylinders ?? []
-            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && color == objectColor)
+            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && !offPlate)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             // The cavity is only seen through a hole or an opening.
