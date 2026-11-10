@@ -313,7 +313,9 @@ final class PrinterLink: ObservableObject {
     private static func explain(_ error: Error) -> String {
         if let error = error as? ModelError { return error.localizedDescription }
         let ns = error as NSError, underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
-        let unreachable = [ns, underlying].contains { $0?.domain == NSPOSIXErrorDomain && $0?.code == Int(EHOSTUNREACH) }
+        // macOS reports a Local Network refusal as "not connected to the internet" or "host unreachable".
+        let unreachable = ns.code == NSURLErrorNotConnectedToInternet
+            || [ns, underlying].contains { $0?.domain == NSPOSIXErrorDomain && $0?.code == Int(EHOSTUNREACH) }
             || { if case .posix(.EHOSTUNREACH)? = error as? NWError { return true }; return false }()
         if unreachable { return "Can’t reach the printer. If it’s on, allow Resinroom in System Settings → Privacy & Security → Local Network." }
         if let code = (error as? URLError)?.code, [.timedOut, .cannotConnectToHost, .networkConnectionLost].contains(code) {
