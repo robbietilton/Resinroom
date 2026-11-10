@@ -127,6 +127,14 @@ public struct SupportPreviewCache {
               let placement = request.placement(from: entry.request, comparingEdits: false) else { return nil }
         return Entry(original: entry, placement: placement)
     }
+    /// The supports already showing for a part whose holes or hollow changed but which hasn't moved. They stay on screen
+    /// until the new plan is ready, so the supports don't blink off and back on.
+    public static func standIn(_ entry: Entry, for request: Request) -> Entry? {
+        guard entry.request.objects.map(\.id) == request.objects.map(\.id),
+              zip(entry.request.objects,request.objects).allSatisfy({ $0.transform == $1.transform && $0.mesh.id == $1.mesh.id }),
+              entry.request.settings == request.settings, entry.request.thickness == request.thickness else { return nil }
+        return entry
+    }
     public mutating func insert(_ entry: Entry) {
         if let id = entry.request.objects.first?.id { entries[id] = entry }
     }

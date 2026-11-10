@@ -931,11 +931,13 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    /// Finished plans, or for a group that's only waiting on a hand edit, what's already showing.
+    /// Finished plans, or for a group that's only waiting on a hand edit, or on new holes or a new hollow, what's
+    /// already showing.
     private func shownEntries(_ requests:[SupportPreviewCache.Request]) -> [SupportPreviewCache.Entry] {
         let current = supportEntries
         return requests.compactMap { request in
             supportCache.entry(for:request) ?? current.lazy.compactMap { SupportPreviewCache.carried($0,to:request) }.first
+                ?? current.lazy.compactMap { SupportPreviewCache.standIn($0,for:request) }.first
         }
     }
     private func presentSupports(_ entries:[SupportPreviewCache.Entry]) {
