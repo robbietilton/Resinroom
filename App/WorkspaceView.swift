@@ -2246,15 +2246,18 @@ struct SupportSettingsView: View {
                         .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
-                Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled },
-                                                 set: workspace.setEditedSupportsEnabled))
+                Toggle("Supports", isOn: Binding(get: { workspace.editedSupportsEnabled }, set: { on in
+                    // Turning supports off mid-edit drops what was being edited, as Cancel would, before switching off.
+                    if !on && workspace.tool == .supports { workspace.cancelSupportEdits() }
+                    workspace.setEditedSupportsEnabled(on)
+                }))
                     .labelsHidden()
                     .toggleStyle(NeutralSwitchStyle())
                     .controlSize(.mini)
             }
         } content: {
             VStack(alignment: .leading, spacing: 8) {
-                presetPicker.disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
+                presetPicker.modifier(DimWhenDisabled()).disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
                 groupDivider
                 // With Supports off there's nothing here to change, so the section folds away and fades. It opens again as
                 // it was once Supports is back on.
