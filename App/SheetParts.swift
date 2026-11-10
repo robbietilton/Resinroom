@@ -60,7 +60,7 @@ struct LocalNetworkToast: View {
             Image(systemName: "lock").interfaceFont(14).foregroundStyle(AppTheme.warning)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Resinroom needs Local Network access").interfaceFont(12)
-                Text("Turn on Resinroom in Local Network settings.\nIf it’s already on, turn it off and on again.")
+                Text("Turn on Resinroom in System Settings → Privacy & Security → Local Network.\nIf it’s already on, toggle it off and on again.")
                     .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
             }
             DialogActionButton(title: "System Settings", kind: .plain) {
@@ -78,17 +78,14 @@ struct LocalNetworkToast: View {
     }
 }
 
-/// Shows `LocalNetworkToast` while the printer status asks for it, for 10 s at most.
+/// Shows `LocalNetworkToast` while the printer status asks for it, with the slower (8 s) countdown the other toasts use.
 struct LocalNetworkToastHost: View {
     @ObservedObject var model: PrinterStatusModel
     var body: some View {
         if let help = model.localNetworkHelp {
             LocalNetworkToast { model.localNetworkHelp = nil }
+                .modifier(PreparationCountdown(duration: 8) { if model.localNetworkHelp == help { model.localNetworkHelp = nil } })
                 .id(help)
-                .task(id: help) {
-                    try? await Task.sleep(for: .seconds(10))
-                    if !Task.isCancelled, model.localNetworkHelp == help { model.localNetworkHelp = nil }
-                }
                 .transition(.opacity)
         }
     }

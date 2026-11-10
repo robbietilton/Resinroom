@@ -1199,7 +1199,7 @@ private struct PartCardLayout: Layout {
     }
 }
 
-private struct PreparationCountdown: ViewModifier {
+struct PreparationCountdown: ViewModifier {
     let duration: Double
     let onExpire: () -> Void
     @State private var remaining = 1.0
