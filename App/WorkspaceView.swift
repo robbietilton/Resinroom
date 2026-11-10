@@ -1403,13 +1403,14 @@ private struct PartStepsView: View {
     private func hollowSettings(_ part: SceneObject) -> some View {
         let hollow = part.adjustments.hollow ?? PartAdjustments.Hollow()
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Wall").interfaceFont(11)
-                Slider(value: Binding(get: { hollow.wall }, set: { value in
-                    workspace.editAdjustments(of: part.id) { $0.hollow?.wall = value }
-                }), in: 1...6, step: 0.5).controlSize(.small).labelsHidden()
-                Text("\(hollow.wall.formatted(.number.precision(.fractionLength(1)))) mm")
-                    .font(.system(size: 11, design: .monospaced)).monospacedDigit().frame(width: 52, alignment: .trailing)
+            // Dragging shows the new wall straight away and hollows the part once, on release.
+            HStack {
+                Text("Wall thickness")
+                Spacer(minLength: 12)
+                DragNumberField(value: Binding(get: { Double(hollow.wall) }, set: { value in
+                    guard value > 0 else { return }
+                    workspace.editAdjustments(of: part.id) { $0.hollow?.wall = Float(value) }
+                }), label: "Wall thickness", unit: "mm", range: 1...6, step: 0.5)
             }
             .disabled(part.adjustments.hollow?.enabled != true)
             if part.hollowIsPending || workspace.hollowCalculating && part.adjustments.hollow?.enabled == true {
@@ -1423,11 +1424,12 @@ private struct PartStepsView: View {
     private func holeSettings(_ part: SceneObject) -> some View {
         let enabled = part.adjustments.holes?.enabled == true
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Size").interfaceFont(11).foregroundStyle(.secondary)
-                Slider(value: $workspace.holeDiameter, in: 1...10, step: 0.5).controlSize(.small).labelsHidden()
-                Text("\(workspace.holeDiameter.formatted(.number.precision(.fractionLength(1)))) mm")
-                    .font(.system(size: 11, design: .monospaced)).monospacedDigit().frame(width: 52, alignment: .trailing)
+            HStack {
+                Text("Hole diameter")
+                Spacer(minLength: 12)
+                DragNumberField(value: Binding(get: { Double(workspace.holeDiameter) }, set: { value in
+                    if value > 0 { workspace.holeDiameter = Float(value) }
+                }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5)
             }
             .disabled(!enabled)
             if enabled, workspace.tool == .holes {
@@ -2382,7 +2384,7 @@ struct SupportSettingsView: View {
             Text(label)
             Spacer(minLength: 12)
             let mixed = workspace.supportValueIsMixed(path)
-            SupportNumberInput(value: Binding(get: { workspace.editedSupportSettings[keyPath: path] * scale },
+            DragNumberField(value: Binding(get: { workspace.editedSupportSettings[keyPath: path] * scale },
                                                set: { value in
                                                    // Leaving a Mixed field untouched must not flatten the objects' values.
                                                    if mixed, value == workspace.editedSupportSettings[keyPath: path] * scale { return }
@@ -2397,7 +2399,7 @@ struct SupportSettingsView: View {
 /// A number you can drag or type. Dragging left or right moves it through its usual range, and the fill behind the number
 /// shows where it sits in that range; supports are replanned when you let go. Clicking turns it into an ordinary text
 /// field, which also takes values outside the range.
-private struct SupportNumberInput: View {
+private struct DragNumberField: View {
     @Binding var value: Double
     let label: String
     let unit: String
