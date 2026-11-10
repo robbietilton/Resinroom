@@ -456,12 +456,24 @@ struct PrinterStatusPopover: View {
     }
 }
 
+/// Temporary: X-ray look for parts. Surface = glow of each wall (1 was the old crisp look), fill = how much
+/// thickness shading comes back (1 was the old soft look).
+enum XRayTuning {
+    static let surfaceKey = "debug.xraySurface", fillKey = "debug.xrayFill"
+    static let defaultSurface = 1.6, defaultFill = 0.3
+    static var surface: Double { UserDefaults.standard.object(forKey: surfaceKey) as? Double ?? defaultSurface }
+    static var fill: Double { UserDefaults.standard.object(forKey: fillKey) as? Double ?? defaultFill }
+}
+
 /// Temporary: picks a made-up printer state so every header and popover state can be reviewed without a printer.
 /// Lives at the bottom of Objects; delete once the design is settled.
 struct PrinterStateDebugSwitcher: View {
     @ObservedObject var model: PrinterStatusModel
     let clearResin: () -> Void
+    @AppStorage(XRayTuning.surfaceKey) private var surface = XRayTuning.defaultSurface
+    @AppStorage(XRayTuning.fillKey) private var fill = XRayTuning.defaultFill
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
             Image(systemName: "ladybug").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
             Picker("Printer state", selection: $model.debug) {
@@ -469,10 +481,22 @@ struct PrinterStateDebugSwitcher: View {
             }
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
         }
+        tuning("X-ray surface", $surface, 0...4, "Debug: how bright each wall glows in X-ray. 1 was the old crisp look.")
+        tuning("X-ray fill", $fill, 0...1, "Debug: how much soft thickness shading X-ray adds inside parts. 1 was the old soft look.")
+        }
 
         .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .help("Debug: preview printer states with made-up data. Nothing is sent to the printer.")
+    }
+    private func tuning(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ help: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title).interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).frame(width: 76, alignment: .leading)
+            Slider(value: value, in: range, step: 0.05).controlSize(.mini)
+            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(2)))).interfaceFont(11).monospacedDigit()
+                .foregroundStyle(AppTheme.secondaryLabel).frame(width: 30, alignment: .trailing)
+        }
+        .help(help)
     }
 }
 

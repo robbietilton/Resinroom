@@ -13,7 +13,7 @@ func draw(_ p:[SIMD3<Float>],_ idx:[UInt32],mu:Float=1,shell:Bool=false) -> XRay
     let vertices=p.map { Vertex(position:$0) }
     return .init(vertices:device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<Vertex>.stride)!,
                  indices:device.makeBuffer(bytes:idx,length:idx.count*4)!,count:idx.count,
-                 model:matrix_identity_float4x4,density:mu,shell:shell)
+                 model:matrix_identity_float4x4,density:mu,surface:shell ? 1:0,fill:shell ? 0:1)
 }
 func cube(_ low:SIMD3<Float>,_ high:SIMD3<Float>,mu:Float=1) -> XRayGPU.Draw {
     let p:[SIMD3<Float>] = [[low.x,low.y,low.z],[high.x,low.y,low.z],[high.x,high.y,low.z],[low.x,high.y,low.z],

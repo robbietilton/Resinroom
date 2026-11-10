@@ -197,7 +197,14 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
+    private var tuningObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
+        // Temporary: redraw when the X-ray sliders in the debug strip move.
+        if tuningObserver == nil {
+            tuningObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,object: nil,queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.requestFrame() }
+            }
+        }
         super.viewDidMoveToWindow()
         finishModal(confirm: false)
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor); self.shortcutMonitor = nil }
@@ -1892,16 +1899,16 @@ final class Renderer: NSObject, MTKViewDelegate {
                 if xray == nil { xray = try XRayGPU(device:device,format:view.colorPixelFormat) }
                 let draws: [XRayGPU.Draw] = objects.compactMap { object in
                     guard let mesh = cache[object.mesh.id] else { return nil }
-                    // Parts are drawn surface by surface (crisp walls and outlines), whether or not the mesh is closed.
+                    // Parts: crisp surfaces plus a little thickness fill, whether or not the mesh is closed.
                     return .init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,
                                  model:object.transform.matrix,density:Float(workspace.xrayObjectDensity[object.id] ?? 1),
-                                 shell:true)
+                                 surface:Float(XRayTuning.surface),fill:Float(XRayTuning.fill))
                 }
                 var supportDraws: [XRayGPU.Draw] = []
                 for support in supports {
                     guard let mesh = cache[support.mesh.id] else { continue }
                     let model = support.placement.matrix
-                    supportDraws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,shell:false))
+                    supportDraws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,surface:0,fill:1))
                 }
                 // Supports first, so the part is laid over them. Drawn after, their haze covered the whole part.
                 if !supportDraws.isEmpty {
@@ -2766,13 +2773,15 @@ final class XRayGPU {
         var count: Int
         var model: simd_float4x4
         var density: Float
-        var shell: Bool
+        var surface: Float // brightness added by each surface, strongest edge-on
+        var fill: Float    // share of the thickness (optical depth) through the solid
     }
     struct U {
         var vp: simd_float4x4
         var model: simd_float4x4
         var inverse: simd_float4x4
-        var size: SIMD4<Float> // width height object mu shell
+        var size: SIMD4<Float> // width height object mu unused
+        var amounts: SIMD4<Float> // surface fill unused unused
         var settings: SIMD4<Float> // global mu exposure contrast invert
         var effects: SIMD4<Float> // blur grain clipEnabled clipZ
     }
@@ -2830,13 +2839,13 @@ final class XRayGPU {
             return p
         }
         var u = U(vp:vp,model:matrix_identity_float4x4,inverse:vp.inverse,
-                  size:SIMD4(Float(w),Float(h),1,0),settings:SIMD4(density*0.035,exposure,contrast,invert ? 1:0),
+                  size:SIMD4(Float(w),Float(h),1,0),amounts:SIMD4(0,1,0,0),settings:SIMD4(density*0.035,exposure,contrast,invert ? 1:0),
                   effects:SIMD4(blur ? 1:0,grain ? 1:0,clip == nil ? 0:1,clip ?? 0))
         // Always clear, including the empty scene.
         guard let clear = command.makeRenderCommandEncoder(descriptor:target(opticalDepth,true)) else { throw ModelError.invalid("X-Ray encoder unavailable.") }
         clear.endEncoding()
         for draw in draws {
-            u.model = draw.model; u.size.z = draw.density; u.size.w = draw.shell ? 1:0
+            u.model = draw.model; u.size.z = draw.density; u.amounts = SIMD4(draw.surface,draw.fill,0,0)
             let boundaryPass = target(lengthsMSAA,true)
             boundaryPass.colorAttachments[0].resolveTexture = lengths
             boundaryPass.colorAttachments[0].storeAction = .multisampleResolve
@@ -2868,7 +2877,7 @@ final class XRayGPU {
     #include <metal_stdlib>
     using namespace metal;
     struct V { float3 position; float3 normal; };
-    struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 settings; float4 effects; };
+    struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 amounts; float4 settings; float4 effects; };
     struct B { float4 position [[position]]; float3 world; };
     struct S { float4 position [[position]]; };
     vertex B boundaryVertex(uint id [[vertex_id]],const device V *v [[buffer(0)]],constant U &u [[buffer(1)]]) {
@@ -2895,14 +2904,12 @@ final class XRayGPU {
             }
         }
         if(hi<=lo) discard_fragment();
-        float distance = clamp(dot(in.world-origin,ray),lo,hi)-lo;
-        if(u.size.w>0) {
-            float t=dot(in.world-origin,ray);
-            if(t<lo || t>hi) discard_fragment();
-            float3 n=normalize(cross(dfdx(in.world),dfdy(in.world)));
-            return float2(0,0.5/max(abs(dot(n,ray)),0.1));
-        }
-        return float2((front ? -1:1)*distance,0);
+        float t=dot(in.world-origin,ray);
+        float distance = clamp(t,lo,hi)-lo;
+        // Thickness (signed, so entries and exits pair up) scaled by fill; each kept surface adds its own glow.
+        float3 n=normalize(cross(dfdx(in.world),dfdy(in.world)));
+        float surface=(t<lo || t>hi) ? 0.0 : 0.5/max(abs(dot(n,ray)),0.1);
+        return float2((front ? -1:1)*distance*u.amounts.y,surface*u.amounts.x);
     }
     fragment float integrateFragment(S in [[stage_in]],texture2d<float> lengths [[texture(0)]],constant U &u [[buffer(1)]]) {
         float2 v=lengths.read(uint2(in.position.xy)).rg;
