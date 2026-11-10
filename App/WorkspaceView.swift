@@ -2256,19 +2256,15 @@ struct SupportSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 presetPicker.disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
                 groupDivider
-                // With Supports off there's nothing here to change, so the section folds away and says why. It opens
-                // again as it was once Supports is back on.
+                // With Supports off there's nothing here to change, so the section folds away and fades. It opens again as
+                // it was once Supports is back on.
                 let available = workspace.editedSupportsEnabled || workspace.selectedSupportsMixed
                 disclosure("Advanced settings", expanded: advancedExpanded && available) {
                     NSApp.keyWindow?.focusViewport()
                     advancedExpanded.toggle()
                 }
                 .disabled(!available)
-                .modifier(DimWhenDisabled())
-                if !available {
-                    Text("Turn on Supports to change these.").interfaceFont(11).foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
-                } else if advancedExpanded {
+                if available && advancedExpanded {
                     advancedSettings
                     if workspace.selectionHasSupportEdits {
                         Button("Clear Custom Edits", action: workspace.clearSupportEdits)
@@ -2307,6 +2303,7 @@ struct SupportSettingsView: View {
             .padding(.horizontal, 4)
             .frame(minHeight: 26)
             .contentShape(Rectangle())
+            .modifier(DimWhenDisabled())
         }
         .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
