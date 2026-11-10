@@ -468,6 +468,18 @@ struct SupportGeometry {
     private let cell = 2.0
     private var buckets: [SIMD2<Int>: [Int]] = [:]
 
+    /// Drain holes cut through the part. The triangles above don't show them, so anything that would stand on the
+    /// part checks here first: where a hole is cut, there's nothing to stand on.
+    let holes: [HoleCylinder]
+    /// Whether `p` is in a hole, or within `margin` of its wall.
+    func inHole(_ p: SIMD3<Double>, margin: Double = 0) -> Bool {
+        holes.contains { c in
+            let a = SIMD3<Double>(c.start), b = SIMD3<Double>(c.end), length = simd_distance(a,b)
+            guard length > 1e-9 else { return false }
+            let axis = (b-a)/length, along = simd_dot(p-a,axis)
+            return along > -0.2 && along < length+0.2 && simd_length(p-a-axis*along) < Double(c.radius)+margin
+        }
+    }
     init(_ objects: [SceneObject]) {
         var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = []
         for object in objects {
@@ -480,6 +492,7 @@ struct SupportGeometry {
             }
         }
         self.triangles = triangles
+        holes = objects.flatMap { $0.holeCylinders() }
         for (i, t) in triangles.enumerated() {
             let lo = simd_min(simd_min(t.0, t.1), t.2), hi = simd_max(simd_max(t.0, t.1), t.2)
             for x in Int((lo.x / cell).rounded(.down))...Int((hi.x / cell).rounded(.down)) {

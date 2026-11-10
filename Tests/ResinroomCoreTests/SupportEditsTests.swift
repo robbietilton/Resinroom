@@ -852,6 +852,23 @@ final class SupportEditsTests: XCTestCase {
         object.adjustments.holes?.items = [.init(point: SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.minimum.z),axis: SIMD3(0,0,1),diameter: 4)]
         XCTAssertEqual(try cups(object),0)
     }
+    func testNoSupportStandsWhereADrainHoleIsCut() throws {
+        var object = try hollowed()
+        object.transform.position.z += 8
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        // Holes through the floor of the cavity, right where its ceiling supports would otherwise stand.
+        let b = object.mesh.bounds
+        object.adjustments.holes = .init(); object.adjustments.holes?.enabled = true
+        object.adjustments.holes?.items = [-6.0,0,6].map { x in
+            .init(point: SIMD3(Float(x),(b.minimum.y+b.maximum.y)/2,b.minimum.z),axis: SIMD3(0,0,1),diameter: 4)
+        }
+        let plan = try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
+        let world = SupportGeometry([object])
+        XCTAssertFalse(world.holes.isEmpty)
+        XCTAssertFalse(plan.pillars.contains { $0.onPart && world.inHole(SIMD3($0.x,$0.y,$0.bottom-plan.lift)) },"Nothing stands in a hole")
+        XCTAssertTrue(plan.pillars.contains { $0.onPart },"The cavity ceiling is still held from the floor")
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+    }
     func testHollowPartGetsSupportsInsideItsCavity() throws {
         var object = try hollowed()
         object.transform.position.z += 8

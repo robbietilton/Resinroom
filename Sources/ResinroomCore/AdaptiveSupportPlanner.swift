@@ -221,6 +221,7 @@ enum AdaptiveSupportPlanner {
         guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
         let hit=world.highestSurface(belowX:knee.x,y:knee.y,z:knee.z-0.05,radius:0)
         if hit?.facesDown == true { return nil }
+        if let hit,world.inHole(SIMD3(knee.x,knee.y,hit.z),margin:stem) { return nil }
         // Runs a little past the knee so the shaft and the leaning tip join solidly.
         let top=knee.z+lift+stem*tan(lean/2),bottom=hit.map { $0.z+lift } ?? s.padThickness
         if hit != nil && top-bottom<0.15 { return nil }
@@ -260,6 +261,8 @@ enum AdaptiveSupportPlanner {
         let (tip,stem)=dimensions(area:area,settings:s)
         let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0)
         if hit?.facesDown == true { return nil } // Hidden inside an overlapping solid.
+        // A drain hole where it would land: nothing to stand on, and it would start in mid-air.
+        if let hit,world.inHole(SIMD3(p.x,p.y,hit.z),margin:stem) { return nil }
         let top=p.z+lift,bottom=hit.map { $0.z+lift } ?? s.padThickness
         if hit != nil && top-bottom<0.15 { return nil } // A tiny existing gap needs no separate pillar.
         guard top>bottom+1e-4 else { return nil }
