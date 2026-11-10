@@ -24,8 +24,8 @@ final class Workspace: ObservableObject {
     @Published var xrayEnabled = false
     var xrayDensity: Double { AppTheme.isLight ? 10.5 : 3.5 }
     /// Parts in X-ray: each wall's glow (brightest edge-on) plus a share of the soft thickness shading.
-    var xrayPartSurface: Double { XRayTuning.surface } // Temporary sliders; settled: 2.0, Light 1.0.
-    var xrayPartFill: Double { XRayTuning.fill }       // Settled: 0.4.
+    var xrayPartSurface: Double { AppTheme.isLight ? 1.0 : 2.0 }
+    let xrayPartFill = 0.4
     let xrayExposure: Double = 0.25
     let xrayContrast: Double = 2.2
     let xrayInvert = false
