@@ -197,7 +197,14 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
+    private var plateObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
+        // A different printer means a different plate: redraw it, and let plate checks run again.
+        if plateObserver == nil {
+            plateObserver = NotificationCenter.default.addObserver(forName: .plateChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.workspace?.objectWillChange.send(); self?.requestFrame() }
+            }
+        }
         super.viewDidMoveToWindow()
         finishModal(confirm: false)
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor); self.shortcutMonitor = nil }
@@ -1559,6 +1566,7 @@ private struct Uniforms {
     var paint = SIMD4<Float>.zero // xyz: brush ring colour, w: stamp count
     var brush = SIMD4<Float>.zero // xyz: ring centre in world space, w: radius (0 = none)
     var holes = SIMD4<Float>.zero // x: cylinder count
+    var plate = SIMD4<Float>(BuildPlate.size.x, BuildPlate.size.y, 0, 0) // x, y: plate size in mm
 }
 private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
 
@@ -1613,7 +1621,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     var dragPivot: SIMD3<Float>?
     private let overlay: MTLDepthStencilState
     private var lastCommand: UUID?
-    private let plate: MTLBuffer
+    private var plate: MTLBuffer
+    private var plateSize = BuildPlate.size
     private let plateLabel: MTLTexture
     private weak var view: ViewportView?
 
@@ -1685,14 +1694,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let state = device.makeDepthStencilState(descriptor: d) else { throw ModelError.invalid("Could not create depth state.") }; depth = state
         let o = MTLDepthStencilDescriptor(); o.depthCompareFunction = .always; o.isDepthWriteEnabled = false
         guard let overlayState = device.makeDepthStencilState(descriptor: o) else { throw ModelError.invalid("Could not create overlay state.") }; overlay = overlayState
-        func vertex(_ x: Float, _ y: Float, _ z: Float) -> Vertex { Vertex(position: SIMD3(x,y,z), normal: SIMD3(0,0,1)) }
-        let p = [vertex(-111.5,-63,-0.05),vertex(111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,-63,-0.05),vertex(111.5,63,-0.05),vertex(-111.5,63,-0.05),
-                 vertex(-16,-75,-0.05),vertex(16,-75,-0.05),vertex(16,-67,-0.05),vertex(-16,-75,-0.05),vertex(16,-67,-0.05),vertex(-16,-67,-0.05)]
-        guard let plateBuffer = device.makeBuffer(bytes: p, length: p.count*MemoryLayout<Vertex>.stride) else { throw ModelError.invalid("Could not allocate plate.") }; plate = plateBuffer
+        guard let plateBuffer = Self.makePlate(device: device, size: plateSize) else { throw ModelError.invalid("Could not allocate plate.") }; plate = plateBuffer
         super.init()
         if let saved = view.workspace?.cameraState {
             lastCommand = view.workspace?.cameraStateCommand; camera = saved
         }
+    }
+    /// The plate sheet, then the FRONT label's quad just outside its front (−Y) edge.
+    private static func makePlate(device: MTLDevice, size: SIMD3<Float>) -> MTLBuffer? {
+        func vertex(_ x: Float, _ y: Float) -> Vertex { Vertex(position: SIMD3(x,y,-0.05), normal: SIMD3(0,0,1)) }
+        let x = size.x/2, y = size.y/2, l0 = -y-12, l1 = -y-4
+        let p = [vertex(-x,-y),vertex(x,-y),vertex(x,y),vertex(-x,-y),vertex(x,y),vertex(-x,y),
+                 vertex(-16,l0),vertex(16,l0),vertex(16,l1),vertex(-16,l0),vertex(16,l1),vertex(-16,l1)]
+        return device.makeBuffer(bytes: p, length: p.count*MemoryLayout<Vertex>.stride)
     }
     /// Rasterize once for the separate label outside the front edge of the plate.
     private static func makePlateLabel(device: MTLDevice, queue: MTLCommandQueue) throws -> MTLTexture {
@@ -1871,6 +1885,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         var lowered = matrix_identity_float4x4; lowered.columns.3.z = -plateDrop
         let plateOpacity=camera.plateOpacity(at:-plateDrop-0.05)
         func drawPlate(opacity:Float) {
+            if plateSize != BuildPlate.size, let rebuilt = Self.makePlate(device: device, size: BuildPlate.size) { plate = rebuilt; plateSize = BuildPlate.size }
             encoder.setRenderPipelineState(pipeline)
             encoder.setDepthStencilState(opacity<1 ? selectionDepth:depth)
             encoder.setFragmentTexture(plateLabel,index:1)
@@ -2402,7 +2417,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     #include <metal_stdlib>
     using namespace metal;
     struct Vertex { float3 position; float3 normal; };
-    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; float4 gridColor; float4 edgeColor; float4 backgroundTop; float4 paint; float4 brush; float4 holes; };
+    struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; float4 gridColor; float4 edgeColor; float4 backgroundTop; float4 paint; float4 brush; float4 holes; float4 plate; };
     struct Out { float4 position [[position]]; float3 worldPosition; float2 plateXY; float worldZ; };
     struct OutlineOut { float4 position [[position]]; };
     vertex OutlineOut outlineVertex(uint id [[vertex_id]]) {
@@ -2525,13 +2540,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         if (u.options.x > 4.5) {
             // The sharp slice for part of the plate (u.brush: x, y, width, height as plate fractions).
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
-            float4 pixel = section.sample(s,(in.plateXY/float2(223,126)+0.5-u.brush.xy)/u.brush.zw);
+            float4 pixel = section.sample(s,(in.plateXY/u.plate.xy+0.5-u.brush.xy)/u.brush.zw);
             if (max(pixel.r,max(pixel.g,pixel.b)) < 0.5) discard_fragment();
             return (u.paint.x > 0.5 && pixel.r > pixel.g*1.5) ? float4(0.114,0.0116,0.0194,u.color.a) : u.color;
         }
         if (u.options.x > 3.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_zero,filter::linear,mip_filter::linear);
-            float2 uv = (in.plateXY-float2(-16,-75))/float2(32,8);
+            float2 uv = (in.plateXY-float2(-16,-u.plate.y*0.5-12))/float2(32,8);
             // Bitmap rows run opposite the plate's +Y direction.
             float alpha = plateLabel.sample(s,float2(uv.x,1.0-uv.y)).a;
             if (alpha < 0.01) discard_fragment();
@@ -2539,7 +2554,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         if (u.options.x > 2.5) {
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::nearest);
-            float2 f = in.plateXY/float2(223,126)+0.5;
+            float2 f = in.plateXY/u.plate.xy+0.5;
             if (u.brush.z > 0 && all(f >= u.brush.xy) && all(f <= u.brush.xy+u.brush.zw)) discard_fragment(); // Sharp slice here.
             float4 pixel = section.sample(s,f);
             if (pixel.a < 0.01) discard_fragment();
@@ -2554,7 +2569,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             // Fade each axis separately when cells become smaller than a few pixels.
             coverage *= 1.0 - smoothstep(float2(0.12),float2(0.5),footprint);
             float grid = max(coverage.x,coverage.y);
-            float2 edgePixels = (float2(111.5,63.0)-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
+            float2 edgePixels = (u.plate.xy*0.5-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
             float edge = 1.0 - smoothstep(0.5,1.5,min(edgePixels.x,edgePixels.y));
             // Neutral matte plate under a broad, soft environment light. A small
             // diffuse lift adds surface depth without a sharp/glossy reflection.
@@ -2566,7 +2581,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             // Front is -Y, consistent with the camera cube's Front view.
             // About 2 px wide: at 1 px it vanished on Light's pale plate at a grazing angle.
             float frontEdge = (1.0-smoothstep(18.0,20.0,abs(in.plateXY.x))) *
-                (1.0-smoothstep(1.5,2.5,(in.plateXY.y+63.0)/max(fwidth(in.plateXY.y),0.000001)));
+                (1.0-smoothstep(1.5,2.5,(in.plateXY.y+u.plate.y*0.5)/max(fwidth(in.plateXY.y),0.000001)));
             return float4(mix(color,u.accent.rgb,frontEdge),u.color.a);
         }
         if (u.options.x > 0.5) return u.color;

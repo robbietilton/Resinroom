@@ -38,6 +38,7 @@ struct CheckUniforms {
     var edgeColor = SIMD4<Float>(0.18,0.18,0.18,1)
     var backgroundTop = SIMD4<Float>(0,0,0,1)
     var paint = SIMD4<Float>.zero, brush = SIMD4<Float>.zero, holes = SIMD4<Float>.zero
+    var plate = SIMD4<Float>(223,126,0,0)
 }
 struct CheckVertex { var position: SIMD3<Float>; var normal = SIMD3<Float>(0,0,1) }
 let queue = device.makeCommandQueue()!

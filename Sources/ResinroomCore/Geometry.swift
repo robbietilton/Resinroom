@@ -256,8 +256,12 @@ public struct SceneObject: Codable, Sendable, Identifiable {
 }
 
 public enum BuildPlate {
-    // Nominal viewport size only. Export coordinates are not calibrated yet.
-    public static let size = SIMD3<Float>(223,126,230)
+    /// The selected printer's build volume (mm), set when the printer changes. The Photon P1's until then.
+    public static var size: SIMD3<Float> { lock.lock(); defer { lock.unlock() }; return current }
+    public static func use(_ size: SIMD3<Float>) { lock.lock(); current = size; lock.unlock() }
+    public static let photonP1 = SIMD3<Float>(223,126,230)
+    nonisolated(unsafe) private static var current = photonP1
+    private static let lock = NSLock()
     /// Raise an edited group only when it penetrates the plate. Use real mesh vertices rather than
     /// rotated bounding-box corners, and preserve relative positions and intentional positive height.
     @discardableResult

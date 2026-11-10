@@ -450,16 +450,39 @@ final class Workspace: ObservableObject {
         change { _ in }; material = next
         UserDefaults.standard.set(next?.id, forKey: lastResinKey)
     }
-    func loadMaterials() {
+    /// The selected printer's model (nil: none). The resin list and export follow it.
+    @Published private(set) var printerModel: PrinterModel?
+    private var p1Materials: [MaterialProfile] = []
+
+    /// Shows only the selected printer's resins. A resin from another printer is let go; the P1's remembered one
+    /// comes back when you return to it.
+    func usePrinter(_ model: PrinterModel?) {
+        printerModel = model
+        if model == .saturn4Ultra16K {
+            materials = []
+            materialLibraryError = "Resin presets for the Saturn 4 Ultra 16K aren’t available yet."
+            if material != nil { material = nil }
+        } else {
+            materialLibraryError = nil
+            if p1Materials.isEmpty { loadMaterials() } else { materials = p1Materials; restoreLastResin() }
+        }
+    }
+    private func restoreLastResin() {
+        guard material == nil, let id = UserDefaults.standard.string(forKey: lastResinKey) else { return }
+        material = materials.first { $0.id == id }
+    }
+
+    private func loadMaterials() {
         guard !attemptedMaterialLoad else { return }
         attemptedMaterialLoad = true
         isLoadingMaterials = true
         Task {
             defer { isLoadingMaterials = false }
             do {
-                materials = try await Task.detached(priority: .userInitiated) {
+                p1Materials = try await Task.detached(priority: .userInitiated) {
                     try PrinterProfile.photonP1.materials(version: "4.2.1, built in")
                 }.value
+                if printerModel != .saturn4Ultra16K { materials = p1Materials }
             } catch { materialLibraryError = "Could not read material profiles: " + error.localizedDescription }
         }
     }
@@ -766,6 +789,10 @@ final class Workspace: ObservableObject {
     @Published private(set) var exportIsSend = false
     func requestExport() {
         exportIsSend = false
+        if let model = printerModel, !model.canExport {
+            errorMessage = "Resinroom can’t make print files for the \(model.rawValue) yet. Export works for the Anycubic Photon P1."
+            return
+        }
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         exportRequest &+= 1
     }

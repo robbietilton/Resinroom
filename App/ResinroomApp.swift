@@ -461,9 +461,10 @@ struct ResinroomApp: App {
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
                     delegate.workspace = workspace
-                    workspace.loadMaterials(); printers.resume()
+                    printers.resume(); workspace.usePrinter(printers.selected?.model)
                     if !delegate.hasPendingOpenRequests { workspace.offerRecovery() }
                 }
+                .onChange(of: printers.selected?.model) { _, model in workspace.usePrinter(model) }
                 // Quitting lets go of the printer cleanly, so another app (or Anycubic's) can use it straight away.
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     printers.link.disconnect()

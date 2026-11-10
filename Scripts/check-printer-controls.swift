@@ -3,10 +3,20 @@ import Foundation
 let lan = try String(contentsOfFile:"Sources/ResinroomCore/AnycubicLAN.swift",encoding:.utf8)
 let retryPolicy = try String(contentsOfFile:"Sources/ResinroomCore/ConnectionRetry.swift",encoding:.utf8)
 let device = try String(contentsOfFile:"Sources/ResinroomCore/PrinterDevice.swift",encoding:.utf8)
+let elegoo = try String(contentsOfFile:"Sources/ResinroomCore/ElegooSDCP.swift",encoding:.utf8)
 var link = try String(contentsOfFile:"App/PrinterLink.swift",encoding:.utf8)
 link = link.replacingOccurrences(of:"import ResinroomCore",with:"import Combine")
     .replacingOccurrences(of:"private(set) ",with:"").replacingOccurrences(of:"private ",with:"")
 link = link.replacingOccurrences(of:"func send(_ data: Data) { connection?.send(content: data, completion: .idempotent) }",with:"var sent: [Data] = []\n    func send(_ data: Data) { sent.append(data) }")
+// Capture Elegoo requests instead of sending them.
+link = link.replacingOccurrences(of:"""
+        guard let elegooSocket, let mainboardID else { return }
+""",with:"""
+        guard mainboardID != nil else { return }
+        elegooSent.append(command.rawValue); return
+        guard let elegooSocket, let mainboardID else { return }
+""")
+link = link.replacingOccurrences(of:"    var mainboardID: String?",with:"    var mainboardID: String?\n    var elegooSent: [Int] = []")
 let checks = #"""
 MainActor.assumeIsolated {
     let retrying = PrinterLink()
@@ -66,12 +76,31 @@ MainActor.assumeIsolated {
         camera.setCameraEnabled(false)
         precondition(actions(camera) == ["startCapture","stopCapture"] && camera.cameraURL == nil)
         print("PASS: fresh-job control gating, changed/offline job rejection, error acknowledgement, explicit camera lifecycle (captured sends only).")
+
+        // Elegoo: status reports drive the job; pause/stop/resume go straight out and are confirmed by status.
+        let saturn = PrinterLink(); saturn.model = .saturn4Ultra16K; saturn.mainboardID = "abc"; saturn.phase = .online
+        let printing = #"{"Status":{"CurrentStatus":[1],"PrintInfo":{"Status":3,"CurrentLayer":5,"TotalLayer":50,"Filename":"a.ctb","TaskId":"t"}},"Topic":"sdcp/status/abc"}"#
+        saturn.handleElegoo(printing, revision: saturn.generation)
+        precondition(saturn.job.isPrinting && saturn.canPause && !saturn.canResume)
+        saturn.control(.pause); precondition(saturn.elegooSent == [129] && saturn.pendingControl == "pause")
+        saturn.handleElegoo(printing.replacingOccurrences(of:"\"Status\":3",with:"\"Status\":6"), revision: saturn.generation)
+        precondition(saturn.job.isPaused && saturn.pendingControl == nil && saturn.canResume)
+        saturn.control(.stop); precondition(saturn.elegooSent == [129,130])
+        saturn.handleElegoo(#"{"Id":"x","Data":{"Cmd":130,"Data":{"Ack":1}},"Topic":"sdcp/response/abc"}"#, revision: saturn.generation)
+        precondition(saturn.pendingControl == nil, "A refused request clears the pending control")
+        saturn.setCameraEnabled(true); precondition(!saturn.cameraRequested && saturn.cameraError != nil)
+        print("PASS: Elegoo status mapping, pause/stop requests and confirmation, refused request, no camera.")
     } catch { fatalError(error.localizedDescription) }
 }
 """#
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-control-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }
-let stub = "enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }\n"
-try (lan+device+retryPolicy+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
+let stub = """
+enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
+enum PrinterModel { case photonP1, saturn4Ultra16K }
+enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
+
+"""
+try (lan+device+retryPolicy+elegoo+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

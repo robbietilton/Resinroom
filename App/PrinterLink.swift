@@ -3,14 +3,16 @@ import Network
 import Security
 import ResinroomCore
 
-/// P1 LAN telemetry and explicitly requested camera/print controls. Never starts/uploads a print.
-/// Credentials live in memory for one connection.
+/// Printer LAN telemetry and explicitly requested camera/print controls. Never starts/uploads a print.
+/// Photon P1: signed handshake, then MQTT over TLS (credentials live in memory for one connection).
+/// Elegoo Saturn: SDCP over a plain WebSocket, no credentials.
 @MainActor
 final class PrinterLink: ObservableObject {
     enum Phase: Equatable { case off, connecting, online, failed(String) }
 
     /// Set by `PrinterStore` from the selected printer; not persisted here.
     var host = "" { didSet { if host != oldValue { notices = [] } } }
+    var model: PrinterModel = .photonP1
     @Published private(set) var phase: Phase = .off {
         didSet {
             guard phase != oldValue else { return }
@@ -46,7 +48,10 @@ final class PrinterLink: ObservableObject {
         notices.insert(Notice(message:String(message.prefix(500)),warning:warning),at:0)
         if notices.count > 50 { notices.removeLast(notices.count-50) }
     }
-    func refreshPrint() { if phase == .online { _ = command(.query) } }
+    func refreshPrint() {
+        guard phase == .online else { return }
+        if model == .saturn4Ultra16K { sendElegoo(.status) } else { _ = command(.query) }
+    }
     private func command(_ action: AnycubicLAN.DeviceAction) -> Bool {
         guard phase == .online, let credentials else { return false }
         do {
@@ -60,6 +65,11 @@ final class PrinterLink: ObservableObject {
               (action == .resume ? job.isPaused : (action == .stop ? job.isPrinting || job.isPaused : job.isPrinting)) else { return }
         pendingControl = action.rawValue; controlRevision = UUID()
         let revision = controlRevision
+        if model == .saturn4Ultra16K {
+            // The Saturn's status is pushed as it changes, so the job checked above is current.
+            sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
+            notice("\(action.rawValue.capitalized) requested"); return
+        }
         // Refresh before sending a control; reject a changed job or no longer applicable state.
         queuedControl = (action,identity)
         refreshPrint()
@@ -76,6 +86,7 @@ final class PrinterLink: ObservableObject {
             cameraRequested = false; return
         }
         guard phase == .online else { cameraRequested = false; cameraError = "Connect the printer to view its camera."; return }
+        guard model == .photonP1 else { cameraRequested = false; cameraError = "This printer’s camera isn’t supported yet."; return }
         cameraRequested = command(.startCapture)
         let revision = cameraRevision
         DispatchQueue.main.asyncAfter(deadline:.now()+12) { [weak self] in
@@ -90,6 +101,9 @@ final class PrinterLink: ObservableObject {
     private var connection: NWConnection?
     private var parser = MQTT.Parser()
     private var credentials: AnycubicLAN.Credentials?
+    private var elegooSession: URLSession?
+    private var elegooSocket: URLSessionWebSocketTask?
+    private var mainboardID: String?
     private var timer: Timer?
     private var retryPolicy = ConnectionRetry()
     private var connectionDeadline: DispatchWorkItem?
@@ -145,6 +159,19 @@ final class PrinterLink: ObservableObject {
         }
         connectionDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline:.now()+ConnectionRetry.attemptTimeout,execute:deadline)
+        if model == .saturn4Ultra16K {
+            handshake = Task {
+                do {
+                    let printer = try await PrinterDiscovery.askElegoo(host: host)
+                    guard generation == revision else { return }
+                    openElegoo(host: host, mainboardID: printer.mainboardID, revision: revision)
+                } catch {
+                    guard generation == revision, !Task.isCancelled else { return }
+                    fail(Self.explain(error), revision: revision)
+                }
+            }
+            return
+        }
         handshake = Task {
             do {
                 let credentials = try await Self.requestCredentials(host: host)
@@ -165,6 +192,8 @@ final class PrinterLink: ObservableObject {
         generation = UUID(); handshake?.cancel(); handshake = nil
         timer?.invalidate(); timer = nil
         if let connection { connection.send(content: MQTT.disconnect, completion: .idempotent); connection.cancel() }
+        elegooSocket?.cancel(with: .goingAway, reason: nil); elegooSocket = nil
+        elegooSession?.invalidateAndCancel(); elegooSession = nil; mainboardID = nil
         connection = nil; credentials = nil; parser = MQTT.Parser()
         workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil
         cameraRequested = false; cameraURL = nil; cameraError = nil; cameraRevision = UUID()
@@ -349,5 +378,81 @@ final class PrinterLink: ObservableObject {
         guard let credentials else { return }
         let query = AnycubicLAN.statusQuery(credentials, timestamp: Int(Date().timeIntervalSince1970 * 1000), msgid: UUID().uuidString.lowercased())
         send(MQTT.publish(topic: query.topic, payload: query.payload))
+    }
+
+    // MARK: Elegoo (SDCP)
+
+    private func openElegoo(host: String, mainboardID: String, revision: UUID) {
+        guard let url = URL(string: "ws://\(host):\(ElegooSDCP.socketPort)/websocket") else { fail("Enter the printer’s IPv4 address.", revision: revision); return }
+        let session = URLSession(configuration: .ephemeral)
+        let socket = session.webSocketTask(with: url)
+        elegooSession = session; elegooSocket = socket; self.mainboardID = mainboardID
+        socket.resume()
+        receiveElegoo(revision: revision)
+        sendElegoo(.status); sendElegoo(.attributes)
+    }
+
+    func sendElegoo(_ command: ElegooSDCP.Command) {
+        guard let elegooSocket, let mainboardID else { return }
+        let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        elegooSocket.send(.string(ElegooSDCP.request(command, mainboardID: mainboardID, requestID: id,
+                                                     timestamp: Int(Date().timeIntervalSince1970)))) { _ in }
+    }
+
+    private func receiveElegoo(revision: UUID) {
+        elegooSocket?.receive { [weak self] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == revision else { return }
+                    switch result {
+                    case .failure(let error): self.fail(Self.explain(error), revision: revision)
+                    case .success(let message):
+                        switch message {
+                        case .string(let text): self.handleElegoo(text, revision: revision)
+                        case .data(let data): self.handleElegoo(String(decoding: data, as: UTF8.self), revision: revision)
+                        @unknown default: break
+                        }
+                        self.receiveElegoo(revision: revision)
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleElegoo(_ text: String, revision: UUID) {
+        lastUpdate = Date()
+        if phase != .online {
+            connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
+            phase = .online; lastError = nil; nextAttempt = nil
+            timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == revision else { return }
+                    // Status only comes when something changes, so ask for it; silence after asking means the link is dead.
+                    if let last = self.lastUpdate, Date().timeIntervalSince(last) > 45 { self.fail("Printer stopped responding.", revision: revision); return }
+                    self.elegooSocket?.send(.string("ping")) { _ in }
+                    self.sendElegoo(.status)
+                }
+            }
+        }
+        guard text != "pong", let message = ElegooSDCP.message(text) else { return }
+        switch message.kind {
+        case .status:
+            if let state = message.machineState { workState = state }
+            guard !message.printFields.isEmpty else { return }
+            let oldState = job.state
+            printFields.merge(message.printFields) { $1 }; printUpdated = Date()
+            if oldState != job.state, job.name != nil { notice("Print status: \(job.state.capitalized)") }
+            if let pendingControl,
+               (pendingControl == "pause" && job.isPaused) || (pendingControl == "resume" && job.isPrinting)
+                || (pendingControl == "stop" && ["stopped","finished"].contains(job.state)) {
+                self.pendingControl = nil; controlRevision = UUID(); notice("Printer confirmed \(pendingControl)")
+            }
+        case .response(let command, let ack):
+            if [129, 130, 131].contains(command), let ack, ack != 0, pendingControl != nil {
+                pendingControl = nil; controlRevision = UUID()
+                notice("Printer refused the request (code \(ack)).", warning: true)
+            }
+        case .other: break
+        }
     }
 }

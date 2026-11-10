@@ -1,12 +1,30 @@
 import Foundation
 import Network
+import ResinroomCore
 
-/// Printer models Resinroom can talk to. Only the Photon P1 is supported so far.
+/// Printer models Resinroom can talk to.
 enum PrinterModel: String, Codable, CaseIterable, Identifiable {
     case photonP1 = "Anycubic Photon P1"
+    case saturn4Ultra16K = "Elegoo Saturn 4 Ultra 16K"
     var id: String { rawValue }
-    var details: String { switch self { case .photonP1: "Single vat · 14K mono LCD · 223 × 126 × 230 mm" } }
-    var defaultName: String { switch self { case .photonP1: "Photon P1" } }
+    var details: String {
+        switch self {
+        case .photonP1: "Single vat · 14K mono LCD · 223 × 126 × 230 mm"
+        case .saturn4Ultra16K: "Single vat · 16K mono LCD · 212 × 118 × 220 mm"
+        }
+    }
+    var defaultName: String { switch self { case .photonP1: "Photon P1"; case .saturn4Ultra16K: "Saturn 4 Ultra 16K" } }
+    /// Build volume in mm. Saturn: 15,120 × 6,230 pixels at 14 × 19 µm, 220 mm Z.
+    var plate: SIMD3<Float> {
+        switch self { case .photonP1: BuildPlate.photonP1; case .saturn4Ultra16K: SIMD3(211.68, 118.37, 220) }
+    }
+    /// Whether Resinroom can write this printer's print files yet.
+    var canExport: Bool { self == .photonP1 }
+}
+
+extension Notification.Name {
+    /// The build plate changed size because a different printer was picked.
+    static let plateChanged = Notification.Name("Resinroom.plateChanged")
 }
 
 struct PrinterConfig: Codable, Identifiable, Equatable {
@@ -60,7 +78,7 @@ final class PrinterStore: ObservableObject {
 
     func update(_ printer: PrinterConfig) {
         guard let i = printers.firstIndex(where: { $0.id == printer.id }) else { return }
-        let hostChanged = printers[i].host != printer.host
+        let hostChanged = printers[i].host != printer.host || printers[i].model != printer.model
         printers[i] = printer; save()
         if printer.id == selectedID, hostChanged { select(printer.id) }
     }
@@ -74,13 +92,25 @@ final class PrinterStore: ObservableObject {
     func select(_ id: UUID?) {
         link.disconnect()
         selectedID = id; UserDefaults.standard.set(id?.uuidString, forKey: selectedKey)
+        usePlate()
         guard let printer = selected else { link.host = ""; return }
-        link.host = printer.host
+        link.model = printer.model; link.host = printer.host
         link.connect()
     }
 
     /// At launch: connect to the selected printer.
-    func resume() { if let printer = selected { link.host = printer.host; link.connect() } }
+    func resume() {
+        usePlate()
+        if let printer = selected { link.model = printer.model; link.host = printer.host; link.connect() }
+    }
+
+    /// The plate is the selected printer's (the P1's with none).
+    private func usePlate() {
+        let size = (selected?.model ?? .photonP1).plate
+        guard size != BuildPlate.size else { return }
+        BuildPlate.use(size)
+        NotificationCenter.default.post(name: .plateChanged, object: nil)
+    }
 
     /// Try again now, without waiting for the next background try.
     func connect() { link.connect() }

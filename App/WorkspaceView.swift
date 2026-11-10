@@ -2182,7 +2182,7 @@ struct HeaderPrinterControl: View {
     }
 }
 
-/// Add or edit a printer: choose the model, then follow the LAN Mode instructions and enter its IP.
+/// Add or edit a printer: pick one found on the network, or choose the model and enter its IP.
 struct PrinterSheet: View {
     enum Mode: Identifiable {
         case add, edit(PrinterConfig)
@@ -2195,8 +2195,13 @@ struct PrinterSheet: View {
     @State private var name = ""
     @State private var host = ""
     @State private var confirmRemove = false
+    @StateObject private var discovery = PrinterDiscovery()
 
     private var editing: PrinterConfig? { if case .edit(let p) = mode { return p }; return nil }
+    /// Found printers of this model that aren't already the one being edited.
+    private func found(_ model: PrinterModel) -> [PrinterDiscovery.Found] {
+        discovery.found.filter { $0.model == model && $0.host != host }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -2210,16 +2215,35 @@ struct PrinterSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("On the printer").font(.headline)
-                    Text("1. Open Settings → Network and turn on **LAN Mode**.")
-                    Text("2. Note the IP address shown under LAN Mode (or Settings → Network → IP).")
-                    Text("LAN Mode stops the Anycubic cloud app from reaching the printer until you turn it off again.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    switch model {
+                    case .photonP1:
+                        Text("Open Settings → Network and turn on **LAN Mode**. Its IP address is shown there.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("LAN Mode stops the Anycubic cloud app from reaching the printer until you turn it off again.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    case .saturn4Ultra16K:
+                        Text("Nothing to change. It just needs to be on the same Wi-Fi as this Mac.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Status, pause and stop work now. Sending prints to this printer isn’t available yet.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 TextField("Name", text: $name).textFieldStyle(.roundedBorder)
                 TextField("IP address, e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
                 if !host.isEmpty, let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
+                let nearby = found(model)
+                if !nearby.isEmpty {
+                    HStack(spacing: 6) {
+                        Text("Found:").font(.caption).foregroundStyle(.secondary)
+                        ForEach(nearby) { printer in
+                            Button(printer.host) { host = printer.host }.controlSize(.small)
+                                .help(printer.note ?? "Use this printer’s address")
+                        }
+                    }
+                }
             } else {
-                Text("Choose your printer").font(.headline)
+                foundPrinters
+                Text(discovery.found.isEmpty ? "Choose your printer" : "Or choose a model").font(.headline)
                 ForEach(PrinterModel.allCases) { candidate in
                     Button { model = candidate; if name.isEmpty { name = candidate.defaultName } } label: {
                         HStack(spacing: 12) {
@@ -2247,6 +2271,42 @@ struct PrinterSheet: View {
         .padding(28).frame(width: 460)
         .onAppear {
             if let editing { model = editing.model; name = editing.name; host = editing.host }
+            discovery.start()
+        }
+        .onDisappear { discovery.stop() }
+    }
+
+    /// Printers that answered on this Mac's network; picking one fills in everything.
+    @ViewBuilder private var foundPrinters: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("On your network").font(.headline)
+                Spacer()
+                if discovery.scanning { ProgressView().controlSize(.small) }
+                else { Button("Search Again") { discovery.start() }.controlSize(.small) }
+            }
+            if discovery.found.isEmpty {
+                Text(discovery.scanning ? "Looking for printers…"
+                     : "No printers found. Check the printer is on and on the same Wi-Fi, or choose its model below.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(discovery.found) { printer in
+                Button {
+                    guard let found = printer.model else { return }
+                    model = found; host = printer.host
+                    if name.isEmpty || PrinterModel.allCases.contains(where: { $0.defaultName == name }) { name = found.defaultName }
+                } label: {
+                    HStack(spacing: 12) {
+                        ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
+                        VStack(alignment: .leading) {
+                            Text(printer.model?.rawValue ?? printer.name).font(.headline)
+                            Text([printer.host, printer.note].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(printer.model == nil)
+            }
         }
     }
 
