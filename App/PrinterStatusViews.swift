@@ -34,9 +34,9 @@ struct HeaderSendControl: View {
         }
         .onChange(of: popoverOpen) { _, open in if !open { model.markSeen() } }
         .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
-        .onChange(of: store.link.phase) { _, phase in
-            if phase == .online { tryingNow = false; model.localNetworkHelp = nil } // Allowed and connected: nothing left to fix.
-            else if case .failed = phase, tryingNow { finishTry(blocked: store.link.localNetworkBlocked) }
+        .onChange(of: store.link.finishedAttempts) { _, _ in
+            if store.link.phase == .online { tryingNow = false; model.localNetworkHelp = nil } // Allowed and connected: nothing left to fix.
+            else if tryingNow { finishTry(blocked: store.link.localNetworkBlocked) }
         }
     }
 

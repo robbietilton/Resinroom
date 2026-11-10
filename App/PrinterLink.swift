@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Security
+import os
 import ResinroomCore
 
 /// Printer LAN telemetry, camera, print controls, and sending a print when asked.
@@ -218,6 +219,10 @@ final class PrinterLink: ObservableObject {
     @Published private(set) var lastError: String?
     /// The last attempt failed because macOS refused Resinroom local network access, not because the printer was off.
     @Published private(set) var localNetworkBlocked = false
+    /// Counts attempts that ended, connected or not. A refusal can come back before the screen updates, leaving `phase`
+    /// exactly as it was, so this is what to watch to know an attempt is over.
+    @Published private(set) var finishedAttempts = 0
+    private static let log = Logger(subsystem: "com.robbietilton.Resinroom", category: "connection")
 
     func connect() { retryPolicy.reset(); attempts = 0; beginConnectionAttempt() }
 
@@ -284,6 +289,7 @@ final class PrinterLink: ObservableObject {
         let delay = retryPolicy.failed()
         lastError = message
         phase = .failed(message)
+        finishedAttempts += 1
         guard wantsConnection else { return }
         nextAttempt = Date().addingTimeInterval(delay)
         let retry = generation
@@ -317,8 +323,10 @@ final class PrinterLink: ObservableObject {
     /// macOS turns a Local Network refusal into "not connected to the internet", which can't be true of a printer on the
     /// same network, so that error alone means it's macOS.
     static func isLocalNetworkRefusal(_ error: Error) -> Bool {
-        let ns = error as NSError
-        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorNotConnectedToInternet
+        let ns = error as NSError, underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        let refused = ns.domain == NSURLErrorDomain && ns.code == NSURLErrorNotConnectedToInternet
+        log.notice("Connection failed: \(ns.domain, privacy: .public) \(ns.code, privacy: .public), underlying \(underlying?.domain ?? "-", privacy: .public) \(underlying?.code ?? 0, privacy: .public); Local Network refusal: \(refused, privacy: .public)")
+        return refused
     }
 
     private static func explain(_ error: Error) -> String {
@@ -394,7 +402,8 @@ final class PrinterLink: ObservableObject {
         case .subAck(_, let codes):
             guard codes.contains(where: { $0 != 0x80 }) else { fail("Printer refused status updates.", revision: revision); return }
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
-            phase = .online; lastUpdate = Date(); lastError = nil; nextAttempt = nil; localNetworkBlocked = false; queryStatus(); refreshPrint()
+            phase = .online; lastUpdate = Date(); lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            queryStatus(); refreshPrint()
             timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }
@@ -518,7 +527,7 @@ final class PrinterLink: ObservableObject {
         lastUpdate = Date()
         if phase != .online {
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
-            phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false
+            phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
             timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }
