@@ -28,6 +28,7 @@ enum AdaptiveSupportPlanner {
             let flat = analysis.largestFlat
             plan.diagnostics?.largestFlatStep = flat.area
             plan.diagnostics?.largestFlatPoint = flat.point
+            plan.diagnostics?.largeFlatPoints = flat.area > SupportReport.largeFlatLayer ? [flat.point].compactMap { $0 } : []
             plan.diagnostics?.cupPoints = analysis.cups.map(\.point)
             return plan
         }

@@ -264,6 +264,17 @@ final class SupportLoadTests: XCTestCase {
         }
     }
 
+    func testEveryCopyOfAFlatPartIsReported() throws {
+        // Three separate blocks, each with a 600 mm² flat start: each one is a "large area starts at once", not just the first.
+        let blocks = try [-50, 0, 50].map { x in
+            var block = try box([30, 20, 40]); block.transform.position.x = Float(x); return block
+        }
+        let plan = try SLASupports.plan(blocks, settings: SLASupports.Settings(), thickness: 0.05)
+        let points = try XCTUnwrap(plan.diagnostics?.largeFlatPoints)
+        XCTAssertEqual(points.count, 3)
+        XCTAssertEqual(Set(points.map { Int(($0.x / 50).rounded()) }), [-1, 0, 1])
+    }
+
     func testATipStaysAtItsContactWidthThroughThePart() throws {
         let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .init(preset: .light), thickness: 0.05)
         let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil })

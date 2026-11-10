@@ -73,8 +73,9 @@ enum PlateChecks {
                                     advice: "This hollow can pull like a suction cup. Turn its opening toward the plate, or add a hole near its lowest point.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
-            if diagnostics.largestFlatStep > SupportReport.largeFlatLayer, let point = diagnostics.largestFlatPoint {
-                result.append(.init(id: "support-flat", kind: .flatArea, title: "Large area starts at once", advice: "It all cures on one layer. Tilt the part so it builds up gradually.",
+            // One per part: copies of a part each get their own mark.
+            for (index, point) in diagnostics.largeFlatPoints.enumerated() {
+                result.append(.init(id: "support-flat-\(index)", kind: .flatArea, title: "Large area starts at once", advice: "It all cures on one layer. Tilt the part so it builds up gradually.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
         }

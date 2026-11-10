@@ -91,8 +91,6 @@ extension AnycubicLAN {
         public var offCompensation = true       // offLightCompensation: "Off Compensation"
         public var bottomCompensation = true    // platformOffsetComp: "Z Bottom Compensation"
         public init() {}
-        /// The options under "More options" that are on.
-        public var moreOn: Int { [liftWhenDone, pauseOnFailure, warmResin, intelligentRelease, offCompensation, bottomCompensation].filter { $0 }.count }
         /// `task_settings` for the start message. AI detection stays off: the P1 doesn't list it as supported.
         public var taskSettings: [String: Int] {
             ["camera_timelapse": timelapse ? 1 : 0, "autoTop": liftWhenDone ? 1 : 0, "failDetection": pauseOnFailure ? 1 : 0,

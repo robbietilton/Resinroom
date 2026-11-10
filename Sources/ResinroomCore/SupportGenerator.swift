@@ -254,6 +254,9 @@ public enum SLASupports {
             public var largestFlatStep: Double = 0
             /// Roughly where that area is.
             public var largestFlatPoint: SIMD3<Double>?
+            /// Every part's large area that starts at once (over `SupportReport.largeFlatLayer`), one point each, so a
+            /// plate of copies marks every copy, not just the biggest.
+            public var largeFlatPoints: [SIMD3<Double>] = []
             /// Overhang the user's edits left with no support nearby, in mm².
             public var skippedOverhangArea: Double = 0
             /// Supports the user placed that can't be built where they are.
@@ -355,6 +358,7 @@ public enum SLASupports {
                 diagnostics.largestFlatPoint = d.largestFlatPoint.map { $0 + delta }
             }
             diagnostics.cupPoints += d.cupPoints.map { $0 + delta }
+            diagnostics.largeFlatPoints += d.largeFlatPoints.map { $0 + delta }
             diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
             diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
         }
@@ -396,6 +400,7 @@ public enum SLASupports {
                 diagnostics.skippedOverhangArea += d.skippedOverhangArea
                 diagnostics.rejectedPins += d.rejectedPins
                 diagnostics.cupPoints += d.cupPoints
+                diagnostics.largeFlatPoints += d.largeFlatPoints
             }
         }
         result.diagnostics=diagnostics

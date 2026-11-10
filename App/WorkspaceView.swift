@@ -161,7 +161,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $exportCheckOpen, onDismiss: {
             // After the sheet has fully gone: the next step is a modal alert, which would otherwise stall its dismissal.
             if exportAfterCheck { exportAfterCheck = false; runExport() }
-        }) { exportCheckSheet }
+        }) { exportCheckSheet.closesOnOutsideClick { exportCheckOpen = false } }
         .alert("Print file", isPresented: Binding(get: { preview.errorMessage != nil }, set: { if !$0 { preview.errorMessage = nil } })) {
             Button("OK") {
                 preview.errorMessage = nil
@@ -472,21 +472,7 @@ struct WorkspaceView: View {
                     VStack(spacing: 4) {
                         ForEach(groups, id: \.first?.id) { group in
                             let check = group[0]
-                            Button { exportCheckOpen = false; focus(check) } label: {
-                                HStack(spacing: 8) {
-                                    Circle().fill(check.isError ? Color.red : AppTheme.warning).frame(width: 8, height: 8)
-                                    Text(check.title).lineLimit(1)
-                                    Spacer(minLength: 8)
-                                    Text(checkPlace(group)).foregroundStyle(.secondary).lineLimit(1)
-                                    Image(systemName: "chevron.right").interfaceFont(10).foregroundStyle(.tertiary)
-                                }
-                                .interfaceFont(12)
-                                .padding(.horizontal, 10).padding(.vertical, 7)
-                                .background(AppTheme.controlBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(check.advice)
+                            CheckRow(check: check, place: checkPlace(group)) { exportCheckOpen = false; focus(check) }
                         }
                     }
                 }
@@ -522,13 +508,12 @@ struct WorkspaceView: View {
     }
 
     /// Time-lapse in view; the rest of Photon Workshop's options folded under More options.
+    /// One quiet card: time-lapse, then More options, which opens the rest in place. Details are tooltips.
     private var printOptionsSection: some View {
+        func line() -> some View { AppTheme.propertySeparator.frame(height: 1) }
         func option(_ title: String, _ detail: String, _ value: WritableKeyPath<AnycubicLAN.PrintOptions, Bool>) -> some View {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).interfaceFont(12)
-                    Text(detail).interfaceFont(11).foregroundStyle(.secondary)
-                }
+                Text(title).interfaceFont(12)
                 Spacer(minLength: 8)
                 Toggle(title, isOn: Binding(get: { printOptions[keyPath: value] }, set: { on in
                     printOptions[keyPath: value] = on
@@ -536,33 +521,39 @@ struct WorkspaceView: View {
                 }))
                 .labelsHidden().toggleStyle(NeutralSwitchStyle()).controlSize(.mini)
             }
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .help(detail)
         }
         return VStack(alignment: .leading, spacing: 0) {
-            Divider().overlay(AppTheme.propertySeparator)
             option("Record a time-lapse", "Saved on the printer", \.timelapse)
-            Divider().overlay(AppTheme.propertySeparator)
+            line()
             Button { withAnimation(.easeOut(duration: 0.15)) { moreOptionsOpen.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: moreOptionsOpen ? "chevron.down" : "chevron.right").interfaceFont(10).frame(width: 10)
+                HStack {
                     Text("More options").interfaceFont(12)
                     Spacer()
-                    Text("\(printOptions.moreOn) on").interfaceFont(11).foregroundStyle(.secondary)
+                    Image(systemName: moreOptionsOpen ? "chevron.down" : "chevron.right").interfaceFont(10).foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 8).contentShape(Rectangle())
+                .padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if moreOptionsOpen {
-                option("Lift plate when done", "Raises it out of the vat at the end", \.liftWhenDone)
-                option("Pause if it fails", "When a part comes off the plate", \.pauseOnFailure)
-                option("Warm resin first", "Heats the resin before printing", \.warmResin)
-                option("Intelligent release", "Lift height follows the release force", \.intelligentRelease)
-                option("Off compensation", "Light-off time follows resin flow", \.offCompensation)
-                option("Z bottom compensation", "Truer heights, softer bottom detail", \.bottomCompensation)
+                ForEach(Array(Self.moreOptions.enumerated()), id: \.offset) { _, item in
+                    line()
+                    option(item.title, item.detail, item.value)
+                }
             }
-            Divider().overlay(AppTheme.propertySeparator)
         }
+        .background(AppTheme.controlBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
+
+    private static let moreOptions: [(title: String, detail: String, value: WritableKeyPath<AnycubicLAN.PrintOptions, Bool>)] = [
+        ("Lift plate when done", "Raises the plate out of the vat when the print finishes", \.liftWhenDone),
+        ("Pause if it fails", "Pauses when a part comes off the plate or isn't forming", \.pauseOnFailure),
+        ("Warm resin first", "Heats the resin before printing", \.warmResin),
+        ("Intelligent release", "Lift height follows the measured release force", \.intelligentRelease),
+        ("Off compensation", "Light-off time follows how the resin flows", \.offCompensation),
+        ("Z bottom compensation", "Truer heights; bottom-layer detail suffers a little", \.bottomCompensation),
+    ]
 
     private func checkPlace(_ group: [PlateCheck]) -> String {
         let check = group[0]
@@ -2813,4 +2804,3 @@ private final class VisibilityEyeDrag {
         if Self.active === self { Self.active = nil }
     }
 }
-

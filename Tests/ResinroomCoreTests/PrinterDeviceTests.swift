@@ -50,7 +50,6 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertEqual(data["task_settings"] as? [String:Int],["autoTop":1,"failDetection":1,"resinHeat":1,"dynamicRelease":1,
                        "offLightCompensation":1,"platformOffsetComp":1,"camera_timelapse":0,"ai_detect":0])
         var options = AnycubicLAN.PrintOptions(); options.timelapse = true; options.liftWhenDone = false
-        XCTAssertEqual(options.moreOn,5)
         let custom = try AnycubicLAN.startPrint(c,fileName:"a.pp1",file:Data(),options:options,timestamp:1,msgid:"m")
         let settings = ((try JSONSerialization.jsonObject(with:custom.payload) as? [String:Any])?["data"] as? [String:Any])?["task_settings"] as? [String:Int]
         XCTAssertEqual(settings?["camera_timelapse"],1); XCTAssertEqual(settings?["autoTop"],0)
