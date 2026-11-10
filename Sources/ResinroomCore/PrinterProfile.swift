@@ -85,9 +85,9 @@ public struct PrinterProfile: Sendable {
     }
     public var entryNames: [String] { Array(entries.keys) }
 
-    /// The resin presets this printer comes with. The Saturn's is CHITUBOX's default; custom resins add to these.
+    /// The resin presets this printer comes with: Anycubic's for the P1, Elegoo's for the Saturn. Custom resins add to these.
     public func materials(version: String) throws -> [MaterialProfile] {
-        guard case .pp1 = format else { return [.saturnDefault] }
+        guard case .pp1 = format else { return ElegooResins.saturn4Ultra16K }
         return try WorkshopProfiles.read(entry("anycubic_photon_resins.pwsp"), version: version)
     }
 

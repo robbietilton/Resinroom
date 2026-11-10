@@ -34,12 +34,13 @@ struct CustomResinSheet: View {
                 .help("Its lift and other motion settings are used; the values below replace its layer height and exposures.")
             }
             VStack(alignment: .leading, spacing: 8) {
-                DragNumberField(value: $layerHeight, label: "Layer height", unit: "mm", range: 0.01...0.2, step: 0.01, width: 140)
-                DragNumberField(value: $exposure, label: "Normal exposure", unit: "s", range: 0.1...60, step: 0.1, width: 140)
-                DragNumberField(value: $bottomExposure, label: "Bottom exposure", unit: "s", range: 1...200, step: 1, width: 140)
-                DragNumberField(value: $bottomLayers, label: "Bottom layers", unit: "", range: 1...50, step: 1, width: 140)
+                field("Layer height", DragNumberField(value: $layerHeight, label: "Layer height", unit: "mm", range: 0.01...0.2, step: 0.01, width: 140))
+                field("Normal exposure", DragNumberField(value: $exposure, label: "Normal exposure", unit: "s", range: 0.1...60, step: 0.1, width: 140))
+                field("Bottom exposure", DragNumberField(value: $bottomExposure, label: "Bottom exposure", unit: "s", range: 1...200, step: 1, width: 140))
+                field("Bottom layers", DragNumberField(value: $bottomLayers, label: "Bottom layers", unit: "", range: 1...50, step: 1, width: 140))
                 if isSaturn {
-                    DragNumberField(value: $transitionLayers, label: "Transition layers", unit: "", range: 0...30, step: 1, width: 140)
+                    field("Transition layers", DragNumberField(value: $transitionLayers, label: "Transition layers", unit: "", range: 0...30, step: 1, width: 140))
+                        .help("Layers after the bottom ones that step evenly down to the normal exposure.")
                 }
             }
             HStack {
@@ -72,6 +73,14 @@ struct CustomResinSheet: View {
             }
             let defaultBase = editing?.baseID ?? workspace.material.map { $0.baseID ?? $0.id } ?? PrinterProfile.photonP1.activeResin
             baseID = bases.first { $0.id == defaultBase }?.id ?? bases.first?.id ?? ""
+        }
+    }
+
+    private func field(_ title: String, _ input: some View) -> some View {
+        HStack(spacing: 12) {
+            Text(title).frame(width: 130, alignment: .leading)
+            input
+            Spacer(minLength: 0)
         }
     }
 

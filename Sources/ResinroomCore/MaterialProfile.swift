@@ -54,19 +54,11 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
                   baseID: try c.decodeIfPresent(String.self, forKey: .baseID))
     }
 
-    /// The Saturn 4 Ultra 16K's settings as CHITUBOX exports them by default (no resin-specific preset).
-    public static let saturnDefault: MaterialProfile = {
-        let s = GooWriter.Settings()
-        return custom(id: "elegoo:chitubox-default", name: "Default settings", variant: "CHITUBOX", printer: saturn4Ultra16K,
-                      layerHeight: s.thickness, exposure: s.exposure, bottomExposure: s.bottomExposure,
-                      bottomLayers: s.bottomLayers, transitionLayers: s.transitionLayers, base: nil)
-    }()
-
     /// A resin made by hand or copied from a print file. On the P1 it keeps `base`'s motion settings and vendor fields
     /// and replaces only the layer height and exposures.
     public static func custom(id: String = "custom:" + UUID().uuidString, name: String, variant: String = "Custom",
                               printer: String, layerHeight: Double, exposure: Double, bottomExposure: Double,
-                              bottomLayers: Int, transitionLayers: Int, base: MaterialProfile?) -> MaterialProfile {
+                              bottomLayers: Int, transitionLayers: Int, base: MaterialProfile?, source: String? = nil) -> MaterialProfile {
         var root = base.flatMap { try? JSONSerialization.jsonObject(with: $0.originalPreset) as? [String: Any] } ?? [:]
         var slice = root["slicepara"] as? [String: Any] ?? ["zup_height": GooWriter.Settings().liftDistance,
                                                             "zup_speed": GooWriter.Settings().liftSpeed]
@@ -76,7 +68,7 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
         let preset = (try? JSONSerialization.data(withJSONObject: root, options: .sortedKeys)) ?? Data()
         return MaterialProfile(id: id, resin: name, variant: variant, film: base?.film ?? "", layerHeight: layerHeight,
                                exposure: exposure, bottomExposure: bottomExposure, bottomLayers: bottomLayers,
-                               temperature: base?.temperature ?? 25, sourceVersion: base?.sourceVersion ?? "",
+                               temperature: base?.temperature ?? 25, sourceVersion: source ?? base?.sourceVersion ?? "",
                                sourceHash: base?.sourceHash ?? "", originalPreset: preset, printer: printer,
                                transitionLayers: transitionLayers, baseID: base.map { $0.baseID ?? $0.id })
     }

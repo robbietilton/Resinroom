@@ -1645,7 +1645,7 @@ struct HeaderMaterialControl: View {
                     LabeledContent("Film", value: profile.film)
                 }
                 Text(profile.isCustom ? "Custom resin, kept on this Mac" + (profile.baseID.map { " · starts from \($0.split(separator: "@").dropFirst().joined(separator: " "))" } ?? "")
-                     : profile.id == MaterialProfile.saturnDefault.id ? "CHITUBOX’s default settings for this printer"
+                     : profile.id.hasPrefix("elegoo:") ? profile.sourceVersion + " Source: " + ElegooResins.source + "."
                      : "Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
                 Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

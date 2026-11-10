@@ -57,6 +57,6 @@ final class GooWriterTests: XCTestCase {
         XCTAssertEqual(profile.fileExtension, "goo"); XCTAssertEqual(profile.machine.resolutionX, 15120)
         XCTAssertEqual(profile.machine.pixelX, 14, accuracy: 1e-6); XCTAssertEqual(profile.machine.pixelY, 19, accuracy: 1e-6)
         XCTAssertEqual(profile.layers.last?.exposure ?? 0, 2.3, accuracy: 1e-9)
-        XCTAssertEqual(try profile.materials(version: ""), [.saturnDefault])
+        XCTAssertEqual(try profile.materials(version: "").count, ElegooResins.saturn4Ultra16K.count)
     }
 }

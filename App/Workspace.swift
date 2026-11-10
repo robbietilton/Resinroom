@@ -463,13 +463,12 @@ final class Workspace: ObservableObject {
         else if p1Materials.isEmpty { loadMaterials() } else { refreshMaterials() }
     }
     private func refreshMaterials() {
-        let builtIn = printerModel == .saturn4Ultra16K ? [MaterialProfile.saturnDefault] : p1Materials
+        let builtIn = printerModel == .saturn4Ultra16K ? ElegooResins.saturn4Ultra16K : p1Materials
         materials = builtIn + customResins.filter { $0.printer == printerKey }
         if let material, material.printer != printerKey { self.material = nil }
         guard material == nil else { return }
         let id = UserDefaults.standard.string(forKey: lastResinKey + "." + printerKey) ?? UserDefaults.standard.string(forKey: lastResinKey)
-        // The Saturn has a single built-in preset, so it starts on it rather than on nothing.
-        material = materials.first { $0.id == id } ?? (printerModel == .saturn4Ultra16K ? .saturnDefault : nil)
+        material = materials.first { $0.id == id }
     }
 
     /// Adds or replaces a custom resin. A new one, or the one in use, becomes this plate's resin.
