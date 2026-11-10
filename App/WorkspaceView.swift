@@ -279,17 +279,10 @@ struct WorkspaceView: View {
                                 if !Task.isCancelled, workspace.operationNotice?.id == notice.id { workspace.operationNotice = nil }
                             }
                     }
-                    if let help = printers.status.localNetworkHelp {
-                        LocalNetworkToast { printers.status.localNetworkHelp = nil }
-                            .id(help)
-                            .task(id: help) {
-                                try? await Task.sleep(for: .seconds(10))
-                                if !Task.isCancelled, printers.status.localNetworkHelp == help { printers.status.localNetworkHelp = nil }
-                            }
-                            .padding(.bottom, prepareMessageBottomInset)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .transition(.opacity)
-                    }
+                    // Its own view so it watches the printer status itself (this view doesn't redraw for it).
+                    LocalNetworkToastHost(model: printers.status)
+                        .padding(.bottom, prepareMessageBottomInset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     if let message = workspace.busyMessage {
                         HStack(spacing: 12) {
                             ProgressView().controlSize(.small)

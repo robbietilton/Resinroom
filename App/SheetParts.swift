@@ -77,3 +77,19 @@ struct LocalNetworkToast: View {
         .themedText()
     }
 }
+
+/// Shows `LocalNetworkToast` while the printer status asks for it, for 10 s at most.
+struct LocalNetworkToastHost: View {
+    @ObservedObject var model: PrinterStatusModel
+    var body: some View {
+        if let help = model.localNetworkHelp {
+            LocalNetworkToast { model.localNetworkHelp = nil }
+                .id(help)
+                .task(id: help) {
+                    try? await Task.sleep(for: .seconds(10))
+                    if !Task.isCancelled, model.localNetworkHelp == help { model.localNetworkHelp = nil }
+                }
+                .transition(.opacity)
+        }
+    }
+}
