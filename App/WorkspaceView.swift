@@ -36,6 +36,9 @@ struct WorkspaceView: View {
     @State private var estimateHovered = false
     @State private var exportCheckOpen = false
     @State private var exportAfterCheck = false
+    /// Print options for the next send, remembered between sends (defaults are the P1's options before Resinroom).
+    @State private var printOptions = Self.savedPrintOptions
+    @State private var moreOptionsOpen = false
     /// The issue the Objects pill last went to, so the next click moves on.
     @State private var issueMarksHidden = false
     @State private var priceText = ""
@@ -152,7 +155,8 @@ struct WorkspaceView: View {
             }.padding(28).frame(width: 400)
         }
         .onChange(of: workspace.exportRequest) { _, _ in
-            if !checksPending && plateChecks.isEmpty { runExport() } else { exportCheckOpen = true }
+            // Sending to a printer always opens the sheet: it holds the print options.
+            if !checksPending && plateChecks.isEmpty && !sendsToPrinter { runExport() } else { exportCheckOpen = true }
         }
         .sheet(isPresented: $exportCheckOpen, onDismiss: {
             // After the sheet has fully gone: the next step is a modal alert, which would otherwise stall its dismissal.
@@ -428,7 +432,12 @@ struct WorkspaceView: View {
     private func runExport() {
         DispatchQueue.main.async {
             let link = printers.link
-            if workspace.exportIsSend, link.canSend { workspace.exportPrint(printer: printers.selected?.name, send: link.sendPrint) }
+            if workspace.exportIsSend, link.canSend {
+                let options = printOptions
+                workspace.exportPrint(printer: printers.selected?.name) { file, name, done in
+                    link.sendPrint(file, name: name, options: options, done: done)
+                }
+            }
             else { workspace.exportPrint(printer: printers.selected?.name) }
         }
     }
@@ -438,7 +447,9 @@ struct WorkspaceView: View {
         let checks = plateChecks, groups = PlateChecks.grouped(checks)
         let values = estimateValues(retaining: currentEstimateValues)
         let cost = resinCost(values?.volume)
-        let heading = checks.isEmpty ? (checksPending ? "Checking the plate…" : workspace.exportIsSend ? "Ready to send" : "Ready to export")
+        // Sending keeps one heading: the yellow rows and the Review button already say there's something to look at.
+        let heading = workspace.exportIsSend ? "Send to printer"
+            : checks.isEmpty ? (checksPending ? "Checking the plate…" : "Ready to export")
             : groups.count == 1 ? "1 thing to check" : "\(groups.count) things to check"
         func tile(_ label: String, _ value: String) -> some View {
             VStack(alignment: .leading, spacing: 2) {
@@ -481,15 +492,16 @@ struct WorkspaceView: View {
                 }
                 .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
             }
+            if sendsToPrinter { printOptionsSection }
             HStack(spacing: 8) {
                 DialogActionButton(title: "Cancel", kind: .plain) { exportCheckOpen = false }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if checks.isEmpty {
-                    DialogActionButton(title: workspace.exportIsSend ? "Send…" : "Export…", kind: .primary) { exportAfterCheck = true; exportCheckOpen = false }
+                    DialogActionButton(title: sendsToPrinter ? "Send" : workspace.exportIsSend ? "Send…" : "Export…", kind: .primary) { exportAfterCheck = true; exportCheckOpen = false }
                         .keyboardShortcut(.defaultAction)
                 } else {
                     if workspace.onPlateObjects.count == workspace.visibleObjects.count {
-                        DialogActionButton(title: workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
+                        DialogActionButton(title: sendsToPrinter ? "Send Anyway" : workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
                     }
                     DialogActionButton(title: "Review", kind: .primary) { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
                 }
@@ -498,6 +510,58 @@ struct WorkspaceView: View {
         .padding(20)
         .frame(width: 400)
         .background(AppTheme.panelBackground)
+    }
+
+    /// Send goes straight to the printer (not a saved file), so the sheet offers its print options.
+    private var sendsToPrinter: Bool { workspace.exportIsSend && printers.link.canSend }
+
+    private static let printOptionsKey = "printOptions.photonP1"
+    private static var savedPrintOptions: AnycubicLAN.PrintOptions {
+        UserDefaults.standard.data(forKey: printOptionsKey).flatMap { try? JSONDecoder().decode(AnycubicLAN.PrintOptions.self, from: $0) }
+            ?? AnycubicLAN.PrintOptions()
+    }
+
+    /// Time-lapse in view; the rest of Photon Workshop's options folded under More options.
+    private var printOptionsSection: some View {
+        func option(_ title: String, _ detail: String, _ value: WritableKeyPath<AnycubicLAN.PrintOptions, Bool>) -> some View {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).interfaceFont(12)
+                    Text(detail).interfaceFont(11).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Toggle(title, isOn: Binding(get: { printOptions[keyPath: value] }, set: { on in
+                    printOptions[keyPath: value] = on
+                    UserDefaults.standard.set(try? JSONEncoder().encode(printOptions), forKey: Self.printOptionsKey)
+                }))
+                .labelsHidden().toggleStyle(NeutralSwitchStyle()).controlSize(.mini)
+            }
+            .padding(.vertical, 6)
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            Divider().overlay(AppTheme.propertySeparator)
+            option("Record a time-lapse", "Saved on the printer", \.timelapse)
+            Divider().overlay(AppTheme.propertySeparator)
+            Button { withAnimation(.easeOut(duration: 0.15)) { moreOptionsOpen.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: moreOptionsOpen ? "chevron.down" : "chevron.right").interfaceFont(10).frame(width: 10)
+                    Text("More options").interfaceFont(12)
+                    Spacer()
+                    Text("\(printOptions.moreOn) on").interfaceFont(11).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if moreOptionsOpen {
+                option("Lift plate when done", "Raises it out of the vat at the end", \.liftWhenDone)
+                option("Pause if it fails", "When a part comes off the plate", \.pauseOnFailure)
+                option("Warm resin first", "Heats the resin before printing", \.warmResin)
+                option("Intelligent release", "Lift height follows the release force", \.intelligentRelease)
+                option("Off compensation", "Light-off time follows resin flow", \.offCompensation)
+                option("Z bottom compensation", "Truer heights, softer bottom detail", \.bottomCompensation)
+            }
+            Divider().overlay(AppTheme.propertySeparator)
+        }
     }
 
     private func checkPlace(_ group: [PlateCheck]) -> String {

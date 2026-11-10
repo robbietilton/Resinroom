@@ -116,7 +116,7 @@ final class PrinterLink: ObservableObject {
     var canSend: Bool { model == .photonP1 && phase == .online && sending == nil && !job.isPrinting && !job.isPaused }
 
     /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
-    func sendPrint(_ file: Data, name: String, done: @escaping (String?) -> Void) {
+    func sendPrint(_ file: Data, name: String, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
         let fileName = AnycubicLAN.printFileName(name)
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
             done(model == .photonP1 ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return
@@ -140,7 +140,7 @@ final class PrinterLink: ObservableObject {
                 guard phase == .online, let credentials else {
                     finishSending(failure: "The printer disconnected before the print could start. The file is on the printer."); return
                 }
-                let start = try AnycubicLAN.startPrint(credentials, fileName: fileName, file: file,
+                let start = try AnycubicLAN.startPrint(credentials, fileName: fileName, file: file, options: options,
                                                        timestamp: Int(Date().timeIntervalSince1970 * 1000), msgid: UUID().uuidString.lowercased())
                 sending?.sent = Int64(file.count); sending?.started = true
                 send(MQTT.publish(topic: start.topic, payload: start.payload))

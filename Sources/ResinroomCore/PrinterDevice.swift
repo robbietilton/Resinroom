@@ -67,16 +67,38 @@ extension AnycubicLAN {
     }
 
     /// Starts a file uploaded to the printer's top folder. `filepath` is the folder: the file's own path fails with
-    /// code 113. Verified on a Photon P1 in LAN Mode. `task_settings` are Photon Workshop's print options; any left out
-    /// are off, and without `autoTop` ("Lift Z-axis to Top") the plate stays in the vat when the print ends.
-    public static func startPrint(_ c: Credentials, fileName: String, file: Data, timestamp: Int, msgid: String) throws -> (topic: String, payload: Data) {
+    /// code 113. Verified on a Photon P1 in LAN Mode. Any option left out of `task_settings` is off (without `autoTop`
+    /// the plate stays in the vat when the print ends), and the printer keeps them as its options for next time.
+    public static func startPrint(_ c: Credentials, fileName: String, file: Data, options: PrintOptions = PrintOptions(),
+                                  timestamp: Int, msgid: String) throws -> (topic: String, payload: Data) {
         let md5 = Insecure.MD5.hash(data: file).map { String(format: "%02x", $0) }.joined()
         let data: [String: Any] = ["taskid": "-1", "task_mode": 1, "modelname": String(fileName.dropLast(4)), "url": "",
                                    "filename": fileName, "filesize": file.count, "md5": md5, "filetype": 1, "filepath": "/",
-                                   "project_type": 1, "ignoreType": 0, "detectType": 0, "file_id": "", "task_settings": ["autoTop": 1]]
+                                   "project_type": 1, "ignoreType": 0, "detectType": 0, "file_id": "", "task_settings": options.taskSettings]
         let payload = try JSONSerialization.data(withJSONObject: ["type": "print", "action": "start", "timestamp": timestamp,
                                                                   "msgid": msgid, "data": data], options: .sortedKeys)
         return ("\(topicBase)/pc/printer/\(c.modeId)/\(c.deviceId)/print", payload)
+    }
+
+    /// Photon Workshop's print options for the P1, as sent with each print. The printer keeps the last print's
+    /// options, and Workshop shows those, so these defaults are the ones the user's printer had before Resinroom.
+    public struct PrintOptions: Codable, Equatable, Sendable {
+        public var timelapse = false            // camera_timelapse: "time-lapse photography"
+        public var liftWhenDone = true          // autoTop: "Lift Z-axis to Top"
+        public var pauseOnFailure = true        // failDetection: "Failure Detection"
+        public var warmResin = true             // resinHeat: "Preprint heating"
+        public var intelligentRelease = true    // dynamicRelease: "Intelligent Release"
+        public var offCompensation = true       // offLightCompensation: "Off Compensation"
+        public var bottomCompensation = true    // platformOffsetComp: "Z Bottom Compensation"
+        public init() {}
+        /// The options under "More options" that are on.
+        public var moreOn: Int { [liftWhenDone, pauseOnFailure, warmResin, intelligentRelease, offCompensation, bottomCompensation].filter { $0 }.count }
+        /// `task_settings` for the start message. AI detection stays off: the P1 doesn't list it as supported.
+        public var taskSettings: [String: Int] {
+            ["camera_timelapse": timelapse ? 1 : 0, "autoTop": liftWhenDone ? 1 : 0, "failDetection": pauseOnFailure ? 1 : 0,
+             "resinHeat": warmResin ? 1 : 0, "dynamicRelease": intelligentRelease ? 1 : 0,
+             "offLightCompensation": offCompensation ? 1 : 0, "platformOffsetComp": bottomCompensation ? 1 : 0, "ai_detect": 0]
+        }
     }
 
     /// Why the printer refused a print, from Photon Workshop's error table where known.

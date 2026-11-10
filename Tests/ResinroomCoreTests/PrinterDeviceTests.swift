@@ -46,7 +46,14 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertEqual(data["filepath"] as? String,"/") // The folder: the file's own path fails with code 113.
         XCTAssertEqual(data["filename"] as? String,"rr-a-plain.pp1"); XCTAssertEqual(data["modelname"] as? String,"rr-a-plain")
         XCTAssertEqual(data["md5"] as? String,"900150983cd24fb0d6963f7d28e17f72"); XCTAssertEqual(data["filesize"] as? Int,3)
-        XCTAssertEqual((data["task_settings"] as? [String:Int])?["autoTop"],1) // Lift the plate out of the vat when done.
+        // Defaults are the user's options from before Resinroom: all on except time-lapse (and AI detection, unsupported).
+        XCTAssertEqual(data["task_settings"] as? [String:Int],["autoTop":1,"failDetection":1,"resinHeat":1,"dynamicRelease":1,
+                       "offLightCompensation":1,"platformOffsetComp":1,"camera_timelapse":0,"ai_detect":0])
+        var options = AnycubicLAN.PrintOptions(); options.timelapse = true; options.liftWhenDone = false
+        XCTAssertEqual(options.moreOn,5)
+        let custom = try AnycubicLAN.startPrint(c,fileName:"a.pp1",file:Data(),options:options,timestamp:1,msgid:"m")
+        let settings = ((try JSONSerialization.jsonObject(with:custom.payload) as? [String:Any])?["data"] as? [String:Any])?["task_settings"] as? [String:Int]
+        XCTAssertEqual(settings?["camera_timelapse"],1); XCTAssertEqual(settings?["autoTop"],0)
     }
     func testInProgressCodesAreNotFailures() throws {
         func report(_ json: String) throws -> PrinterReport { try XCTUnwrap(PrinterReport.decode(Data(json.utf8))) }
