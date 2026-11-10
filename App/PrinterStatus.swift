@@ -86,6 +86,8 @@ final class PrinterStatusModel: ObservableObject {
     private let store: () -> PrinterConfig?
     private var watching: AnyCancellable?
     private var active: (identity: String, status: PrinterStatus, started: Date)?
+    /// The printer was still busy when the print ended, so its next "free" means someone tapped OK on it.
+    private var outcomeWhileBusy = false
     private let seenKey = "printers.seenOutcomes"
 
     init(link: PrinterLink, selected: @escaping () -> PrinterConfig?) {
@@ -139,6 +141,8 @@ final class PrinterStatusModel: ObservableObject {
     /// Follows the job: while it runs, remember it; when it stops, decide whether it finished or failed.
     private func track() {
         guard link.phase == .online else { return }
+        // Tapping OK on the printer after a print ends frees it: that counts as seeing the result too.
+        if outcome != nil, outcomeWhileBusy, link.workState == "free" { outcomeWhileBusy = false; markSeen(); return }
         let job = link.job
         if job.isPrinting || job.isPaused, let identity = job.identity {
             if active?.identity != identity { active = (identity, Self.describe(job, connection: .online), Date()) }
@@ -152,11 +156,11 @@ final class PrinterStatusModel: ObservableObject {
            let id = previous.jobID, !seen.contains(id), outcome == nil {
             if ["fail", "error"].contains(where: state.contains) {
                 var failed = previous; failed.activity = .failed; failed.finishedAt = Date()
-                outcome = failed
+                outcome = failed; outcomeWhileBusy = link.workState != "free"
             } else if ["finish", "complete", "done"].contains(where: state.contains) || (previous.progress ?? 0) >= 0.99 {
                 var finished = previous; finished.activity = .finished; finished.finishedAt = Date()
                 finished.progress = 1
-                outcome = finished
+                outcome = finished; outcomeWhileBusy = link.workState != "free"
             }
         }
         active = nil
