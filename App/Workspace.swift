@@ -23,6 +23,9 @@ final class Workspace: ObservableObject {
     // View-only settings; never change printable geometry or resin exposure.
     @Published var xrayEnabled = false
     var xrayDensity: Double { AppTheme.isLight ? 10.5 : 3.5 }
+    /// Parts in X-ray: each wall's glow (brightest edge-on) plus a share of the soft thickness shading.
+    var xrayPartSurface: Double { AppTheme.isLight ? 1.0 : 2.0 }
+    let xrayPartFill = 0.4
     let xrayExposure: Double = 0.25
     let xrayContrast: Double = 2.2
     let xrayInvert = false

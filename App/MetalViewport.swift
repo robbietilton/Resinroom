@@ -197,14 +197,7 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
-    private var tuningObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
-        // Temporary: redraw when the X-ray sliders in the debug strip move.
-        if tuningObserver == nil {
-            tuningObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,object: nil,queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.requestFrame() }
-            }
-        }
         super.viewDidMoveToWindow()
         finishModal(confirm: false)
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor); self.shortcutMonitor = nil }
@@ -1902,7 +1895,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                     // Parts: crisp surfaces plus a little thickness fill, whether or not the mesh is closed.
                     return .init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,
                                  model:object.transform.matrix,density:Float(workspace.xrayObjectDensity[object.id] ?? 1),
-                                 surface:Float(XRayTuning.surface),fill:Float(XRayTuning.fill))
+                                 surface:Float(workspace.xrayPartSurface),fill:Float(workspace.xrayPartFill))
                 }
                 var supportDraws: [XRayGPU.Draw] = []
                 for support in supports {
@@ -1916,12 +1909,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                                      draws:supportDraws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                      contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
                                      blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,
-                                     preserveScene:true,opacity:0.5,ink:SIMD3(repeating:AppTheme.isLight ? 0 : 1))
+                                     preserveScene:true,opacity:0.5,ink:XRayInk.supports)
                 }
                 try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
                                  draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                  contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
-                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:XRayTuning.linearInk)
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:XRayInk.part)
                 encodeXRaySlice(command:command,pass:pass,vp:vp)
                 if plateOpacity<1 {
                     pass.colorAttachments[0].loadAction = .load;pass.depthAttachment.loadAction = .load
@@ -2757,6 +2750,16 @@ final class OrientationCubeView: NSView {
     }
     @objc private func selectFace(_ sender: NSMenuItem) {
         if let name = sender.representedObject as? String, let face = ViewCube.Face(rawValue: name) { snap(face) }
+    }
+}
+
+/// X-ray glow colours, linear: black on Light, white on Dark; NERV parts in its grid green, supports in its amber.
+@MainActor
+enum XRayInk {
+    static var part: SIMD3<Float> { AppTheme.isNerv ? linear(0.12, 0.62, 0.3) : SIMD3(repeating: AppTheme.isLight ? 0 : 1) }
+    static var supports: SIMD3<Float> { AppTheme.isNerv ? linear(240/255, 190/255, 0) : SIMD3(repeating: AppTheme.isLight ? 0 : 1) }
+    private static func linear(_ r: Double, _ g: Double, _ b: Double) -> SIMD3<Float> {
+        SIMD3(Float(AppTheme.linearChannel(r)), Float(AppTheme.linearChannel(g)), Float(AppTheme.linearChannel(b)))
     }
 }
 
