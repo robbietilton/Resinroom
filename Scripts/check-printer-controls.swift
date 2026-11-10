@@ -60,6 +60,13 @@ MainActor.assumeIsolated {
         precondition(actions(paused) == ["query"],"An incomplete report cannot authorize control")
         try report(paused,"a.pp1","printing")
         precondition(actions(paused) == ["query","pause"] && paused.pendingControl == "pause")
+        var pauseParser = MQTT.Parser()
+        let pauseBody = try JSONSerialization.jsonObject(with:pauseParser.append(paused.sent.last!).compactMap { packet -> Data? in
+            if case .publish(_,let data) = packet { return data }; return nil }[0]) as! [String:Any]
+        precondition((pauseBody["data"] as? [String:String]) == ["taskid":"0"],"Pause must name the print or the P1 ignores it")
+        // Pausing answers 401 while it works; that is not a refusal.
+        try report(paused,"a.pp1","pausing",code:401)
+        precondition(paused.pendingControl == "pause" && !paused.notices.contains { $0.warning })
         try report(paused,"a.pp1","paused")
         precondition(paused.pendingControl == nil && paused.canResume)
         let changed = ready(); changed.control(.stop); try report(changed,"other.pp1","printing")

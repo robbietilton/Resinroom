@@ -5,7 +5,7 @@ import ResinroomCore
 /// What the printer is doing, in the terms the header shows: the Send button turns into this while there's a print
 /// to watch, and its popover shows the details.
 struct PrinterStatus: Equatable {
-    /// `sending`: the plate is uploading to the printer. Wi-Fi sending isn't built yet, so only the debug switcher shows it.
+    /// `sending`: the plate is uploading to the printer, then waiting for it to start.
     enum Activity: Equatable { case idle, sending, printing, paused, finished, failed }
     /// No "connecting": the app is always trying in the background, so anything short of connected is offline.
     enum Connection: Equatable { case noPrinter, offline, online }
@@ -31,6 +31,8 @@ struct PrinterStatus: Equatable {
     /// While sending: how much of the file has gone, in bytes.
     var sentBytes: Int64?
     var totalBytes: Int64?
+    /// Uploaded and started; the printer is checking itself before the first layer.
+    var starting = false
     var alerts: [Alert] = []
     /// Made-up data from the debug switcher: nothing here came from the printer, and controls don't reach it.
     var isDebug = false
@@ -95,6 +97,14 @@ final class PrinterStatusModel: ObservableObject {
         var status = PrinterStatus()
         status.connection = store() == nil ? .noPrinter
             : link.phase == .online ? .online : .offline
+        if let sending = link.sending {
+            status.activity = .sending; status.jobName = sending.name; status.starting = sending.started
+            status.sentBytes = sending.sent; status.totalBytes = sending.total
+            status.progress = sending.total > 0 ? Double(sending.sent) / Double(sending.total) : 0
+            let elapsed = Date().timeIntervalSince(sending.began)
+            if !sending.started, sending.sent > 0, elapsed > 1 { status.remaining = elapsed * Double(sending.total - sending.sent) / Double(sending.sent) }
+            return status
+        }
         if let outcome { return merged(outcome, connection: status.connection) }
         guard status.connection == .online else { return status }
         let job = link.job

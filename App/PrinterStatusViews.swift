@@ -68,8 +68,9 @@ struct HeaderSendControl: View {
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
         // Dimmed when the plate can't go yet or has no resin; the tooltip says why, and a missing resin opens its picker.
         .opacity(plateProblem == nil && !resinMissing ? 1 : 0.4)
-        // Sending over Wi-Fi isn't built yet, so for now this ends in saving a print file.
-        .help(plateProblem ?? (resinMissing ? "Choose resin" : "Check the plate, then send it. For now this saves a print file to copy to the printer."))
+        .help(plateProblem ?? (resinMissing ? "Choose resin" : store.link.model == .photonP1
+            ? "Check the plate, then send it to the printer and start it."
+            : "Check the plate, then save a print file to copy to the printer. Sending to this printer isn’t available yet."))
         .accessibilityHint(plateProblem ?? (resinMissing ? "Choose resin first" : ""))
     }
 
@@ -370,6 +371,7 @@ struct PrinterStatusPopover: View {
     private func leftLine(_ status: PrinterStatus) -> String? {
         switch status.activity {
         case .sending:
+            if status.starting { return "Sent. The printer is checking itself before it starts." }
             guard let sent = status.sentBytes, let total = status.totalBytes else { return "Sending to the printer" }
             return "\(sent.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
         case .printing: return layerText(status)
@@ -382,7 +384,7 @@ struct PrinterStatusPopover: View {
 
     private func rightLine(_ status: PrinterStatus) -> String? {
         switch status.activity {
-        case .sending: return status.remaining.map { "About \(Int($0.rounded())) s left" }
+        case .sending: return status.starting ? nil : status.remaining.map { "About \(Int($0.rounded())) s left" }
         case .printing:
             return status.remaining.map { "Done around \(Date().addingTimeInterval($0).formatted(date: .omitted, time: .shortened))" }
         case .paused: return status.remaining.map { "\(Self.duration($0)) left" }
@@ -407,7 +409,9 @@ struct PrinterStatusPopover: View {
                 controlButton("Resume", "play.fill", primary: true, enabled: status.isDebug || printer.canResume) { pause(status, false) }
                 controlButton("Stop", "stop.fill", destructive: true, enabled: status.isDebug || printer.canStop) { confirmingStop = true }
             case .sending:
-                controlButton("Cancel", nil, enabled: true) { if status.isDebug { model.debug = .ready } }
+                controlButton("Cancel", nil, enabled: status.isDebug || !status.starting) {
+                    if status.isDebug { model.debug = .ready } else { printer.cancelSending() }
+                }
             case .finished, .failed:
                 controlButton("Done", nil, enabled: true) { close() }
             case .idle:

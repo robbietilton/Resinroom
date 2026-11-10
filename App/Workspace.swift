@@ -808,14 +808,18 @@ final class Workspace: ObservableObject {
         exportRequest &+= 1
     }
 
-    /// `printer` is the selected printer's name, shown at the top of the export dialog with the resin.
-    func exportPrint(printer: String? = nil) {
+    /// Hands a finished print file to the printer; it calls back with nil once printing, or why not.
+    typealias SendPrint = (_ file: Data, _ name: String, _ done: @escaping (String?) -> Void) -> Void
+
+    /// `printer` is the selected printer's name, shown at the top of the export dialog with the resin. With `send`, the
+    /// file goes to the printer and starts instead of being saved (the check dialog already confirmed it).
+    func exportPrint(printer: String? = nil, send: SendPrint? = nil) {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         let profile: PrinterProfile = printerModel == .saturn4Ultra16K ? .saturn4Ultra16K : .photonP1
         let chosen = material
         let settings: PP1Writer.LayerSettings?
         do { settings = try chosen.map(PP1Writer.LayerSettings.init(preset:)) } catch { errorMessage = error.localizedDescription; return }
-        do {
+        if send == nil {
             let summary: String
             if let chosen, let s = settings {
                 summary = "Material: \(chosen.label) (\(chosen.film)) — \(s.thickness.formatted()) mm layers, bottom \(s.bottomExposure.formatted()) s × \(s.bottomLayers), normal \(s.exposure.formatted()) s, lift \(s.liftHeight.formatted()) mm."
@@ -841,16 +845,21 @@ final class Workspace: ObservableObject {
             alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: profile.fileExtension) ?? .data]
-        panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + "." + profile.fileExtension
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let name = projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate"
+        var destination: URL?
+        if send == nil {
+            let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: profile.fileExtension) ?? .data]
+            panel.nameFieldStringValue = name + "." + profile.fileExtension
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destination = url
+        }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
         let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
         guard snapshot.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
         job = Task {
             do {
-                try await Task.detached(priority: .userInitiated) {
+                let data = try await Task.detached(priority: .userInitiated) {
                     let report: @Sendable (Double) -> Void = { fraction in
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }
@@ -858,19 +867,25 @@ final class Workspace: ObservableObject {
                         ? try PlateExport.exportWithSupports(snapshot, printer: file, material: chosen, settings: nil,
                                                              progress: report, isCancelled: cancel.isSet)
                         : try PlateExport.export(snapshot, printer: file, material: chosen, antialias: true, progress: report, isCancelled: cancel.isSet)
-                    try data.write(to: destination, options: .atomic)
+                    if let destination { try data.write(to: destination, options: .atomic) }
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
                     // Re-read what was written: every entry's CRC and every layer's pixel count must check out.
+                    let written = try destination.map { try Data(contentsOf: $0) } ?? data
                     if case .goo(let printer, _) = file.format {
-                        try GooWriter.verify(Data(contentsOf: destination), printer: printer)
+                        try GooWriter.verify(written, printer: printer)
                     } else {
-                        let written = try PP1File(url: destination)
-                        for i in written.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try written.layer(i) }
+                        let pp1 = try PP1File(archive: ZipArchive(data: written))
+                        for i in pp1.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try pp1.layer(i) }
                     }
+                    return data
                 }.value
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
-                operationNotice = Notice(text: "Exported \(destination.lastPathComponent)")
+                if let destination { operationNotice = Notice(text: "Exported \(destination.lastPathComponent)"); return }
+                // The header shows the upload, then the print; only a problem needs saying here.
+                send?(data, name) { [weak self] failure in
+                    if let failure { self?.errorMessage = failure } else { self?.operationNotice = Notice(text: "Printing \(name)") }
+                }
             } catch {
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil

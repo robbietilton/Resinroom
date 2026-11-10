@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Observed P1 LAN fields: progress is percent; both time fields are minutes.
 public struct PrinterJob: Sendable {
@@ -36,10 +37,64 @@ extension AnycubicLAN {
         case query, pause, resume, stop, startCapture, stopCapture
         public var type: String { self == .startCapture || self == .stopCapture ? "video" : "print" }
     }
-    public static func deviceCommand(_ c: Credentials,action: DeviceAction,timestamp: Int,msgid: String) throws -> (topic:String,payload:Data) {
+    /// Pause, resume and stop must name the print (`taskid` from its report): the P1 ignores them without it.
+    public static func deviceCommand(_ c: Credentials,action: DeviceAction,taskID: String? = nil,timestamp: Int,msgid: String) throws -> (topic:String,payload:Data) {
+        let data: Any = taskID.map { ["taskid": $0] } ?? NSNull()
         let payload = try JSONSerialization.data(withJSONObject:["type":action.type,"action":action.rawValue,
-            "timestamp":timestamp,"msgid":msgid,"data":NSNull()],options:.sortedKeys)
+            "timestamp":timestamp,"msgid":msgid,"data":data],options:.sortedKeys)
         return ("\(topicBase)/pc/printer/\(c.modeId)/\(c.deviceId)/\(action.type)",payload)
+    }
+
+    /// A name the printer stores as is: letters, digits, `-`, `_` and `.` only, ending in .pp1.
+    public static func printFileName(_ name: String) -> String {
+        var base = name.hasSuffix(".pp1") ? String(name.dropLast(4)) : name
+        base = String(base.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII || "-_.".unicodeScalars.contains($0) ? Character($0) : "_" })
+        base = String(base.prefix(60)).trimmingCharacters(in: CharacterSet(charactersIn: "._"))
+        return (base.isEmpty ? "plate" : base) + ".pp1"
+    }
+
+    /// The file's bytes as the whole body (not a form), as Photon Workshop sends it. Works with LAN Mode on or off.
+    public static func uploadRequest(host: String, fileName: String) -> URLRequest? {
+        guard let url = URL(string: "http://\(host):\(httpPort)/upload/\(fileName)") else { return nil }
+        var request = URLRequest(url: url); request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("", forHTTPHeaderField: "Expect")
+        return request
+    }
+    /// The printer answers `{"code":200,"filePath":<name>,"message":"OK"}`.
+    public static func uploadAccepted(_ data: Data) -> Bool {
+        (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["code"] as? Int == 200
+    }
+
+    /// Starts a file uploaded to the printer's top folder. `filepath` is the folder: the file's own path fails with
+    /// code 113. Verified on a Photon P1 in LAN Mode.
+    public static func startPrint(_ c: Credentials, fileName: String, file: Data, timestamp: Int, msgid: String) throws -> (topic: String, payload: Data) {
+        let md5 = Insecure.MD5.hash(data: file).map { String(format: "%02x", $0) }.joined()
+        let data: [String: Any] = ["taskid": "-1", "task_mode": 1, "modelname": String(fileName.dropLast(4)), "url": "",
+                                   "filename": fileName, "filesize": file.count, "md5": md5, "filetype": 1, "filepath": "/",
+                                   "project_type": 1, "ignoreType": 0, "detectType": 0, "file_id": "", "task_settings": [String: Any]()]
+        let payload = try JSONSerialization.data(withJSONObject: ["type": "print", "action": "start", "timestamp": timestamp,
+                                                                  "msgid": msgid, "data": data], options: .sortedKeys)
+        return ("\(topicBase)/pc/printer/\(c.modeId)/\(c.deviceId)/print", payload)
+    }
+
+    /// Why the printer refused a print, from Photon Workshop's error table where known.
+    public static func explainPrintCode(_ code: Int) -> String {
+        switch code {
+        case 113: "The printer couldn’t read the print file. Send it again."
+        default: "The printer refused the print (code \(code))."
+        }
+    }
+}
+
+extension PrinterReport {
+    /// Pause answers 401 and resume 501 while they work, and stopping the camera answers 1404, so a code alone isn't
+    /// a failure when the state says the request is going through.
+    public var isFailure: Bool {
+        if state?.lowercased() == "failed" { return true }
+        guard let code, code != 0, code != 200 else { return false }
+        if type == "video", action == "stopCapture" { return false }
+        return !["pausing", "paused", "resuming", "resumed", "stopping", "stopped"].contains(state ?? "")
     }
 }
 

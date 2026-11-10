@@ -26,6 +26,34 @@ final class PrinterDeviceTests: XCTestCase {
             XCTAssertEqual(body["msgid"] as? String,"a\"b"); XCTAssertTrue(body["data"] is NSNull)
         }
         XCTAssertTrue(AnycubicLAN.reportTopics(c).contains("anycubic/anycubicCloud/v1/printer/public/131/d/video/report"))
+        // The P1 ignores pause/resume/stop unless they name the print.
+        let pause = try AnycubicLAN.deviceCommand(c,action:.pause,taskID:"0",timestamp:1,msgid:"m")
+        XCTAssertEqual((try JSONSerialization.jsonObject(with:pause.payload) as? [String:Any])?["data"] as? [String:String],["taskid":"0"])
+    }
+    func testUploadAndStartMatchWhatThePrinterAccepted() throws {
+        XCTAssertEqual(AnycubicLAN.printFileName("Bracket v3 (final)"),"Bracket_v3__final.pp1")
+        XCTAssertEqual(AnycubicLAN.printFileName("é.pp1"),"plate.pp1")
+        let upload = try XCTUnwrap(AnycubicLAN.uploadRequest(host:"10.0.0.2",fileName:"a.pp1"))
+        XCTAssertEqual(upload.url?.absoluteString,"http://10.0.0.2:18910/upload/a.pp1"); XCTAssertEqual(upload.httpMethod,"POST")
+        XCTAssertEqual(upload.value(forHTTPHeaderField:"Content-Type"),"application/octet-stream")
+        XCTAssertTrue(AnycubicLAN.uploadAccepted(Data(#"{"code":200,"filePath":"a.pp1","message":"OK"}"#.utf8)))
+        XCTAssertFalse(AnycubicLAN.uploadAccepted(Data("<html>".utf8)))
+        let c = try JSONDecoder().decode(AnycubicLAN.Credentials.self,from:Data(#"{"broker":"h:8883","clientId":"c","deviceId":"d","username":"u","password":"p","cacrt":"","modeId":"131"}"#.utf8))
+        let start = try AnycubicLAN.startPrint(c,fileName:"rr-a-plain.pp1",file:Data("abc".utf8),timestamp:1,msgid:"m")
+        XCTAssertEqual(start.topic,"anycubic/anycubicCloud/v1/pc/printer/131/d/print")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with:start.payload) as? [String:Any]), data = try XCTUnwrap(body["data"] as? [String:Any])
+        XCTAssertEqual(body["action"] as? String,"start")
+        XCTAssertEqual(data["filepath"] as? String,"/") // The folder: the file's own path fails with code 113.
+        XCTAssertEqual(data["filename"] as? String,"rr-a-plain.pp1"); XCTAssertEqual(data["modelname"] as? String,"rr-a-plain")
+        XCTAssertEqual(data["md5"] as? String,"900150983cd24fb0d6963f7d28e17f72"); XCTAssertEqual(data["filesize"] as? Int,3)
+    }
+    func testInProgressCodesAreNotFailures() throws {
+        func report(_ json: String) throws -> PrinterReport { try XCTUnwrap(PrinterReport.decode(Data(json.utf8))) }
+        XCTAssertFalse(try report(#"{"type":"print","action":"pause","state":"pausing","code":401,"data":{}}"#).isFailure)
+        XCTAssertFalse(try report(#"{"type":"print","action":"resume","state":"resumed","code":501,"data":{}}"#).isFailure)
+        XCTAssertFalse(try report(#"{"type":"video","action":"stopCapture","state":"initSuccess","code":1404,"data":null}"#).isFailure)
+        XCTAssertTrue(try report(#"{"type":"print","action":"start","state":"failed","code":113,"data":{}}"#).isFailure)
+        XCTAssertTrue(try report(#"{"type":"print","action":"query","code":500,"data":{}}"#).isFailure)
     }
     func testErrorAndCheckReportsArePreserved() throws {
         let r = try XCTUnwrap(PrinterReport.decode(Data(#"{"type":"print","action":"monitor","state":"paused","code":301,"msg":"Model detached","msgid":"id","data":{"checkStatus":[{"name":"resin","status":4}]}}"#.utf8)))

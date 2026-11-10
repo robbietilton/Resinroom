@@ -426,7 +426,11 @@ struct WorkspaceView: View {
 
     /// On the next pass of the run loop: it shows modal alerts, which can't run inside a SwiftUI update.
     private func runExport() {
-        DispatchQueue.main.async { workspace.exportPrint(printer: printers.selected?.name) }
+        DispatchQueue.main.async {
+            let link = printers.link
+            if workspace.exportIsSend, link.canSend { workspace.exportPrint(printer: printers.selected?.name, send: link.sendPrint) }
+            else { workspace.exportPrint(printer: printers.selected?.name) }
+        }
     }
 
     /// Before exporting: time, resin and cost, and anything still worth a look. Each issue opens where it is.

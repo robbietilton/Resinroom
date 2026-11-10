@@ -3,8 +3,9 @@ import Network
 import Security
 import ResinroomCore
 
-/// Printer LAN telemetry and explicitly requested camera/print controls. Never starts/uploads a print.
-/// Photon P1: signed handshake, then MQTT over TLS (credentials live in memory for one connection).
+/// Printer LAN telemetry, camera, print controls, and sending a print when asked.
+/// Photon P1: signed handshake, then MQTT over TLS (credentials live in memory for one connection); files go up over
+/// HTTP and start over MQTT.
 /// Elegoo Saturn: SDCP over a plain WebSocket, no credentials.
 @MainActor
 final class PrinterLink: ObservableObject {
@@ -54,8 +55,10 @@ final class PrinterLink: ObservableObject {
     }
     private func command(_ action: AnycubicLAN.DeviceAction) -> Bool {
         guard phase == .online, let credentials else { return false }
+        // Pause, resume and stop name the print, or the printer ignores them.
+        let task = [.pause, .resume, .stop].contains(action) ? printFields["taskid"] : nil
         do {
-            let request = try AnycubicLAN.deviceCommand(credentials,action:action,timestamp:Int(Date().timeIntervalSince1970*1000),msgid:UUID().uuidString.lowercased())
+            let request = try AnycubicLAN.deviceCommand(credentials,action:action,taskID:task,timestamp:Int(Date().timeIntervalSince1970*1000),msgid:UUID().uuidString.lowercased())
             send(MQTT.publish(topic:request.topic,payload:request.payload)); return true
         } catch { notice("Couldn’t send printer request.",warning:true); return false }
     }
@@ -94,6 +97,77 @@ final class PrinterLink: ObservableObject {
             self.cameraError = "The printer did not start its camera. Turn the camera off and on to retry."
             self.notice(self.cameraError!,warning:true)
         }
+    }
+
+    // MARK: Sending
+
+    /// A print on its way: uploading, then started and waiting for the printer to report it printing.
+    struct Sending: Equatable {
+        let name: String
+        var sent: Int64
+        let total: Int64
+        let began = Date()
+        var started = false
+    }
+    @Published private(set) var sending: Sending?
+    private var sendTask: Task<Void, Never>?
+    private var sendDone: ((String?) -> Void)?
+    /// Only the Photon P1 can be sent to so far, and only in LAN Mode (starting needs its local broker).
+    var canSend: Bool { model == .photonP1 && phase == .online && sending == nil && !job.isPrinting && !job.isPaused }
+
+    /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
+    func sendPrint(_ file: Data, name: String, done: @escaping (String?) -> Void) {
+        let fileName = AnycubicLAN.printFileName(name)
+        guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
+            done(model == .photonP1 ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return
+        }
+        sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done
+        let progress = UploadProgress { [weak self] sent in
+            Task { @MainActor in
+                guard let self, self.sending?.name == fileName, self.sending?.started == false else { return }
+                self.sending?.sent = sent
+            }
+        }
+        sendTask = Task {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 60; configuration.timeoutIntervalForResource = 30 * 60
+            let session = URLSession(configuration: configuration)
+            defer { session.finishTasksAndInvalidate() }
+            do {
+                let (body, _) = try await session.upload(for: request, from: file, delegate: progress)
+                try Task.checkCancellation()
+                guard AnycubicLAN.uploadAccepted(body) else { finishSending(failure: "The printer didn’t accept the file."); return }
+                guard phase == .online, let credentials else {
+                    finishSending(failure: "The printer disconnected before the print could start. The file is on the printer."); return
+                }
+                let start = try AnycubicLAN.startPrint(credentials, fileName: fileName, file: file,
+                                                       timestamp: Int(Date().timeIntervalSince1970 * 1000), msgid: UUID().uuidString.lowercased())
+                sending?.sent = Int64(file.count); sending?.started = true
+                send(MQTT.publish(topic: start.topic, payload: start.payload))
+                // The printer checks itself first (resin, plate, levelling), which takes a while.
+                try await Task.sleep(for: .seconds(180))
+                finishSending(failure: "The printer didn’t confirm the print started. Check its screen.")
+            } catch is CancellationError {
+            } catch {
+                if (error as? URLError)?.code == .cancelled { return }
+                finishSending(failure: "Sending failed. " + Self.explain(error))
+            }
+        }
+    }
+
+    /// Stops an upload that's still going. Once the print has been started, use Stop instead.
+    func cancelSending() {
+        guard let sending, !sending.started else { return }
+        sendTask?.cancel(); sendTask = nil; self.sending = nil; sendDone = nil
+        notice("Sending cancelled")
+    }
+
+    private func finishSending(failure: String?) {
+        guard let sending else { return }
+        let done = sendDone
+        sendTask?.cancel(); sendTask = nil; self.sending = nil; sendDone = nil
+        if let failure { notice(failure, warning: true) } else { notice("Printing \(sending.name)") }
+        done?(failure)
     }
 
     private(set) var wantsConnection = false
@@ -319,9 +393,14 @@ final class PrinterLink: ObservableObject {
         case .publish(_, let payload):
             guard let report = PrinterReport.decode(payload) else { return }
             lastUpdate = Date()
-            if let code = report.code, code != 0 && code != 200 {
-                notice(report.message ?? "Printer reported code \(code)",warning:true)
-                if report.type == "video" { cameraError = report.message ?? "Camera request failed." }
+            if report.isFailure {
+                let code = report.code ?? 0
+                let message = report.message.flatMap { $0.isEmpty ? nil : $0 }
+                if report.type == "print", report.action == "start", sending != nil {
+                    finishSending(failure: message ?? AnycubicLAN.explainPrintCode(code)); return
+                }
+                notice(message ?? "Printer reported code \(code)",warning:true)
+                if report.type == "video" { cameraError = message ?? "Camera request failed." }
                 if report.type == "print",pendingControl != nil { queuedControl = nil; pendingControl = nil; controlRevision = UUID() }
                 return
             }
@@ -346,6 +425,9 @@ final class PrinterLink: ObservableObject {
                 }
                 if ["start","update","query","pause","resume","stop"].contains(report.action) {
                     printFields.merge(report.fields) { $1 }; printUpdated = Date()
+                    if let sending, sending.started, report.state == "printing", report.fields["filename"] == sending.name {
+                        finishSending(failure: nil)
+                    }
                     if oldState != job.state { notice("Print status: \(job.state.capitalized)") }
                     if let queued = queuedControl {
                         guard report.state == "printing" || report.state == "paused",
@@ -455,4 +537,12 @@ final class PrinterLink: ObservableObject {
         case .other: break
         }
     }
+}
+
+/// Reports how much of an upload has gone.
+private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Int64) -> Void
+    init(_ report: @escaping @Sendable (Int64) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
+                    totalBytesExpectedToSend: Int64) { report(totalBytesSent) }
 }
