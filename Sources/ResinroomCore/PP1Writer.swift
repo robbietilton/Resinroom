@@ -257,20 +257,26 @@ public enum PP1Writer {
         return out + Data("--->".utf8)
     }
 
-    /// Simple top view of the plate with the part outline, at Workshop's preview sizes.
+    /// Top view of the plate with each part in white, at Workshop's preview sizes. The printer shows this on its screen:
+    /// dark all over (a light margin showed there as white bands), the plate a step lighter, parts white to stand out.
     static func previewPNG(_ rects: [PlateRect], machine: PP1File.Machine, width: Int, height: Int) throws -> Data {
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw ModelError.invalid("Could not draw the preview.")
         }
         let plateX = Double(machine.resolutionX) * machine.pixelX / 1000, plateY = Double(machine.resolutionY) * machine.pixelY / 1000
-        let scale = min(Double(width) * 0.9 / plateX, Double(height) * 0.9 / plateY)
-        context.setFillColor(red: 0.94, green: 0.95, blue: 0.97, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let scale = min(Double(width) * 0.94 / plateX, Double(height) * 0.94 / plateY)
+        context.setFillColor(red: 0.16, green: 0.16, blue: 0.17, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.translateBy(x: CGFloat(width) / 2, y: CGFloat(height) / 2); context.scaleBy(x: scale, y: scale)
-        context.setFillColor(red: 0.80, green: 0.82, blue: 0.86, alpha: 1)
+        context.setFillColor(red: 0.27, green: 0.27, blue: 0.29, alpha: 1)
         context.fill(CGRect(x: -plateX / 2, y: -plateY / 2, width: plateX, height: plateY))
-        context.setFillColor(red: 0.25, green: 0.72, blue: 0.70, alpha: 1)
-        for r in rects { context.fill(CGRect(x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0)) }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        // At least about 1.5% of the image wide, so a small part is still a visible mark on the printer's screen.
+        let least = Double(width) * 0.015 / scale
+        for r in rects {
+            let w = max(r.x1 - r.x0, least), h = max(r.y1 - r.y0, least)
+            context.fill(CGRect(x: (r.x0 + r.x1 - w) / 2, y: (r.y0 + r.y1 - h) / 2, width: w, height: h))
+        }
         guard let image = context.makeImage() else { throw ModelError.invalid("Could not draw the preview.") }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
