@@ -487,7 +487,8 @@ struct WorkspaceView: View {
                         .keyboardShortcut(.defaultAction)
                 } else {
                     if workspace.onPlateObjects.count == workspace.visibleObjects.count {
-                        DialogActionButton(title: sendsToPrinter ? "Send Anyway" : workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…") { exportAfterCheck = true; exportCheckOpen = false }
+                        // Outlined like Cancel, so Review stays the one filled button.
+                        DialogActionButton(title: sendsToPrinter ? "Send Anyway" : workspace.exportIsSend ? "Send Anyway…" : "Export Anyway…", kind: .plain) { exportAfterCheck = true; exportCheckOpen = false }
                     }
                     DialogActionButton(title: "Review", kind: .primary) { exportCheckOpen = false; focus(groups[0][0]) }.keyboardShortcut(.defaultAction)
                 }
