@@ -918,12 +918,14 @@ private struct SidebarEdge: View {
 }
 
 /// macOS adds Writing Tools, AutoFill, Dictation and Emoji & Symbols to any Edit menu, and adds them back when the
-/// menu is rebuilt. Dictation and Emoji are turned off before the menu exists. The rest are taken off after every pass
-/// of the event loop and just before a menu opens, so they're gone before anyone can see them.
+/// menu is rebuilt, including while the menu is opening. Dictation and Emoji are turned off before the menu exists.
+/// Every item macOS adds is taken off as soon as it's added (even mid-open, in the menu-tracking run loop mode),
+/// as well as after every pass of the event loop and just before a menu opens.
 @MainActor
 enum EditMenuCleanup {
-    private static let titles: Set<String> = ["Writing Tools", "AutoFill", "Start Dictation…", "Start Dictation...", "Emoji & Symbols"]
-    private static let actions: Set<String> = ["startDictation:", "orderFrontCharacterPalette:"]
+    private static let titles: Set<String> = ["writing tools", "autofill", "start dictation…", "start dictation...", "emoji & symbols"]
+    private static let actions: Set<String> = ["startDictation:", "orderFrontCharacterPalette:", "showWritingTools:"]
+    private static var pending = false
 
     static func start() {
         UserDefaults.standard.register(defaults: ["NSDisabledDictationMenuItem": true, "NSDisabledCharacterPaletteMenuItem": true])
@@ -932,14 +934,33 @@ enum EditMenuCleanup {
                 MainActor.assumeIsolated { prune() }
             }
         }
+        // Removing inside the add notification would mutate the menu mid-insert, so do it on the next run loop
+        // turn, in every mode, including the one a menu runs in while it's open.
+        NotificationCenter.default.addObserver(forName: NSMenu.didAddItemNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard !pending else { return }
+                pending = true
+                RunLoop.main.perform(inModes: [.common, .eventTracking]) { MainActor.assumeIsolated { pending = false; prune() } }
+            }
+        }
+    }
+
+    private static func unwanted(_ item: NSMenuItem) -> Bool {
+        titles.contains(item.title.lowercased()) || item.action.map { actions.contains(NSStringFromSelector($0)) } == true
     }
 
     private static func prune() {
         guard let menu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Edit" })?.submenu,
-              let first = menu.items.firstIndex(where: { item in
-                  titles.contains(item.title) || item.action.map { actions.contains(NSStringFromSelector($0)) } == true
-              }) else { return }
-        for index in (first..<menu.numberOfItems).reversed() { menu.removeItem(at: index) }
-        while menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.numberOfItems - 1) }
+              menu.items.contains(where: unwanted) else { return }
+        for index in menu.items.indices.reversed() where unwanted(menu.items[index]) { menu.removeItem(at: index) }
+        // Tidy separators left doubled or trailing by the removals.
+        var index = menu.numberOfItems - 1
+        while index >= 0 {
+            let item = menu.items[index]
+            if item.isSeparatorItem && (index == menu.numberOfItems - 1 || index == 0 || menu.items[index - 1].isSeparatorItem) {
+                menu.removeItem(at: index)
+            }
+            index -= 1
+        }
     }
 }
