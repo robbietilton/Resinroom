@@ -16,6 +16,7 @@ struct HeaderSendControl: View {
     @State private var popoverOpen = false
     /// A connection attempt the user asked for, shown as "Connecting…" until it connects or fails.
     @State private var tryingNow = false
+    @State private var triedAt = Date.distantPast
     var body: some View {
         let status = model.status
         Group {
@@ -34,7 +35,14 @@ struct HeaderSendControl: View {
         .onChange(of: popoverOpen) { _, open in if !open { model.markSeen() } }
         .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
         .onChange(of: store.link.phase) { _, phase in
-            if phase == .online { tryingNow = false } else if case .failed = phase { tryingNow = false }
+            if phase == .online { tryingNow = false }
+            else if case .failed = phase, tryingNow {
+                // A refusal comes back at once (printer off, or Local Network blocked); keep the attempt visible a moment.
+                let started = triedAt
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 2 - Date().timeIntervalSince(started))) {
+                    if triedAt == started { tryingNow = false }
+                }
+            }
         }
     }
 
@@ -48,9 +56,10 @@ struct HeaderSendControl: View {
         Button {
             guard !tryingNow else { return }
             tryingNow = true
+            let started = Date(); triedAt = started
             store.link.connect()
             // Belt and braces: an attempt always ends in online or failed, but never leave the spinner up.
-            DispatchQueue.main.asyncAfter(deadline: .now() + ConnectionRetry.attemptTimeout + 2) { tryingNow = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + ConnectionRetry.attemptTimeout + 2) { if triedAt == started { tryingNow = false } }
         } label: {
             HStack(spacing: 7) {
                 if tryingNow { ProgressView().controlSize(.mini) }
