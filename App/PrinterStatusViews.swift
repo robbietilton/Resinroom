@@ -246,7 +246,7 @@ struct PrinterStatusPopover: View {
                 .pickerStyle(.segmented).labelsHidden().controlSize(.small)
                 if tab == "model" { modelBox(status) }
                 else if cameraWindow.isOpen && !status.isDebug { cameraInWindow }
-                else { cameraBox(status).overlay(alignment: .bottomTrailing) { popOutButton(status) } } // Top right is the hover hint.
+                else { cameraBox(status).overlay(alignment: .topTrailing) { popOutButton(status) } }
             }
             jobSection(status)
             controls(status)
@@ -384,7 +384,6 @@ struct PrinterStatusPopover: View {
                             Circle().fill(.red).frame(width: 6, height: 6)
                             Text("Live").interfaceFont(11)
                             Spacer()
-                            Text("Click to turn off").interfaceFont(11).opacity(cameraHovered ? 1 : 0)
                         }
                         .foregroundStyle(Color(white: 0.85))
                         Spacer()

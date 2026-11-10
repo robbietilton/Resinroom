@@ -422,6 +422,8 @@ final class PrinterLink: ObservableObject {
                 if report.type == "print", report.action == "start", sending != nil {
                     finishSending(failure: message ?? AnycubicLAN.explainPrintCode(code)); return
                 }
+                // Camera reports other than a failed start are stream housekeeping, not problems.
+                if report.type == "video", report.action != "startCapture" { return }
                 notice(message ?? "Printer reported code \(code)",warning:true)
                 if report.type == "video" { cameraError = message ?? "Camera request failed." }
                 if report.type == "print",pendingControl != nil { queuedControl = nil; pendingControl = nil; controlRevision = UUID() }
@@ -470,7 +472,9 @@ final class PrinterLink: ObservableObject {
             case "video":
                 if cameraRequested,report.action == "startCapture",report.state == "initSuccess" {
                     cameraURL = URL(string:"http://\(host):18088/flv")
-                } else if cameraRequested,let message = report.message,!message.isEmpty {
+                } else if cameraRequested,report.action == "startCapture",let message = report.message,!message.isEmpty {
+                    // Only a camera that didn't start is a problem. The printer also reports routine stream news
+                    // ("LanStream push ended", "stop success"), which mustn't turn the header yellow.
                     cameraError = message; notice(message,warning:true)
                 }
             default: break
