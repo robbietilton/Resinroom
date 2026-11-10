@@ -90,8 +90,7 @@ struct WorkspaceView: View {
                 HeaderMaterialControl(workspace: workspace)
                 Spacer(minLength: 16)
                 HeaderSendControl(store: printers, model: printers.status, plateProblem: sendPlateProblem,
-                                  // The Saturn has no presets yet, so it prints with its default settings.
-                                  resinMissing: workspace.material == nil && workspace.printerModel != .saturn4Ultra16K,
+                                  resinMissing: workspace.material == nil,
                                   chooseResin: { workspace.resinPickerRequest += 1 }) {
                     printers.status.markSeen()
                     workspace.requestSend()
@@ -1311,7 +1310,7 @@ private struct EditToolConfirmation: View {
 
 /// The app's own dialog buttons: the light main action, solid grey for a second choice, and plain text for Cancel or a
 /// destructive action.
-private struct DialogActionButton: View {
+struct DialogActionButton: View {
     enum Kind { case primary, secondary, plain, destructive }
     let title: String
     var kind = Kind.secondary
@@ -1490,6 +1489,9 @@ struct HeaderMaterialControl: View {
     @State private var query = ""
     @State private var hovered = false
     @FocusState private var searchFocused: Bool
+    /// Opens the custom resin editor (nil resin: a new one).
+    struct EditRequest: Identifiable { let id = UUID(); let resin: MaterialProfile? }
+    @State private var editing: EditRequest?
 
     private var savedMaterial: MaterialProfile? {
         guard let selected = workspace.material,
@@ -1531,10 +1533,11 @@ struct HeaderMaterialControl: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .fixedSize(horizontal: false, vertical: true)
-        .help(workspace.material == nil ? "No resin chosen, so layer and exposure settings come from the template print file. Choose a resin."
+        .help(workspace.material == nil ? "No resin chosen, so the printer’s default layer and exposure settings are used. Choose a resin."
                                           : "Resin for this plate")
         .disabled(workspace.busyMessage != nil)
         .onChange(of: workspace.resinPickerRequest) { _, _ in query = ""; showingDetails = false; isOpen = true }
+        .sheet(item: $editing) { request in CustomResinSheet(workspace: workspace, editing: request.resin) }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             Group {
                 if showingDetails { materialDetails }
@@ -1582,30 +1585,40 @@ struct HeaderMaterialControl: View {
                     LazyVStack(spacing: 0) {
                         ForEach(results) { profile in
                             let selected = profile.id == workspace.material?.id
-                            Button { select(profile) } label: {
-                                HStack(spacing: 8) {
-                                    Text(profile.label + (profile.id == savedMaterial?.id ? " (saved)" : ""))
-                                    Spacer(minLength: 0)
-                                    if selected { Image(systemName: "checkmark") }
+                            HStack(spacing: 2) {
+                                Button { select(profile) } label: {
+                                    HStack(spacing: 8) {
+                                        Text(profile.label + (profile.id == savedMaterial?.id ? " (saved)" : ""))
+                                        Spacer(minLength: 0)
+                                        if selected { Image(systemName: "checkmark") }
+                                    }
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: rowHeight)
                                 }
-                                .lineLimit(1)
-                                .padding(.horizontal, 8)
-                                .frame(height: rowHeight)
+                                .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                if profile.isCustom && profile.id != savedMaterial?.id {
+                                    Button { isOpen = false; editing = EditRequest(resin: profile) } label: {
+                                        Image(systemName: "pencil").frame(width: rowHeight, height: rowHeight)
+                                    }
+                                    .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
+                                    .help("Edit this resin")
+                                }
                             }
-                            .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
-                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                     .padding(4)
                 }
                 .frame(height: min(280, CGFloat(results.count) * rowHeight + 8))
             }
-            if workspace.material != nil {
-                AppTheme.propertySeparator.frame(height: 1)
-                Button("Material Details…") { showingDetails = true }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            AppTheme.propertySeparator.frame(height: 1)
+            HStack {
+                Button("New Custom Resin…") { isOpen = false; editing = EditRequest(resin: nil) }
+                Spacer()
+                if workspace.material != nil { Button("Material Details…") { showingDetails = true } }
             }
+            .padding(8)
         }
         .interfaceFont(12)
         .frame(width: 350)
@@ -1626,9 +1639,14 @@ struct HeaderMaterialControl: View {
                 LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
                 LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
                 LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
-                LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
-                LabeledContent("Film", value: profile.film)
-                Text("Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
+                if profile.transitionLayers > 0 { LabeledContent("Transition layers", value: "\(profile.transitionLayers)") }
+                if !profile.film.isEmpty {
+                    LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
+                    LabeledContent("Film", value: profile.film)
+                }
+                Text(profile.isCustom ? "Custom resin, kept on this Mac" + (profile.baseID.map { " · starts from \($0.split(separator: "@").dropFirst().joined(separator: " "))" } ?? "")
+                     : profile.id == MaterialProfile.saturnDefault.id ? "CHITUBOX’s default settings for this printer"
+                     : "Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
                 Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
@@ -2505,7 +2523,7 @@ struct SupportSettingsView: View {
 /// A number you can drag or type. Dragging left or right moves it through its usual range, and the fill behind the number
 /// shows where it sits in that range; supports are replanned when you let go. Clicking turns it into an ordinary text
 /// field, which also takes values outside the range.
-private struct DragNumberField: View {
+struct DragNumberField: View {
     @Binding var value: Double
     let label: String
     let unit: String
@@ -2719,3 +2737,4 @@ private final class VisibilityEyeDrag {
         if Self.active === self { Self.active = nil }
     }
 }
+

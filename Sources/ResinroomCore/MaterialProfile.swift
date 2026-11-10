@@ -2,6 +2,9 @@ import Foundation
 import CryptoKit
 
 public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
+    /// Printer names resins are kept under (the same names the app shows).
+    public static let photonP1 = "Anycubic Photon P1", saturn4Ultra16K = "Elegoo Saturn 4 Ultra 16K"
+
     public let id: String
     public let resin: String
     public let variant: String
@@ -15,7 +18,68 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
     public let sourceHash: String
     /// Preserve motion stages, compensation, and other currently uninterpreted vendor fields.
     public let originalPreset: Data
+    /// The printer this resin's settings are for.
+    public let printer: String
+    /// Layers after the bottom ones that step evenly down to the normal exposure (Elegoo .goo only).
+    public let transitionLayers: Int
+    /// A custom P1 resin: the factory preset it started from, whose motion settings and file entry it reuses.
+    public let baseID: String?
+    public var isCustom: Bool { id.hasPrefix("custom:") }
     public var label: String { "\(resin) · \(variant)" }
+
+    public init(id: String, resin: String, variant: String, film: String, layerHeight: Double, exposure: Double,
+                bottomExposure: Double, bottomLayers: Int, temperature: Double, sourceVersion: String, sourceHash: String,
+                originalPreset: Data, printer: String = photonP1, transitionLayers: Int = 0, baseID: String? = nil) {
+        self.id = id; self.resin = resin; self.variant = variant; self.film = film; self.layerHeight = layerHeight
+        self.exposure = exposure; self.bottomExposure = bottomExposure; self.bottomLayers = bottomLayers
+        self.temperature = temperature; self.sourceVersion = sourceVersion; self.sourceHash = sourceHash
+        self.originalPreset = originalPreset; self.printer = printer; self.transitionLayers = transitionLayers; self.baseID = baseID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, resin, variant, film, layerHeight, exposure, bottomExposure, bottomLayers, temperature, sourceVersion,
+             sourceHash, originalPreset, printer, transitionLayers, baseID
+    }
+    /// Projects saved before resins named their printer were all P1 resins.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id), resin: try c.decode(String.self, forKey: .resin),
+                  variant: try c.decode(String.self, forKey: .variant), film: try c.decode(String.self, forKey: .film),
+                  layerHeight: try c.decode(Double.self, forKey: .layerHeight), exposure: try c.decode(Double.self, forKey: .exposure),
+                  bottomExposure: try c.decode(Double.self, forKey: .bottomExposure), bottomLayers: try c.decode(Int.self, forKey: .bottomLayers),
+                  temperature: try c.decode(Double.self, forKey: .temperature), sourceVersion: try c.decode(String.self, forKey: .sourceVersion),
+                  sourceHash: try c.decode(String.self, forKey: .sourceHash), originalPreset: try c.decode(Data.self, forKey: .originalPreset),
+                  printer: try c.decodeIfPresent(String.self, forKey: .printer) ?? Self.photonP1,
+                  transitionLayers: try c.decodeIfPresent(Int.self, forKey: .transitionLayers) ?? 0,
+                  baseID: try c.decodeIfPresent(String.self, forKey: .baseID))
+    }
+
+    /// The Saturn 4 Ultra 16K's settings as CHITUBOX exports them by default (no resin-specific preset).
+    public static let saturnDefault: MaterialProfile = {
+        let s = GooWriter.Settings()
+        return custom(id: "elegoo:chitubox-default", name: "Default settings", variant: "CHITUBOX", printer: saturn4Ultra16K,
+                      layerHeight: s.thickness, exposure: s.exposure, bottomExposure: s.bottomExposure,
+                      bottomLayers: s.bottomLayers, transitionLayers: s.transitionLayers, base: nil)
+    }()
+
+    /// A resin made by hand or copied from a print file. On the P1 it keeps `base`'s motion settings and vendor fields
+    /// and replaces only the layer height and exposures.
+    public static func custom(id: String = "custom:" + UUID().uuidString, name: String, variant: String = "Custom",
+                              printer: String, layerHeight: Double, exposure: Double, bottomExposure: Double,
+                              bottomLayers: Int, transitionLayers: Int, base: MaterialProfile?) -> MaterialProfile {
+        var root = base.flatMap { try? JSONSerialization.jsonObject(with: $0.originalPreset) as? [String: Any] } ?? [:]
+        var slice = root["slicepara"] as? [String: Any] ?? ["zup_height": GooWriter.Settings().liftDistance,
+                                                            "zup_speed": GooWriter.Settings().liftSpeed]
+        slice["zthick"] = layerHeight; slice["exposure_time"] = exposure
+        slice["bott_time"] = bottomExposure; slice["bott_layers"] = bottomLayers
+        root["slicepara"] = slice
+        let preset = (try? JSONSerialization.data(withJSONObject: root, options: .sortedKeys)) ?? Data()
+        return MaterialProfile(id: id, resin: name, variant: variant, film: base?.film ?? "", layerHeight: layerHeight,
+                               exposure: exposure, bottomExposure: bottomExposure, bottomLayers: bottomLayers,
+                               temperature: base?.temperature ?? 25, sourceVersion: base?.sourceVersion ?? "",
+                               sourceHash: base?.sourceHash ?? "", originalPreset: preset, printer: printer,
+                               transitionLayers: transitionLayers, baseID: base.map { $0.baseID ?? $0.id })
+    }
     public var isValid: Bool {
         !id.isEmpty && !resin.isEmpty && layerHeight.isFinite && layerHeight > 0 && layerHeight <= 1
             && exposure.isFinite && exposure > 0 && bottomExposure.isFinite && bottomExposure > 0

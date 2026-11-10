@@ -6,6 +6,8 @@ public struct PrinterProfile: Sendable {
     /// Which print file this printer takes.
     public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings) }
     public let format: Format
+    /// The printer name resins are kept under (`MaterialProfile.printer`).
+    public var printerKey: String { if case .goo = format { return MaterialProfile.saturn4Ultra16K }; return MaterialProfile.photonP1 }
     public var fileExtension: String { if case .goo = format { return "goo" }; return "pp1" }
     public let machine: PP1File.Machine
     /// Layer settings used when no resin is chosen: layer i uses entry i, then the last entry.
@@ -83,20 +85,71 @@ public struct PrinterProfile: Sendable {
     }
     public var entryNames: [String] { Array(entries.keys) }
 
-    /// The resin presets this printer offers (none yet for Elegoo).
+    /// The resin presets this printer comes with. The Saturn's is CHITUBOX's default; custom resins add to these.
     public func materials(version: String) throws -> [MaterialProfile] {
-        guard case .pp1 = format else { return [] }
+        guard case .pp1 = format else { return [.saturnDefault] }
         return try WorkshopProfiles.read(entry("anycubic_photon_resins.pwsp"), version: version)
     }
 
     /// Writes this printer's kind of print file.
     public func write(_ job: PP1Writer.Job) throws -> Data {
+        if let material = job.material, material.printer != printerKey {
+            throw ModelError.invalid("\(material.label) is a resin for the \(material.printer). Choose one for this printer.")
+        }
         switch format {
         case .pp1: return try PP1Writer.write(job, printer: self)
         case .goo(let printer, var settings):
-            if job.material != nil { throw ModelError.invalid("Resin presets aren’t supported for this printer yet.") }
-            settings.profileName = "Default"
+            if let m = job.material {
+                settings.thickness = m.layerHeight; settings.exposure = m.exposure
+                settings.bottomExposure = m.bottomExposure; settings.bottomLayers = m.bottomLayers
+                settings.transitionLayers = m.transitionLayers; settings.profileName = m.label
+            }
             return try GooWriter.write(layers: job.layers, preview: job.preview, printer: printer, settings: settings)
         }
+    }
+}
+
+/// Layer and exposure settings read back from a print file, to start a custom resin from.
+public struct PrintFileSettings: Sendable, Equatable {
+    /// `MaterialProfile` printer name, when the file is for a printer Resinroom knows.
+    public let printer: String?
+    /// The resin or profile name the slicer wrote, if any.
+    public let resinName: String?
+    public let layerHeight: Double, exposure: Double, bottomExposure: Double
+    public let bottomLayers: Int, transitionLayers: Int
+
+    public static func read(_ url: URL) throws -> PrintFileSettings {
+        switch url.pathExtension.lowercased() {
+        case "goo": return try goo(Data(contentsOf: url, options: .mappedIfSafe))
+        case "pp1": return try pp1(PP1File(url: url))
+        default: throw ModelError.invalid("Choose a .goo or .pp1 print file.")
+        }
+    }
+
+    static func goo(_ data: Data) throws -> PrintFileSettings {
+        let bytes = [UInt8](data.prefix(0x400 + 2 * 290 * 290 + 2 * 116 * 116))
+        let previews = 0xC2 + 2 * 116 * 116 + 2 + 2 * 290 * 290 + 2
+        guard bytes.count >= previews + 167, Array(bytes[0..<4]) == Array("V3.0".utf8), Data(bytes[4..<12]) == GooWriter.magic else {
+            throw ModelError.invalid("That isn’t an Elegoo .goo print file.")
+        }
+        func text(_ at: Int, _ n: Int) -> String { String(decoding: bytes[at..<at + n].prefix { $0 != 0 }, as: UTF8.self) }
+        func u32(_ at: Int) -> Int { bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
+        func float(_ at: Int) -> Double { Double(Float(bitPattern: UInt32(u32(at)))) }
+        let name = text(0x5C, 32), profile = text(0x9C, 32)
+        let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
+        return PrintFileSettings(printer: key.contains("saturn4ultra16k") ? MaterialProfile.saturn4Ultra16K : nil,
+                                 resinName: profile.isEmpty ? nil : profile,
+                                 layerHeight: float(previews + 22), exposure: float(previews + 26),
+                                 bottomExposure: float(previews + 59), bottomLayers: u32(previews + 63),
+                                 transitionLayers: Int(bytes[previews + 165]) << 8 | Int(bytes[previews + 166]))
+    }
+
+    static func pp1(_ file: PP1File) throws -> PrintFileSettings {
+        guard let first = file.layers.first, let last = file.layers.last else { throw ModelError.invalid("That print file has no layers.") }
+        let bottom = file.layers.prefix { $0.exposure == first.exposure }.count
+        let resin = file.activeResin?.split(separator: "@").dropFirst().first.map { $0.replacingOccurrences(of: "_", with: " ").capitalized }
+        return PrintFileSettings(printer: file.machine.name.contains("Photon P1") ? MaterialProfile.photonP1 : nil, resinName: resin,
+                                 layerHeight: last.thickness, exposure: last.exposure, bottomExposure: first.exposure,
+                                 bottomLayers: bottom, transitionLayers: 0)
     }
 }

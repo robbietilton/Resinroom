@@ -66,16 +66,8 @@ final class Workspace: ObservableObject {
     @Published var cameraCommand: CameraCommand = .init(action: .home)
     @Published var canUndo = false
     @Published var canRedo = false
-    @Published var materials: [MaterialProfile] = [] { didSet { startWithLastResin() } }
+    @Published var materials: [MaterialProfile] = []
     private let lastResinKey = "lastResin"
-    private var offeredLastResin = false
-    /// A new project starts with the resin you last chose. A saved project keeps its own.
-    private func startWithLastResin() {
-        guard !offeredLastResin, !materials.isEmpty else { return }
-        offeredLastResin = true
-        guard material == nil, projectURL == nil, let id = UserDefaults.standard.string(forKey: lastResinKey) else { return }
-        material = materials.first { $0.id == id }
-    }
     /// Temporary, for the debug switcher: back to no resin. The remembered one still returns on the next launch.
     func clearResinForDebug() { material = nil }
     @Published var isLoadingMaterials = false
@@ -448,29 +440,53 @@ final class Workspace: ObservableObject {
         let next = materials.first { $0.id == id } ?? (material?.id == id ? material : nil)
         guard next != material else { return }
         change { _ in }; material = next
-        UserDefaults.standard.set(next?.id, forKey: lastResinKey)
+        UserDefaults.standard.set(next?.id, forKey: lastResinKey + "." + printerKey)
     }
     /// The selected printer's model (nil: none). The resin list and export follow it.
     @Published private(set) var printerModel: PrinterModel?
     private var p1Materials: [MaterialProfile] = []
+    /// Resin names are kept under the printer's name (`MaterialProfile.printer`); with no printer, the P1's.
+    var printerKey: String { (printerModel ?? .photonP1).rawValue }
 
-    /// Shows only the selected printer's resins. A resin from another printer is let go; the P1's remembered one
-    /// comes back when you return to it.
+    /// Resins made in Resinroom, for any printer. Kept on this Mac only.
+    @Published private(set) var customResins: [MaterialProfile] = {
+        guard let data = UserDefaults.standard.data(forKey: "customResins") else { return [] }
+        return (try? JSONDecoder().decode([MaterialProfile].self, from: data)) ?? []
+    }()
+
+    /// Shows only the selected printer's resins: its built-in ones, then yours. A resin from another printer is let
+    /// go; the one last chosen for this printer comes back.
     func usePrinter(_ model: PrinterModel?) {
         printerModel = model
-        if model == .saturn4Ultra16K {
-            materials = []
-            materialLibraryError = "Resin presets for the Saturn 4 Ultra 16K aren’t available yet."
-            if material != nil { material = nil }
-        } else {
-            materialLibraryError = nil
-            if p1Materials.isEmpty { loadMaterials() } else { materials = p1Materials; restoreLastResin() }
-        }
+        materialLibraryError = nil
+        if model == .saturn4Ultra16K { refreshMaterials() }
+        else if p1Materials.isEmpty { loadMaterials() } else { refreshMaterials() }
     }
-    private func restoreLastResin() {
-        guard material == nil, let id = UserDefaults.standard.string(forKey: lastResinKey) else { return }
-        material = materials.first { $0.id == id }
+    private func refreshMaterials() {
+        let builtIn = printerModel == .saturn4Ultra16K ? [MaterialProfile.saturnDefault] : p1Materials
+        materials = builtIn + customResins.filter { $0.printer == printerKey }
+        if let material, material.printer != printerKey { self.material = nil }
+        guard material == nil else { return }
+        let id = UserDefaults.standard.string(forKey: lastResinKey + "." + printerKey) ?? UserDefaults.standard.string(forKey: lastResinKey)
+        // The Saturn has a single built-in preset, so it starts on it rather than on nothing.
+        material = materials.first { $0.id == id } ?? (printerModel == .saturn4Ultra16K ? .saturnDefault : nil)
     }
+
+    /// Adds or replaces a custom resin. A new one, or the one in use, becomes this plate's resin.
+    func saveCustomResin(_ resin: MaterialProfile) {
+        let isNew = !customResins.contains { $0.id == resin.id }
+        if let i = customResins.firstIndex(where: { $0.id == resin.id }) { customResins[i] = resin } else { customResins.append(resin) }
+        storeCustomResins(); refreshMaterials()
+        guard resin.printer == printerKey, isNew || material?.id == resin.id else { return }
+        change { _ in }; material = resin
+        UserDefaults.standard.set(resin.id, forKey: lastResinKey + "." + printerKey)
+    }
+    func deleteCustomResin(_ id: String) {
+        customResins.removeAll { $0.id == id }; storeCustomResins()
+        if material?.id == id { change { _ in }; material = nil }
+        refreshMaterials()
+    }
+    private func storeCustomResins() { UserDefaults.standard.set(try? JSONEncoder().encode(customResins), forKey: "customResins") }
 
     private func loadMaterials() {
         guard !attemptedMaterialLoad else { return }
@@ -482,7 +498,7 @@ final class Workspace: ObservableObject {
                 p1Materials = try await Task.detached(priority: .userInitiated) {
                     try PrinterProfile.photonP1.materials(version: "4.2.1, built in")
                 }.value
-                if printerModel != .saturn4Ultra16K { materials = p1Materials }
+                refreshMaterials()
             } catch { materialLibraryError = "Could not read material profiles: " + error.localizedDescription }
         }
     }

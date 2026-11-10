@@ -151,7 +151,8 @@ public enum PP1Writer {
 
         var archive = ZipWriter()
         let profile = try printer.entry("anycubic_photon_resins.pwsp")
-        try archive.add("anycubic_photon_resins.pwsp", try job.material.map { try activating($0.id, in: profile) } ?? profile)
+        // A custom resin names the factory preset it started from as the file's active resin.
+        try archive.add("anycubic_photon_resins.pwsp", try job.material.map { try activating($0.baseID ?? $0.id, in: profile) } ?? profile)
         let volume = Swift.zip(areas, layers).reduce(0) { $0 + $1.0 * $1.1.thickness } / 1000 // ml
         let time = layers.reduce(0.0) { $0 + $1.source.exposure + 2 + 2 * $1.source.liftHeight / max($1.source.liftSpeed, 0.1) }
         try archive.add("print_info.json", printInfo(printer: printer, layers: job.layers.count, volume: volume, time: time))
