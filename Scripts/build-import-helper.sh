@@ -20,7 +20,16 @@ helper_binary="$helper_root/release/resinroom-import"
 if [ -n "${1:-}" ]; then
   mkdir -p "$(dirname "$1")"
   install -m 755 "$helper_binary" "$1"
-  /usr/bin/codesign --force --sign - "$1" >&2
+  # Same identity as the app (Xcode sets it for this build phase). Notarization needs Developer ID, the hardened
+  # runtime and a secure timestamp on every program in the bundle; the timestamp only for archives (it's a network call).
+  identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+  if [ "$identity" = "-" ]; then
+    /usr/bin/codesign --force --sign - "$1" >&2
+  elif [ "${ACTION:-}" = "install" ]; then
+    /usr/bin/codesign --force --sign "$identity" --options runtime --timestamp "$1" >&2
+  else
+    /usr/bin/codesign --force --sign "$identity" --options runtime "$1" >&2
+  fi
 else
   printf '%s\n' "$helper_binary"
 fi
