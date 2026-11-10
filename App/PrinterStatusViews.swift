@@ -339,7 +339,7 @@ struct PrinterStatusPopover: View {
             if let data = status.jobName.flatMap(PrintPreviews.load(for:)), let image = NSImage(data: data) {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
             } else {
-                cameraMessage("cube", status.isDebug ? "The plate’s picture shows here" : "No picture of this print\nPrints sent from Resinroom show one here")
+                cameraMessage("cube", status.isDebug ? "The plate’s picture shows here" : "No picture of this print")
             }
         }
         .frame(maxWidth: .infinity).frame(height: ((Self.width - 28) * 9 / 16).rounded())
