@@ -424,16 +424,8 @@ struct PrinterStatusPopover: View {
 
     private func controlButton(_ title: String, _ symbol: String?, primary: Bool = false, destructive: Bool = false,
                                enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Group {
-                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
-            }
-            .interfaceFont(13)
-            .foregroundStyle(destructive ? Color.red.opacity(0.9) : (primary ? AppTheme.primaryLabel : AppTheme.label))
-            .frame(maxWidth: .infinity).frame(height: 30)
-        }
-        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 8, selected: primary, primary: primary))
-        .disabled(!enabled)
+        PrinterControlButton(title: title, symbol: symbol, primary: primary, destructive: destructive, action: action)
+            .disabled(!enabled)
     }
 
     // MARK: Actions
@@ -480,5 +472,31 @@ struct PrinterStateDebugSwitcher: View {
         .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .help("Debug: preview printer states with made-up data. Nothing is sent to the printer.")
+    }
+}
+
+
+/// A button in the printer popover. Stop is red, and hovering it turns it into the red every removing or ending action uses.
+private struct PrinterControlButton: View {
+    let title: String
+    let symbol: String?
+    var primary = false
+    var destructive = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+    var body: some View {
+        let hot = destructive && hovering && isEnabled
+        Button(action: action) {
+            Group {
+                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            }
+            .interfaceFont(13)
+            .foregroundStyle(hot ? Color.white : destructive ? Color.red.opacity(0.9) : (primary ? AppTheme.primaryLabel : AppTheme.label))
+            .frame(maxWidth: .infinity).frame(height: 30)
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 8, selected: primary,
+                                        hoverBackground: destructive ? AppTheme.destructiveHover : AppTheme.controlPressed, primary: primary))
+        .onHover { hovering = $0 }
     }
 }

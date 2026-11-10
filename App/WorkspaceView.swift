@@ -1322,12 +1322,12 @@ private struct DialogActionButton: View {
         let primary = kind == .primary, flat = kind == .plain || kind == .destructive, destructive = kind == .destructive
         Button(action: action) {
             Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
-                .foregroundStyle(primary ? AppTheme.primaryLabel : destructive ? (hovering ? Color.black : Color.red) : AppTheme.label)
+                .foregroundStyle(primary ? AppTheme.primaryLabel : destructive ? (hovering && isEnabled ? Color.white : Color.red) : AppTheme.label)
                 .padding(.horizontal, 13).frame(height: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(SurfaceButtonStyle(background: flat ? .clear : AppTheme.secondaryActionFill, cornerRadius: 9, selected: primary,
-                                        hoverBackground: destructive ? .red : kind == .plain ? AppTheme.quietButtonOutline : AppTheme.secondaryActionHover,
+                                        hoverBackground: destructive ? AppTheme.destructiveHover : kind == .plain ? AppTheme.quietButtonOutline : AppTheme.secondaryActionHover,
                                         primary: primary))
         // Cancel is a faint outline at rest, so it reads as a button and stays inside the content edge. Hovering fills it.
         .overlay {
@@ -1430,29 +1430,53 @@ private struct PartStepsView: View {
 
     private func holeSettings(_ part: SceneObject) -> some View {
         let enabled = part.adjustments.holes?.enabled == true
+        let holes = part.adjustments.holes?.items.count ?? 0
         return VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("Hole diameter")
                 Spacer(minLength: 12)
                 DragNumberField(value: Binding(get: { Double(workspace.holeDiameter) }, set: { value in
                     if value > 0 { workspace.holeDiameter = Float(value) }
-                }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5)
+                }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5, width: 78)
+                ClearHolesButton(count: holes) {
+                    workspace.editAdjustments(of: part.id) { $0.holes?.items.removeAll() }
+                }
+                .disabled(holes == 0 || workspace.tool != .holes)
             }
             .opacity(enabled ? 1 : DimWhenDisabled.faded)
             .disabled(!enabled)
             if enabled, workspace.tool == .holes {
                 EditToolConfirmation(workspace: workspace)
-                if part.adjustments.holes?.items.isEmpty == false {
-                    Button {
-                        workspace.editAdjustments(of: part.id) { $0.holes?.items.removeAll() }
-                    } label: {
-                        Text("Clear holes").interfaceFont(12)
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                    }
-                    .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground))
-                }
             }
         }
+    }
+}
+
+/// Clears every hole on the part. Always in its place: faint when there's nothing to clear, red on hover when there is.
+/// Cancel brings the holes back.
+private struct ClearHolesButton: View {
+    let count: Int
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+    var body: some View {
+        let hot = hovering && isEnabled
+        Button(action: action) {
+            ResetGlyph()
+                .frame(width: 14, height: 14)
+                .frame(width: 26, height: 26)
+                .foregroundStyle(hot ? Color.white : AppTheme.label)
+                .opacity(isEnabled ? 1 : 0.22)
+                .background(hot ? AppTheme.destructiveHover : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(hot ? AppTheme.destructiveHover : AppTheme.quietButtonOutline, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(count == 1 ? "Clear 1 hole" : "Clear \(count) holes")
     }
 }
 
@@ -2423,13 +2447,13 @@ private struct DragNumberField: View {
     var mixed = false
     let range: ClosedRange<Double>
     let step: Double
+    var width: CGFloat = 104
     @FocusState private var focused: Bool
     @State private var editing = false
     @State private var dragged: Double?
     @State private var dragStart: Double?
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
-    private let width: CGFloat = 104
     private var shown: Double { dragged ?? value }
     private var fraction: CGFloat {
         guard isEnabled, !mixed || dragged != nil else { return 0 }

@@ -164,6 +164,8 @@ enum AppTheme {
     static let controlTint = surface(light: 92, dark: 112)
     /// The faint outline of a quiet button such as Cancel. Hovering fills it with the same grey.
     static let quietButtonOutline = surface(light: 214, dark: 47)
+    /// Hovering anything that removes or ends something: Clear holes, Remove printer, Stop. Deep enough that white reads well on it.
+    static let destructiveHover = Color(red: 217/255, green: 58/255, blue: 63/255)
     static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let value: CGFloat = (dark ? 27 : 184) / 255
