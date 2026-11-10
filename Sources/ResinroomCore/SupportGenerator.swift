@@ -379,36 +379,11 @@ public enum SLASupports {
         if plans.count == 1 {
             var result = plans[0]; result.components = plans; return result
         }
-        var result = Plan(settings:settings,lift:settings.padThickness+settings.elevation,pillars:plans.flatMap(\.pillars))
-        guard result.pillars.count <= 50_000 else { throw ModelError.invalid("This plate would need more than 50,000 supports.") }
-        result.trunks = plans.flatMap(\.trunks)
-        var diagnostics=Plan.Diagnostics(analysisPitch:0.5,analyzedLayers:0,unresolvedStarts:0)
-        for plan in plans {
-            if let d=plan.diagnostics {
-                diagnostics.analysisPitch=max(diagnostics.analysisPitch,d.analysisPitch)
-                diagnostics.analyzedLayers += d.analyzedLayers
-                diagnostics.unresolvedStarts += d.unresolvedStarts
-                diagnostics.repairedStarts += d.repairedStarts
-                diagnostics.unresolvedPoints += d.unresolvedPoints
-                diagnostics.unresolvedSurfaceRegions += d.unresolvedSurfaceRegions
-                diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints
-                diagnostics.prunedContacts += d.prunedContacts
-                diagnostics.contactArea += d.contactArea
-                if d.largestFlatStep > diagnostics.largestFlatStep {
-                    diagnostics.largestFlatStep = d.largestFlatStep; diagnostics.largestFlatPoint = d.largestFlatPoint
-                }
-                diagnostics.skippedOverhangArea += d.skippedOverhangArea
-                diagnostics.rejectedPins += d.rejectedPins
-                diagnostics.cupPoints += d.cupPoints
-                diagnostics.largeFlatPoints += d.largeFlatPoints
-            }
+        // Groups don't interact, so each keeps its own pad: the plate prints exactly what the preview shows. (One pad
+        // laid out again under every group used to join pads that sat close together, but only once sliced.)
+        guard let result = try combined(plans, lift: settings.padThickness + settings.elevation) else {
+            throw ModelError.invalid("There is nothing on the plate to support.")
         }
-        result.diagnostics=diagnostics
-        result.braces = plans.flatMap(\.braces); result.objectIDs = Set(groups.flatMap { $0.map(\.id) }); result.components = plans
-        result.pad = try SupportRaft.layout(centers:result.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },
-            radius:settings.padRadius,height:settings.padThickness,
-            pillarRadius:settings.pillarRadius,beveled:settings.padBevel,
-            footprints:plans.flatMap { $0.pad?.footprints ?? [] },isCancelled:isCancelled)
         return result
     }
     private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,

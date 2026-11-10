@@ -275,6 +275,22 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertEqual(Set(points.map { Int(($0.x / 50).rounded()) }), [-1, 0, 1])
     }
 
+    func testSeparatePartsKeepTheirOwnPadsWhenSliced() throws {
+        // Two blocks close together but planned as separate groups: slicing prints each group's own pad, as the
+        // preview shows them, rather than one pad laid out again that joins them.
+        let settings = SLASupports.Settings()
+        let blocks = try [-25.0, 25.0].map { x in
+            var block = try box([30, 20, 40]); block.transform.position.x = Float(x); return block
+        }
+        let groups = SupportPreviewCache.groups(blocks, settings: settings)
+        XCTAssertEqual(groups.count, 2)
+        let plate = try SLASupports.plan(blocks, settings: settings, thickness: 0.05)
+        let own = try groups.map { try SLASupports.plan($0, settings: settings, thickness: 0.05) }
+        let z = settings.padThickness / 2
+        XCTAssertEqual(plate.discs(at: z).count, own.reduce(0) { $0 + $1.discs(at: z).count })
+        XCTAssertEqual(Set(plate.discs(at: z).map { [$0.x, $0.y, $0.r] }), Set(own.flatMap { $0.discs(at: z) }.map { [$0.x, $0.y, $0.r] }))
+    }
+
     func testATipStaysAtItsContactWidthThroughThePart() throws {
         let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .init(preset: .light), thickness: 0.05)
         let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil })
