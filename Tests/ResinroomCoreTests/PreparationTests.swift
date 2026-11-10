@@ -22,6 +22,17 @@ final class PreparationTests: XCTestCase {
         XCTAssertEqual(report.nonManifoldEdges, 1)
         XCTAssertEqual(report.boundaryEdges, 6)
     }
+    func testClosedPiecesTouchingAlongAnEdgeAreNotBroken() throws {
+        // Two cubes sharing one edge exactly: four faces meet there, two running each way.
+        let cube = Mesh.calibrationBlock(), count = UInt32(cube.positions.count)
+        let size = cube.positions.map(\.x).max()! - cube.positions.map(\.x).min()!
+        let height = cube.positions.map(\.z).max()! - cube.positions.map(\.z).min()!
+        let pair = try Mesh(positions: cube.positions + cube.positions.map { $0 + SIMD3(size, 0, height) },
+                            indices: cube.indices + cube.indices.map { $0 + count })
+        let report = try MeshInspection.inspect(pair)
+        XCTAssertFalse(report.hasEdgeIssues)
+        XCTAssertEqual(report.shells, 1)
+    }
     func testSeparateShellsAndTinyGapsAreNotHealed() throws {
         let cube = Mesh.calibrationBlock(), count = UInt32(cube.positions.count)
         let pair = try Mesh(positions: cube.positions + cube.positions.map { $0 + SIMD3(60,0,0) },

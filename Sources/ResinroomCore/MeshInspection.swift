@@ -47,8 +47,10 @@ public struct MeshInspection: Sendable {
                 } else { edges[edge] = Use(count: 1, orientation: orientation, face: face) }
             }
         }
+        // An edge shared by an even number of faces, half running each way, is where closed pieces touch
+        // (welding joins their matching vertices). Each piece is still sealed there, so it isn't broken.
         return MeshInspection(boundaryEdges: edges.values.filter { $0.count == 1 }.count,
-                              nonManifoldEdges: edges.values.filter { $0.count > 2 }.count,
+                              nonManifoldEdges: edges.values.filter { $0.count > 2 && !($0.count.isMultiple(of: 2) && $0.orientation == 0) }.count,
                               inconsistentEdges: edges.values.filter { $0.count == 2 && $0.orientation != 0 }.count,
                               shells: Set(parent.indices.map { root($0) }).count)
     }
