@@ -17,7 +17,6 @@ public enum SLASupports {
         public var tipDepth = 0.3       // mm a tip runs into the part, at its contact width
         public var tipLength = 2.0      // mm of cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
-        public var edgeSpacing = 2.2    // mm between tips in the row along a level face's edge
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
         public var bundling = true      // nearby tall supports share one pillar
@@ -28,7 +27,7 @@ public enum SLASupports {
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, edgeSpacing
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -39,7 +38,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.tipDepth, &tipDepth); try load(.edgeSpacing, &edgeSpacing)
+            try load(.tipDepth, &tipDepth)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -53,9 +52,9 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: tipRadius = 0.15; pillarRadius = 0.6; edgeSpacing = 2.4
+            case .light: tipRadius = 0.15; pillarRadius = 0.6
             case .medium: break
-            case .heavy: tipDepth = 0.4; pillarRadius = 0.8; overhangAngle = 50; edgeSpacing = 2.0
+            case .heavy: tipDepth = 0.4; pillarRadius = 0.8; overhangAngle = 50
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
@@ -69,7 +68,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (0...1).contains(tipDepth) && (1...10).contains(edgeSpacing)
+                && (0...1).contains(tipDepth)
         }
     }
 
