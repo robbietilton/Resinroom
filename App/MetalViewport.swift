@@ -1916,12 +1916,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                                      draws:supportDraws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                      contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
                                      blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,
-                                     preserveScene:true,opacity:0.5,ink:AppTheme.isLight ? 0 : 1)
+                                     preserveScene:true,opacity:0.5,ink:SIMD3(repeating:AppTheme.isLight ? 0 : 1))
                 }
                 try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
                                  draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
                                  contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
-                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:AppTheme.isLight ? 0 : 1)
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:XRayTuning.linearInk)
                 encodeXRaySlice(command:command,pass:pass,vp:vp)
                 if plateOpacity<1 {
                     pass.colorAttachments[0].loadAction = .load;pass.depthAttachment.loadAction = .load
@@ -2784,6 +2784,7 @@ final class XRayGPU {
         var amounts: SIMD4<Float> // surface fill unused unused
         var settings: SIMD4<Float> // global mu exposure contrast invert
         var effects: SIMD4<Float> // blur grain clipEnabled clipZ
+        var ink: SIMD4<Float> // linear rgb of the glow, unused
     }
     private let device: MTLDevice
     private let boundary: MTLRenderPipelineState
@@ -2816,7 +2817,7 @@ final class XRayGPU {
     }
     func encode(command:MTLCommandBuffer,pass:MTLRenderPassDescriptor,size:CGSize,vp:simd_float4x4,
                 draws:[Draw],density:Float,exposure:Float,contrast:Float,invert:Bool,
-                blur:Bool,grain:Bool,clip:Float?,preserveScene:Bool = false,opacity:Float = 1,ink:Float = 1) throws {
+                blur:Bool,grain:Bool,clip:Float?,preserveScene:Bool = false,opacity:Float = 1,ink:SIMD3<Float> = SIMD3(1,1,1)) throws {
         // Native drawable resolution at rest AND in motion; four coverage samples per surface.
         let w = max(1,Int(size.width)), h = max(1,Int(size.height))
         if lengths?.width != w || lengths?.height != h {
@@ -2840,7 +2841,7 @@ final class XRayGPU {
         }
         var u = U(vp:vp,model:matrix_identity_float4x4,inverse:vp.inverse,
                   size:SIMD4(Float(w),Float(h),1,0),amounts:SIMD4(0,1,0,0),settings:SIMD4(density*0.035,exposure,contrast,invert ? 1:0),
-                  effects:SIMD4(blur ? 1:0,grain ? 1:0,clip == nil ? 0:1,clip ?? 0))
+                  effects:SIMD4(blur ? 1:0,grain ? 1:0,clip == nil ? 0:1,clip ?? 0),ink:SIMD4(ink,0))
         // Always clear, including the empty scene.
         guard let clear = command.makeRenderCommandEncoder(descriptor:target(opticalDepth,true)) else { throw ModelError.invalid("X-Ray encoder unavailable.") }
         clear.endEncoding()
@@ -2868,7 +2869,7 @@ final class XRayGPU {
         output.colorAttachments[0].loadAction = preserveScene ? .load : .clear;
         output.colorAttachments[0].clearColor = MTLClearColorMake(0,0,0,0); output.colorAttachments[0].storeAction = .store
         guard let e = command.makeRenderCommandEncoder(descriptor:output) else { throw ModelError.invalid("X-Ray display encoder unavailable.") }
-        u.size.x = Float(size.width); u.size.y = Float(size.height); u.size.z = ink; u.size.w = opacity
+        u.size.x = Float(size.width); u.size.y = Float(size.height); u.size.w = opacity
         e.setRenderPipelineState(display); e.setFragmentTexture(opticalDepth,index:0)
         e.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
@@ -2877,7 +2878,7 @@ final class XRayGPU {
     #include <metal_stdlib>
     using namespace metal;
     struct V { float3 position; float3 normal; };
-    struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 amounts; float4 settings; float4 effects; };
+    struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 amounts; float4 settings; float4 effects; float4 ink; };
     struct B { float4 position [[position]]; float3 world; };
     struct S { float4 position [[position]]; };
     vertex B boundaryVertex(uint id [[vertex_id]],const device V *v [[buffer(0)]],constant U &u [[buffer(1)]]) {
@@ -2937,7 +2938,7 @@ final class XRayGPU {
         float noise=fract(52.9829189*fract(dot(floor(in.position.xy),float2(0.06711056,0.00583715))))-0.5;
         signal=clamp(signal+noise*(u.effects.y>0 ? 0.012:0.001),0.0,1.0);
         // Ink changes the premultiplied color while density still controls opacity.
-        return float4(float3(u.size.z)*signal*u.size.w,signal*u.size.w);
+        return float4(u.ink.rgb*signal*u.size.w,signal*u.size.w);
     }
     """
 }

@@ -227,7 +227,7 @@ enum AppTheme {
     // Metal's sRGB render target encodes linear shader/clear values back to display RGB.
     static let viewportBackgroundLinear = linearChannel(29.0/255) // Gradient bottom #1D1D1D; top is black.
     static let plateBackgroundLinear = Float(linearChannel(29.0/255)) // #1D1D1D
-    private static func linearChannel(_ value: Double) -> Double {
+    static func linearChannel(_ value: Double) -> Double {
         value <= 0.04045 ? value/12.92 : pow((value+0.055)/1.055, 2.4)
     }
 }

@@ -39,7 +39,7 @@ func render(_ draws:[XRayGPU.Draw],vp:simd_float4x4=matrix_identity_float4x4,cli
     let output=device.makeTexture(descriptor:d)!
     let pass=MTLRenderPassDescriptor();pass.colorAttachments[0].texture=output
     let command=queue.makeCommandBuffer()!
-    try renderer.encode(command:command,pass:pass,size:CGSize(width:size,height:size),vp:vp,draws:draws,density:1,exposure:0,contrast:1,invert:invert,blur:false,grain:false,clip:clip,opacity:opacity,ink:ink)
+    try renderer.encode(command:command,pass:pass,size:CGSize(width:size,height:size),vp:vp,draws:draws,density:1,exposure:0,contrast:1,invert:invert,blur:false,grain:false,clip:clip,opacity:opacity,ink:SIMD3(repeating:ink))
     let t=renderer.opticalDepth!,buffer=device.makeBuffer(length:t.width*t.height*4,options:.storageModeShared)!
     let b=command.makeBlitCommandEncoder()!
     b.copy(from:t,sourceSlice:0,sourceLevel:0,sourceOrigin:.init(x:0,y:0,z:0),sourceSize:.init(width:t.width,height:t.height,depth:1),to:buffer,destinationOffset:0,destinationBytesPerRow:t.width*4,destinationBytesPerImage:t.width*t.height*4)
