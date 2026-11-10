@@ -18,7 +18,7 @@ final class PrinterLink: ObservableObject {
     @Published private(set) var phase: Phase = .off {
         didSet {
             guard phase != oldValue else { return }
-            if case .failed(let message) = phase { notice(message,warning:true) }
+            if case .failed(let message) = phase { notice(message,warning:true,aboutPrint:false) }
             else if phase == .online { notice("Printer connected") }
         }
     }
@@ -31,6 +31,8 @@ final class PrinterLink: ObservableObject {
         let id = UUID(), date = Date()
         let message: String
         let warning: Bool
+        /// False for the connection's own news (can't reach it), which is never a warning about the print.
+        var aboutPrint = true
     }
     @Published private(set) var notices: [Notice] = []
     @Published private(set) var cameraRequested = false
@@ -44,10 +46,10 @@ final class PrinterLink: ObservableObject {
     var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil } // Nothing to pause during the checks.
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
-    func notice(_ message: String,warning: Bool = false) {
+    func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true) {
         guard !message.isEmpty else { return }
         if let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
-        notices.insert(Notice(message:String(message.prefix(500)),warning:warning),at:0)
+        notices.insert(Notice(message:String(message.prefix(500)),warning:warning,aboutPrint:aboutPrint),at:0)
         if notices.count > 50 { notices.removeLast(notices.count-50) }
     }
     func refreshPrint() {

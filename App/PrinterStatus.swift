@@ -114,8 +114,10 @@ final class PrinterStatusModel: ObservableObject {
         let job = link.job
         guard job.isPrinting || job.isPaused else { return status }
         status = Self.describe(job, connection: .online)
-        let since = active?.started ?? .distantPast
-        status.alerts = link.notices.filter { $0.warning && $0.date >= since }
+        // Only the printer's own warnings since this print was picked up: not the connection's "can't reach it"
+        // from before it connected, which used to flash the header yellow for a moment on connecting.
+        guard let since = active?.started else { return status }
+        status.alerts = link.notices.filter { $0.warning && $0.aboutPrint && $0.date >= since }
             .map { PrinterStatus.Alert(id: $0.id.uuidString, title: $0.message) }
         return status
     }
