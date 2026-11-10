@@ -510,7 +510,8 @@ struct WorkspaceView: View {
     /// Time-lapse in view; the rest of Photon Workshop's options folded under More options.
     /// One quiet card: time-lapse, then More options, which opens the rest in place. Details are tooltips.
     private var printOptionsSection: some View {
-        func line() -> some View { AppTheme.propertySeparator.frame(height: 1) }
+        // A step lighter than the card in dark mode (darker in light): the panel separator matches the card and vanishes.
+        func line() -> some View { AppTheme.controlSelection.opacity(0.3).frame(height: 1) }
         func option(_ title: String, _ detail: String, _ value: WritableKeyPath<AnycubicLAN.PrintOptions, Bool>) -> some View {
             HStack(spacing: 10) {
                 Text(title).interfaceFont(12)
