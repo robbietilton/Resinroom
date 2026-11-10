@@ -1412,7 +1412,7 @@ private struct PartStepsView: View {
                     workspace.editAdjustments(of: part.id) { $0.hollow?.wall = Float(value) }
                 }), label: "Wall thickness", unit: "mm", range: 1...6, step: 0.5)
             }
-            .modifier(DimWhenDisabled())
+            .opacity(part.adjustments.hollow?.enabled == true ? 1 : DimWhenDisabled.faded)
             .disabled(part.adjustments.hollow?.enabled != true)
             if part.hollowIsPending || workspace.hollowCalculating && part.adjustments.hollow?.enabled == true {
                 Text("Calculating…").interfaceFont(11).foregroundStyle(.secondary)
@@ -1432,7 +1432,7 @@ private struct PartStepsView: View {
                     if value > 0 { workspace.holeDiameter = Float(value) }
                 }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5)
             }
-            .modifier(DimWhenDisabled())
+            .opacity(enabled ? 1 : DimWhenDisabled.faded)
             .disabled(!enabled)
             if enabled, workspace.tool == .holes {
                 Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
@@ -2262,11 +2262,10 @@ struct SupportSettingsView: View {
                 // With Supports off there's nothing here to change, so the section folds away and fades. It opens again as
                 // it was once Supports is back on.
                 let available = workspace.editedSupportsEnabled || workspace.selectedSupportsMixed
-                disclosure("Advanced settings", expanded: advancedExpanded && available) {
+                disclosure("Advanced settings", expanded: advancedExpanded && available, available: available) {
                     NSApp.keyWindow?.focusViewport()
                     advancedExpanded.toggle()
                 }
-                .disabled(!available)
                 if available && advancedExpanded {
                     advancedSettings
                     if workspace.selectionHasSupportEdits {
@@ -2275,7 +2274,8 @@ struct SupportSettingsView: View {
                     }
                 }
                 groupDivider
-                disclosure("Edit Supports", expanded: workspace.tool == .supports) {
+                disclosure("Edit Supports", expanded: workspace.tool == .supports,
+                           available: workspace.tool == .supports || workspace.supportEditTarget?.supports?.enabled == true) {
                     NSApp.keyWindow?.focusViewport()
                     if workspace.tool == .supports {
                         workspace.confirmSupportEdits()
@@ -2283,7 +2283,6 @@ struct SupportSettingsView: View {
                         workspace.tool = .supports
                     }
                 }
-                .disabled(workspace.tool != .supports && workspace.supportEditTarget?.supports?.enabled != true)
                 .help(workspace.supportEditTarget == nil ? "Select one object to edit its supports" : "Add, remove, or paint supports")
                 if workspace.tool == .supports {
                     SupportToolPanel(workspace: workspace)
@@ -2293,7 +2292,8 @@ struct SupportSettingsView: View {
         }
     }
 
-    private func disclosure(_ title: String, expanded: Bool, action: @escaping () -> Void) -> some View {
+    /// A section header. When it can't be used it fades by the same amount as every other unavailable row.
+    private func disclosure(_ title: String, expanded: Bool, available: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
                 Text(title)
@@ -2306,9 +2306,10 @@ struct SupportSettingsView: View {
             .padding(.horizontal, 4)
             .frame(minHeight: 26)
             .contentShape(Rectangle())
-            .modifier(DimWhenDisabled())
+            .opacity(available ? 1 : DimWhenDisabled.faded)
         }
         .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
+        .disabled(!available)
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
     }
 
@@ -2364,7 +2365,7 @@ struct SupportSettingsView: View {
             ? levels : [DropdownOption(presetLabel)] + levels
 
         return HStack {
-            Text("Preset").foregroundStyle(.secondary)
+            Text("Preset")
             Spacer()
             NeutralDropdown(selection: Binding(get: { presetLabel }, set: { value in
                 guard let preset = SLASupports.Settings.Preset(rawValue: value) else { return }

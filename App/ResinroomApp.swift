@@ -317,8 +317,10 @@ struct NeutralSwitchStyle: ToggleStyle {
 
 /// Rows that belong to a tool that's switched off fade well back, so they don't look like something you can use.
 struct DimWhenDisabled: ViewModifier {
+    /// How far an unavailable row fades. Everything that can't be used uses this one amount.
+    static let faded = 0.25
     @Environment(\.isEnabled) private var isEnabled
-    func body(content: Content) -> some View { content.opacity(isEnabled ? 1 : 0.35) }
+    func body(content: Content) -> some View { content.opacity(isEnabled ? 1 : Self.faded) }
 }
 
 struct DropdownOption: Equatable {
