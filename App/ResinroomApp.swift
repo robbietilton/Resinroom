@@ -536,6 +536,11 @@ struct SettingsRootView: View {
     @ObservedObject var printers: PrinterStore
     @ObservedObject var appearance: AppearanceSettings
     @AppStorage("settingsTab") private var tab: Tab = .printers
+    /// Opens Settings on the Printers tab, whichever tab was last open.
+    @MainActor static func showPrinters(_ openSettings: OpenSettingsAction) {
+        UserDefaults.standard.set(Tab.printers.rawValue, forKey: "settingsTab")
+        openSettings()
+    }
     @State private var hovered: Tab?
 
     var body: some View {

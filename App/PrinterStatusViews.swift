@@ -13,6 +13,7 @@ struct HeaderSendControl: View {
     let chooseResin: () -> Void
     let send: () -> Void
     @Environment(\.interfaceSize) private var interfaceSize
+    @Environment(\.openSettings) private var openSettings
     @State private var popoverOpen = false
     var body: some View {
         let status = model.status
@@ -37,17 +38,22 @@ struct HeaderSendControl: View {
 
     // MARK: Next step
 
-    /// Not a button: the app keeps trying every few seconds, so turning the printer on is all it takes.
+    /// The app keeps trying every few seconds, so turning the printer on is all it takes. A click tries straight away and
+    /// opens Printers settings, which says why it isn't connecting (off, or blocked by Local Network) as it happens.
     private var offlineStatus: some View {
-        HStack(spacing: 7) {
-            Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7)
-            Text("Printer offline").interfaceFont(13)
+        Button {
+            store.link.connect()
+            SettingsRootView.showPrinters(openSettings)
+        } label: {
+            HStack(spacing: 7) {
+                Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7)
+                Text("Printer offline").interfaceFont(13)
+            }
+            .foregroundStyle(AppTheme.secondaryLabel)
+            .padding(.horizontal, 16).frame(height: height)
         }
-        .foregroundStyle(AppTheme.secondaryLabel)
-        .padding(.horizontal, 16).frame(height: height)
-        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-        .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on.")
-        .accessibilityElement(children: .combine)
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
+        .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on. Click to try now and see why in Printers settings.")
     }
 
     private var sendButton: some View {
@@ -210,7 +216,7 @@ struct PrinterStatusPopover: View {
             HStack {
                 if status.isDebug { Text("Debug data · no printer contact").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel) }
                 Spacer()
-                Button("Printer settings…") { close(); openSettings() }
+                Button("Printer settings…") { close(); SettingsRootView.showPrinters(openSettings) }
                     .buttonStyle(.plain).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
             }
         }

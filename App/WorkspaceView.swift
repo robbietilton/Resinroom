@@ -507,8 +507,8 @@ struct WorkspaceView: View {
             ?? AnycubicLAN.PrintOptions()
     }
 
-    /// Time-lapse in view; the rest of Photon Workshop's options folded under More options.
-    /// One quiet card: time-lapse, then More options, which opens the rest in place. Details are tooltips.
+    /// Time-lapse in view; the rest of Photon Workshop's options folded away.
+    /// One quiet card: time-lapse, the other options when open, and Show more/Show less always last. Details are tooltips.
     private var printOptionsSection: some View {
         // A step lighter than the card in dark mode (darker in light): the panel separator matches the card and vanishes.
         func line() -> some View { AppTheme.controlSelection.opacity(0.3).frame(height: 1) }
@@ -527,22 +527,23 @@ struct WorkspaceView: View {
         }
         return VStack(alignment: .leading, spacing: 0) {
             option("Record a time-lapse", "Saved on the printer", \.timelapse)
-            line()
-            Button { withAnimation(.easeOut(duration: 0.15)) { moreOptionsOpen.toggle() } } label: {
-                HStack {
-                    Text("More options").interfaceFont(12)
-                    Spacer()
-                    Image(systemName: moreOptionsOpen ? "chevron.down" : "chevron.right").interfaceFont(10).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
             if moreOptionsOpen {
                 ForEach(Array(Self.moreOptions.enumerated()), id: \.offset) { _, item in
                     line()
                     option(item.title, item.detail, item.value)
                 }
             }
+            line()
+            Button { withAnimation(.easeOut(duration: 0.15)) { moreOptionsOpen.toggle() } } label: {
+                HStack {
+                    Text(moreOptionsOpen ? "Show less" : "Show more").interfaceFont(12)
+                    Spacer()
+                    Image(systemName: moreOptionsOpen ? "chevron.up" : "chevron.down").interfaceFont(10)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .background(AppTheme.controlBackground.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
@@ -2221,7 +2222,7 @@ struct HeaderPrinterControl: View {
                 .padding(Self.inset)
                 AppTheme.propertySeparator.frame(height: 1)
             }
-            Button { isOpen = false; openSettings() } label: {
+            Button { isOpen = false; SettingsRootView.showPrinters(openSettings) } label: {
                 Text("Manage printers…").frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10).frame(height: rowHeight)
             }
