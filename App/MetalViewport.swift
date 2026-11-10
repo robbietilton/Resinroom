@@ -197,7 +197,14 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
+    private var tuningObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
+        // Temporary: redraw when the X-ray sliders in the debug strip move.
+        if tuningObserver == nil {
+            tuningObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,object: nil,queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.requestFrame() }
+            }
+        }
         super.viewDidMoveToWindow()
         finishModal(confirm: false)
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor); self.shortcutMonitor = nil }
@@ -2756,11 +2763,9 @@ final class OrientationCubeView: NSView {
 /// X-ray glow colours, linear: black on Light, white on Dark; NERV parts in its grid green, supports in its amber.
 @MainActor
 enum XRayInk {
-    static var part: SIMD3<Float> { AppTheme.isNerv ? linear(0.12, 0.62, 0.3) : SIMD3(repeating: AppTheme.isLight ? 0 : 1) }
-    static var supports: SIMD3<Float> { AppTheme.isNerv ? linear(240/255, 190/255, 0) : SIMD3(repeating: AppTheme.isLight ? 0 : 1) }
-    private static func linear(_ r: Double, _ g: Double, _ b: Double) -> SIMD3<Float> {
-        SIMD3(Float(AppTheme.linearChannel(r)), Float(AppTheme.linearChannel(g)), Float(AppTheme.linearChannel(b)))
-    }
+    // Temporary: read from the debug strip's swatches, which default to these colours.
+    static var part: SIMD3<Float> { XRayTuning.linearInk }
+    static var supports: SIMD3<Float> { XRayTuning.linearSupportInk }
 }
 
 // MARK: X-ray optical depth renderer

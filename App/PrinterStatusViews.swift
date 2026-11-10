@@ -456,18 +456,101 @@ struct PrinterStatusPopover: View {
     }
 }
 
+/// Temporary: X-ray look for parts, per colour mode. Surface = glow of each wall (1 was the old crisp look),
+/// fill = how much thickness shading comes back (1 was the old soft look), ink = the glow's colour.
+enum XRayTuning {
+    static var surfaceKey: String { "debug.xraySurface." + AppTheme.mode.rawValue }
+    static var fillKey: String { "debug.xrayFill." + AppTheme.mode.rawValue }
+    static var inkKey: String { "debug.xrayInk." + AppTheme.mode.rawValue }
+    static var supportInkKey: String { "debug.xraySupportInk." + AppTheme.mode.rawValue }
+    // Defaults are the settled values, so the sliders start where the app is.
+    static var defaultSurface: Double { AppTheme.isLight ? 1.0 : 2.0 }
+    static var defaultFill: Double { 0.4 }
+    /// sRGB, as "r,g,b" from 0 to 1.
+    static var defaultInk: String { AppTheme.isNerv ? "0.12,0.62,0.30" : AppTheme.isLight ? "0,0,0" : "1,1,1" }
+    static var defaultSupportInk: String { AppTheme.isNerv ? "0.941,0.745,0" : AppTheme.isLight ? "0,0,0" : "1,1,1" }
+    static var surface: Double { UserDefaults.standard.object(forKey: surfaceKey) as? Double ?? defaultSurface }
+    static var fill: Double { UserDefaults.standard.object(forKey: fillKey) as? Double ?? defaultFill }
+    static func rgb(_ text: String) -> SIMD3<Double> {
+        let parts = text.split(separator: ",").compactMap { Double($0) }
+        return parts.count == 3 ? SIMD3(parts[0], parts[1], parts[2]) : SIMD3(1, 1, 1)
+    }
+    static var linearInk: SIMD3<Float> { linear(UserDefaults.standard.string(forKey: inkKey) ?? defaultInk) }
+    static var linearSupportInk: SIMD3<Float> { linear(UserDefaults.standard.string(forKey: supportInkKey) ?? defaultSupportInk) }
+    private static func linear(_ text: String) -> SIMD3<Float> {
+        let c = rgb(text)
+        return SIMD3(Float(AppTheme.linearChannel(c.x)), Float(AppTheme.linearChannel(c.y)), Float(AppTheme.linearChannel(c.z)))
+    }
+}
+
+/// Temporary: the X-ray sliders and colour well, stored per colour mode so each can be tuned on its own.
+private struct XRayTuningControls: View {
+    let mode: AppAppearance
+    @AppStorage private var surface: Double
+    @AppStorage private var fill: Double
+    @AppStorage private var ink: String
+    @AppStorage private var supportInk: String
+    init(mode: AppAppearance) {
+        self.mode = mode
+        _surface = AppStorage(wrappedValue: XRayTuning.defaultSurface, XRayTuning.surfaceKey)
+        _fill = AppStorage(wrappedValue: XRayTuning.defaultFill, XRayTuning.fillKey)
+        _ink = AppStorage(wrappedValue: XRayTuning.defaultInk, XRayTuning.inkKey)
+        _supportInk = AppStorage(wrappedValue: XRayTuning.defaultSupportInk, XRayTuning.supportInkKey)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            row("X-ray surface", $surface, 0...4, "Debug: how bright each wall glows in X-ray. 1 was the old crisp look.")
+            row("X-ray fill", $fill, 0...1, "Debug: how much soft thickness shading X-ray adds inside parts. 1 was the old soft look.")
+            HStack(spacing: 6) {
+                Text("X-ray colours").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).frame(width: 76, alignment: .leading)
+                ColorPicker("Parts", selection: colour($ink), supportsOpacity: false).labelsHidden().controlSize(.mini)
+                    .help("Debug: X-ray glow colour for parts in this colour mode.")
+                ColorPicker("Supports", selection: colour($supportInk), supportsOpacity: false).labelsHidden().controlSize(.mini)
+                    .help("Debug: X-ray glow colour for supports in this colour mode.")
+                Text(mode.title).interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+                Spacer()
+                Button("Reset") {
+                    surface = XRayTuning.defaultSurface; fill = XRayTuning.defaultFill
+                    ink = XRayTuning.defaultInk; supportInk = XRayTuning.defaultSupportInk
+                }
+                .controlSize(.mini)
+            }
+        }
+    }
+    private func colour(_ stored: Binding<String>) -> Binding<Color> {
+        Binding(get: { let c = XRayTuning.rgb(stored.wrappedValue); return Color(.sRGB, red: c.x, green: c.y, blue: c.z) },
+                set: { value in
+                    guard let c = NSColor(value).usingColorSpace(.sRGB) else { return }
+                    stored.wrappedValue = String(format: "%.3f,%.3f,%.3f", c.redComponent, c.greenComponent, c.blueComponent)
+                })
+    }
+    private func row(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ help: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title).interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).frame(width: 76, alignment: .leading)
+            Slider(value: value, in: range, step: 0.05).controlSize(.mini)
+            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(2)))).interfaceFont(11).monospacedDigit()
+                .foregroundStyle(AppTheme.secondaryLabel).frame(width: 30, alignment: .trailing)
+        }
+        .help(help)
+    }
+}
+
 /// Temporary: picks a made-up printer state so every header and popover state can be reviewed without a printer.
 /// Lives at the bottom of Objects; delete once the design is settled.
 struct PrinterStateDebugSwitcher: View {
     @ObservedObject var model: PrinterStatusModel
     let clearResin: () -> Void
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
             Image(systemName: "ladybug").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
             Picker("Printer state", selection: $model.debug) {
                 ForEach(PrinterStatusModel.DebugState.allCases) { state in Text(state.rawValue).tag(state) }
             }
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
+        }
+        // Rebuilt per mode so each mode's stored values show.
+        XRayTuningControls(mode: AppTheme.mode).id(AppTheme.mode)
         }
 
         .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
