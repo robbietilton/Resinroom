@@ -1435,7 +1435,7 @@ private struct PartStepsView: View {
             .opacity(enabled ? 1 : DimWhenDisabled.faded)
             .disabled(!enabled)
             if enabled, workspace.tool == .holes {
-                Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
+                Text("Click to add/remove a hole.").interfaceFont(11).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 EditToolConfirmation(workspace: workspace)
                 if part.adjustments.holes?.items.isEmpty == false {

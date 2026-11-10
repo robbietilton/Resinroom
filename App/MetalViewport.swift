@@ -638,8 +638,19 @@ final class ViewportView: MTKView {
                   target.adjustments.holes?.enabled == true else {
                 renderer.supportBrush = nil; requestFrame(); return
             }
-            renderer.supportBrush = SIMD4(hit.world,workspace.holeDiameter/2)
-            renderer.supportBrushColor = SIMD3(0.1,0.75,1)
+            // Over a hole that's already there, a click removes it: its edge turns red and no new circle is shown.
+            // Anywhere else, the circle shows where a new hole would go. Same test as the click itself.
+            let scale = max(target.transform.scale,1e-4)
+            if let hole = target.adjustments.holes?.items.first(where: { simd_distance($0.point,hit.local)*scale < $0.diameter/2 }) {
+                // Measured from the point under the cursor, so it lands right whether or not the part is shown raised on its supports.
+                let m = target.transform.matrix
+                let offset = m*SIMD4(hole.point,1)-m*SIMD4(hit.local,1)
+                renderer.supportBrush = SIMD4(hit.world+SIMD3(offset.x,offset.y,offset.z),hole.diameter/2)
+                renderer.supportBrushColor = SIMD3(1,0.08,0.06)
+            } else {
+                renderer.supportBrush = SIMD4(hit.world,workspace.holeDiameter/2)
+                renderer.supportBrushColor = SIMD3(0.1,0.75,1)
+            }
             requestFrame(); return
         }
         let action = workspace.supportAction
