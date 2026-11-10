@@ -90,7 +90,8 @@ struct WorkspaceView: View {
                 HeaderMaterialControl(workspace: workspace)
                 Spacer(minLength: 16)
                 HeaderSendControl(store: printers, model: printers.status, plateProblem: sendPlateProblem,
-                                  resinMissing: workspace.material == nil,
+                                  // The Saturn has no presets yet, so it prints with its default settings.
+                                  resinMissing: workspace.material == nil && workspace.printerModel != .saturn4Ultra16K,
                                   chooseResin: { workspace.resinPickerRequest += 1 }) {
                     printers.status.markSeen()
                     workspace.requestSend()
@@ -2224,7 +2225,7 @@ struct PrinterSheet: View {
                     case .saturn4Ultra16K:
                         Text("Nothing to change. It just needs to be on the same Wi-Fi as this Mac.")
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("Status, pause and stop work now. Sending prints to this printer isn’t available yet.")
+                        Text("Export makes .goo files for it. Sending prints over Wi-Fi isn’t available yet.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }

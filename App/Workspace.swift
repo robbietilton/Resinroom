@@ -789,10 +789,6 @@ final class Workspace: ObservableObject {
     @Published private(set) var exportIsSend = false
     func requestExport() {
         exportIsSend = false
-        if let model = printerModel, !model.canExport {
-            errorMessage = "Resinroom can’t make print files for the \(model.rawValue) yet. Export works for the Anycubic Photon P1."
-            return
-        }
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
         exportRequest &+= 1
     }
@@ -800,7 +796,7 @@ final class Workspace: ObservableObject {
     /// `printer` is the selected printer's name, shown at the top of the export dialog with the resin.
     func exportPrint(printer: String? = nil) {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
-        let profile = PrinterProfile.photonP1
+        let profile: PrinterProfile = printerModel == .saturn4Ultra16K ? .saturn4Ultra16K : .photonP1
         let chosen = material
         let settings: PP1Writer.LayerSettings?
         do { settings = try chosen.map(PP1Writer.LayerSettings.init(preset:)) } catch { errorMessage = error.localizedDescription; return }
@@ -810,7 +806,7 @@ final class Workspace: ObservableObject {
                 summary = "Material: \(chosen.label) (\(chosen.film)) — \(s.thickness.formatted()) mm layers, bottom \(s.bottomExposure.formatted()) s × \(s.bottomLayers), normal \(s.exposure.formatted()) s, lift \(s.liftHeight.formatted()) mm."
             } else {
                 let bottom = profile.layers.first, normal = profile.layers.last
-                let resin = materials.first { $0.id == profile.activeResin }?.label ?? "the printer's default resin"
+                let resin = materials.first { $0.id == profile.activeResin }?.label ?? "the printer’s default settings"
                 summary = "No material selected, so it uses \(resin): \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers, bottom \(bottom?.exposure.formatted() ?? "?") s, normal \(normal?.exposure.formatted() ?? "?") s."
             }
             let alert = NSAlert(); alert.messageText = "Export a print file"
@@ -830,8 +826,8 @@ final class Workspace: ObservableObject {
             alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
-        panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
+        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: profile.fileExtension) ?? .data]
+        panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + "." + profile.fileExtension
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
         let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
@@ -850,8 +846,12 @@ final class Workspace: ObservableObject {
                     try data.write(to: destination, options: .atomic)
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
                     // Re-read what was written: every entry's CRC and every layer's pixel count must check out.
-                    let written = try PP1File(url: destination)
-                    for i in written.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try written.layer(i) }
+                    if case .goo(let printer, _) = file.format {
+                        try GooWriter.verify(Data(contentsOf: destination), printer: printer)
+                    } else {
+                        let written = try PP1File(url: destination)
+                        for i in written.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try written.layer(i) }
+                    }
                 }.value
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil

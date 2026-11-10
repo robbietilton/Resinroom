@@ -3,6 +3,10 @@ import Foundation
 /// What export needs to know about a printer: its screen, its resin presets and the Workshop file parts
 /// that are copied into every print. Built-in profiles ship with the app; nothing here is user-specific.
 public struct PrinterProfile: Sendable {
+    /// Which print file this printer takes.
+    public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings) }
+    public let format: Format
+    public var fileExtension: String { if case .goo = format { return "goo" }; return "pp1" }
     public let machine: PP1File.Machine
     /// Layer settings used when no resin is chosen: layer i uses entry i, then the last entry.
     public let layers: [PP1File.Layer]
@@ -21,6 +25,20 @@ public struct PrinterProfile: Sendable {
         } catch { fatalError("The built-in Photon P1 profile is unreadable: \(error)") }
     }()
 
+    /// The Elegoo Saturn 4 Ultra 16K, with CHITUBOX's default exposure. It has no resin presets yet.
+    public static let saturn4Ultra16K: PrinterProfile = {
+        let printer = GooWriter.Printer.saturn4Ultra16K, settings = GooWriter.Settings()
+        return PrinterProfile(goo: printer, settings: settings)
+    }()
+
+    init(goo printer: GooWriter.Printer, settings: GooWriter.Settings) {
+        format = .goo(printer, settings); machine = printer.machine; activeResin = nil; entries = [:]
+        layers = (0...(settings.bottomLayers + settings.transitionLayers)).map {
+            PP1File.Layer(index: $0, height: Double($0) * settings.thickness, thickness: settings.thickness,
+                          exposure: settings.exposure(layer: $0), liftHeight: settings.liftDistance, liftSpeed: settings.liftSpeed)
+        }
+    }
+
     /// Copies a Workshop print file's printer parts and its layer table. For adding printers.
     public init(template: PP1File) throws {
         var entries: [String: Data] = [:]
@@ -37,6 +55,7 @@ public struct PrinterProfile: Sendable {
         }
         guard let resins = entries["anycubic_photon_resins.pwsp"] else { throw ModelError.invalid("The printer profile has no resin list.") }
         let profile = try JSONDecoder().decode(Profile.self, from: resins)
+        format = .pp1
         machine = profile.machine_type
         let active = profile.machine_extern?.active_resins?.first
         activeResin = active
@@ -64,8 +83,20 @@ public struct PrinterProfile: Sendable {
     }
     public var entryNames: [String] { Array(entries.keys) }
 
-    /// The resin presets this printer offers.
+    /// The resin presets this printer offers (none yet for Elegoo).
     public func materials(version: String) throws -> [MaterialProfile] {
-        try WorkshopProfiles.read(entry("anycubic_photon_resins.pwsp"), version: version)
+        guard case .pp1 = format else { return [] }
+        return try WorkshopProfiles.read(entry("anycubic_photon_resins.pwsp"), version: version)
+    }
+
+    /// Writes this printer's kind of print file.
+    public func write(_ job: PP1Writer.Job) throws -> Data {
+        switch format {
+        case .pp1: return try PP1Writer.write(job, printer: self)
+        case .goo(let printer, var settings):
+            if job.material != nil { throw ModelError.invalid("Resin presets aren’t supported for this printer yet.") }
+            settings.profileName = "Default"
+            return try GooWriter.write(layers: job.layers, preview: job.preview, printer: printer, settings: settings)
+        }
     }
 }

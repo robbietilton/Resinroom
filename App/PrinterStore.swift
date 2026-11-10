@@ -18,8 +18,6 @@ enum PrinterModel: String, Codable, CaseIterable, Identifiable {
     var plate: SIMD3<Float> {
         switch self { case .photonP1: BuildPlate.photonP1; case .saturn4Ultra16K: SIMD3(211.68, 118.37, 220) }
     }
-    /// Whether Resinroom can write this printer's print files yet.
-    var canExport: Bool { self == .photonP1 }
 }
 
 extension Notification.Name {

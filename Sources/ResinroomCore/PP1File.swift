@@ -12,6 +12,11 @@ public struct PP1File: Sendable {
         enum CodingKeys: String, CodingKey {
             case name, res_x, res_y, xy_pixel, xy_pixel_y, print_xsize, print_ysize, print_zsize, rotate_z
         }
+        public init(name: String, resolutionX: Int, resolutionY: Int, pixelX: Double, pixelY: Double,
+                    printSize: SIMD3<Double>, rotateZ: Double) {
+            self.name = name; self.resolutionX = resolutionX; self.resolutionY = resolutionY
+            self.pixelX = pixelX; self.pixelY = pixelY; self.printSize = printSize; self.rotateZ = rotateZ
+        }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             name = try c.decode(String.self, forKey: .name)
