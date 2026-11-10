@@ -458,16 +458,35 @@ struct PrinterStatusPopover: View {
 
 /// Temporary: picks a made-up printer state so every header and popover state can be reviewed without a printer.
 /// Lives at the bottom of Objects; delete once the design is settled.
+/// Temporary: how light a selected part is in the 3D view, as a linear grey (unselected parts are 0.38).
+enum SelectionTuning {
+    static let key = "debug.selectedBrightness"
+    static var brightness: Double {
+        let value = UserDefaults.standard.double(forKey: key)
+        return value > 0 ? value : 0.62
+    }
+}
+
 struct PrinterStateDebugSwitcher: View {
     @ObservedObject var model: PrinterStatusModel
     let clearResin: () -> Void
+    @AppStorage(SelectionTuning.key) private var selectedBrightness = 0.62
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
             Image(systemName: "ladybug").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
             Picker("Printer state", selection: $model.debug) {
                 ForEach(PrinterStatusModel.DebugState.allCases) { state in Text(state.rawValue).tag(state) }
             }
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
+        }
+        HStack(spacing: 6) {
+            Text("Selected").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+            Slider(value: $selectedBrightness, in: 0.38...0.9, step: 0.01).controlSize(.mini)
+            Text(selectedBrightness.formatted(.number.precision(.fractionLength(2)))).interfaceFont(11).monospacedDigit()
+                .foregroundStyle(AppTheme.secondaryLabel).frame(width: 30, alignment: .trailing)
+        }
+        .help("Debug: how light a selected part is in the 3D view. Unselected parts are 0.38.")
         }
         .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
         .padding(.horizontal, 10).padding(.vertical, 6)

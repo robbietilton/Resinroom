@@ -197,7 +197,14 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
+    private var tuningObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
+        // Temporary: redraw when the selection brightness slider in the debug strip moves.
+        if tuningObserver == nil {
+            tuningObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,object: nil,queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.requestFrame() }
+            }
+        }
         super.viewDidMoveToWindow()
         finishModal(confirm: false)
         if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor); self.shortcutMonitor = nil }
@@ -1932,7 +1939,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         let objectColor = SIMD4<Float>(0.38,0.38,0.38,1)
         // A selected part is a step lighter all over, so it stands out even when its outline is hidden or the plate is busy.
-        let selectedColor = SIMD4<Float>(0.52,0.52,0.52,1)
+        let selected = Float(SelectionTuning.brightness)
+        let selectedColor = SIMD4<Float>(selected,selected,selected,1)
         let warmLight = AppTheme.isNerv
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
