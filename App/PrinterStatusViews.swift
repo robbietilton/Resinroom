@@ -13,8 +13,9 @@ struct HeaderSendControl: View {
     let chooseResin: () -> Void
     let send: () -> Void
     @Environment(\.interfaceSize) private var interfaceSize
-    @Environment(\.openSettings) private var openSettings
     @State private var popoverOpen = false
+    /// A connection attempt the user asked for, shown as "Connecting…" until it connects or fails.
+    @State private var tryingNow = false
     var body: some View {
         let status = model.status
         Group {
@@ -32,28 +33,36 @@ struct HeaderSendControl: View {
         }
         .onChange(of: popoverOpen) { _, open in if !open { model.markSeen() } }
         .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
+        .onChange(of: store.link.phase) { _, phase in
+            if phase == .online { tryingNow = false } else if case .failed = phase { tryingNow = false }
+        }
     }
 
     private var height: CGFloat { HeaderControlMetrics.height + 2 * interfaceSize.extra }
 
     // MARK: Next step
 
-    /// The app keeps trying every few seconds, so turning the printer on is all it takes. A click tries straight away and
-    /// opens Printers settings, which says why it isn't connecting (off, or blocked by Local Network) as it happens.
+    /// The app keeps trying every few seconds without showing it, so turning the printer on is all it takes. A click tries
+    /// straight away and says so: "Connecting…" until it connects (Send to printer) or fails (back to this).
     private var offlineStatus: some View {
         Button {
+            guard !tryingNow else { return }
+            tryingNow = true
             store.link.connect()
-            SettingsRootView.showPrinters(openSettings)
+            // Belt and braces: an attempt always ends in online or failed, but never leave the spinner up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + ConnectionRetry.attemptTimeout + 2) { tryingNow = false }
         } label: {
             HStack(spacing: 7) {
-                Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7)
-                Text("Printer offline").interfaceFont(13)
+                if tryingNow { ProgressView().controlSize(.mini) }
+                else { Circle().strokeBorder(AppTheme.secondaryLabel, lineWidth: 1).frame(width: 7, height: 7) }
+                Text(tryingNow ? "Connecting…" : "Printer offline").interfaceFont(13)
             }
             .foregroundStyle(AppTheme.secondaryLabel)
             .padding(.horizontal, 16).frame(height: height)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
-        .help("\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on. Click to try now and see why in Printers settings.")
+        .help(tryingNow ? "Trying to reach \(store.selected?.name ?? "the printer")…"
+              : "\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on. Click to try now.")
     }
 
     private var sendButton: some View {
