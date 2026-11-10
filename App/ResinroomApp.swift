@@ -495,7 +495,6 @@ struct ResinroomApp: App {
                 Divider()
                 Button("Export Print File…", action: workspace.requestExport).configuredShortcut(.exportPrint)
                     .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
-                Button("Choose Print Template…") { _ = workspace.chooseTemplate() }
             }
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo", action: workspace.undo).configuredShortcut(.undo).disabled(!workspace.canUndo || workspace.busyMessage != nil)

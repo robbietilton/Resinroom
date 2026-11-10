@@ -119,10 +119,10 @@ final class AdaptiveSupportTests: XCTestCase {
     }
     func testAdaptiveExportMatchesSharedAnalyticProfiles() throws {
         let objects=[try box([8,6,2])]
-        let template=try PP1File(archive:ZipArchive(data:PP1WriterTests.template()))
+        let template=try PrinterProfile(template: PP1File(archive:ZipArchive(data:PP1WriterTests.template())))
         let thickness=try XCTUnwrap(template.layers.last?.thickness)
         let plan=try SLASupports.plan(objects,settings:settings,thickness:thickness)
-        let file=try PP1File(archive:ZipArchive(data:PlateExport.exportWithSupports(objects,template:template,settings:settings,antialias:false)))
+        let file=try PP1File(archive:ZipArchive(data:PlateExport.exportWithSupports(objects,printer: template,settings:settings,antialias:false)))
         let slicer=try MeshSlicer(objects:objects),raster=PlateRaster(machine:template.machine)
         for index in Set([0,5,file.layers.count-1]) {
             let z=(Double(index)+0.5)*thickness

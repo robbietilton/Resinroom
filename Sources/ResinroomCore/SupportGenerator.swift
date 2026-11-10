@@ -669,7 +669,7 @@ struct PointGrid {
 
 extension PlateExport {
     /// Plans Resinroom's own supports and writes a P1 file: pad, pillars and tips unioned with the lifted part.
-    public static func exportWithSupports(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil,
+    public static func exportWithSupports(_ objects: [SceneObject], printer: PrinterProfile, material: MaterialProfile? = nil,
                                           settings: SLASupports.Settings? = .init(), antialias: Bool = true,
                                           progress: @escaping @Sendable (Double) -> Void = { _ in },
                                           isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
@@ -687,11 +687,11 @@ extension PlateExport {
                 throw ModelError.invalid("“\(object.name)” plus its supports doesn’t fit the build volume.")
             }
         }
-        guard let templateThickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
-        let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? templateThickness
+        guard let defaultThickness = printer.layers.last?.thickness else { throw ModelError.invalid("The printer profile has no layers.") }
+        let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? defaultThickness
         let plan = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         progress(0.1)
-        let raster = PlateRaster(machine: template.machine), slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
+        let raster = PlateRaster(machine: printer.machine), slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
         let count = Int(((slicer.height + lift) / thickness).rounded(.up))
         let results = LayerResults(count: count)
         DispatchQueue.concurrentPerform(iterations: count) { i in
@@ -703,6 +703,6 @@ extension PlateExport {
         guard !isCancelled() else { throw CancellationError() }
         let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
         let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
-        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material), template: template)
+        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material), printer: printer)
     }
 }

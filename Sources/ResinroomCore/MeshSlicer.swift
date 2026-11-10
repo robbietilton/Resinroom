@@ -201,9 +201,9 @@ public struct MeshSlicer: Sendable {
     }
 }
 
-/// Slices the plate and packages it with a Workshop template's printer/resin settings.
+/// Slices the plate and packages it with a printer profile's resin settings.
 public enum PlateExport {
-    public static func export(_ objects: [SceneObject], template: PP1File, material: MaterialProfile? = nil, antialias: Bool = false,
+    public static func export(_ objects: [SceneObject], printer: PrinterProfile, material: MaterialProfile? = nil, antialias: Bool = false,
                               progress: @escaping @Sendable (Double) -> Void = { _ in },
                               isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         let objects = objects.filter(\.isVisible)
@@ -216,9 +216,9 @@ public enum PlateExport {
                 throw ModelError.invalid("“\(object.name)” is floating above the plate. Supports aren’t available yet; use Drop to plate.")
             }
         }
-        let raster = PlateRaster(machine: template.machine)
-        guard let templateThickness = template.layers.last?.thickness else { throw ModelError.invalid("The template has no layers.") }
-        let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? templateThickness
+        let raster = PlateRaster(machine: printer.machine)
+        guard let defaultThickness = printer.layers.last?.thickness else { throw ModelError.invalid("The printer profile has no layers.") }
+        let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? defaultThickness
         let slicer = try MeshSlicer(objects: objects)
         let count = slicer.layerCount(thickness: thickness)
         let results = LayerResults(count: count)
@@ -230,7 +230,7 @@ public enum PlateExport {
         guard !isCancelled() else { throw CancellationError() }
         let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
         let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
-        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material), template: template)
+        return try PP1Writer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material), printer: printer)
     }
 }
 

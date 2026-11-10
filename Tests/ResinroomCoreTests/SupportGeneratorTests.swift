@@ -90,9 +90,9 @@ final class SupportGeneratorTests: XCTestCase {
     }
 
     func testSupportedExportReadsBackWithPadPillarsAndPart() throws {
-        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template())) // 1 mm pixels, 0.5 mm layers.
+        let template = try PrinterProfile(template: PP1File(archive: ZipArchive(data: PP1WriterTests.template()))) // 1 mm pixels, 0.5 mm layers.
         var settings = s; settings.spacing = 6
-        let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([try box([20, 12, 4])], template: template,
+        let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([try box([20, 12, 4])], printer: template,
                                                                                        settings: settings, antialias: false)))
         XCTAssertEqual(file.layers.count, 19) // (4 mm part + 5.5 mm lift) / 0.5 mm.
         let pad = try file.layer(0).litPixels, pillars = try file.layer(5).litPixels, part = try file.layer(15).litPixels

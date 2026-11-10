@@ -78,7 +78,7 @@ public enum PP1Writer {
         public var modelName: String
         public var layers: [EncodedLayer]
         public var preview: [PlateRect] // Top-view outline for the thumbnails.
-        /// When set, per-layer settings and the file's active resin come from this preset instead of the template.
+        /// When set, per-layer settings and the file's active resin come from this preset instead of the printer's default.
         public var material: MaterialProfile?
         public init(modelName: String, layers: [EncodedLayer], preview: [PlateRect], material: MaterialProfile? = nil) {
             self.modelName = modelName; self.layers = layers; self.preview = preview; self.material = material
@@ -116,7 +116,7 @@ public enum PP1Writer {
         guard var text = String(data: profile, encoding: .utf8),
               let range = text.range(of: #""active_resins"\s*:\s*\[[^\]]*\]"#, options: .regularExpression),
               text.range(of: #""name"\s*:\s*"\#(NSRegularExpression.escapedPattern(for: id))""#, options: .regularExpression) != nil else {
-            throw ModelError.invalid("The template’s printer profile doesn’t contain the selected resin preset.")
+            throw ModelError.invalid("The printer profile doesn’t contain the selected resin preset.")
         }
         let escaped = id.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let block = String(text[range])
@@ -130,15 +130,15 @@ public enum PP1Writer {
         return Data(text.utf8)
     }
 
-    public static func write(_ job: Job, template: PP1File) throws -> Data {
-        guard !job.layers.isEmpty, !template.layers.isEmpty else { throw ModelError.invalid("A print needs at least one layer.") }
-        let machine = template.machine
+    public static func write(_ job: Job, printer: PrinterProfile) throws -> Data {
+        guard !job.layers.isEmpty, !printer.layers.isEmpty else { throw ModelError.invalid("A print needs at least one layer.") }
+        let machine = printer.machine
         let pixelArea = machine.pixelX * machine.pixelY / 1_000_000 // mm²
-        // Layer i takes the preset's rule if a material is chosen, otherwise the template's layer i (then its last layer).
+        // Layer i takes the preset's rule if a material is chosen, otherwise the printer's default layer i (then its last layer).
         let settings = try job.material.map(LayerSettings.init(preset:))
         var height = 0.0
         let layers: [(z: Double, thickness: Double, source: PP1File.Layer)] = job.layers.indices.map { i in
-            var source = template.layers[min(i, template.layers.count - 1)]
+            var source = printer.layers[min(i, printer.layers.count - 1)]
             if let s = settings {
                 source = PP1File.Layer(index: i, height: height, thickness: s.thickness, exposure: i < s.bottomLayers ? s.bottomExposure : s.exposure,
                                        liftHeight: s.liftHeight, liftSpeed: s.liftSpeed)
@@ -150,20 +150,20 @@ public enum PP1Writer {
         let total = layers.last.map { $0.z + $0.thickness } ?? 0
 
         var archive = ZipWriter()
-        let profile = try template.entry("anycubic_photon_resins.pwsp")
+        let profile = try printer.entry("anycubic_photon_resins.pwsp")
         try archive.add("anycubic_photon_resins.pwsp", try job.material.map { try activating($0.id, in: profile) } ?? profile)
         let volume = Swift.zip(areas, layers).reduce(0) { $0 + $1.0 * $1.1.thickness } / 1000 // ml
         let time = layers.reduce(0.0) { $0 + $1.source.exposure + 2 + 2 * $1.source.liftHeight / max($1.source.liftSpeed, 0.1) }
-        try archive.add("print_info.json", printInfo(template: template, layers: job.layers.count, volume: volume, time: time))
-        if template.entryNames.contains("software_info.conf") { try archive.add("software_info.conf", template.entry("software_info.conf")) }
+        try archive.add("print_info.json", printInfo(printer: printer, layers: job.layers.count, volume: volume, time: time))
+        if printer.entryNames.contains("software_info.conf") { try archive.add("software_info.conf", printer.entry("software_info.conf")) }
         for (i, size) in [(224, 168), (336, 252), (800, 600)].enumerated() {
             try archive.add("preview_images/preview_\(i).png", previewPNG(job.preview, machine: machine, width: size.0, height: size.1))
         }
         try archive.add("layers_controller.conf", layersController(layers))
-        try archive.add("lcd_function.json", lcdFunction(template: template, name: job.modelName))
+        try archive.add("lcd_function.json", lcdFunction(printer: printer, name: job.modelName))
         for (i, layer) in job.layers.enumerated() { try archive.add("layer_images/layer_\(i).pw0Img", layer.image) }
         try archive.add("calc_layer_volumes.data", volumeTable(areas: areas, layers: layers))
-        try archive.add("scene.slice", scene(template: template, job: job, layers: layers, areas: areas, height: total))
+        try archive.add("scene.slice", scene(printer: printer, job: job, layers: layers, areas: areas, height: total))
         return archive.finish()
     }
 
@@ -179,8 +179,8 @@ public enum PP1Writer {
         return WorkshopJSON.object(["count": .int(layers.count), "paras": .array(paras)]).data
     }
 
-    static func printInfo(template: PP1File, layers: Int, volume: Double, time: Double) throws -> Data {
-        let raw = (try? JSONSerialization.jsonObject(with: template.entry("print_info.json")) as? [String: Any]) ?? [:]
+    static func printInfo(printer: PrinterProfile, layers: Int, volume: Double, time: Double) throws -> Data {
+        let raw = (try? JSONSerialization.jsonObject(with: printer.entry("print_info.json")) as? [String: Any]) ?? [:]
         let oldVolume = (raw["volume"] as? Double) ?? 0, oldWeight = (raw["weight"] as? Double) ?? 0, oldCost = (raw["cost"] as? Double) ?? 0
         let density = oldVolume > 0 ? oldWeight / oldVolume : 1.1, price = oldVolume > 0 ? oldCost / oldVolume : 0
         let currency = WorkshopJSON.string(raw["currency"] as? String ?? "$")
@@ -198,8 +198,8 @@ public enum PP1Writer {
         return info.data
     }
 
-    static func lcdFunction(template: PP1File, name: String) throws -> Data {
-        var root = (try? WorkshopJSON.parse(template.entry("lcd_function.json"))) ?? .object([:])
+    static func lcdFunction(printer: PrinterProfile, name: String) throws -> Data {
+        var root = (try? WorkshopJSON.parse(printer.entry("lcd_function.json"))) ?? .object([:])
         if case .object = root {} else { root = .object([:]) }
         var processed = root["models_processed_info"] ?? .object([:])
         var source = WorkshopJSON.int(0)
@@ -231,11 +231,11 @@ public enum PP1Writer {
         return out
     }
 
-    static func scene(template: PP1File, job: Job, layers: [(z: Double, thickness: Double, source: PP1File.Layer)],
+    static func scene(printer: PrinterProfile, job: Job, layers: [(z: Double, thickness: Double, source: PP1File.Layer)],
                       areas: [Double], height: Double) throws -> Data {
-        let source = try template.entry("scene.slice")
-        guard source.count >= 0x18c, source.prefix(13) == Data("ANYCUBIC-PWSZ".utf8) else {
-            throw ModelError.invalid("The template's scene.slice is not recognised.")
+        let source = try printer.entry("scene.slice")
+        guard source.count >= 0x184, source.prefix(13) == Data("ANYCUBIC-PWSZ".utf8) else {
+            throw ModelError.invalid("The printer profile's scene.slice is not recognised.")
         }
         var header = Data(source.prefix(0x184))
         let all = job.layers.compactMap(\.bounds)

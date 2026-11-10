@@ -92,7 +92,7 @@ final class ObjectSupportsTests: XCTestCase {
         XCTAssertEqual(cache.entry(for: updated)?.mesh?.id, entry.mesh?.id)
     }
     func testExportKeepsPerObjectHeightAndProfilesIncludingDefaultOff() throws {
-        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
+        let template = try PrinterProfile(template: PP1File(archive: ZipArchive(data: PP1WriterTests.template())))
         var a = part(-25), b = part(0), c = part(25)
         var tall = SLASupports.Settings(preset: .heavy); tall.elevation = 10
         let light = SLASupports.Settings(preset: .light)
@@ -100,7 +100,7 @@ final class ObjectSupportsTests: XCTestCase {
         b.supports = .init(enabled: true, settings: tall)
         c.supports = .init(enabled: false, settings: .init())
         let objects = [a,b,c]
-        let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports(objects, template: template, settings: nil, antialias: false)))
+        let file = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports(objects, printer: template, settings: nil, antialias: false)))
         XCTAssertEqual(file.layers.count, 38)
         // Independent physical coordinates verify the shared-origin conversion across every exported layer.
         a.transform.position.z += 5.5; b.transform.position.z += 11
@@ -115,7 +115,7 @@ final class ObjectSupportsTests: XCTestCase {
             XCTAssertEqual(try file.layer(index).pixels, try PW0.decode(expected.image, width: raster.width, height: raster.height).pixels)
         }
         var floating = objects; floating[2].transform.position.z = 2
-        XCTAssertThrowsError(try PlateExport.exportWithSupports(floating, template: template, settings: nil))
+        XCTAssertThrowsError(try PlateExport.exportWithSupports(floating, printer: template, settings: nil))
     }
 
     func testDifferentRecipeTreatsNeighborAsBlocker() throws {
@@ -145,8 +145,8 @@ final class ObjectSupportsTests: XCTestCase {
         XCTAssertNotNil(slice.supports)
         var off = part; off.supports?.enabled = false
         XCTAssertNil(try PlateSlice(objects: [off], thickness: 0.05, supports: nil, isCancelled: { false }).supports)
-        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
-        let supported = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([part], template: template, settings: nil, antialias: false)))
+        let template = try PrinterProfile(template: PP1File(archive: ZipArchive(data: PP1WriterTests.template())))
+        let supported = try PP1File(archive: ZipArchive(data: PlateExport.exportWithSupports([part], printer: template, settings: nil, antialias: false)))
         XCTAssertGreaterThan(supported.layers.count, 16) // 8 mm part plus its lift.
     }
 }

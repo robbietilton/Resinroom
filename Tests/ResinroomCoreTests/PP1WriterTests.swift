@@ -28,10 +28,10 @@ final class PP1WriterTests: XCTestCase {
     }
 
     func testCalibrationJobReadsBackThroughReader() throws {
-        let template = try PP1File(archive: ZipArchive(data: Self.template()))
+        let template = try PrinterProfile(template: PP1File(archive: ZipArchive(data: Self.template())))
         let raster = PlateRaster(machine: template.machine)
         let job = CalibrationPattern.job(raster: raster, thickness: 0.5) // 4 base + 4 step layers.
-        let file = try PP1File(archive: ZipArchive(data: PP1Writer.write(job, template: template)))
+        let file = try PP1File(archive: ZipArchive(data: PP1Writer.write(job, printer: template)))
 
         XCTAssertEqual(file.layers.count, 8)
         XCTAssertEqual(file.layers.map(\.exposure), [25, 2, 2, 2, 2, 2, 2, 2]) // Template's bottom layer, then its last layer.
@@ -51,6 +51,34 @@ final class PP1WriterTests: XCTestCase {
         XCTAssertEqual(((lcd?["models_processed_info"] as? [String: Any])?["models"] as? [[String: Any]])?.first?["name"] as? String,
                        "resinroom-calibration-L.stl")
         XCTAssertEqual(file.previewNames.count, 3)
+    }
+
+    func testBuiltInPhotonP1Profile() throws {
+        let p1 = PrinterProfile.photonP1
+        XCTAssertEqual(p1.machine.name, "Anycubic Photon P1")
+        XCTAssertEqual(p1.machine.resolutionX, 13312); XCTAssertEqual(p1.machine.resolutionY, 5120)
+        XCTAssertEqual(p1.activeResin, "Anycubic@abs_like_resin_2.0@NFEP@normal_print")
+        let materials = try p1.materials(version: "built-in")
+        XCTAssertEqual(materials.count, 42)
+        // With no resin chosen, layers follow the default resin's preset.
+        let s = try PP1Writer.LayerSettings(preset: try XCTUnwrap(materials.first { $0.id == p1.activeResin }))
+        XCTAssertEqual(p1.layers.count, s.bottomLayers + 1)
+        XCTAssertEqual(p1.layers.first?.exposure, s.bottomExposure); XCTAssertEqual(p1.layers.last?.exposure, s.exposure)
+        XCTAssertEqual(p1.layers.last?.thickness, s.thickness)
+        // Ships only Anycubic's factory resins: no user resins, paths or network addresses.
+        let resins = try XCTUnwrap(try JSONSerialization.jsonObject(with: p1.entry("anycubic_photon_resins.pwsp")) as? [String: Any])
+        XCTAssertEqual(((resins["machine_extern"] as? [String: Any])?["user_resins"] as? [Any])?.count, 0)
+        for name in p1.entryNames where name != "scene.slice" {
+            let text = String(decoding: try p1.entry(name), as: UTF8.self)
+            XCTAssertNil(text.range(of: #"\b\d{1,3}(\.\d{1,3}){3}\b"#, options: .regularExpression), name)
+            XCTAssertNil(text.range(of: "/Users/"), name)
+        }
+        // A job written with it reads back with the P1's screen and every resin swap works.
+        let job = CalibrationPattern.job(raster: PlateRaster(machine: p1.machine), thickness: s.thickness)
+        let file = try PP1File(archive: ZipArchive(data: PP1Writer.write(job, printer: p1)))
+        XCTAssertEqual(file.machine.resolutionX, 13312); XCTAssertEqual(file.activeResin, p1.activeResin)
+        XCTAssertEqual(file.layers.map(\.exposure), job.layers.indices.map { $0 < s.bottomLayers ? s.bottomExposure : s.exposure })
+        for material in materials { XCTAssertNoThrow(try PP1Writer.activating(material.id, in: p1.entry("anycubic_photon_resins.pwsp"))) }
     }
 
     /// A tiny Workshop-shaped template: 100 × 60 screen of 1 mm pixels, two-layer table (bottom 25 s, normal 2 s).
@@ -95,12 +123,12 @@ final class MaterialExportTests: XCTestCase {
     }
 
     func testMaterialDrivesLayersAndRejectsTransitionPresets() throws {
-        let template = try PP1File(archive: ZipArchive(data: PP1WriterTests.template()))
+        let template = try PrinterProfile(template: PP1File(archive: ZipArchive(data: PP1WriterTests.template())))
         XCTAssertThrowsError(try PP1Writer.LayerSettings(preset: Self.preset("t", transition: 1)))
         // The synthetic template's profile doesn't list this preset, so the resin swap must refuse.
         let job = PP1Writer.Job(modelName: "m", layers: CalibrationPattern.job(raster: PlateRaster(machine: template.machine), thickness: 0.5).layers,
                                 preview: [], material: Self.preset("Missing@preset"))
-        XCTAssertThrowsError(try PP1Writer.write(job, template: template))
+        XCTAssertThrowsError(try PP1Writer.write(job, printer: template))
     }
 
     /// With RESINROOM_PP1_SAMPLE and Photon Workshop installed: the preset rule must reproduce the export's own layer table.

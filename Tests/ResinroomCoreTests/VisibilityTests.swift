@@ -35,11 +35,11 @@ final class VisibilityTests: XCTestCase {
     }
     func testPrintExportsExcludeHiddenObjectsWithAndWithoutSupports() throws {
         let part = visible(), hidden = hidden()
-        let template = try PP1File(archive:ZipArchive(data:PP1WriterTests.template()))
+        let template = try PrinterProfile(template: PP1File(archive:ZipArchive(data:PP1WriterTests.template())))
         for supported in [false,true] {
             func export(_ objects:[SceneObject]) throws -> PP1File {
-                let data = supported ? try PlateExport.exportWithSupports(objects,template:template,antialias:false)
-                    : try PlateExport.export(objects,template:template)
+                let data = supported ? try PlateExport.exportWithSupports(objects,printer: template,antialias:false)
+                    : try PlateExport.export(objects,printer: template)
                 return try PP1File(archive:ZipArchive(data:data))
             }
             let baseline = try export([part]), mixed = try export([part,hidden])

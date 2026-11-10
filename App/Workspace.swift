@@ -450,21 +450,12 @@ final class Workspace: ObservableObject {
     func loadMaterials() {
         guard !attemptedMaterialLoad else { return }
         attemptedMaterialLoad = true
-        let workshop = URL(fileURLWithPath: "/Applications/AnycubicPhotonWorkshop.app")
-        let url = workshop.appendingPathComponent("Contents/MacOS/machines/type/Anycubic Photon P1.pwsp")
-        let sourceVersion = Bundle(url: workshop)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown version"
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            materialLibraryError = "P1 material profiles are unavailable. Install Photon Workshop to make its presets available."
-            return
-        }
         isLoadingMaterials = true
         Task {
             defer { isLoadingMaterials = false }
             do {
                 materials = try await Task.detached(priority: .userInitiated) {
-                    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard size <= 16*1024*1024 else { throw ModelError.invalid("Profile file exceeds 16 MB.") }
-                    return try WorkshopProfiles.read(Data(contentsOf: url), version: sourceVersion)
+                    try PrinterProfile.photonP1.materials(version: "4.2.1, built in")
                 }.value
             } catch { materialLibraryError = "Could not read material profiles: " + error.localizedDescription }
         }
@@ -754,15 +745,14 @@ final class Workspace: ObservableObject {
     private var exportCancel: CancelFlag?
     private var exportPercent = -1
 
-    /// A Workshop .pp1 export whose printer profile and per-layer exposure/lift settings are reused.
-    func chooseTemplate() -> PP1File? {
+    /// Reads a printer profile from a Photon Workshop print file. Not in the menus: it's for adding
+    /// built-in printers during development (see `PrinterProfile.photonP1`), not for users.
+    func chooseTemplate() -> PrinterProfile? {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
-        panel.message = "Choose a print file exported by Photon Workshop for your P1. Resinroom reuses its printer profile and resin exposure settings."
+        panel.message = "Choose a print file exported by Photon Workshop."
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        do {
-            let file = try PP1File(url: url)
-            UserDefaults.standard.set(url.path, forKey: "printTemplatePath"); return file
-        } catch { errorMessage = "That print file can’t be used as a template: \(error.localizedDescription)"; return nil }
+        do { return try PrinterProfile(template: PP1File(url: url)) }
+        catch { errorMessage = "That print file can’t be read: \(error.localizedDescription)"; return nil }
     }
 
     /// Asks Prepare to check the plate before exporting; it shows the check sheet only when there's something to see.
@@ -780,21 +770,18 @@ final class Workspace: ObservableObject {
     /// `printer` is the selected printer's name, shown at the top of the export dialog with the resin.
     func exportPrint(printer: String? = nil) {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
-        var template = UserDefaults.standard.string(forKey: "printTemplatePath").flatMap { try? PP1File(url: URL(fileURLWithPath: $0)) }
-        if template == nil { template = chooseTemplate() }
-        guard var template else { return }
+        let profile = PrinterProfile.photonP1
         let chosen = material
         let settings: PP1Writer.LayerSettings?
         do { settings = try chosen.map(PP1Writer.LayerSettings.init(preset:)) } catch { errorMessage = error.localizedDescription; return }
-        while true {
-            let path = UserDefaults.standard.string(forKey: "printTemplatePath") ?? ""
+        do {
             let summary: String
             if let chosen, let s = settings {
-                summary = "Material: \(chosen.label) (\(chosen.film)) — \(s.thickness.formatted()) mm layers, bottom \(s.bottomExposure.formatted()) s × \(s.bottomLayers), normal \(s.exposure.formatted()) s, lift \(s.liftHeight.formatted()) mm. Printer profile from \((path as NSString).lastPathComponent)."
+                summary = "Material: \(chosen.label) (\(chosen.film)) — \(s.thickness.formatted()) mm layers, bottom \(s.bottomExposure.formatted()) s × \(s.bottomLayers), normal \(s.exposure.formatted()) s, lift \(s.liftHeight.formatted()) mm."
             } else {
-                let bottom = template.layers.first, normal = template.layers.last
-                let resin = template.activeResin?.split(separator: "@").dropFirst().joined(separator: " · ") ?? "unknown resin"
-                summary = "No material selected, so settings come from \((path as NSString).lastPathComponent): \(resin), \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers, bottom \(bottom?.exposure.formatted() ?? "?") s, normal \(normal?.exposure.formatted() ?? "?") s."
+                let bottom = profile.layers.first, normal = profile.layers.last
+                let resin = materials.first { $0.id == profile.activeResin }?.label ?? "the printer's default resin"
+                summary = "No material selected, so it uses \(resin): \(normal.map { "\($0.thickness.formatted()) mm" } ?? "") layers, bottom \(bottom?.exposure.formatted() ?? "?") s, normal \(normal?.exposure.formatted() ?? "?") s."
             }
             let alert = NSAlert(); alert.messageText = "Export a print file"
             let unsupported = visibleObjects.filter { SupportScene.settings(for: $0, defaults: nil) == nil }.count
@@ -810,16 +797,13 @@ final class Workspace: ObservableObject {
 
             Plate orientation is unverified until the calibration print has been checked.
             """
-            alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Change Template…")
-            let answer = alert.runModal()
-            if answer == .alertThirdButtonReturn { if let next = chooseTemplate() { template = next }; continue }
-            guard answer == .alertFirstButtonReturn else { return }
-            break
+            alert.addButton(withTitle: "Export…"); alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
         panel.nameFieldStringValue = (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + ".pp1"
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = template
+        let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
         let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
         guard snapshot.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
@@ -830,9 +814,9 @@ final class Workspace: ObservableObject {
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }
                     let data = supported
-                        ? try PlateExport.exportWithSupports(snapshot, template: file, material: chosen, settings: nil,
+                        ? try PlateExport.exportWithSupports(snapshot, printer: file, material: chosen, settings: nil,
                                                              progress: report, isCancelled: cancel.isSet)
-                        : try PlateExport.export(snapshot, template: file, material: chosen, antialias: true, progress: report, isCancelled: cancel.isSet)
+                        : try PlateExport.export(snapshot, printer: file, material: chosen, antialias: true, progress: report, isCancelled: cancel.isSet)
                     try data.write(to: destination, options: .atomic)
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
                     // Re-read what was written: every entry's CRC and every layer's pixel count must check out.
