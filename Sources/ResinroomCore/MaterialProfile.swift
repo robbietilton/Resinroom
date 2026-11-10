@@ -25,6 +25,8 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
     /// A custom P1 resin: the factory preset it started from, whose motion settings and file entry it reuses.
     public let baseID: String?
     public var isCustom: Bool { id.hasPrefix("custom:") }
+    /// The name its price is kept under: Elegoo resins carry the brand, since some share names with Anycubic's.
+    public var priceKey: String { id.hasPrefix("elegoo:") ? "Elegoo " + resin : resin }
     public var label: String { "\(resin) · \(variant)" }
 
     public init(id: String, resin: String, variant: String, film: String, layerHeight: Double, exposure: Double,
@@ -83,6 +85,7 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
 /// The current price as listed (the store nearly always shows a sale price). Prices drift: update about twice a year.
 public enum ResinPrices {
     public static let checked = "6 Nov 2026"
+    public static let checkedElegoo = "10 Nov 2026"
     /// Anycubic lists 1.05 to 1.25 g/mL for its resins; 1.1 is typical.
     public static let density = 1.1
     public static let perKilogram: [String: Double] = [
@@ -107,6 +110,26 @@ public enum ResinPrices {
         "Bjd Wear Resistant Resin": 40.99,
         "Dlp Craftsman Resin": 32.99,
         "Diy Color Mixing Resin": 28.18,   // Only listed at the EU price.
+        // Elegoo's US store, 1 kg (10 Nov 2026), by the names Elegoo's resin settings use. Not sold there, so no price:
+        // Thermochromic, ABS-Like Plant-based and the dental resins.
+        "Elegoo Standard Resin 1.0": 18.99,
+        "Elegoo Standard Resin 2.0": 19.99,
+        "Elegoo ABS-Like Resin 1.0": 19.99,
+        "Elegoo ABS-Like Resin 2.0": 26.99,
+        "Elegoo ABS-Like Resin 3.0": 17.99,
+        "Elegoo ABS-Like Resin 3.0 +": 18.99,
+        "Elegoo ABS-Like Resin 3.0 Pro": 19.99,
+        "Elegoo ABS-Like Ultra Resin": 21.99,
+        "Elegoo Water Washable Resin": 24.99,
+        "Elegoo Water Washable 2.0 Resin": 22.99,
+        "Elegoo Water Washable ABS-Like Resin": 20.99,
+        "Elegoo Standard Plant-based Photopolymer Resin": 20.00, // Only sold as 2 kg for $39.99.
+        "Elegoo 8K Standard Photopolymer Resin": 21.99,
+        "Elegoo 8K ABS-Like 3.0 Photopolymer Resin": 18.99,
+        "Elegoo 8K Water Washable Photopolymer Resin": 25.99,
+        "Elegoo 8K Water Washable 2.0 Photopolymer Resin": 25.99,
+        "Elegoo 8K Water Washable ABS-Like Photopolymer Resin": 24.99,
+        "Elegoo Tough Resin 1.0": 28.99,
     ]
 }
 

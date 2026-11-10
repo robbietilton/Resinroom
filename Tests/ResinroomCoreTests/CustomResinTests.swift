@@ -13,6 +13,10 @@ final class CustomResinTests: XCTestCase {
         let clear = try XCTUnwrap(elegoo.first { $0.resin == "ABS-Like Resin 1.0" && $0.variant == "Clear" })
         XCTAssertEqual(clear.bottomExposure, 37.5); XCTAssertEqual(clear.exposure, 7)
         XCTAssertTrue(elegoo.allSatisfy { (try? PP1Writer.LayerSettings(preset: $0)) != nil })
+        // Every Elegoo resin sold on its US store has a price; the rest are the ones it doesn't sell.
+        let unpriced = Set(elegoo.map(\.priceKey)).subtracting(ResinPrices.perKilogram.keys)
+        XCTAssertEqual(unpriced, ["Elegoo Thermochromic Resin", "Elegoo ABS-Like Plant-based Photopolymer Resin", "Elegoo Dental Castable UV Resin",
+                                  "Elegoo Dental Orthodontic UV Resin", "Elegoo Dental Model UV Resin"])
         let resin = MaterialProfile.custom(name: "Water Wash", printer: MaterialProfile.saturn4Ultra16K, layerHeight: 0.03,
                                            exposure: 2.6, bottomExposure: 30, bottomLayers: 4, transitionLayers: 6, base: nil)
         XCTAssertEqual(try PP1Writer.LayerSettings(preset: resin).thickness, 0.03, accuracy: 1e-9)

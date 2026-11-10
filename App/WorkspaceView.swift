@@ -507,8 +507,8 @@ struct WorkspaceView: View {
 
     /// The resin being priced: the plate's chosen resin, or the one recorded in an opened print file.
     private var pricedResin: String? {
-        if viewingFile, let file = preview.file { return workspace.materials.first { $0.id == file.activeResin }?.resin }
-        return workspace.material?.resin
+        if viewingFile, let file = preview.file { return workspace.materials.first { $0.id == file.activeResin }?.priceKey }
+        return workspace.material?.priceKey
     }
     private func resinCost(_ volume: Double?) -> Double? {
         volume.flatMap { volume in
@@ -639,7 +639,7 @@ struct WorkspaceView: View {
                     }
                 }
             } else if store != nil {
-                Text("Anycubic store price, \(ResinPrices.checked).")
+                Text(resin.hasPrefix("Elegoo ") ? "Elegoo store price, \(ResinPrices.checkedElegoo)." : "Anycubic store price, \(ResinPrices.checked).")
             } else {
                 Text("No store price for this resin. Enter what you paid.")
             }
