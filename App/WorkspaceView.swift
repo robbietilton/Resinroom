@@ -1412,6 +1412,7 @@ private struct PartStepsView: View {
                     workspace.editAdjustments(of: part.id) { $0.hollow?.wall = Float(value) }
                 }), label: "Wall thickness", unit: "mm", range: 1...6, step: 0.5)
             }
+            .modifier(DimWhenDisabled())
             .disabled(part.adjustments.hollow?.enabled != true)
             if part.hollowIsPending || workspace.hollowCalculating && part.adjustments.hollow?.enabled == true {
                 Text("Calculating…").interfaceFont(11).foregroundStyle(.secondary)
@@ -1431,6 +1432,7 @@ private struct PartStepsView: View {
                     if value > 0 { workspace.holeDiameter = Float(value) }
                 }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5)
             }
+            .modifier(DimWhenDisabled())
             .disabled(!enabled)
             if enabled, workspace.tool == .holes {
                 Text("Click to add a hole. Click a hole to remove it.").interfaceFont(11).foregroundStyle(.secondary)
@@ -2339,6 +2341,7 @@ struct SupportSettingsView: View {
             Toggle(title, isOn: supportBinding(key))
                 .labelsHidden().toggleStyle(NeutralSwitchStyle()).controlSize(.mini)
         }
+        .modifier(DimWhenDisabled())
     }
 
     private var selectionTitle: String {
@@ -2392,6 +2395,7 @@ struct SupportSettingsView: View {
                                                }),
                                label: label,unit:unit,mixed:mixed,range:range,step:step)
         }
+        .modifier(DimWhenDisabled())
     }
 }
 
@@ -2411,10 +2415,11 @@ private struct DragNumberField: View {
     @State private var dragged: Double?
     @State private var dragStart: Double?
     @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
     private let width: CGFloat = 104
     private var shown: Double { dragged ?? value }
     private var fraction: CGFloat {
-        guard !mixed || dragged != nil else { return 0 }
+        guard isEnabled, !mixed || dragged != nil else { return 0 }
         return CGFloat(min(1,max(0,(shown-range.lowerBound)/(range.upperBound-range.lowerBound))))
     }
     var body: some View {

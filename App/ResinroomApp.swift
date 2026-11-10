@@ -293,14 +293,14 @@ struct NeutralSwitchStyle: ToggleStyle {
         Button {
             configuration.isOn.toggle()
         } label: {
+            // On: the strongest fill the panel has, with a knob in the panel's own colour. Off: a quiet track and a faded knob.
             Capsule()
-                .fill(configuration.isOn ? AppTheme.controlTint : AppTheme.controlPressed)
+                .fill(configuration.isOn ? AppTheme.primaryFill : AppTheme.controlBackground)
                 .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                     Circle()
-                        .fill(Color.white)
-                        .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
-                        .frame(width: height - 4, height: height - 4)
-                        .padding(2)
+                        .fill(configuration.isOn ? AppTheme.panelBackground : AppTheme.label.opacity(0.4))
+                        .frame(width: height - 6, height: height - 6)
+                        .padding(3)
                 }
                 .frame(width: width, height: height)
                 .contentShape(Capsule())
@@ -313,6 +313,12 @@ struct NeutralSwitchStyle: ToggleStyle {
                 .toggleStyle(.switch)
         }
     }
+}
+
+/// Rows that belong to a tool that's switched off fade well back, so they don't look like something you can use.
+struct DimWhenDisabled: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    func body(content: Content) -> some View { content.opacity(isEnabled ? 1 : 0.35) }
 }
 
 struct DropdownOption: Equatable {
