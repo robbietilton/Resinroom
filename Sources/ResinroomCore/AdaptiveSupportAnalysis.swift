@@ -47,7 +47,25 @@ struct AdaptiveSupportAnalysis {
         guard thickness.isFinite,thickness>0,slicer.height/thickness<=20_000 else { throw ModelError.invalid("Adaptive analysis exceeds its layer budget. Check layer height and model size.") }
         let count = slicer.layerCount(thickness:thickness)
         guard count <= 20_000 else { throw ModelError.invalid("Adaptive analysis exceeds 20,000 layers. Check layer height and model size.") }
-        cups = try SuctionCups.find(slicer:slicer,grid:grid,thickness:thickness,count:count,isCancelled:isCancelled)
+        // Looking for trapped resin and tracing how the part grows are separate passes over the same slices, so they run
+        // side by side.
+        let pitch = pitch
+        let found = try Parallel.map(count:2) { step -> Pass in
+            step == 0 ? .cups(try SuctionCups.find(slicer:slicer,grid:grid,thickness:thickness,count:count,isCancelled:isCancelled))
+                      : .growth(try Self.trace(slicer:slicer,grid:grid,pitch:pitch,thickness:thickness,count:count,isCancelled:isCancelled))
+        }
+        for pass in found {
+            switch pass {
+            case .cups(let value): cups = value
+            case .growth(let value): roots = value.roots; layers = value.layers
+            }
+        }
+    }
+    private enum Pass: Sendable { case cups([SuctionCups.Cup]), growth(Growth) }
+    private struct Growth: Sendable { var roots: [Root], layers: [[Region]] }
+    private static func trace(slicer:MeshSlicer,grid:SupportAnalysisGrid,pitch:Double,thickness:Double,count:Int,
+                              isCancelled:@Sendable () -> Bool) throws -> Growth {
+        var roots: [Root] = [], layers: [[Region]] = []
         var previous = [Int32](repeating:0,count:grid.width*grid.height)
         var previousRegions: [Region] = []
         var events = 0, ancestryLinks = 0
@@ -61,12 +79,17 @@ struct AdaptiveSupportAnalysis {
           for (offset,components) in frames.enumerated() {
             let z = (Double(batch.lowerBound+offset)+0.5)*thickness
             var current: [Region] = []
+            var touched = [Bool](repeating:false,count:previousRegions.count)
             for component in components.regions {
-                var inherited = Set<Int>(), parents = Set<Int>()
+                // Which areas on the layer below this one sits on. Each is noted once, however many pixels touch it, and only
+                // then are their starting points gathered.
+                var parents: [Int] = []
                 for pixel in component.pixels {
                     let label = Int(previous[pixel])
-                    if label>0 { inherited.formUnion(previousRegions[label-1].roots);parents.insert(label-1) }
+                    if label>0 && !touched[label-1] { touched[label-1] = true;parents.append(label-1) }
                 }
+                var inherited = Set<Int>()
+                for parent in parents { touched[parent] = false;inherited.formUnion(previousRegions[parent].roots) }
                 let lower = grid.point(component.minX,component.minY)-SIMD2(repeating:pitch/2)
                 let upper = grid.point(component.maxX,component.maxY)+SIMD2(repeating:pitch/2)
                 let center = component.pixels.reduce(SIMD2<Double>.zero) { $0+grid.point($1%grid.width,$1/grid.width) }/Double(component.pixels.count)
@@ -97,6 +120,7 @@ struct AdaptiveSupportAnalysis {
             previous = components.labels; previousRegions = current
           }
         }
+        return Growth(roots:roots,layers:layers)
     }
     func demand(at p: SIMD3<Double>) -> (peakArea: Double, growth: Double, early: Bool) {
         let index = min(layers.count-1,max(0,Int((p.z/thickness).rounded(.down))))

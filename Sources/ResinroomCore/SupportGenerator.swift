@@ -439,11 +439,21 @@ extension SLASupports {
             let high = min(a.top, b.top) - s.tipLength - 1
             let run = hypot(a.x - b.x, a.y - b.y)
             guard high - low >= s.braceMinHeight else { return [] }
+            // The lowest the part comes anywhere over the strip between these two pillars. Every brace that stays below
+            // that, with its margin, is clear of the part, so only the ones reaching up near it are tested point by point.
+            let margin = s.braceRadius + clearance, strides = max(Int((run / 0.35).rounded(.up)), 1)
+            var underside = Double.infinity
+            for i in 0...strides {
+                let t = Double(i) / Double(strides), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
+                for (dx, dy) in [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)] {
+                    if let hit = world.lowestSurface(aboveX: x + dx, y: y + dy, z: -1e9) { underside = min(underside, hit.z) }
+                }
+            }
             var z = low, fromA = true
             while z + run <= high {
                 let (p, q) = fromA ? (a, b) : (b, a)
                 let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + run))
-                if world.isClear(brace, radius: s.braceRadius + clearance, lift: lift) { braces.append(brace) }
+                if z + run - lift + margin + 0.05 < underside || world.isClear(brace, radius: margin, lift: lift) { braces.append(brace) }
                 z += run; fromA.toggle()
             }
             return braces

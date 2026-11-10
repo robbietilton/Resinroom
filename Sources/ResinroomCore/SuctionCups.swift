@@ -29,12 +29,18 @@ enum SuctionCups {
             for (offset,frame) in frames.enumerated() {
                 let z = (Double(layers[batch.lowerBound+offset])+0.5)*thickness
                 var open = [Bool](repeating: true,count: frame.regions.count), owner = [Int?](repeating: nil,count: frame.regions.count)
+                var touched = [Bool](repeating: false,count: previousOpen.count)
                 for (i,void) in frame.regions.enumerated() {
                     let edge = void.minX == 0 || void.minY == 0 || void.maxX == grid.width-1 || void.maxY == grid.height-1
                     // Below the first layer there's nothing, so a void there leads to the outside.
                     if edge || first { continue }
-                    var below = Set<Int32>()
-                    for pixel in void.pixels where previous[pixel] > 0 { below.insert(previous[pixel]) }
+                    // Each void below is noted once, however many pixels touch it.
+                    var below: [Int32] = []
+                    for pixel in void.pixels {
+                        let label = previous[pixel]
+                        if label > 0 && !touched[Int(label)-1] { touched[Int(label)-1] = true; below.append(label) }
+                    }
+                    for label in below { touched[Int(label)-1] = false }
                     if below.contains(where: { previousOpen[Int($0)-1] }) { continue }
                     open[i] = false
                     let area = Double(void.pixels.count)*grid.pitch*grid.pitch
