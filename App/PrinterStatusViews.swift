@@ -456,35 +456,18 @@ struct PrinterStatusPopover: View {
     }
 }
 
-/// Temporary: how strongly X-ray draws surface lines on top of thickness for closed parts (0 = thickness only;
-/// parts with broken edges are always drawn as surfaces at 1).
-enum XRayTuning {
-    static let key = "debug.xrayLines"
-    static var lines: Double { UserDefaults.standard.object(forKey: key) as? Double ?? 0.6 }
-}
-
 /// Temporary: picks a made-up printer state so every header and popover state can be reviewed without a printer.
 /// Lives at the bottom of Objects; delete once the design is settled.
 struct PrinterStateDebugSwitcher: View {
     @ObservedObject var model: PrinterStatusModel
     let clearResin: () -> Void
-    @AppStorage(XRayTuning.key) private var xrayLines = 0.6
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
         HStack(spacing: 6) {
             Image(systemName: "ladybug").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
             Picker("Printer state", selection: $model.debug) {
                 ForEach(PrinterStatusModel.DebugState.allCases) { state in Text(state.rawValue).tag(state) }
             }
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
-        }
-        HStack(spacing: 6) {
-            Text("X-ray lines").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
-            Slider(value: $xrayLines, in: 0...1.5, step: 0.05).controlSize(.mini)
-            Text(xrayLines.formatted(.number.precision(.fractionLength(2)))).interfaceFont(11).monospacedDigit()
-                .foregroundStyle(AppTheme.secondaryLabel).frame(width: 30, alignment: .trailing)
-        }
-        .help("Debug: surface line strength in X-ray for closed parts. 0 is thickness only.")
         }
 
         .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
