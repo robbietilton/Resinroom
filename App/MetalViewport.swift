@@ -1903,10 +1903,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                     let model = support.placement.matrix
                     supportDraws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,shell:false))
                 }
-                try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
-                                 draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
-                                 contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
-                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:AppTheme.isLight ? 0 : 1)
+                // Supports first, so the part is laid over them. Drawn after, their haze covered the whole part.
                 if !supportDraws.isEmpty {
                     try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:vp,
                                      draws:supportDraws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
@@ -1914,6 +1911,10 @@ final class Renderer: NSObject, MTKViewDelegate {
                                      blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,
                                      preserveScene:true,opacity:0.5,ink:AppTheme.isLight ? 0 : 1)
                 }
+                try xray?.encode(command:command,pass:pass,size:view.drawableSize,vp:viewProjection(size:view.bounds.size),
+                                 draws:draws,density:Float(workspace.xrayDensity),exposure:Float(workspace.xrayExposure),
+                                 contrast:Float(workspace.xrayContrast),invert:workspace.xrayInvert,
+                                 blur:workspace.xrayBlur,grain:workspace.xrayGrain,clip:clipHeight,preserveScene:true,ink:AppTheme.isLight ? 0 : 1)
                 encodeXRaySlice(command:command,pass:pass,vp:vp)
                 if plateOpacity<1 {
                     pass.colorAttachments[0].loadAction = .load;pass.depthAttachment.loadAction = .load
