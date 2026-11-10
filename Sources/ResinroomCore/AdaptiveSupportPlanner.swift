@@ -155,7 +155,8 @@ enum AdaptiveSupportPlanner {
                     var run=along[next]-along[stop]
                     if run<=0 {run += total}
                     var count=max(1,Int((run/spacing).rounded()))
-                    if count>1 && run/Double(count)<closest {count -= 1}
+                    // Never closer than their pillars can stand: fewer, evenly spaced, not every other one dropped.
+                    if closest>0 {count=max(1,min(count,Int(run/closest)))}
                     for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),spacing))}
                 }
             }
@@ -491,7 +492,8 @@ enum AdaptiveSupportPlanner {
         func isStart(_ c:Candidate) -> Bool { c.downward<0.98 && lowest[c.patch].map { c.point.z <= $0+startHeight } ?? false }
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
         // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
-        let edgeSpacing=min(2,s.spacing)
+        // Two thirds of the spacing the user chose, so the row tightens and loosens with it: 2 mm at the usual 3 mm.
+        let edgeSpacing=s.spacing*2/3
         // Keeps tips across a flat face from clumping. Reach is measured along the sampling grid, so it reads a little long:
         // this stays well under it, so an uncovered spot always has room for one.
         let flatDistance=min(s.spacing*2/3,cover*0.85)

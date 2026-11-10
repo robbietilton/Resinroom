@@ -229,6 +229,24 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertFalse(plan.pillars.contains { $0.contactPoint.z > lowest + 0.01 && $0.contactPoint.z < lowest + 1 }, "Nothing crowding the edge")
     }
 
+    func testEdgeRowFollowsTheSpacingSetting() throws {
+        let block = try box([30, 30, 10])
+        func side(_ spacing: Double) throws -> (count: Int, gap: Double) {
+            var settings = SLASupports.Settings(preset: .medium); settings.spacing = spacing
+            let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
+            let ys = plan.pillars.filter { $0.ownPillar && $0.contactPoint.x < Double(block.worldBounds.minimum.x) + 2 }.map(\.contactPoint.y).sorted()
+            let gaps = zip(ys, ys.dropFirst()).map { $1 - $0 }
+            XCTAssertLessThan(gaps.max()! - gaps.min()!, 0.05, "Evenly spaced at \(spacing) mm")
+            return (ys.count, gaps[0])
+        }
+        let usual = try side(3), wide = try side(6), tight = try side(2)
+        XCTAssertEqual(usual.count, 15)
+        XCTAssertEqual(usual.gap, 2, accuracy: 0.1, "Two thirds of 3 mm")
+        XCTAssertEqual(wide.gap, 4, accuracy: 0.2, "Two thirds of 6 mm")
+        XCTAssertGreaterThan(tight.count, usual.count, "Closer spacing gives more edge tips")
+        XCTAssertGreaterThanOrEqual(tight.gap, 2 * 0.75 + 0.3 - 0.01, "But never closer than the pillars can stand")
+    }
+
     func testPresetsUseTheSizesKnownToWorkOnThePrinter() throws {
         let block = try box([30, 20, 40]) // 600 mm² flat underside.
         let expected: [SLASupports.Settings.Preset: (tip: Double, depth: Double, pillar: Double)] =
