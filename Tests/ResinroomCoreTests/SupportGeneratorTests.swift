@@ -229,6 +229,19 @@ final class SupportLoadTests: XCTestCase {
         XCTAssertFalse(plan.pillars.contains { $0.contactPoint.z > lowest + 0.01 && $0.contactPoint.z < lowest + 1 }, "Nothing crowding the edge")
     }
 
+    func testLighterPresetsSpaceTheEdgeRowWider() throws {
+        let block = try box([30, 30, 10])
+        var counts: [Int] = []
+        for preset in [SLASupports.Settings.Preset.light, .medium, .heavy] {
+            let plan = try SLASupports.plan([block], settings: .init(preset: preset), thickness: 0.05)
+            let side = plan.pillars.filter { $0.ownPillar && $0.contactPoint.x < Double(block.worldBounds.minimum.x) + 2 }
+            let ys = side.map(\.contactPoint.y).sorted(), gaps = zip(ys, ys.dropFirst()).map { $1 - $0 }
+            XCTAssertLessThan(gaps.max()! - gaps.min()!, 0.05, "\(preset): evenly spaced")
+            counts.append(side.count)
+        }
+        XCTAssertEqual(counts, [13, 14, 15], "Tips along one 30 mm side: Light, Medium, Heavy")
+    }
+
     func testPresetsUseTheSizesKnownToWorkOnThePrinter() throws {
         let block = try box([30, 20, 40]) // 600 mm² flat underside.
         let expected: [SLASupports.Settings.Preset: (tip: Double, depth: Double, pillar: Double)] =

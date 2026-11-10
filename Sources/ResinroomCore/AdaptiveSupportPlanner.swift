@@ -491,7 +491,7 @@ enum AdaptiveSupportPlanner {
         func isStart(_ c:Candidate) -> Bool { c.downward<0.98 && lowest[c.patch].map { c.point.z <= $0+startHeight } ?? false }
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
         // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
-        let edgeSpacing=min(2,s.spacing)
+        let edgeSpacing=min(s.edgeSpacing,s.spacing)
         // Keeps tips across a flat face from clumping. Reach is measured along the sampling grid, so it reads a little long:
         // this stays well under it, so an uncovered spot always has room for one.
         let flatDistance=min(s.spacing*2/3,cover*0.85)
