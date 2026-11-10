@@ -239,11 +239,7 @@ struct PrinterStatusPopover: View {
             ForEach(status.alerts) { alert in alertRow(alert) }
             if status.activity == .failed { failureBox(status) }
             if status.activity != .sending {
-                Picker("Show", selection: $tab) {
-                    Text("Camera").tag("camera")
-                    Text("Model").tag("model")
-                }
-                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                viewTabs
                 if tab == "model" { modelBox(status) }
                 else if cameraWindow.isOpen && !status.isDebug { cameraInWindow }
                 else { cameraBox(status).overlay(alignment: .topTrailing) { popOutButton(status) } }
@@ -310,6 +306,26 @@ struct PrinterStatusPopover: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// Camera or Plate, full width so it reads as the switch for the box below. (The native segmented control won't
+    /// stretch its segments.)
+    private var viewTabs: some View {
+        HStack(spacing: 2) {
+            ForEach([("camera", "Camera"), ("model", "Plate")], id: \.0) { value, title in
+                Button { tab = value } label: {
+                    Text(title).interfaceFont(12)
+                        .foregroundStyle(tab == value ? AppTheme.label : AppTheme.secondaryLabel)
+                        .frame(maxWidth: .infinity).frame(height: 24)
+                        .background(tab == value ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == value ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     /// The picture of the plate drawn when it was sent; prints started elsewhere have none.
