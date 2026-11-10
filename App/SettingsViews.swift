@@ -52,7 +52,7 @@ struct KeyboardSettingsView: View {
         VStack(alignment:.leading,spacing:16) {
             VStack(alignment:.leading,spacing:12) {
                 HStack {
-                    Text("Keyboard Shortcuts").interfaceFont(20, weight: .semibold)
+                    Text("Shortcuts").interfaceFont(20, weight: .semibold)
                     Spacer()
                     Button("Restore Defaults") { recorder.stop(); recorder.error = nil; settings.reset() }
                 }

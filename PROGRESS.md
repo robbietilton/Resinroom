@@ -2361,3 +2361,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-09 (Claude): X-ray values fixed, sliders and colour well removed: parts surface 2.0 (Dark, NERV) / 1.0 (Light), fill 0.4 everywhere. Ink: Light black, Dark white, NERV parts grid green sRGB (0.12,0.62,0.30) and supports NERV amber sRGB (240,190,0) (`XRayInk`). Build and check-xray pass; user to check NERV.
 - 2026-11-09 (Claude): X-ray tuning sliders back (temporary, for NERV), now with part and support colour swatches; per mode, defaulting to the settled values (so nothing changes until moved). Build passes.
 - 2026-11-09 (Claude): NERV X-ray parts and supports are both #18EC00. Tuning sliders and swatches removed again (settled: surface 2.0 / Light 1.0, fill 0.4; Light black, Dark white). Build and check-xray pass.
+- 2026-11-09 (Claude): Settings tab and page title "Keyboard Shortcuts" renamed to "Shortcuts" to keep the tab bar narrow.
