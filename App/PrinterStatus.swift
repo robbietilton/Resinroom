@@ -54,6 +54,7 @@ final class PrinterStatusModel: ObservableObject {
         case noPrinter = "No printer"
         case noPrinterNoResin = "No printer, no resin"
         case offline = "Offline"
+        case offlineBlocked = "Offline, no Local Network"
         case ready = "Ready"
         case sending = "Sending"
         case printing = "Printing"
@@ -75,6 +76,9 @@ final class PrinterStatusModel: ObservableObject {
     }
 
     @Published var debug: DebugState = .live
+    /// Set when a connection the user asked for was refused by macOS (Local Network privacy): the viewport shows how
+    /// to fix it. A new value shows it again.
+    @Published var localNetworkHelp: UUID?
     /// A print that ended and hasn't been looked at yet.
     @Published private(set) var outcome: PrinterStatus?
 
@@ -175,7 +179,7 @@ final class PrinterStatusModel: ObservableObject {
         switch state {
         case .live, .ready: s.activity = .idle
         case .noPrinter, .noPrinterNoResin: s = PrinterStatus(connection: .noPrinter, isDebug: true)
-        case .offline: s = PrinterStatus(connection: .offline, isDebug: true)
+        case .offline, .offlineBlocked: s = PrinterStatus(connection: .offline, isDebug: true)
         case .sending:
             s.activity = .sending; s.progress = 0.45; s.sentBytes = 12_400_000; s.totalBytes = 27_600_000
             s.layer = nil; s.elapsed = nil; s.remaining = 9

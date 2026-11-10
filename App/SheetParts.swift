@@ -51,3 +51,29 @@ private struct OutsideClickCloser: ViewModifier {
             .onDisappear { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
     }
 }
+
+/// Shown after a connection you asked for was refused by macOS: Resinroom isn't allowed on the local network.
+struct LocalNetworkToast: View {
+    let close: () -> Void
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "lock").interfaceFont(14).foregroundStyle(AppTheme.warning)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Resinroom needs Local Network access").interfaceFont(12)
+                Text("Turn on Resinroom in Local Network settings.\nIf it’s already on, turn it off and on again.")
+                    .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
+            }
+            DialogActionButton(title: "System Settings", kind: .plain) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            Button(action: close) { Image(systemName: "xmark").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel) }
+                .buttonStyle(.plain).help("Close")
+        }
+        .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 11)
+        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppTheme.propertySeparator, lineWidth: 1) }
+        .themedText()
+    }
+}

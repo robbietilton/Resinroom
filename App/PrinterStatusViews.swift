@@ -35,14 +35,8 @@ struct HeaderSendControl: View {
         .onChange(of: popoverOpen) { _, open in if !open { model.markSeen() } }
         .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
         .onChange(of: store.link.phase) { _, phase in
-            if phase == .online { tryingNow = false }
-            else if case .failed = phase, tryingNow {
-                // A refusal comes back at once (printer off, or Local Network blocked); keep the attempt visible a moment.
-                let started = triedAt
-                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 2 - Date().timeIntervalSince(started))) {
-                    if triedAt == started { tryingNow = false }
-                }
-            }
+            if phase == .online { tryingNow = false; model.localNetworkHelp = nil } // Allowed and connected: nothing left to fix.
+            else if case .failed = phase, tryingNow { finishTry(blocked: store.link.localNetworkBlocked) }
         }
     }
 
@@ -57,6 +51,8 @@ struct HeaderSendControl: View {
             guard !tryingNow else { return }
             tryingNow = true
             let started = Date(); triedAt = started
+            // Debug states only pretend: an attempt that fails, refused by macOS in "Offline, no Local Network".
+            if model.status.isDebug { finishTry(blocked: model.debug == .offlineBlocked); return }
             store.link.connect()
             // Belt and braces: an attempt always ends in online or failed, but never leave the spinner up.
             DispatchQueue.main.asyncAfter(deadline: .now() + ConnectionRetry.attemptTimeout + 2) { if triedAt == started { tryingNow = false } }
@@ -72,6 +68,17 @@ struct HeaderSendControl: View {
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
         .help(tryingNow ? "Trying to reach \(store.selected?.name ?? "the printer")…"
               : "\(store.selected?.name ?? "Your printer") isn’t answering. Resinroom keeps checking and connects as soon as it’s on. Click to try now.")
+    }
+
+    /// A refusal comes back at once (printer off, or Local Network blocked), so the attempt stays visible for at least
+    /// 2 s. When macOS refused it, the viewport then says how to allow it.
+    private func finishTry(blocked: Bool) {
+        let started = triedAt
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, 2 - Date().timeIntervalSince(started))) {
+            guard triedAt == started, tryingNow else { return }
+            tryingNow = false
+            if blocked { model.localNetworkHelp = UUID() }
+        }
     }
 
     private var sendButton: some View {
