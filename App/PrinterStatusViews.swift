@@ -225,7 +225,10 @@ struct PrinterStatusPopover: View {
     @State private var debugCamera: CameraState = .off
     @State private var cameraHovered = false
     enum CameraState { case off, connecting, on, failed(String) }
-    @Environment(\.openSettings) private var openSettings
+    /// Camera or Model (the picture of what's printing); the last one used is remembered.
+    @AppStorage("printerPopoverTab") private var tab = "camera"
+    @ObservedObject private var cameraWindow = CameraWindowState.shared
+    @Environment(\.openWindow) private var openWindow
 
     private var printer: PrinterLink { store.link }
     static let width: CGFloat = 340
@@ -235,23 +238,32 @@ struct PrinterStatusPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(status.alerts) { alert in alertRow(alert) }
             if status.activity == .failed { failureBox(status) }
-            if status.activity != .sending { cameraBox(status) }
+            if status.activity != .sending {
+                Picker("Show", selection: $tab) {
+                    Text("Camera").tag("camera")
+                    Text("Model").tag("model")
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                if tab == "model" { modelBox(status) }
+                else if cameraWindow.isOpen && !status.isDebug { cameraInWindow }
+                else { cameraBox(status).overlay(alignment: .bottomTrailing) { popOutButton(status) } } // Top right is the hover hint.
+            }
             jobSection(status)
             controls(status)
-            Divider().overlay(AppTheme.propertySeparator).padding(.horizontal, -14)
-            HStack {
-                if status.isDebug { Text("Debug data · no printer contact").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel) }
-                Spacer()
-                Button("Printer settings…") { close(); SettingsRootView.showPrinters(openSettings) }
-                    .buttonStyle(.plain).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
+            if status.isDebug {
+                Text("Debug data · no printer contact").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
             }
         }
         .padding(14)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .themedText()
-        .onAppear { if cameraWanted { startCamera(status) } }
+        .onAppear { if cameraWanted, tab == "camera", !cameraWindow.isOpen { startCamera(status) } }
         .onDisappear { stopCamera(status) }
+        // The camera only runs while it's on screen.
+        .onChange(of: tab) { _, tab in
+            if tab == "model" { stopCamera(status) } else if cameraWanted, !cameraWindow.isOpen { startCamera(status) }
+        }
         .onChange(of: printer.cameraURL) { _, url in camera.start(url) }
         .confirmationDialog("Stop this print?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop print", role: .destructive) { stop(status) }
@@ -298,6 +310,53 @@ struct PrinterStatusPopover: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    /// The picture of the plate drawn when it was sent; prints started elsewhere have none.
+    private func modelBox(_ status: PrinterStatus) -> some View {
+        ZStack {
+            Color.black
+            if let data = status.jobName.flatMap(PrintPreviews.load(for:)), let image = NSImage(data: data) {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                cameraMessage("cube", status.isDebug ? "The plate’s picture shows here" : "No picture of this print\nPrints sent from Resinroom show one here")
+            }
+        }
+        .frame(maxWidth: .infinity).frame(height: ((Self.width - 28) * 9 / 16).rounded())
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .environment(\.colorScheme, .dark)
+        .accessibilityLabel("Picture of what's printing")
+    }
+
+    /// While the camera has its own window, the popover points there instead of opening a second stream.
+    private var cameraInWindow: some View {
+        Button { openWindow(id: CameraWindowState.id); close() } label: {
+            ZStack {
+                Color.black
+                cameraMessage("macwindow", "Showing in its own window\nClick to bring it forward")
+            }
+            .frame(maxWidth: .infinity).frame(height: ((Self.width - 28) * 9 / 16).rounded())
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func popOutButton(_ status: PrinterStatus) -> some View {
+        Button {
+            stopCamera(status)
+            openWindow(id: CameraWindowState.id)
+            close()
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right").interfaceFont(11)
+                .foregroundStyle(Color(white: 0.85))
+                .frame(width: 24, height: 22)
+                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(7)
+        .help("Open the camera in its own window")
     }
 
     private func cameraState(_ status: PrinterStatus) -> CameraState {
@@ -485,7 +544,8 @@ struct PrinterStatusPopover: View {
 
     private func stopCamera(_ status: PrinterStatus) {
         camera.stop()
-        if !status.isDebug, printer.cameraRequested { printer.setCameraEnabled(false) }
+        // The camera window keeps the printer's camera on for itself.
+        if !status.isDebug, printer.cameraRequested, !cameraWindow.isOpen { printer.setCameraEnabled(false) }
     }
 
     static func duration(_ seconds: Double) -> String {

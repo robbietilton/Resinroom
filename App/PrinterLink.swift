@@ -117,8 +117,9 @@ final class PrinterLink: ObservableObject {
     var canSend: Bool { model == .photonP1 && phase == .online && sending == nil && !job.isPrinting && !job.isPaused }
 
     /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
-    func sendPrint(_ file: Data, name: String, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
+    func sendPrint(_ file: Data, name: String, preview: Data?, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
         let fileName = AnycubicLAN.printFileName(name)
+        if let preview { PrintPreviews.save(preview, for: fileName) }
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
             done(model == .photonP1 ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return
         }

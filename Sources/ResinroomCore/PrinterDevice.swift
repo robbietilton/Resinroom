@@ -165,3 +165,25 @@ public struct FLVVideoParser: Sendable {
         return packets
     }
 }
+
+/// Pictures of plates sent to a printer, by print file name, so the printer popover can show what's printing. Kept in
+/// Caches (they're redrawn on the next send); only the latest few are kept.
+public enum PrintPreviews {
+    static var folder: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("com.robbietilton.Resinroom/print-previews", isDirectory: true)
+    }
+    static func file(for name: String) -> URL? {
+        folder?.appendingPathComponent(AnycubicLAN.printFileName(name) + ".png")
+    }
+    public static func save(_ png: Data, for name: String) {
+        guard let folder, let url = file(for: name) else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? png.write(to: url, options: .atomic)
+        // Keep the 20 newest.
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+        for (old, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(20) { try? FileManager.default.removeItem(at: old) }
+    }
+    public static func load(for name: String) -> Data? { file(for: name).flatMap { try? Data(contentsOf: $0) } }
+}

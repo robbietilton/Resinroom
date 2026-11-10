@@ -809,7 +809,8 @@ final class Workspace: ObservableObject {
     }
 
     /// Hands a finished print file to the printer; it calls back with nil once printing, or why not.
-    typealias SendPrint = (_ file: Data, _ name: String, _ done: @escaping (String?) -> Void) -> Void
+    /// `preview` is a rendered picture of the plate (PNG), shown while it prints.
+    typealias SendPrint = (_ file: Data, _ name: String, _ preview: Data?, _ done: @escaping (String?) -> Void) -> Void
 
     /// `printer` is the selected printer's name, shown at the top of the export dialog with the resin. With `send`, the
     /// file goes to the printer and starts instead of being saved (the check dialog already confirmed it).
@@ -854,12 +855,14 @@ final class Workspace: ObservableObject {
             destination = url
         }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
+        // Sending: a picture of the plate for the printer popover's Model tab, drawn like the project thumbnail.
+        let picture = send == nil ? nil : (objects: SupportScene.displayObjects(snapshot, defaults: nil), supports: supportMeshes, lift: supportPreviewLift)
         let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
         guard snapshot.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
         job = Task {
             do {
-                let data = try await Task.detached(priority: .userInitiated) {
+                let (data, preview) = try await Task.detached(priority: .userInitiated) {
                     let report: @Sendable (Double) -> Void = { fraction in
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }
@@ -877,13 +880,15 @@ final class Workspace: ObservableObject {
                         let pp1 = try PP1File(archive: ZipArchive(data: written))
                         for i in pp1.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try pp1.layer(i) }
                     }
-                    return data
+                    // A failed picture never stops the print.
+                    let preview = picture.flatMap { try? ProjectThumbnailRenderer.render(objects: $0.objects, supports: $0.supports, lift: $0.lift) }
+                    return (data, preview)
                 }.value
                 guard generation == revision else { return }
                 busyMessage = nil; exportCancel = nil
                 if let destination { operationNotice = Notice(text: "Exported \(destination.lastPathComponent)"); return }
                 // The header shows the upload, then the print; only a problem needs saying here.
-                send?(data, name) { [weak self] failure in
+                send?(data, name, preview) { [weak self] failure in
                     if let failure { self?.errorMessage = failure } else { self?.operationNotice = Notice(text: "Printing \(name)") }
                 }
             } catch {

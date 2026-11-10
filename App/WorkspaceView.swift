@@ -438,8 +438,8 @@ struct WorkspaceView: View {
             let link = printers.link
             if workspace.exportIsSend, link.canSend {
                 let options = printOptions
-                workspace.exportPrint(printer: printers.selected?.name) { file, name, done in
-                    link.sendPrint(file, name: name, options: options, done: done)
+                workspace.exportPrint(printer: printers.selected?.name) { file, name, preview, done in
+                    link.sendPrint(file, name: name, preview: preview, options: options, done: done)
                 }
             }
             else { workspace.exportPrint(printer: printers.selected?.name) }

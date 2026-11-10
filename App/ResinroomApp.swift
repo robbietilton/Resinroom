@@ -516,6 +516,12 @@ struct ResinroomApp: App {
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }.configuredShortcut(.projection)
             }
         }
+        Window("Printer camera", id: CameraWindowState.id) {
+            PrinterCameraWindow(store: printers, model: printers.status)
+                .preferredColorScheme(appearance.mode.colorScheme).tint(AppTheme.controlTint)
+                .environment(\.interfaceSize, appearance.interfaceSize)
+        }
+        .defaultSize(width: 720, height: 440)
         Settings {
             SettingsRootView(printers: printers, appearance: appearance)
                 .frame(width:760,height:560)
