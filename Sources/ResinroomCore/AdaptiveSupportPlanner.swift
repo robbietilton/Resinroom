@@ -314,6 +314,9 @@ enum AdaptiveSupportPlanner {
         }
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
+            // Too close to a tip that's already there: checked first, because it rules out most spots and costs almost
+            // nothing, where working out a pillar for the spot means testing it against the part all the way down.
+            guard points.hasRoom(for:p,minimumDistance:distance) else { return false }
             // A tip has to meet the underside of the part right here. A point worked out along an edge or between samples can
             // land over an opening or on a face that looks up, and a pillar there would hold nothing.
             if !pinned && !edits.moreSupports.contains(p) {
@@ -635,7 +638,7 @@ enum AdaptiveSupportPlanner {
         let bundled=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
         provisional.trunks=bundled.trunks
-        let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,isCancelled:isCancelled)
+        let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
         var repairs=0
         for issue in issues {
             try check()
@@ -647,7 +650,7 @@ enum AdaptiveSupportPlanner {
         let shared=SupportBundler.sharingWhereCrowded(bundled.pillars+pillars.dropFirst(separate.count),trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
         plan.trunks=shared.trunks;plan.unbundled=pillars
-        let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,isCancelled:isCancelled)
+        let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
         missingStarts=remaining.count
         // A patch this small is at most a millimetre or so from where it joins the part, which prints without a tip.
         // One that starts in mid-air is caught separately, whatever its size.

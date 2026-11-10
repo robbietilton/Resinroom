@@ -630,12 +630,17 @@ struct PointGrid {
     private(set) var all: [SIMD3<Double>] = []
     private var cells: [SIMD2<Int>: [Int]] = [:]
     init(cell: Double) { self.cell = max(cell, 0.01) }
-    @discardableResult mutating func insert(_ p: SIMD3<Double>, minimumDistance: Double) -> Bool {
+    /// Whether `p` is at least `minimumDistance` from every point already here.
+    func hasRoom(for p: SIMD3<Double>, minimumDistance: Double) -> Bool {
         let cx = Int((p.x / cell).rounded(.down)), cy = Int((p.y / cell).rounded(.down)), reach = Int((minimumDistance / cell).rounded(.up))
         for dx in -reach...reach { for dy in -reach...reach {
             for i in cells[SIMD2(cx + dx, cy + dy)] ?? [] where simd_distance(all[i], p) < minimumDistance { return false }
         } }
-        cells[SIMD2(cx, cy), default: []].append(all.count); all.append(p); return true
+        return true
+    }
+    @discardableResult mutating func insert(_ p: SIMD3<Double>, minimumDistance: Double) -> Bool {
+        guard hasRoom(for: p, minimumDistance: minimumDistance) else { return false }
+        cells[SIMD2(Int((p.x / cell).rounded(.down)), Int((p.y / cell).rounded(.down))), default: []].append(all.count); all.append(p); return true
     }
 }
 
