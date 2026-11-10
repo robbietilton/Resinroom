@@ -160,24 +160,24 @@ struct AdaptiveSurfaceCoverage {
         candidateInfluence[i]=result
         return result
     }
-    func alternatives(for sample:Int,isCancelled:() -> Bool) throws -> [Int] {
-        try reachable([(sample,0)],isCancelled:isCancelled).sorted {($0.1,$0.0)<($1.1,$1.0)}.map(\.0)
-    }
-    private func reachable(_ seeds:[(Int,Double)],isCancelled:() -> Bool) throws -> [(Int,Double)] {
+    /// Every sample within reach of `sample`, nearest first. Uses the same reusable search memory as `reach`.
+    mutating func alternatives(for sample:Int,isCancelled:() -> Bool) throws -> [Int] {
         if isCancelled() || Task.isCancelled {throw CancellationError()}
-        var best:[Int:Double]=[:],heap=MinHeap()
-        for (i,cost) in seeds where cost<=1 {best[i]=cost;heap.push((cost,i))}
-        var steps=0
-        while let (cost,i)=heap.pop() {
-            if cost>(best[i] ?? .infinity) {continue}
-            steps += 1
-            if steps.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
+        scratch.touched.removeAll(keepingCapacity:true)
+        scratch.best[sample]=0;scratch.touched.append(sample);scratch.heap.push((0,sample))
+        while let (cost,i)=scratch.heap.pop() {
+            if cost>scratch.best[i] {continue}
             for (j,edge) in neighbors[i] {
                 let next=cost+edge
-                if next<=1 && next<(best[j] ?? .infinity) {best[j]=next;heap.push((next,j))}
+                if next<=1 && next<scratch.best[j] {
+                    if scratch.best[j] == .infinity {scratch.touched.append(j)}
+                    scratch.best[j]=next;scratch.heap.push((next,j))
+                }
             }
         }
-        return best.map {($0.key,$0.value)}
+        let found=scratch.touched.map {($0,scratch.best[$0])}.sorted {($0.1,$0.0)<($1.1,$1.0)}.map(\.0)
+        for i in scratch.touched {scratch.best[i] = .infinity}
+        return found
     }
     /// Every sample within reach of the seeds, sorted, leaving the scratch memory clean for the next search.
     private static func reach(_ seeds:[(Int,Double)],neighbors:[[(Int,Double)]],scratch:inout Scratch) -> [Int] {
