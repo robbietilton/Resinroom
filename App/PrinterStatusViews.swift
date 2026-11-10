@@ -225,8 +225,8 @@ struct PrinterStatusPopover: View {
     @State private var debugCamera: CameraState = .off
     @State private var cameraHovered = false
     enum CameraState { case off, connecting, on, failed(String) }
-    /// Camera or Model (the picture of what's printing); the last one used is remembered.
-    @AppStorage("printerPopoverTab") private var tab = "camera"
+    /// Camera or Plate (the picture of what's printing); the camera each time the popover opens.
+    @State private var tab = "camera"
     @ObservedObject private var cameraWindow = CameraWindowState.shared
     @Environment(\.openWindow) private var openWindow
 
@@ -239,10 +239,12 @@ struct PrinterStatusPopover: View {
             ForEach(status.alerts) { alert in alertRow(alert) }
             if status.activity == .failed { failureBox(status) }
             if status.activity != .sending {
-                viewTabs
-                if tab == "model" { modelBox(status) }
-                else if cameraWindow.isOpen && !status.isDebug { cameraInWindow }
-                else { cameraBox(status).overlay(alignment: .topTrailing) { popOutButton(status) } }
+                Group {
+                    if tab == "model" { modelBox(status) }
+                    else if cameraWindow.isOpen && !status.isDebug { cameraInWindow }
+                    else { cameraBox(status).overlay(alignment: .topTrailing) { popOutButton(status) } }
+                }
+                .overlay(alignment: .bottomTrailing) { viewSwitch }
             }
             jobSection(status)
             controls(status)
@@ -308,24 +310,26 @@ struct PrinterStatusPopover: View {
         .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
-    /// Camera or Plate, full width so it reads as the switch for the box below. (The native segmented control won't
-    /// stretch its segments.)
-    private var viewTabs: some View {
-        HStack(spacing: 2) {
-            ForEach([("camera", "Camera"), ("model", "Plate")], id: \.0) { value, title in
+    /// Plate above Camera, on the picture's bottom-right corner: switches what the box shows.
+    private var viewSwitch: some View {
+        VStack(spacing: 3) {
+            ForEach([("model", "cube", "Plate"), ("camera", "video", "Camera")], id: \.0) { value, symbol, title in
                 Button { tab = value } label: {
-                    Text(title).interfaceFont(12)
-                        .foregroundStyle(tab == value ? AppTheme.label : AppTheme.secondaryLabel)
-                        .frame(maxWidth: .infinity).frame(height: 24)
-                        .background(tab == value ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Image(systemName: symbol).interfaceFont(11)
+                        .foregroundStyle(Color(white: tab == value ? 1 : 0.75))
+                        .frame(width: 24, height: 22)
+                        .background(tab == value ? Color.white.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(title)
+                .accessibilityLabel(title)
                 .accessibilityAddTraits(tab == value ? .isSelected : [])
             }
         }
-        .padding(2)
-        .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(3)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(7)
     }
 
     /// The picture of the plate drawn when it was sent; prints started elsewhere have none.
