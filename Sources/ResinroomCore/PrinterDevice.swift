@@ -90,12 +90,16 @@ extension AnycubicLAN {
         public var intelligentRelease = true    // dynamicRelease: "Intelligent Release"
         public var offCompensation = true       // offLightCompensation: "Off Compensation"
         public var bottomCompensation = true    // platformOffsetComp: "Z Bottom Compensation"
+        public var aiDetection = false          // ai_detect: "AI detection" (Workshop shows it for the P1)
         public init() {}
-        /// `task_settings` for the start message. AI detection stays off: the P1 doesn't list it as supported.
-        public var taskSettings: [String: Int] {
+        /// `task_settings` for the start message, in the shape Photon Workshop sends (from its log of a P1 print with AI
+        /// detection on): flags, plus `ai_settings` and `timelapse` objects whose `status` follows their switch.
+        public var taskSettings: [String: Any] {
             ["camera_timelapse": timelapse ? 1 : 0, "autoTop": liftWhenDone ? 1 : 0, "failDetection": pauseOnFailure ? 1 : 0,
              "resinHeat": warmResin ? 1 : 0, "dynamicRelease": intelligentRelease ? 1 : 0,
-             "offLightCompensation": offCompensation ? 1 : 0, "platformOffsetComp": bottomCompensation ? 1 : 0, "ai_detect": 0]
+             "offLightCompensation": offCompensation ? 1 : 0, "platformOffsetComp": bottomCompensation ? 1 : 0,
+             "ai_detect": aiDetection ? 1 : 0, "ai_settings": ["count": 60, "status": aiDetection ? 1 : 0, "type": 2],
+             "timelapse": ["mode": 0, "status": timelapse ? 1 : 0]]
         }
     }
 

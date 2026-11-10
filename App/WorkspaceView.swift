@@ -552,6 +552,7 @@ struct WorkspaceView: View {
     private static let moreOptions: [(title: String, detail: String, value: WritableKeyPath<AnycubicLAN.PrintOptions, Bool>)] = [
         ("Lift plate when done", "Raises the plate out of the vat when the print finishes", \.liftWhenDone),
         ("Pause if it fails", "Pauses when a part comes off the plate or isn't forming", \.pauseOnFailure),
+        ("AI detection", "The camera checks the print for problems as it goes", \.aiDetection),
         ("Warm resin first", "Heats the resin before printing", \.warmResin),
         ("Intelligent release", "Lift height follows the measured release force", \.intelligentRelease),
         ("Off compensation", "Light-off time follows how the resin flows", \.offCompensation),
