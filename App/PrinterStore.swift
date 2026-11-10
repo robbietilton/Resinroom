@@ -60,9 +60,11 @@ final class PrinterStore: ObservableObject {
         status = PrinterStatusModel(link: link) { [weak self] in self?.selected }
     }
 
+    /// An empty address is fine: the printer is then only used for exporting files.
     static func validate(host: String) -> String? {
         // IPv4Address alone also accepts shorthand like "1" (0.0.0.1), which is never what's on the printer's screen.
         let address = host.trimmingCharacters(in: .whitespaces)
+        if address.isEmpty { return nil }
         return address.split(separator: ".", omittingEmptySubsequences: false).count == 4 && IPv4Address(address) != nil
             ? nil : "Enter the IPv4 address shown on the printer, like 192.168.1.50."
     }
@@ -93,13 +95,16 @@ final class PrinterStore: ObservableObject {
         usePlate()
         guard let printer = selected else { link.host = ""; return }
         link.model = printer.model; link.host = printer.host
-        link.connect()
+        if !printer.host.isEmpty { link.connect() } // No address: export only, nothing to connect to.
     }
 
     /// At launch: connect to the selected printer.
     func resume() {
         usePlate()
-        if let printer = selected { link.model = printer.model; link.host = printer.host; link.connect() }
+        if let printer = selected {
+            link.model = printer.model; link.host = printer.host
+            if !printer.host.isEmpty { link.connect() }
+        }
     }
 
     /// The plate is the selected printer's (the P1's with none).

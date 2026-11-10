@@ -2230,8 +2230,12 @@ struct PrinterSheet: View {
                     }
                 }
                 TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-                TextField("IP address, e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
-                if !host.isEmpty, let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
+                TextField("IP address (optional), e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
+                if let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
+                else if host.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Text("Without an IP address you can still export print files for it. Add the address later to connect.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 let nearby = found(model)
                 if !nearby.isEmpty {
                     HStack(spacing: 6) {

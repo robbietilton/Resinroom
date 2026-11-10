@@ -58,7 +58,7 @@ struct PrinterSettingsView: View {
                         }
                     }
                     Text(config.model.rawValue).interfaceFont(12).foregroundStyle(.secondary)
-                    Text(config.host).font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
+                    Text(config.host.isEmpty ? "No IP address" : config.host).font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if config.id == store.selectedID { PrinterStatusBadge(printer:printer) }
