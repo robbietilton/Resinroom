@@ -60,7 +60,7 @@ struct LocalNetworkToast: View {
             Image(systemName: "lock").interfaceFont(14).foregroundStyle(AppTheme.warning)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Resinroom needs Local Network access").interfaceFont(12)
-                Text("Turn on Resinroom in System Settings → Privacy & Security → Local Network.\nIf it’s already on, toggle it off and on again.")
+                Text("Settings → Privacy & Security → Local Network.\nIf it’s already on, toggle it off and on again.")
                     .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true)
             }
             DialogActionButton(title: "System Settings", kind: .plain) {
