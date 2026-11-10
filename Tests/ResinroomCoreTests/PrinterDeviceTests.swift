@@ -8,6 +8,13 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertEqual(job.remaining,1800); XCTAssertEqual(job.total,2400)
         XCTAssertTrue(job.isPrinting); XCTAssertEqual(job.identity,"0:test.pp1")
     }
+    func testPrePrintChecksCountAsAStartingPrint() {
+        let checking = PrinterJob(fields:["filename":"cube.pp1","taskid":"0","state":"monitoring","curr_layer":"0","total_layers":"60"],state:nil)
+        XCTAssertTrue(checking.isPrinting); XCTAssertTrue(checking.isStarting)
+        let later = PrinterJob(fields:["filename":"cube.pp1","state":"monitoring","curr_layer":"12"],state:nil)
+        XCTAssertTrue(later.isPrinting); XCTAssertFalse(later.isStarting)
+        XCTAssertFalse(PrinterJob(fields:["state":"printing","curr_layer":"0"],state:nil).isStarting)
+    }
     func testMissingAndInvalidTelemetryStaysUnknown() {
         let job = PrinterJob(fields:["progress":"NaN","print_time":"-1","remain_time":"infinity"],state:nil)
         XCTAssertNil(job.progress); XCTAssertNil(job.elapsed); XCTAssertNil(job.remaining); XCTAssertNil(job.total)

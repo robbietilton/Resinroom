@@ -12,7 +12,10 @@ public struct PrinterJob: Sendable {
     public let currentLayer: Int?
     public let totalLayers: Int?
     public var total: Double? { if let elapsed, let remaining { return elapsed+remaining }; return nil }
-    public var isPrinting: Bool { state == "printing" }
+    /// The P1 reports "monitoring" while it checks itself (resin, plate, levelling) before and during a print, so that
+    /// counts as printing; before the first layer it's starting.
+    public var isPrinting: Bool { state == "printing" || state == "monitoring" }
+    public var isStarting: Bool { state == "monitoring" && (currentLayer ?? 0) == 0 }
     public var isPaused: Bool { state == "paused" }
     public init(fields: [String:String],state: String?) {
         self.state = (fields["state"] ?? state ?? "unknown").lowercased()

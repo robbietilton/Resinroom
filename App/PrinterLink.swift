@@ -41,7 +41,7 @@ final class PrinterLink: ObservableObject {
     private var controlRevision = UUID(), cameraRevision = UUID()
     private var queuedControl: (action:AnycubicLAN.DeviceAction,identity:String)?
     var job: PrinterJob { PrinterJob(fields:printFields,state:workState) }
-    var canPause: Bool { phase == .online && job.isPrinting && pendingControl == nil }
+    var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil } // Nothing to pause during the checks.
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
     func notice(_ message: String,warning: Bool = false) {

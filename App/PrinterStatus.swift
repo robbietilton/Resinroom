@@ -31,7 +31,7 @@ struct PrinterStatus: Equatable {
     /// While sending: how much of the file has gone, in bytes.
     var sentBytes: Int64?
     var totalBytes: Int64?
-    /// Uploaded and started; the printer is checking itself before the first layer.
+    /// Sent and started, or printing but still before the first layer: the printer is checking itself.
     var starting = false
     var alerts: [Alert] = []
     /// Made-up data from the debug switcher: nothing here came from the printer, and controls don't reach it.
@@ -161,9 +161,11 @@ final class PrinterStatusModel: ObservableObject {
     }
 
     private static func describe(_ job: PrinterJob, connection: PrinterStatus.Connection, name: String? = nil) -> PrinterStatus {
-        PrinterStatus(connection: connection, activity: job.isPaused ? .paused : .printing, jobName: name ?? job.name, jobID: job.identity,
+        var status = PrinterStatus(connection: connection, activity: job.isPaused ? .paused : .printing, jobName: name ?? job.name, jobID: job.identity,
                       progress: job.progress, remaining: job.remaining, elapsed: job.elapsed,
                       layer: job.currentLayer, totalLayers: job.totalLayers)
+        status.starting = job.isStarting
+        return status
     }
 
     private static func sample(_ state: DebugState) -> PrinterStatus {

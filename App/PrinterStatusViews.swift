@@ -139,7 +139,7 @@ struct HeaderSendControl: View {
         switch status.activity {
         case .idle: "Ready"
         case .sending: "Sending"
-        case .printing: "Printing"
+        case .printing: status.starting ? "Starting" : "Printing"
         case .paused: "Paused"
         case .finished: "Finished"
         case .failed: "Print failed"
@@ -151,6 +151,7 @@ struct HeaderSendControl: View {
         case .idle: return nil
         case .sending: return status.progress.map { "\(Int(($0 * 100).rounded()))%" }
         case .printing:
+            if status.starting { return nil }
             let percent = status.progress.map { "\(Int(($0 * 100).rounded()))%" }
             let left = status.remaining.map { "\(PrinterStatusPopover.duration($0))" }
             return [percent, left].compactMap { $0 }.joined(separator: " · ")
@@ -405,7 +406,7 @@ struct PrinterStatusPopover: View {
             if status.starting { return "Sent. The printer is checking itself before it starts." }
             guard let sent = status.sentBytes, let total = status.totalBytes else { return "Sending to the printer" }
             return "\(sent.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
-        case .printing: return layerText(status)
+        case .printing: return status.starting ? "The printer is checking itself before the first layer." : layerText(status)
         case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
         case .finished: return status.elapsed.map { "Took \(Self.duration($0))" }
         case .failed: return status.elapsed.map { "Ran for \(Self.duration($0))" }
@@ -417,6 +418,7 @@ struct PrinterStatusPopover: View {
         switch status.activity {
         case .sending: return status.starting ? nil : status.remaining.map { "About \(Int($0.rounded())) s left" }
         case .printing:
+            if status.starting { return nil }
             return status.remaining.map { "Done around \(Date().addingTimeInterval($0).formatted(date: .omitted, time: .shortened))" }
         case .paused: return status.remaining.map { "\(Self.duration($0)) left" }
         case .finished, .failed:
