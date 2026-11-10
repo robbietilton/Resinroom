@@ -141,6 +141,36 @@ enum SupportBundler {
                     let found = members.compactMap { m in branch(pillars[m],to: place,settings: s,world: world).map { (m,$0) } }
                     if found.count > branches.count { axis = place; branches = found }
                 }
+                // Leaning tips whose pillars landed almost on the same spot: one pillar there carries them all, and each tip
+                // stays exactly as it was, since its foot already sits on that pillar.
+                var standsWhereOneStood = false
+                // The usual way works only if the tips can reach the shared pillar and that pillar has room to stand.
+                var usual = branches.count >= (hosts.isEmpty ? 2:1)
+                if usual, hosts.isEmpty {
+                    let top = branches.map(\.1.top).max()!+s.pillarRadius*0.5
+                    var trial = SLASupports.Pillar(x: axis.x,y: axis.y,top: top,bottom: s.padThickness,onPart: false)
+                    trial.shaftRadius = s.pillarRadius; trial.tipRadius = s.pillarRadius; trial.isTrunk = true
+                    usual = world.highestSurface(belowX: axis.x,y: axis.y,z: top-lift,radius: 0) == nil &&
+                        world.isClear(trial,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: top-lift+s.tipLength)
+                }
+                if !usual, hosts.isEmpty {
+                    branches = []
+                    // It stands where the most central of them already stood, which is known to be clear.
+                    let middle = places[places.count-1]
+                    let leaning = members.filter { pillars[$0].head != nil }
+                    if let host = leaning.min(by: { hypot(pillars[$0].x-middle.x,pillars[$0].y-middle.y) < hypot(pillars[$1].x-middle.x,pillars[$1].y-middle.y) }) {
+                        let spot = SIMD2(pillars[host].x,pillars[host].y)
+                        let near = leaning.filter { hypot(pillars[$0].x-spot.x,pillars[$0].y-spot.y) <= s.pillarRadius*0.75 }
+                        if near.count >= 2 {
+                            axis = spot; standsWhereOneStood = true
+                            branches = near.map { m in
+                                var q = pillars[m]
+                                q.x = spot.x; q.y = spot.y; q.top = q.head!.knee.z; q.bottom = q.top; q.joined = true
+                                return (m,q)
+                            }
+                        }
+                    }
+                }
                 guard branches.count >= (hosts.isEmpty ? 2:1) else { continue }
                 let high = branches.map(\.1.top).max()!+s.pillarRadius*0.5
                 if let host = hosts.first {
@@ -150,8 +180,8 @@ enum SupportBundler {
                 } else {
                     var trunk = SLASupports.Pillar(x: axis.x,y: axis.y,top: high,bottom: s.padThickness,onPart: false)
                     trunk.shaftRadius = s.pillarRadius; trunk.tipRadius = s.pillarRadius; trunk.isTrunk = true
-                    guard world.highestSurface(belowX: axis.x,y: axis.y,z: high-lift,radius: 0) == nil,
-                          world.isClear(trunk,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: high-lift+s.tipLength) else { continue }
+                    guard standsWhereOneStood || (world.highestSurface(belowX: axis.x,y: axis.y,z: high-lift,radius: 0) == nil &&
+                          world.isClear(trunk,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: high-lift+s.tipLength)) else { continue }
                     trunks.append(trunk)
                 }
                 for (m,joined) in branches { pillars[m] = joined }

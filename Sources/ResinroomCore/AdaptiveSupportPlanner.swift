@@ -57,6 +57,8 @@ enum AdaptiveSupportPlanner {
     /// How far above a face's lowest point its tips stay close together, and how close, in mm.
     static let startHeight=3.0
     static let startSpacing=2.0
+    /// A face this much higher or less, right beside an edge, counts as the same underside carrying on, in mm.
+    static let stepHeight=3.0
     /// The part is checked for starts and trapped resin on a half-millimetre grid, so slices closer together than this
     /// add time without finding anything more, in mm.
     static let checkStep=0.1
@@ -282,7 +284,7 @@ enum AdaptiveSupportPlanner {
         try check()
         let bounds = Bounds(points:objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
         // Tips can only be as close as their pillars allow, so that limits how far each has to reach.
-        let lift=s.padThickness+s.elevation,cover=max(s.spacing*0.9,2*s.pillarRadius+0.3)
+        let lift=s.padThickness+s.elevation,cover=max(s.spacing*1.05,2*s.pillarRadius+0.3)
         // Tilted faces take tips further apart, easing in so a part tilted a degree or two isn't suddenly sparse.
         // Within a row they sit wider than the rows do going up, because each new row is what holds the layers above it.
         let tiltedCover=max(cover,s.spacing*2.5),tiltedRise=2.0
@@ -518,14 +520,19 @@ enum AdaptiveSupportPlanner {
             // Put it exactly on the surface: a point between samples on a tilted or curved face sits a little off it.
             if let hit=world.lowestSurface(aboveX:point.x,y:point.y,z:point.z-0.4),!hit.facesUp,abs(hit.z-point.z)<0.8 { point.z=hit.z }
             let normal=world.surfaceNormal(near:point) ?? SIMD3(0,0,-1),level=normal.z <= -0.98
-            // An edge row belongs where the underside really ends. Where the same surface carries on all round, this is only
-            // the line where it runs into another part of the model, and nothing peels from there.
-            let carriesOn=(0..<8).allSatisfy { k in
+            // An edge row belongs where the underside ends over open space, seen from above. Looking a little way out in
+            // every direction, it's left out when all that's there is more underside: the same surface carrying on, a step
+            // up to a face a few millimetres higher, or a face lower down whose wall holds this edge by the time it prints.
+            // So a part with stepped faces gets one border round the whole underside, not a row at every step.
+            var free=false
+            for k in 0..<8 where !free {
                 let angle=Double(k) * .pi/4,dx=1.6*cos(angle),dy=1.6*sin(angle)
                 let expected=point.z-(normal.x*dx+normal.y*dy)/min(normal.z,-0.2)
-                return world.lowestSurface(aboveX:point.x+dx,y:point.y+dy,z:expected-0.05).map { !$0.facesUp && abs($0.z-expected)<0.08 } ?? false
+                if world.lowestSurface(aboveX:point.x+dx,y:point.y+dy,z:expected-0.05).map({ !$0.facesUp && $0.z-expected<stepHeight }) ?? false { continue }
+                if world.highestSurface(belowX:point.x+dx,y:point.y+dy,z:expected-0.05,radius:0)?.facesDown == true { continue }
+                free=true
             }
-            if carriesOn { continue }
+            if !free { continue }
             if add(point,role:.stabilization,distance:level ? 0.02:row.spacing*0.6,flat:level,clear:!level) {
                 try coverage.register(point,isCancelled:isCancelled)
                 if level {pillars[pillars.count-1].ownPillar=true}
