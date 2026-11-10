@@ -85,4 +85,6 @@ xcrun stapler staple "$DMG"
 echo "==> What Gatekeeper will say on another Mac"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 spctl --assess --type execute --verbose=2 "$APP_PATH"
+# Extra signed copies of the app confuse macOS Local Network privacy for the one you run, so keep only the DMG.
+rm -rf "$WORK"
 echo "==> Done: $DMG"
