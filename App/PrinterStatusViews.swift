@@ -300,7 +300,8 @@ struct PrinterStatusPopover: View {
         .onChange(of: printer.cameraURL) { _, url in camera.start(url) }
     }
 
-    /// The deep-red question over the Pause/Stop row. Stop print is where Stop was; Esc keeps printing.
+    /// The deep-red question over the Pause/Stop row. Stop print is where Stop was. No keyboard shortcuts: both are clicks
+    /// (Esc closes the whole popover, which also keeps printing).
     private func stopCard(_ status: PrinterStatus) -> some View {
         let red = Color(red: 0.90, green: 0.28, blue: 0.24)
         let done = status.progress.map { "\(Int(($0 * 100).rounded()))% done · " } ?? ""
@@ -318,7 +319,6 @@ struct PrinterStatusPopover: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
                 Button { confirmingStop = false; stop(status) } label: {
                     Text("Stop print").interfaceFont(12).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 32)
                         .background(red, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
