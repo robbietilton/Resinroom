@@ -32,7 +32,6 @@ struct HeaderSendControl: View {
         .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
             PrinterStatusPopover(store: store, model: model, close: { popoverOpen = false })
         }
-        .onChange(of: popoverOpen) { _, open in if !open { model.markSeen() } }
         .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
         .onChange(of: store.link.finishedAttempts) { _, _ in
             if store.link.phase == .online { tryingNow = false; model.localNetworkHelp = nil } // Allowed and connected: nothing left to fix.
@@ -524,7 +523,7 @@ struct PrinterStatusPopover: View {
                     if status.isDebug { model.debug = .ready } else { printer.cancelSending() }
                 }
             case .finished, .failed:
-                controlButton("Done", nil, enabled: true) { close() }
+                controlButton("Done", nil, enabled: true) { if !status.isDebug { model.markSeen() }; close() }
             case .idle:
                 EmptyView()
             }
@@ -586,7 +585,11 @@ struct PrinterStateDebugSwitcher: View {
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
         }
 
-        .onChange(of: model.debug) { _, state in if state == .noPrinterNoResin { clearResin() } }
+        .onChange(of: model.debug) { _, state in
+            if state == .noPrinterNoResin { clearResin() }
+            // A sample of the notification a finished or failed print sends.
+            if state == .finished || state == .failed { PrintNotifications.requestPermission(); PrintNotifications.post(model.status, printer: "Photon P1") }
+        }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .help("Debug: preview printer states with made-up data. Nothing is sent to the printer.")
     }

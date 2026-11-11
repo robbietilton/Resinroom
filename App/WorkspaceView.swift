@@ -96,6 +96,7 @@ struct WorkspaceView: View {
                                   resinMissing: workspace.material == nil,
                                   chooseResin: { workspace.resinPickerRequest += 1 }) {
                     printers.status.markSeen()
+                    PrintNotifications.requestPermission() // Asked once, so a finished or failed print can say so.
                     workspace.requestSend()
                 }
             }

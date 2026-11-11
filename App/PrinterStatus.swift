@@ -1,4 +1,5 @@
 import AppKit
+import UserNotifications
 import Combine
 import ResinroomCore
 
@@ -79,19 +80,18 @@ final class PrinterStatusModel: ObservableObject {
     /// Set when a connection the user asked for was refused by macOS (Local Network privacy): the viewport shows how
     /// to fix it. A new value shows it again.
     @Published var localNetworkHelp: UUID?
-    /// A print that ended and hasn't been looked at yet.
-    @Published private(set) var outcome: PrinterStatus?
+    /// A print that ended and hasn't been acknowledged with Done yet. Kept across relaunches for its printer.
+    @Published private(set) var outcome: PrinterStatus? { didSet { saveOutcome() } }
 
     private let link: PrinterLink
     private let store: () -> PrinterConfig?
     private var watching: AnyCancellable?
     private var active: (identity: String, status: PrinterStatus, started: Date)?
-    /// The printer was still busy when the print ended, so its next "free" means someone tapped OK on it.
-    private var outcomeWhileBusy = false
-    private let seenKey = "printers.seenOutcomes"
+    private let seenKey = "printers.seenOutcomes", outcomeKey = "printers.unseenOutcome"
 
     init(link: PrinterLink, selected: @escaping () -> PrinterConfig?) {
         self.link = link; self.store = selected
+        if let saved = loadOutcome() { outcome = saved } // Never write "none" over a saved one at startup.
         watching = link.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
             DispatchQueue.main.async { self?.track() }
@@ -124,7 +124,9 @@ final class PrinterStatusModel: ObservableObject {
         return status
     }
 
-    /// Opening the popover counts as seeing a finished or failed print, as does sending the next one.
+    /// Done in the popover acknowledges a finished or failed print, as does sending the next one. Just opening the
+    /// popover doesn't, and the printer can't tell us when OK is tapped on its screen (it reports free the moment a
+    /// print completes).
     func markSeen() {
         if debug == .finished || debug == .failed { return }
         guard let outcome else { return }
@@ -141,8 +143,6 @@ final class PrinterStatusModel: ObservableObject {
     /// Follows the job: while it runs, remember it; when it stops, decide whether it finished or failed.
     private func track() {
         guard link.phase == .online else { return }
-        // Tapping OK on the printer after a print ends frees it: that counts as seeing the result too.
-        if outcome != nil, outcomeWhileBusy, link.workState == "free" { outcomeWhileBusy = false; markSeen(); return }
         let job = link.job
         if job.isPrinting || job.isPaused, let identity = job.identity {
             if active?.identity != identity { active = (identity, Self.describe(job, connection: .online), Date()) }
@@ -156,14 +156,36 @@ final class PrinterStatusModel: ObservableObject {
            let id = previous.jobID, !seen.contains(id), outcome == nil {
             if ["fail", "error"].contains(where: state.contains) {
                 var failed = previous; failed.activity = .failed; failed.finishedAt = Date()
-                outcome = failed; outcomeWhileBusy = link.workState != "free"
+                outcome = failed; PrintNotifications.post(failed, printer: store()?.name)
             } else if ["finish", "complete", "done"].contains(where: state.contains) || (previous.progress ?? 0) >= 0.99 {
                 var finished = previous; finished.activity = .finished; finished.finishedAt = Date()
                 finished.progress = 1
-                outcome = finished; outcomeWhileBusy = link.workState != "free"
+                outcome = finished; PrintNotifications.post(finished, printer: store()?.name)
             }
         }
         active = nil
+    }
+
+    /// The unacknowledged result, saved with the printer it belongs to.
+    private struct SavedOutcome: Codable {
+        let printer: UUID, failed: Bool, jobName: String?, jobID: String?, finishedAt: Date?
+        let elapsed: Double?, layer: Int?, totalLayers: Int?, failure: String?
+    }
+    private func saveOutcome() {
+        guard let outcome, let printer = store()?.id else { UserDefaults.standard.removeObject(forKey: outcomeKey); return }
+        let saved = SavedOutcome(printer: printer, failed: outcome.activity == .failed, jobName: outcome.jobName, jobID: outcome.jobID,
+                                 finishedAt: outcome.finishedAt, elapsed: outcome.elapsed, layer: outcome.layer,
+                                 totalLayers: outcome.totalLayers, failure: outcome.failure)
+        UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: outcomeKey)
+    }
+    private func loadOutcome() -> PrinterStatus? {
+        guard let data = UserDefaults.standard.data(forKey: outcomeKey),
+              let saved = try? JSONDecoder().decode(SavedOutcome.self, from: data), saved.printer == store()?.id else { return nil }
+        var status = PrinterStatus(activity: saved.failed ? .failed : .finished, jobName: saved.jobName, jobID: saved.jobID,
+                                   progress: saved.failed ? nil : 1, elapsed: saved.elapsed, layer: saved.layer,
+                                   totalLayers: saved.totalLayers, finishedAt: saved.finishedAt, failure: saved.failure)
+        status.connection = .offline
+        return status
     }
 
     private static func describe(_ job: PrinterJob, connection: PrinterStatus.Connection, name: String? = nil) -> PrinterStatus {
@@ -204,5 +226,39 @@ final class PrinterStatusModel: ObservableObject {
             s.finishedAt = Date().addingTimeInterval(-8 * 60)
         }
         return s
+    }
+}
+
+/// "Print finished" or "Print failed" from macOS, over whatever is in front, so a result is noticed away from the
+/// header. Permission is asked when the first print is sent.
+@MainActor
+enum PrintNotifications {
+    /// Shows the banner even while Resinroom is the front app.
+    private final class Presenter: NSObject, UNUserNotificationCenterDelegate {
+        nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+            done([.banner, .sound, .list])
+        }
+    }
+    private static let presenter = Presenter()
+
+    static func requestPermission() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = presenter
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func post(_ outcome: PrinterStatus, printer: String?) {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = presenter
+        let content = UNMutableNotificationContent()
+        let failed = outcome.activity == .failed
+        content.title = failed ? "Print failed" : "Print finished"
+        var lines = [[outcome.jobName, printer.map { "on \($0)" }].compactMap { $0 }.joined(separator: " ")]
+        if failed, let layer = outcome.layer { lines.append("Stopped at layer \(layer.formatted())" + (outcome.totalLayers.map { " of \($0.formatted())" } ?? "")) }
+        else if let elapsed = outcome.elapsed, elapsed > 0 { lines.append("Took \(PrinterStatusPopover.duration(elapsed))") }
+        content.body = lines.filter { !$0.isEmpty }.joined(separator: ". ")
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: "print-\(outcome.jobID ?? UUID().uuidString)", content: content, trigger: nil))
     }
 }
