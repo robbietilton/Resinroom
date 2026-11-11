@@ -2246,35 +2246,43 @@ struct HeaderPrinterControl: View {
     private static let inset: CGFloat = 6, rowRadius: CGFloat = 10
 
     /// Pick a printer. Connecting is the header's job.
+    /// Name over status, like the mock. On the connected P1 the camera button sits inside the selected row's highlight.
     private func printerRow(_ config: PrinterConfig, height: CGFloat) -> some View {
         let selected = config.id == store.selectedID
-        return HStack(spacing: 6) {
-            Button {
-                isOpen = false
-                // Picking a printer connects to it; the header button shows "Connecting…" meanwhile.
-                if !selected { store.select(config.id) }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark").opacity(selected ? 1 : 0)
+        let camera = selected && config.model == .photonP1 && printer.phase == .online
+        return Button {
+            isOpen = false
+            // Picking a printer connects to it; the header button shows "Connecting…" meanwhile.
+            if !selected { store.select(config.id) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").opacity(selected ? 1 : 0)
+                VStack(alignment: .leading, spacing: 1) {
                     Text(config.name).lineLimit(1)
                     Text(selected ? printer.connectionMenuStatus : "Not connected")
-                        .foregroundStyle(AppTheme.secondaryLabel).lineLimit(1)
-                    Spacer(minLength: 0)
+                        .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).lineLimit(1)
                 }
-                .padding(.horizontal, 10).frame(height: height)
+                Spacer(minLength: 0)
+                if camera { Color.clear.frame(width: 26, height: 24) } // Room for the camera button on top.
             }
-            .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius, selected: selected))
-            .help(selected ? "" : "Use this printer")
-            .accessibilityAddTraits(selected ? .isSelected : [])
+            .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: height)
+        }
+        .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius, selected: selected))
+        .help(selected ? "" : "Use this printer")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .overlay(alignment: .trailing) {
             // The camera, any time the printer is connected (the printing popover only exists during a print).
-            if selected, config.model == .photonP1, printer.phase == .online {
+            if camera {
                 Button {
                     isOpen = false
                     openWindow(id: CameraWindowState.id)
                 } label: {
-                    Image(systemName: "video").frame(width: height, height: height)
+                    Image(systemName: "video").interfaceFont(11)
+                        .frame(width: 26, height: 24)
+                        .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius))
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
                 .help("Open the printer camera")
                 .accessibilityLabel("Printer camera")
             }
