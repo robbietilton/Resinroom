@@ -2186,6 +2186,7 @@ struct HeaderPrinterControl: View {
     @ObservedObject var status: PrinterStatusModel
     @Environment(\.interfaceSize) private var interfaceSize
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var isOpen = false
     @State private var hovered = false
 
@@ -2265,6 +2266,18 @@ struct HeaderPrinterControl: View {
             .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius, selected: selected))
             .help(selected ? "" : "Use this printer")
             .accessibilityAddTraits(selected ? .isSelected : [])
+            // The camera, any time the printer is connected (the printing popover only exists during a print).
+            if selected, config.model == .photonP1, printer.phase == .online {
+                Button {
+                    isOpen = false
+                    openWindow(id: CameraWindowState.id)
+                } label: {
+                    Image(systemName: "video").frame(width: height, height: height)
+                }
+                .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius))
+                .help("Open the printer camera")
+                .accessibilityLabel("Printer camera")
+            }
         }
     }
 }
