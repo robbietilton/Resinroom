@@ -240,9 +240,12 @@ private struct ButtonSurface: ViewModifier {
     var primary = false
     var pressed = false
     var hoverBackground: Color = AppTheme.controlPressed
+    /// Menu lists: the chosen row rests on a soft fill and hovers like any other row.
+    var quietSelection = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     private var fill: Color {
+        if selected, quietSelection, !primary { return enabled && (pressed || hovered) ? hoverBackground : AppTheme.panelInputBackground }
         if selected {
             if primary { return enabled && pressed ? AppTheme.primaryPressed : (enabled && hovered ? AppTheme.primaryHover : AppTheme.primaryFill) }
             return enabled && (pressed || hovered) ? AppTheme.controlSelection : AppTheme.controlPressed
@@ -266,12 +269,14 @@ struct SurfaceButtonStyle: ButtonStyle {
     var hoverBackground: Color = AppTheme.controlPressed
     /// The main action: greyscale, light on Dark and dark on Light, so colour stays free to mean status.
     var primary = false
+    /// Menu lists: a soft fill for the chosen row instead of the strong one (see `ButtonSurface`).
+    var quietSelection = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.foregroundStyle(selected && primary ? AppTheme.primaryLabel : AppTheme.label)
             .modifier(ButtonSurface(background: background, cornerRadius: cornerRadius,
                                     selected: selected, primary: primary,
-                                    pressed: configuration.isPressed, hoverBackground: hoverBackground))
+                                    pressed: configuration.isPressed, hoverBackground: hoverBackground, quietSelection: quietSelection))
     }
 }
 struct NeutralButtonStyle: ButtonStyle {

@@ -1556,6 +1556,8 @@ struct HeaderMaterialControl: View {
     @State private var showingDetails = false
     @State private var query = ""
     @State private var hovered = false
+    /// The resin row under the pointer: while it's another row, the chosen one drops its fill (one fill at a time).
+    @State private var hoveredRow: String?
     @FocusState private var searchFocused: Bool
     /// Opens the custom resin editor (nil resin: a new one).
     struct EditRequest: Identifiable { let id = UUID(); let resin: MaterialProfile? }
@@ -1664,7 +1666,8 @@ struct HeaderMaterialControl: View {
                                     .padding(.horizontal, 8)
                                     .frame(height: rowHeight)
                                 }
-                                .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected))
+                                .buttonStyle(SurfaceButtonStyle(cornerRadius: 5, selected: selected && (hoveredRow == nil || hoveredRow == profile.id),
+                                                                quietSelection: true))
                                 .accessibilityAddTraits(selected ? .isSelected : [])
                                 if profile.isCustom && profile.id != savedMaterial?.id {
                                     Button { isOpen = false; editing = EditRequest(resin: profile) } label: {
@@ -1673,6 +1676,9 @@ struct HeaderMaterialControl: View {
                                     .buttonStyle(SurfaceButtonStyle(cornerRadius: 5))
                                     .help("Edit this resin")
                                 }
+                            }
+                            .onHover { inside in
+                                if inside { hoveredRow = profile.id } else if hoveredRow == profile.id { hoveredRow = nil }
                             }
                         }
                     }
@@ -2189,6 +2195,8 @@ struct HeaderPrinterControl: View {
     @Environment(\.openWindow) private var openWindow
     @State private var isOpen = false
     @State private var hovered = false
+    /// The menu row under the pointer: while it's another row, the chosen one drops its fill (one fill at a time).
+    @State private var hoveredRow: String?
 
     var body: some View {
         let override = status.debug.selectorName
@@ -2235,6 +2243,7 @@ struct HeaderPrinterControl: View {
                     .padding(.horizontal, 10).frame(height: rowHeight)
             }
             .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius))
+            .onHover { trackHover("manage", $0) }
             .padding(Self.inset)
         }
         .interfaceFont(12)
@@ -2272,7 +2281,8 @@ struct HeaderPrinterControl: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: height)
         }
-        .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius, selected: selected))
+        .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius,
+                                        selected: selected && (hoveredRow == nil || hoveredRow == config.id.uuidString), quietSelection: true))
         .help(selected ? "" : "Use this printer")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .overlay(alignment: .trailing) {
@@ -2284,14 +2294,18 @@ struct HeaderPrinterControl: View {
                 } label: {
                     Image(systemName: "video").interfaceFont(11)
                         .frame(width: 26, height: 24)
-                        .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SurfaceButtonStyle(cornerRadius: 6)) // No fill of its own until hovered.
                 .padding(.trailing, 8)
                 .help("Open the printer camera")
                 .accessibilityLabel("Printer camera")
             }
         }
+        .onHover { trackHover(config.id.uuidString, $0) }
+    }
+
+    private func trackHover(_ row: String, _ inside: Bool) {
+        if inside { hoveredRow = row } else if hoveredRow == row { hoveredRow = nil }
     }
 }
 
