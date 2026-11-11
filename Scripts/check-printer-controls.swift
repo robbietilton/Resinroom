@@ -75,6 +75,10 @@ MainActor.assumeIsolated {
         // Stop during the pre-print checks: the printer doesn't answer a print query then, so Stop goes out at once.
         let checking = ready(); checking.printFields["state"] = "monitoring"; checking.control(.stop)
         precondition(actions(checking) == ["stop"] && checking.pendingControl == "stop","Stop during the checks")
+        // Stop during Z bottom compensation ("cp0" of the layers): the printer doesn't answer a query then either.
+        let compensating = ready(); compensating.printFields["compensation_layers"] = "cp0"; compensating.printFields["curr_layer"] = "0"
+        compensating.control(.stop)
+        precondition(actions(compensating) == ["stop"] && compensating.pendingControl == "stop","Stop during compensation")
         // After the first layer, "monitoring" still asks first.
         let later = ready(); later.printFields["state"] = "monitoring"; later.printFields["curr_layer"] = "5"; later.control(.stop)
         try report(later,"a.pp1","monitoring")

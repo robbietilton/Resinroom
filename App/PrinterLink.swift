@@ -85,8 +85,8 @@ final class PrinterLink: ObservableObject {
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
             notice("\(action.rawValue.capitalized) requested"); return
         }
-        if job.isStarting || job.isPaused {
-            // During its pre-print checks, and while paused, the P1 doesn't answer a print query, so there's nothing to
+        if job.isStarting || job.isPaused || job.compensationLayer != nil {
+            // During its pre-print checks, Z bottom compensation, and while paused, the P1 doesn't answer a print query, so there's nothing to
             // refresh from: send now, for the print the last report described (task -1 until the first layer).
             if command(action) { notice("\(action.rawValue.capitalized) requested") } else { pendingControl = nil; return }
         } else {
