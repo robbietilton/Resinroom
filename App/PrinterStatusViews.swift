@@ -548,7 +548,8 @@ struct PrinterStatusPopover: View {
             if [.sending, .printing, .paused].contains(status.activity) {
                 MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, height: 5, working: status.starting)
             }
-            HStack {
+            // No details line at all when there's nothing to say (a Finished noticed after being away).
+            if leftLine(status) != nil || rightLine(status) != nil { HStack {
                 // One line when it can: a long compensation count drops its total before anything wraps.
                 ViewThatFits(in: .horizontal) {
                     Text(leftLine(status) ?? "").lineLimit(1)
@@ -558,7 +559,7 @@ struct PrinterStatusPopover: View {
                 Spacer(minLength: 8)
                 Text(rightLine(status) ?? "").lineLimit(1).fixedSize()
             }
-            .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
+            .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit() }
         }
     }
 
