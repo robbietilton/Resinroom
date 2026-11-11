@@ -34,6 +34,8 @@ struct PrinterStatus: Equatable {
     var totalBytes: Int64?
     /// Sent and started, or printing but still before the first layer: the printer is checking itself.
     var starting = false
+    /// While starting: which check is running, like "Checking for leftover resin · 3 of 5".
+    var checkProgress: String?
     var alerts: [Alert] = []
     /// Made-up data from the debug switcher: nothing here came from the printer, and controls don't reach it.
     var isDebug = false
@@ -106,6 +108,7 @@ final class PrinterStatusModel: ObservableObject {
             : link.phase == .online ? .online : .offline
         if let sending = link.sending {
             status.activity = .sending; status.jobName = sending.name; status.starting = sending.started
+            if sending.started { status.checkProgress = PrinterJob.preprintProgress(link.preprintChecks) }
             status.sentBytes = sending.sent; status.totalBytes = sending.total
             status.progress = sending.total > 0 ? Double(sending.sent) / Double(sending.total) : 0
             let elapsed = Date().timeIntervalSince(sending.began)
@@ -117,6 +120,7 @@ final class PrinterStatusModel: ObservableObject {
         let job = link.job
         guard job.isPrinting || job.isPaused else { return status }
         status = Self.describe(job, connection: .online)
+        if status.starting { status.checkProgress = PrinterJob.preprintProgress(link.preprintChecks) }
         // Only the printer's own warnings since this print was picked up: not the connection's "can't reach it"
         // from before it connected, which used to flash the header yellow for a moment on connecting.
         guard let since = active?.started else { return status }
@@ -216,6 +220,7 @@ final class PrinterStatusModel: ObservableObject {
             s.layer = nil; s.elapsed = nil; s.remaining = 9
         case .printing: s.activity = .printing
         case .starting: s.activity = .printing; s.starting = true; s.progress = 0; s.layer = 0; s.remaining = nil; s.elapsed = 0
+            s.checkProgress = "Checking for leftover resin · 3 of 5"
         case .paused: s.activity = .paused
         case .warning: s.activity = .printing; s.alerts = [low]
         case .error: s.activity = .printing; s.alerts = [release]

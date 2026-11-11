@@ -16,6 +16,20 @@ public struct PrinterJob: Sendable {
     /// counts as printing; before the first layer it's starting.
     public var isPrinting: Bool { state == "printing" || state == "monitoring" }
     public var isStarting: Bool { state == "monitoring" && (currentLayer ?? 0) == 0 }
+
+    /// The P1's pre-print checks in the order its screen runs them. Each reports 0 once done, -1 until then, and -2
+    /// when it isn't part of this print; nothing marks one as running, so the running one is the first not done.
+    public static let preprintChecks: [(name: String, label: String)] = [
+        ("FileVerification", "Checking the file"), ("platform", "Checking the platform"),
+        ("residual", "Checking for leftover resin"), ("resin", "Checking the resin level"), ("levelling", "Testing the levelling")]
+    /// "Checking for leftover resin · 3 of 5" from the latest check statuses, or nil before any have arrived.
+    public static func preprintProgress(_ checks: [String: String]) -> String? {
+        let used = preprintChecks.filter { checks[$0.name] != nil && checks[$0.name] != "-2" }
+        guard !used.isEmpty else { return nil }
+        let done = used.filter { checks[$0.name] == "0" }.count
+        guard let current = used.first(where: { checks[$0.name] != "0" }) else { return "Checks done · starting the first layer" }
+        return "\(current.label) · \(done + 1) of \(used.count)"
+    }
     public var isPaused: Bool { state == "paused" }
     public init(fields: [String:String],state: String?) {
         self.state = (fields["state"] ?? state ?? "unknown").lowercased()

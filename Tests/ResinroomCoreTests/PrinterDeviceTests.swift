@@ -15,6 +15,14 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertTrue(later.isPrinting); XCTAssertFalse(later.isStarting)
         XCTAssertFalse(PrinterJob(fields:["state":"printing","curr_layer":"0"],state:nil).isStarting)
     }
+    func testPreprintCheckProgressFollowsTheScreen() {
+        // As seen on the P1: file checked, platform just done, the rest waiting; a check not in this print is -2.
+        let checks = ["FileVerification":"0","platform":"0","residual":"-1","resin":"-1","levelling":"-1","model":"-2"]
+        XCTAssertEqual(PrinterJob.preprintProgress(checks),"Checking for leftover resin · 3 of 5")
+        XCTAssertEqual(PrinterJob.preprintProgress(checks.merging(["resin":"-2"]) { $1 }),"Checking for leftover resin · 3 of 4")
+        XCTAssertEqual(PrinterJob.preprintProgress(checks.mapValues { $0 == "-1" ? "0" : $0 }),"Checks done · starting the first layer")
+        XCTAssertNil(PrinterJob.preprintProgress([:]))
+    }
     func testMissingAndInvalidTelemetryStaysUnknown() {
         let job = PrinterJob(fields:["progress":"NaN","print_time":"-1","remain_time":"infinity"],state:nil)
         XCTAssertNil(job.progress); XCTAssertNil(job.elapsed); XCTAssertNil(job.remaining); XCTAssertNil(job.total)

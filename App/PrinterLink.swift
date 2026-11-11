@@ -35,6 +35,8 @@ final class PrinterLink: ObservableObject {
         var aboutPrint = true
     }
     @Published private(set) var notices: [Notice] = []
+    /// The pre-print checks' latest statuses by name (see `PrinterJob.preprintChecks`), for "3 of 5" while starting.
+    @Published private(set) var preprintChecks: [String: String] = [:]
     /// The P1's light, as the printer last reported it (nil until it has).
     @Published private(set) var lightOn: Bool?
     @Published private(set) var cameraRequested = false
@@ -171,7 +173,7 @@ final class PrinterLink: ObservableObject {
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
             done(model == .photonP1 ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return
         }
-        sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done
+        sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done; preprintChecks = [:]
         let progress = UploadProgress { [weak self] sent in
             Task { @MainActor in
                 guard let self, self.sending?.name == fileName, self.sending?.started == false else { return }
@@ -327,7 +329,7 @@ final class PrinterLink: ObservableObject {
         elegooSocket?.cancel(with: .goingAway, reason: nil); elegooSocket = nil
         elegooSession?.invalidateAndCancel(); elegooSession = nil; mainboardID = nil
         connection = nil; credentials = nil; parser = MQTT.Parser()
-        workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil; lightOn = nil
+        workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil; lightOn = nil; preprintChecks = [:]
         cameraRequested = false; cameraURL = nil; cameraError = nil; cameraRevision = UUID()
         queuedControl = nil; pendingControl = nil; controlRevision = UUID()
     }
@@ -465,6 +467,12 @@ final class PrinterLink: ObservableObject {
             guard let report = PrinterReport.decode(payload) else { return }
             lastUpdate = Date()
             traceEnd(report)
+            if report.type == "print" {
+                let names = Set(PrinterJob.preprintChecks.map(\.name))
+                for (key, value) in report.fields where key.hasPrefix("check.") && names.contains(String(key.dropFirst(6))) {
+                    preprintChecks[String(key.dropFirst(6))] = value
+                }
+            }
             if report.isFailure {
                 let code = report.code ?? 0
                 let message = report.message.flatMap { $0.isEmpty ? nil : $0 }
@@ -494,7 +502,7 @@ final class PrinterLink: ObservableObject {
             case "properties": if let value = report.fields["resin_temp"].flatMap(Double.init) { resinTemperature = value }
             case "print":
                 let oldState = job.state
-                if let state = report.state,["printing","paused","finished","completed","stopped","cancelled","monitoring"].contains(state) {
+                if let state = report.state,["printing","paused","finished","completed","stopped","stoped","cancelled","monitoring"].contains(state) {
                     printFields["state"] = state
                 }
                 if ["start","update","query","pause","resume","stop"].contains(report.action) {
@@ -515,7 +523,7 @@ final class PrinterLink: ObservableObject {
                         if command(queued.action) { notice("\(queued.action.rawValue.capitalized) requested") }
                         else { pendingControl = nil }
                     } else if let pendingControl,
-                              (pendingControl == "pause" && job.isPaused) || (pendingControl == "resume" && job.isPrinting) || (pendingControl == "stop" && ["stopped","cancelled","finished","completed"].contains(job.state)) {
+                              (pendingControl == "pause" && job.isPaused) || (pendingControl == "resume" && job.isPrinting) || (pendingControl == "stop" && ["stopped","stoped","cancelled","finished","completed"].contains(job.state)) { // The P1 spells it "stoped".
                         self.pendingControl = nil; controlRevision = UUID(); notice("Printer confirmed \(pendingControl)")
                     }
                 }

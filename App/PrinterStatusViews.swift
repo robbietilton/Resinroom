@@ -517,10 +517,10 @@ struct PrinterStatusPopover: View {
     private func leftLine(_ status: PrinterStatus) -> String? {
         switch status.activity {
         case .sending:
-            if status.starting { return "The printer is checking itself before the first layer." }
+            if status.starting { return status.checkProgress ?? "The printer is checking itself before the first layer." }
             guard let sent = status.sentBytes, let total = status.totalBytes else { return "Sending to the printer" }
             return "\(sent.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
-        case .printing: return status.starting ? "The printer is checking itself before the first layer." : layerText(status)
+        case .printing: return status.starting ? status.checkProgress ?? "The printer is checking itself before the first layer." : layerText(status)
         case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
         case .finished: return status.elapsed.map { "Took \(Self.duration($0))" }
         case .failed: return status.elapsed.map { "Ran for \(Self.duration($0))" }
