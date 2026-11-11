@@ -75,6 +75,7 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertFalse(try report(#"{"type":"print","action":"pause","state":"pausing","code":401,"data":{}}"#).isFailure)
         XCTAssertFalse(try report(#"{"type":"print","action":"resume","state":"resumed","code":501,"data":{}}"#).isFailure)
         XCTAssertFalse(try report(#"{"type":"video","action":"stopCapture","state":"initSuccess","code":1404,"data":null}"#).isFailure)
+        XCTAssertFalse(try report(#"{"type":"print","action":"stop","state":"monitoring","code":601,"data":{}}"#).isFailure)
         XCTAssertTrue(try report(#"{"type":"print","action":"start","state":"failed","code":113,"data":{}}"#).isFailure)
         XCTAssertTrue(try report(#"{"type":"print","action":"query","code":500,"data":{}}"#).isFailure)
     }

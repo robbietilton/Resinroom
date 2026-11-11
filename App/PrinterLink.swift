@@ -46,6 +46,8 @@ final class PrinterLink: ObservableObject {
     var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil } // Nothing to pause during the checks.
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
+    /// A line in the Recent list that never counts as a print warning.
+    private func debug(_ message: String) { notice(message, aboutPrint: false) }
     func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true) {
         guard !message.isEmpty else { return }
         if let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
@@ -66,9 +68,15 @@ final class PrinterLink: ObservableObject {
         } catch { notice("Couldn’t send printer request.",warning:true); return false }
     }
     func control(_ action: AnycubicLAN.DeviceAction) {
+        // Temporary trail in Settings › Printers › Recent while Stop is being tested on the printer.
+        debug("\(action.rawValue.capitalized) clicked: state \(job.state), task \(printFields["taskid"] ?? "none"), file \(job.name ?? "none")")
+        let applies = action == .resume ? job.isPaused : (action == .stop ? job.isPrinting || job.isPaused : job.isPrinting)
         guard [.pause,.resume,.stop].contains(action),pendingControl == nil,
-              phase == .online,let identity = job.identity,
-              (action == .resume ? job.isPaused : (action == .stop ? job.isPrinting || job.isPaused : job.isPrinting)) else { return }
+              phase == .online,let identity = job.identity, applies else {
+            debug("\(action.rawValue.capitalized) not sent: " + (pendingControl != nil ? "already waiting on \(pendingControl!)" : phase != .online ? "not connected"
+                  : job.identity == nil ? "no task id or file name yet" : "doesn't apply in state \(job.state)"))
+            return
+        }
         pendingControl = action.rawValue; controlRevision = UUID()
         let revision = controlRevision
         if model == .saturn4Ultra16K {
@@ -78,6 +86,7 @@ final class PrinterLink: ObservableObject {
         }
         // Refresh before sending a control; reject a changed job or no longer applicable state.
         queuedControl = (action,identity)
+        debug("Asking the printer for the print before sending \(action.rawValue)")
         refreshPrint()
         DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
             guard let self,self.controlRevision == revision,self.pendingControl != nil else { return }
@@ -446,6 +455,9 @@ final class PrinterLink: ObservableObject {
                 }
             case "properties": if let value = report.fields["resin_temp"].flatMap(Double.init) { resinTemperature = value }
             case "print":
+                if queuedControl != nil, !["start","update","query","pause","resume","stop"].contains(report.action) {
+                    debug("Printer (not a print report): \(report.action) \(report.state ?? "no state")")
+                }
                 let oldState = job.state
                 if let state = report.state,["printing","paused","finished","completed","stopped","cancelled","monitoring"].contains(state) {
                     printFields["state"] = state
@@ -457,6 +469,7 @@ final class PrinterLink: ObservableObject {
                     }
                     if oldState != job.state { notice("Print status: \(job.state.capitalized)") }
                     if let queued = queuedControl {
+                        debug("Printer: \(report.action) \(report.state ?? "no state"), file \(report.fields["filename"] ?? "none"), code \(report.code.map(String.init) ?? "none")")
                         // "monitoring" is the pre-print checks: still this print, and Stop must work then too.
                         guard ["printing", "paused", "monitoring"].contains(report.state ?? ""),
                               report.fields["filename"] != nil else { return }
@@ -465,6 +478,7 @@ final class PrinterLink: ObservableObject {
                               queued.action == .resume ? job.isPaused : (queued.action == .stop ? job.isPrinting || job.isPaused : job.isPrinting) else {
                             pendingControl = nil; notice("Print changed before the request; no control was sent.",warning:true); return
                         }
+                        debug("Sending \(queued.action.rawValue) for task \(printFields["taskid"] ?? "none")")
                         if command(queued.action) { notice("\(queued.action.rawValue.capitalized) requested") }
                         else { pendingControl = nil }
                     } else if let pendingControl,

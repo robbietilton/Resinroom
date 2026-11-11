@@ -122,6 +122,8 @@ extension PrinterReport {
         if state?.lowercased() == "failed" { return true }
         guard let code, code != 0, code != 200 else { return false }
         if type == "video", action == "stopCapture" { return false }
+        // Pause, resume and stop answer 401, 501 and 601 while they happen (the stop one also when stopped on the printer).
+        if type == "print", ["pause", "resume", "stop"].contains(action), [401, 501, 601].contains(code) { return false }
         return !["pausing", "paused", "resuming", "resumed", "stopping", "stopped"].contains(state ?? "")
     }
 }
