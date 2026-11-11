@@ -306,12 +306,9 @@ struct PrinterStatusPopover: View {
         let red = Color(red: 0.90, green: 0.28, blue: 0.24)
         let done = status.progress.map { "\(Int(($0 * 100).rounded()))% done · " } ?? ""
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: "stop.fill").interfaceFont(10).foregroundStyle(Color(red: 1, green: 0.54, blue: 0.5))
-                    .frame(width: 24, height: 24).background(Color(red: 1, green: 0.47, blue: 0.43).opacity(0.18), in: Circle())
-                Text("Stop this print?").interfaceFont(13, weight: .medium)
-            }
-            Text(done + "it ends now and can’t be resumed.").interfaceFont(12).foregroundStyle(Color(red: 0.89, green: 0.71, blue: 0.69))
+            // No icon: the red card and the red button already say "stop".
+            Text("Stop this print?").interfaceFont(13, weight: .medium)
+            Text(done + "it ends now and can’t be resumed.").interfaceFont(12).foregroundStyle(Color.white.opacity(0.7))
             HStack(spacing: 8) {
                 Button { confirmingStop = false } label: {
                     Text("Keep printing").interfaceFont(12).frame(maxWidth: .infinity).frame(height: 32)
