@@ -563,7 +563,12 @@ struct PrinterStatusPopover: View {
             if status.starting { return status.checkProgress ?? "The printer is checking itself before the first layer." }
             guard let sent = status.sentBytes, let total = status.totalBytes else { return "Sending to the printer" }
             return "\(sent.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
-        case .printing: return status.starting ? status.checkProgress ?? "The printer is checking itself before the first layer." : layerText(status)
+        case .printing:
+            if status.starting { return status.checkProgress ?? "The printer is checking itself before the first layer." }
+            if let layer = status.compensationLayer {
+                return "Bottom compensation · layer \(layer.formatted())" + (status.totalLayers.map { " of \($0.formatted())" } ?? "")
+            }
+            return status.checkProgress ?? layerText(status) // "Warming the resin" after a resume.
         case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
         case .finished: return status.elapsed.map { "Took \(Self.duration($0))" }
         case .failed: return status.elapsed.map { "Ran for \(Self.duration($0))" }

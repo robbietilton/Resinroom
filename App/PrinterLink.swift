@@ -50,31 +50,11 @@ final class PrinterLink: ObservableObject {
     var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil } // Nothing to pause during the checks.
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
-    /// Temporary: what the printer says around the end of a print (state changes, and any kind of message not seen
-    /// before), in Settings › Printers › Recent, to find out whether tapping OK on its screen sends anything.
-    private var traced: (kinds: Set<String>, states: [String: String], checks: [String: String]) = ([], [:], [:])
-    private func traceEnd(_ report: PrinterReport) {
-        guard report.type != "properties" else { return } // Resin temperature, every few seconds.
-        // Each pre-print check by name, whenever its status changes (to learn what -2, -1, 0 … mean).
-        for (key, value) in report.fields.sorted(by: { $0.key < $1.key }) where key.hasPrefix("check.") && traced.checks[key] != value {
-            traced.checks[key] = value
-            notice("Trace: \(report.action) \(key.dropFirst(6)) = \(value)", aboutPrint: false)
-        }
-        let kind = report.type + "/" + report.action, state = report.state ?? "–"
-        let isNew = traced.kinds.insert(kind).inserted, changed = traced.states[kind] != state
-        traced.states[kind] = state
-        guard isNew || changed else { return }
-        var detail = ""
-        if let code = report.code, code != 200, code != 0 { detail += " code \(code)" }
-        if let progress = report.fields["progress"] { detail += " \(progress)%" }
-        notice("Trace: \(kind) \(state)\(detail)", aboutPrint: false)
-    }
-
     func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true) {
         guard !message.isEmpty else { return }
         if let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
         notices.insert(Notice(message:String(message.prefix(500)),warning:warning,aboutPrint:aboutPrint),at:0)
-        if notices.count > 200 { notices.removeLast(notices.count-200) } // Room for the temporary trace.
+        if notices.count > 50 { notices.removeLast(notices.count-50) }
     }
     func refreshPrint() {
         guard phase == .online else { return }
@@ -105,9 +85,9 @@ final class PrinterLink: ObservableObject {
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
             notice("\(action.rawValue.capitalized) requested"); return
         }
-        if job.isStarting {
-            // During its pre-print checks the P1 doesn't answer a print query, so there's nothing to refresh from:
-            // send now. It's the print just started (task -1 until the first layer).
+        if job.isStarting || job.isPaused {
+            // During its pre-print checks, and while paused, the P1 doesn't answer a print query, so there's nothing to
+            // refresh from: send now, for the print the last report described (task -1 until the first layer).
             if command(action) { notice("\(action.rawValue.capitalized) requested") } else { pendingControl = nil; return }
         } else {
         // Refresh before sending a control; reject a changed job or no longer applicable state.
@@ -466,7 +446,6 @@ final class PrinterLink: ObservableObject {
         case .publish(_, let payload):
             guard let report = PrinterReport.decode(payload) else { return }
             lastUpdate = Date()
-            traceEnd(report)
             if report.type == "print" {
                 let names = Set(PrinterJob.preprintChecks.map(\.name))
                 for (key, value) in report.fields where key.hasPrefix("check.") && names.contains(String(key.dropFirst(6))) {
@@ -502,7 +481,7 @@ final class PrinterLink: ObservableObject {
             case "properties": if let value = report.fields["resin_temp"].flatMap(Double.init) { resinTemperature = value }
             case "print":
                 let oldState = job.state
-                if let state = report.state,["printing","paused","finished","completed","stopped","stoped","cancelled","monitoring"].contains(state) {
+                if let state = report.state,["printing","paused","finished","completed","stopped","stoped","cancelled","monitoring","preheating"].contains(state) {
                     printFields["state"] = state
                 }
                 if ["start","update","query","pause","resume","stop"].contains(report.action) {

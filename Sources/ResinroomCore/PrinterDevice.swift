@@ -11,19 +11,24 @@ public struct PrinterJob: Sendable {
     public let remaining: Double?
     public let currentLayer: Int?
     public let totalLayers: Int?
+    /// During Z bottom compensation the P1 counts "cp" layers (`compensation_layers`) while its layer and percent
+    /// stay at 0; this is that count while it's ahead of the normal layer.
+    public let compensationLayer: Int?
     public var total: Double? { if let elapsed, let remaining { return elapsed+remaining }; return nil }
-    /// The P1 reports "monitoring" while it checks itself (resin, plate, levelling) before and during a print, so that
-    /// counts as printing; before the first layer it's starting.
-    public var isPrinting: Bool { state == "printing" || state == "monitoring" }
-    public var isStarting: Bool { state == "monitoring" && (currentLayer ?? 0) == 0 }
+    /// The P1 reports "monitoring" while it checks itself (resin, plate, levelling) and "preheating" while it warms
+    /// the resin, before the first layer and again after resuming; all count as printing, and before layer 1 as starting.
+    public var isPrinting: Bool { ["printing", "monitoring", "preheating"].contains(state) }
+    public var isStarting: Bool { ["monitoring", "preheating"].contains(state) && (currentLayer ?? 0) == 0 && compensationLayer == nil }
 
     /// The P1's pre-print checks in the order its screen runs them. Each reports 0 once done, -1 until then, and -2
     /// when it isn't part of this print; nothing marks one as running, so the running one is the first not done.
     public static let preprintChecks: [(name: String, label: String)] = [
         ("FileVerification", "Checking the file"), ("platform", "Checking the platform"),
         ("residual", "Checking for leftover resin"), ("resin", "Checking the resin level"), ("levelling", "Testing the levelling")]
-    /// "Checking for leftover resin · 3 of 5" from the latest check statuses, or nil before any have arrived.
-    public static func preprintProgress(_ checks: [String: String]) -> String? {
+    /// What the printer is doing before the first layer: warming the resin, or "Checking for leftover resin · 3 of 5"
+    /// from the latest check statuses. Nil before anything has arrived.
+    public static func preprintProgress(_ checks: [String: String], state: String = "") -> String? {
+        if state == "preheating" { return "Warming the resin" }
         let used = preprintChecks.filter { checks[$0.name] != nil && checks[$0.name] != "-2" }
         guard !used.isEmpty else { return nil }
         let done = used.filter { checks[$0.name] == "0" }.count
@@ -34,7 +39,10 @@ public struct PrinterJob: Sendable {
     public init(fields: [String:String],state: String?) {
         self.state = (fields["state"] ?? state ?? "unknown").lowercased()
         name = fields["filename"].flatMap { $0.isEmpty ? nil : $0 }
-        identity = fields["taskid"].map { $0 + ":" + (fields["filename"] ?? "") } ?? name
+        // The P1's taskid is 0 for every print, so a reprint of the same file looked like the last one (and was taken as
+        // already seen). `localtask` is unique to each print.
+        if let task = fields["localtask"], !task.isEmpty { identity = task }
+        else { identity = fields["taskid"].map { $0 + ":" + (fields["filename"] ?? "") } ?? name }
         func number(_ key: String) -> Double? {
             guard let n = fields[key].flatMap(Double.init), n.isFinite,n >= 0,n < 1e9 else { return nil }; return n
         }
@@ -42,7 +50,10 @@ public struct PrinterJob: Sendable {
         remaining = number("remain_time").map { $0*60 }
         currentLayer = number("curr_layer").map(Int.init)
         totalLayers = number("total_layers").flatMap { $0 > 0 ? Int($0) : nil }
-        if let p = number("progress"),p <= 100 { progress = p/100 }
+        compensationLayer = number("compensation_layers").map(Int.init).flatMap { $0 > (number("curr_layer").map(Int.init) ?? 0) ? $0 : nil }
+        // By time when it's known: the printer's own percent stays at 0 through bottom compensation, while time moves.
+        if let elapsed, let remaining, elapsed + remaining > 0 { progress = elapsed / (elapsed + remaining) }
+        else if let p = number("progress"),p <= 100 { progress = p/100 }
         else if let currentLayer,let totalLayers,currentLayer <= totalLayers { progress = Double(currentLayer)/Double(totalLayers) }
         else { progress = nil }
     }

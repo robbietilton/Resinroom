@@ -69,6 +69,9 @@ MainActor.assumeIsolated {
         precondition(paused.pendingControl == "pause" && !paused.notices.contains { $0.warning })
         try report(paused,"a.pp1","paused")
         precondition(paused.pendingControl == nil && paused.canResume)
+        // While paused the P1 doesn't answer a print query, so Resume goes out at once (it timed out unsent before).
+        let resuming = ready(); resuming.printFields["state"] = "paused"; resuming.control(.resume)
+        precondition(actions(resuming) == ["resume"] && resuming.pendingControl == "resume","Resume while paused")
         // Stop during the pre-print checks: the printer doesn't answer a print query then, so Stop goes out at once.
         let checking = ready(); checking.printFields["state"] = "monitoring"; checking.control(.stop)
         precondition(actions(checking) == ["stop"] && checking.pendingControl == "stop","Stop during the checks")

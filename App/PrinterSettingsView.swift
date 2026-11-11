@@ -148,22 +148,16 @@ private struct PrinterConnectionDetails: View {
             }
             if !printer.notices.isEmpty {
                 Text("Recent").interfaceFont(11, weight: .semibold).foregroundStyle(.secondary).padding(.top, 4)
-                // Everything kept (up to 200), newest first, scrolling past about ten lines.
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(printer.notices) { notice in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(notice.date.formatted(date: .omitted, time: .standard))
-                                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                                Text(notice.message).interfaceFont(11)
-                                    .foregroundStyle(notice.warning ? AppTheme.warning : AppTheme.secondaryLabel)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                // The newest 30, straight in the page (a scroll area inside the page's own drew lines upside down).
+                ForEach(Array(printer.notices.prefix(30))) { notice in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(notice.date.formatted(date: .omitted, time: .standard))
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(notice.message).interfaceFont(11)
+                            .foregroundStyle(notice.warning ? AppTheme.warning : AppTheme.secondaryLabel)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 190)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

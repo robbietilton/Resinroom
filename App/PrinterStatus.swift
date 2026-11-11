@@ -34,8 +34,11 @@ struct PrinterStatus: Equatable {
     var totalBytes: Int64?
     /// Sent and started, or printing but still before the first layer: the printer is checking itself.
     var starting = false
-    /// While starting: which check is running, like "Checking for leftover resin · 3 of 5".
+    /// While starting: which check is running, like "Checking for leftover resin · 3 of 5", or "Warming the resin"
+    /// (also after a resume).
     var checkProgress: String?
+    /// During Z bottom compensation: the printer's "cp" layer, while its normal layer count waits at 0.
+    var compensationLayer: Int?
     var alerts: [Alert] = []
     /// Made-up data from the debug switcher: nothing here came from the printer, and controls don't reach it.
     var isDebug = false
@@ -108,7 +111,7 @@ final class PrinterStatusModel: ObservableObject {
             : link.phase == .online ? .online : .offline
         if let sending = link.sending {
             status.activity = .sending; status.jobName = sending.name; status.starting = sending.started
-            if sending.started { status.checkProgress = PrinterJob.preprintProgress(link.preprintChecks) }
+            if sending.started { status.checkProgress = PrinterJob.preprintProgress(link.preprintChecks, state: link.job.state) }
             status.sentBytes = sending.sent; status.totalBytes = sending.total
             status.progress = sending.total > 0 ? Double(sending.sent) / Double(sending.total) : 0
             let elapsed = Date().timeIntervalSince(sending.began)
@@ -120,7 +123,7 @@ final class PrinterStatusModel: ObservableObject {
         let job = link.job
         guard job.isPrinting || job.isPaused else { return status }
         status = Self.describe(job, connection: .online)
-        if status.starting { status.checkProgress = PrinterJob.preprintProgress(link.preprintChecks) }
+        if status.starting || job.state == "preheating" { status.checkProgress = PrinterJob.preprintProgress(link.preprintChecks, state: job.state) }
         // Only the printer's own warnings since this print was picked up: not the connection's "can't reach it"
         // from before it connected, which used to flash the header yellow for a moment on connecting.
         guard let since = active?.started else { return status }
@@ -198,6 +201,7 @@ final class PrinterStatusModel: ObservableObject {
                       progress: job.progress, remaining: job.remaining, elapsed: job.elapsed,
                       layer: job.currentLayer, totalLayers: job.totalLayers)
         status.starting = job.isStarting
+        status.compensationLayer = job.compensationLayer
         return status
     }
 

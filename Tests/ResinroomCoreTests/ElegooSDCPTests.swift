@@ -27,7 +27,7 @@ final class ElegooSDCPTests: XCTestCase {
         XCTAssertTrue(job.isPrinting); XCTAssertEqual(job.name, "part.ctb"); XCTAssertEqual(job.identity, "t9:part.ctb")
         XCTAssertEqual(job.currentLayer, 100); XCTAssertEqual(job.totalLayers, 1000)
         XCTAssertEqual(job.elapsed ?? 0, 600, accuracy: 1e-6); XCTAssertEqual(job.remaining ?? 0, 2400, accuracy: 1e-6)
-        XCTAssertEqual(job.progress ?? 0, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(job.progress ?? 0, 0.2, accuracy: 1e-9) // By time (600 s of 3000), not layers: layers vary in length.
 
         let paused = try XCTUnwrap(ElegooSDCP.message(#"{"Status":{"CurrentStatus":1,"PrintInfo":{"Status":6}},"Topic":"sdcp/status/abc"}"#))
         XCTAssertTrue(PrinterJob(fields: paused.printFields, state: paused.machineState).isPaused)

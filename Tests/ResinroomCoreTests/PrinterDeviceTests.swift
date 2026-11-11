@@ -15,6 +15,21 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertTrue(later.isPrinting); XCTAssertFalse(later.isStarting)
         XCTAssertFalse(PrinterJob(fields:["state":"printing","curr_layer":"0"],state:nil).isStarting)
     }
+    func testEachPrintIsItsOwnAndProgressFollowsTime() {
+        // Same taskid and file name, different prints: localtask tells them apart.
+        let a = PrinterJob(fields:["taskid":"0","filename":"Untitled_plate.pp1","localtask":"5c35"],state:"printing")
+        let b = PrinterJob(fields:["taskid":"0","filename":"Untitled_plate.pp1","localtask":"9e1f"],state:"printing")
+        XCTAssertNotEqual(a.identity,b.identity)
+        // Bottom compensation: layer and percent at 0, the "cp" count ahead, time moving.
+        let comp = PrinterJob(fields:["state":"printing","curr_layer":"0","compensation_layers":"11","total_layers":"60","progress":"0",
+                                      "print_time":"3","remain_time":"27"],state:nil)
+        XCTAssertEqual(comp.compensationLayer,11); XCTAssertEqual(comp.progress ?? 0,0.1,accuracy:1e-9); XCTAssertFalse(comp.isStarting)
+        XCTAssertNil(PrinterJob(fields:["curr_layer":"3","compensation_layers":"3"],state:"printing").compensationLayer)
+        // Warming the resin before layer 1 is starting; after a resume it's still printing.
+        XCTAssertTrue(PrinterJob(fields:["state":"preheating","curr_layer":"0"],state:nil).isStarting)
+        XCTAssertTrue(PrinterJob(fields:["state":"preheating","curr_layer":"9"],state:nil).isPrinting)
+        XCTAssertEqual(PrinterJob.preprintProgress([:],state:"preheating"),"Warming the resin")
+    }
     func testPreprintCheckProgressFollowsTheScreen() {
         // As seen on the P1: file checked, platform just done, the rest waiting; a check not in this print is -2.
         let checks = ["FileVerification":"0","platform":"0","residual":"-1","resin":"-1","levelling":"-1","model":"-2"]
