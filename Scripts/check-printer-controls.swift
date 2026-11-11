@@ -69,6 +69,10 @@ MainActor.assumeIsolated {
         precondition(paused.pendingControl == "pause" && !paused.notices.contains { $0.warning })
         try report(paused,"a.pp1","paused")
         precondition(paused.pendingControl == nil && paused.canResume)
+        // Stop during the pre-print checks: the printer reports "monitoring", and Stop must still go out.
+        let checking = ready(); checking.printFields["state"] = "monitoring"; checking.control(.stop)
+        try report(checking,"a.pp1","monitoring")
+        precondition(actions(checking) == ["query","stop"] && checking.pendingControl == "stop","Stop during the checks")
         let changed = ready(); changed.control(.stop); try report(changed,"other.pp1","printing")
         precondition(actions(changed) == ["query"] && changed.pendingControl == nil,"Changed job must never receive stop")
         let offline = ready(); offline.phase = .off; offline.control(.stop)

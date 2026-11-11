@@ -457,7 +457,8 @@ final class PrinterLink: ObservableObject {
                     }
                     if oldState != job.state { notice("Print status: \(job.state.capitalized)") }
                     if let queued = queuedControl {
-                        guard report.state == "printing" || report.state == "paused",
+                        // "monitoring" is the pre-print checks: still this print, and Stop must work then too.
+                        guard ["printing", "paused", "monitoring"].contains(report.state ?? ""),
                               report.fields["filename"] != nil else { return }
                         queuedControl = nil
                         guard job.identity == queued.identity,
