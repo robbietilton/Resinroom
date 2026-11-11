@@ -11,7 +11,8 @@ enum ProjectThumbnailRenderer {
     private struct Uniforms { var vp: simd_float4x4; var model: simd_float4x4; var color: SIMD4<Float>; var plate: SIMD4<Float> }
     /// Square for project thumbnails; the printer popover's Plate view asks for 16:9 to fill its box.
     static func render(objects: [SceneObject], supports: [SupportPreviewCache.MeshInstance], lift: Float,
-                       width: Int = 256, height: Int = 256, maximumBytes: Int? = ProjectThumbnail.maximumBytes) throws -> Data? {
+                       width: Int = 256, height: Int = 256, maximumBytes: Int? = ProjectThumbnail.maximumBytes,
+                       focused: Bool = false, plate: Bool = true) throws -> Data? {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         let library = try device.makeLibrary(source: shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -48,17 +49,20 @@ enum ProjectThumbnailRenderer {
         }
         var camera = Camera(); camera.target = Bounds(points: corners).center
         let extent = corners.map { max(abs(simd_dot($0-camera.target,camera.right)),abs(simd_dot($0-camera.target,camera.up))) }.max() ?? 100
-        camera.distance = max(40,extent * 1.6) * 1.15 / 0.45
+        // Project thumbnails keep at least 40 mm in view; a focused picture fills the frame with the parts like Focus does.
+        camera.distance = focused ? max(1.5, extent) * 1.45 / 0.45 : max(40,extent * 1.6) * 1.15 / 0.45
         let vp = camera.matrix(aspect: Float(width) / Float(height))
         func uniforms(_ model: simd_float4x4,_ color: SIMD4<Float>,plate: Float = 0) {
             var u = Uniforms(vp: vp,model: model,color: color,plate: SIMD4(plate,0,0,0))
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
         }
-        let platePoints = [plateCorners[0],plateCorners[1],plateCorners[2],plateCorners[0],plateCorners[2],plateCorners[3]]
-        encoder.setVertexBytes(platePoints,length: platePoints.count*MemoryLayout<SIMD3<Float>>.stride,index: 0)
-        uniforms(matrix_identity_float4x4,SIMD4(0.0123,0.0123,0.0123,1),plate: 1)
-        encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+        if plate {
+            let platePoints = [plateCorners[0],plateCorners[1],plateCorners[2],plateCorners[0],plateCorners[2],plateCorners[3]]
+            encoder.setVertexBytes(platePoints,length: platePoints.count*MemoryLayout<SIMD3<Float>>.stride,index: 0)
+            uniforms(matrix_identity_float4x4,SIMD4(0.0123,0.0123,0.0123,1),plate: 1)
+            encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
+        }
         var buffers: [UUID:(MTLBuffer,MTLBuffer)] = [:]
         func draw(_ mesh: Mesh,_ model: simd_float4x4,_ color: SIMD4<Float>) throws {
             if buffers[mesh.id] == nil {

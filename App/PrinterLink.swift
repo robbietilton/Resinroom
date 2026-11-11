@@ -46,6 +46,21 @@ final class PrinterLink: ObservableObject {
     var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil } // Nothing to pause during the checks.
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
+    /// Temporary: what the printer says around the end of a print (state changes, and any kind of message not seen
+    /// before), in Settings › Printers › Recent, to find out whether tapping OK on its screen sends anything.
+    private var traced: (kinds: Set<String>, states: [String: String]) = ([], [:])
+    private func traceEnd(_ report: PrinterReport) {
+        guard report.type != "properties" else { return } // Resin temperature, every few seconds.
+        let kind = report.type + "/" + report.action, state = report.state ?? "–"
+        let isNew = traced.kinds.insert(kind).inserted, changed = traced.states[kind] != state
+        traced.states[kind] = state
+        guard isNew || changed else { return }
+        var detail = ""
+        if let code = report.code, code != 200, code != 0 { detail += " code \(code)" }
+        if let progress = report.fields["progress"] { detail += " \(progress)%" }
+        notice("Trace: \(kind) \(state)\(detail)", aboutPrint: false)
+    }
+
     func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true) {
         guard !message.isEmpty else { return }
         if let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
@@ -429,6 +444,7 @@ final class PrinterLink: ObservableObject {
         case .publish(_, let payload):
             guard let report = PrinterReport.decode(payload) else { return }
             lastUpdate = Date()
+            traceEnd(report)
             if report.isFailure {
                 let code = report.code ?? 0
                 let message = report.message.flatMap { $0.isEmpty ? nil : $0 }

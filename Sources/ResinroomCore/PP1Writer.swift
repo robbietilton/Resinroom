@@ -80,8 +80,10 @@ public enum PP1Writer {
         public var preview: [PlateRect] // Top-view outline for the thumbnails.
         /// When set, per-layer settings and the file's active resin come from this preset instead of the printer's default.
         public var material: MaterialProfile?
-        public init(modelName: String, layers: [EncodedLayer], preview: [PlateRect], material: MaterialProfile? = nil) {
-            self.modelName = modelName; self.layers = layers; self.preview = preview; self.material = material
+        /// A rendered picture of the parts (PNG, 4:3) for the printer's screen, used instead of the top-view outline.
+        public var picture: Data?
+        public init(modelName: String, layers: [EncodedLayer], preview: [PlateRect], material: MaterialProfile? = nil, picture: Data? = nil) {
+            self.modelName = modelName; self.layers = layers; self.preview = preview; self.material = material; self.picture = picture
         }
     }
 
@@ -158,7 +160,8 @@ public enum PP1Writer {
         try archive.add("print_info.json", printInfo(printer: printer, layers: job.layers.count, volume: volume, time: time))
         if printer.entryNames.contains("software_info.conf") { try archive.add("software_info.conf", printer.entry("software_info.conf")) }
         for (i, size) in [(224, 168), (336, 252), (800, 600)].enumerated() {
-            try archive.add("preview_images/preview_\(i).png", previewPNG(job.preview, machine: machine, width: size.0, height: size.1))
+            let scaled = job.picture.flatMap { try? scaledPNG($0, width: size.0, height: size.1) }
+            try archive.add("preview_images/preview_\(i).png", try scaled ?? previewPNG(job.preview, machine: machine, width: size.0, height: size.1))
         }
         try archive.add("layers_controller.conf", layersController(layers))
         try archive.add("lcd_function.json", lcdFunction(printer: printer, name: job.modelName))
@@ -255,6 +258,27 @@ public enum PP1Writer {
             out.append(Data(count: 28))
         }
         return out + Data("--->".utf8)
+    }
+
+    /// `png` redrawn at one of the printer's preview sizes, filling it (centred, cropped if the shapes differ).
+    static func scaledPNG(_ png: Data, width: Int, height: Int) throws -> Data {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw ModelError.invalid("Could not draw the preview.")
+        }
+        let scale = max(Double(width) / Double(image.width), Double(height) / Double(image.height))
+        let w = Double(image.width) * scale, h = Double(image.height) * scale
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: (Double(width) - w) / 2, y: (Double(height) - h) / 2, width: w, height: h))
+        guard let out = context.makeImage() else { throw ModelError.invalid("Could not draw the preview.") }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+            throw ModelError.invalid("Could not encode the preview.")
+        }
+        CGImageDestinationAddImage(destination, out, nil)
+        guard CGImageDestinationFinalize(destination) else { throw ModelError.invalid("Could not encode the preview.") }
+        return data as Data
     }
 
     /// Top view of the plate with each part in white, at Workshop's preview sizes. The printer shows this on its screen:

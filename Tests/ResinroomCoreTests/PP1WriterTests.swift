@@ -1,4 +1,6 @@
 import XCTest
+import ImageIO
+import CoreGraphics
 @testable import ResinroomCore
 
 final class PP1WriterTests: XCTestCase {
@@ -51,6 +53,29 @@ final class PP1WriterTests: XCTestCase {
         XCTAssertEqual(((lcd?["models_processed_info"] as? [String: Any])?["models"] as? [[String: Any]])?.first?["name"] as? String,
                        "resinroom-calibration-L.stl")
         XCTAssertEqual(file.previewNames.count, 3)
+    }
+
+    func testARenderedPictureBecomesThePrintersPreview() throws {
+        // An 8 × 6 red PNG stands in for the rendered parts; each preview size is that picture scaled, not the top view.
+        let context = try XCTUnwrap(CGContext(data: nil, width: 8, height: 6, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: 8, height: 6))
+        let png = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil); XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let p1 = PrinterProfile.photonP1
+        let job = CalibrationPattern.job(raster: PlateRaster(machine: p1.machine), thickness: 0.05)
+        let file = try PP1File(archive: ZipArchive(data: p1.write(PP1Writer.Job(modelName: "m", layers: job.layers, preview: [], picture: png as Data))))
+        for (name, size) in zip(file.previewNames.sorted(), [(224, 168), (336, 252), (800, 600)]) {
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(try file.preview(name) as CFData, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(image.width, size.0); XCTAssertEqual(image.height, size.1)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let probe = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            probe.draw(image, in: CGRect(x: -Double(size.0) / 2, y: -Double(size.1) / 2, width: Double(size.0), height: Double(size.1)))
+            XCTAssertGreaterThan(pixel[0], 200); XCTAssertLessThan(pixel[1], 50) // Red, so it's the picture.
+        }
     }
 
     func testBuiltInPhotonP1Profile() throws {

@@ -204,6 +204,7 @@ public struct MeshSlicer: Sendable {
 /// Slices the plate and packages it with a printer profile's resin settings.
 public enum PlateExport {
     public static func export(_ objects: [SceneObject], printer: PrinterProfile, material: MaterialProfile? = nil, antialias: Bool = false,
+                              picture: Data? = nil,
                               progress: @escaping @Sendable (Double) -> Void = { _ in },
                               isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         let objects = objects.filter(\.isVisible)
@@ -230,7 +231,7 @@ public enum PlateExport {
         guard !isCancelled() else { throw CancellationError() }
         let preview = objects.map(\.worldBounds).map { PlateRect(x0: Double($0.minimum.x), y0: Double($0.minimum.y), x1: Double($0.maximum.x), y1: Double($0.maximum.y)) }
         let name = objects.count == 1 ? objects[0].name : "\(objects.count) parts"
-        return try printer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material))
+        return try printer.write(PP1Writer.Job(modelName: name, layers: results.finished, preview: preview, material: material, picture: picture))
     }
 }
 

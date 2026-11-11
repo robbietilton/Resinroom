@@ -855,8 +855,10 @@ final class Workspace: ObservableObject {
             destination = url
         }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
-        // Sending: a picture of the plate for the printer popover's Model tab, drawn like the project thumbnail.
-        let picture = send == nil ? nil : (objects: SupportScene.displayObjects(snapshot, defaults: nil), supports: supportMeshes, lift: supportPreviewLift)
+        // Pictures of the parts, framed like Focus: one for the printer's screen (in the file, no plate), and when sending,
+        // one for the printer popover's Plate view (16:9, on the plate).
+        let picture = (objects: SupportScene.displayObjects(snapshot, defaults: nil), supports: supportMeshes, lift: supportPreviewLift)
+        let sending = send != nil
         let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
         guard snapshot.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { errorMessage = "Some support values are out of range. Fix them in the Supports section first."; return }
         exportCancel = cancel; generation = revision; exportPercent = -1; busyMessage = "Slicing… 0%"
@@ -866,10 +868,14 @@ final class Workspace: ObservableObject {
                     let report: @Sendable (Double) -> Void = { fraction in
                         Task { @MainActor [weak self] in self?.showExportProgress(fraction, revision: revision) }
                     }
+                    // A failed picture never stops the print: the file falls back to its top view.
+                    let screen = try? ProjectThumbnailRenderer.render(objects: picture.objects, supports: picture.supports, lift: picture.lift,
+                                                                      width: 800, height: 600, maximumBytes: nil, focused: true, plate: false)
                     let data = supported
-                        ? try PlateExport.exportWithSupports(snapshot, printer: file, material: chosen, settings: nil,
+                        ? try PlateExport.exportWithSupports(snapshot, printer: file, material: chosen, settings: nil, picture: screen,
                                                              progress: report, isCancelled: cancel.isSet)
-                        : try PlateExport.export(snapshot, printer: file, material: chosen, antialias: true, progress: report, isCancelled: cancel.isSet)
+                        : try PlateExport.export(snapshot, printer: file, material: chosen, antialias: true, picture: screen,
+                                                 progress: report, isCancelled: cancel.isSet)
                     if let destination { try data.write(to: destination, options: .atomic) }
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
                     // Re-read what was written: every entry's CRC and every layer's pixel count must check out.
@@ -881,7 +887,8 @@ final class Workspace: ObservableObject {
                         for i in pp1.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try pp1.layer(i) }
                     }
                     // A failed picture never stops the print.
-                    let preview = picture.flatMap { try? ProjectThumbnailRenderer.render(objects: $0.objects, supports: $0.supports, lift: $0.lift, width: 640, height: 360, maximumBytes: nil) }
+                    let preview = sending ? try? ProjectThumbnailRenderer.render(objects: picture.objects, supports: picture.supports, lift: picture.lift,
+                                                                                  width: 640, height: 360, maximumBytes: nil, focused: true) : nil
                     return (data, preview)
                 }.value
                 guard generation == revision else { return }
