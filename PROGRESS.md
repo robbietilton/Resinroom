@@ -2419,3 +2419,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Confirmed on the P1 (user): stopping a print on the printer screen while Resinroom watches returns the header to Send to printer (no Finished).
 
 - 2026-11-11 (Claude): Confirmed on the P1 (user): quit mid-print, stopped on the printer, reopened: Finished plus notification. A Finished noticed after being away now leaves out the duration (popover and notification), since the real time is unknown; a finish the app watched keeps "Took".
+
+- 2026-11-11 (Claude): A Finished noticed after being away also leaves out "Done at" (it was the time the app noticed, not the end).

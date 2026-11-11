@@ -36,7 +36,7 @@ MainActor.assumeIsolated {
     // It reports idle: the print ended while we were away, shown as Finished with its expected length.
     back.workState = "free"; relaunched.track()
     precondition(relaunched.outcome?.activity == .finished && relaunched.outcome?.jobName == "cube.pp1", "Idle after a followed print is Finished")
-    precondition(relaunched.outcome?.elapsed == nil && relaunched.outcome?.layer == 60 && relaunched.outcome?.progress == 1)
+    precondition(relaunched.outcome?.elapsed == nil && relaunched.outcome?.finishedAt == nil && relaunched.outcome?.layer == 60 && relaunched.outcome?.progress == 1)
     precondition(CheckNotify.posted == 1 && defaults.data(forKey: "printers.followedPrint") == nil)
     relaunched.markSeen()
     relaunched.track(); precondition(relaunched.outcome == nil, "Done clears it, and it doesn't come back")
