@@ -2295,7 +2295,8 @@ struct HeaderPrinterControl: View {
                     Image(systemName: "video").interfaceFont(11)
                         .frame(width: 26, height: 24)
                 }
-                .buttonStyle(SurfaceButtonStyle(cornerRadius: 6)) // No fill of its own until hovered.
+                // No fill of its own until hovered, then clearly brighter than the row's fill beneath it.
+                .buttonStyle(SurfaceButtonStyle(cornerRadius: 6, hoverBackground: AppTheme.controlSelection))
                 .padding(.trailing, 8)
                 .help("Open the printer camera")
                 .accessibilityLabel("Printer camera")
