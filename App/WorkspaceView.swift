@@ -2238,8 +2238,8 @@ struct HeaderPrinterControl: View {
             .padding(Self.inset)
         }
         .interfaceFont(12)
-        .frame(minWidth: 180)
-        .fixedSize() // As wide as the longest row, not a fixed width.
+        .frame(minWidth: 250)
+        .fixedSize() // At least 250, wider for a longer name.
     }
 
     /// Rows sit concentric with the popover's rounded corners: its radius minus the inset.
@@ -2257,10 +2257,15 @@ struct HeaderPrinterControl: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark").opacity(selected ? 1 : 0)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(config.name).lineLimit(1)
-                    Text(selected ? printer.connectionMenuStatus : "Not connected")
-                        .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).lineLimit(1)
+                    // Green while it's connected, like the dot on Send to printer; an empty ring otherwise.
+                    HStack(spacing: 5) {
+                        if selected, printer.phase == .online { Circle().fill(.green).frame(width: 6, height: 6) }
+                        else { Circle().strokeBorder(AppTheme.secondaryLabel.opacity(0.7), lineWidth: 1).frame(width: 6, height: 6) }
+                        Text(selected ? printer.connectionMenuStatus : "Not connected")
+                    }
+                    .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel.opacity(0.7)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if camera { Color.clear.frame(width: 26, height: 24) } // Room for the camera button on top.

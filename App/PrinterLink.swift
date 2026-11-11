@@ -237,7 +237,7 @@ final class PrinterLink: ObservableObject {
         case .online:
             switch workState {
             case nil: "Connected"
-            case "free": "Idle"
+            case "free": "Ready"
             case let state?: state.replacingOccurrences(of: "_", with: " ").capitalized
             }
         }
