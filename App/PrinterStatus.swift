@@ -179,7 +179,7 @@ final class PrinterStatusModel: ObservableObject {
                 // how. Most prints finish, and you'll see the part at the printer anyway, so it's shown as Finished.
                 var finished = previous; finished.activity = .finished; finished.finishedAt = Date()
                 if !["finish", "complete", "done"].contains(where: state.contains), (previous.progress ?? 0) < 0.99 {
-                    finished.elapsed = (previous.elapsed ?? 0) + (previous.remaining ?? 0)
+                    finished.elapsed = nil // How long it really took isn't known, so neither the popover nor the notification says.
                     finished.layer = previous.totalLayers ?? previous.layer
                 }
                 finished.progress = 1
