@@ -92,12 +92,15 @@ final class PrinterStatusModel: ObservableObject {
     private let link: PrinterLink
     private let store: () -> PrinterConfig?
     private var watching: AnyCancellable?
-    private var active: (identity: String, status: PrinterStatus, started: Date)?
-    private let seenKey = "printers.seenOutcomes", outcomeKey = "printers.unseenOutcome"
+    /// The print being followed. Saved, so a print that ends while the app is quit or the Mac sleeps still shows
+    /// Finished when the printer is next seen idle.
+    private var active: (identity: String, status: PrinterStatus, started: Date)? { didSet { saveActive() } }
+    private let seenKey = "printers.seenOutcomes", outcomeKey = "printers.unseenOutcome", activeKey = "printers.followedPrint"
 
     init(link: PrinterLink, selected: @escaping () -> PrinterConfig?) {
         self.link = link; self.store = selected
         if let saved = loadOutcome() { outcome = saved } // Never write "none" over a saved one at startup.
+        if let followed = loadActive() { active = followed }
         watching = link.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
             DispatchQueue.main.async { self?.track() }
@@ -158,6 +161,11 @@ final class PrinterStatusModel: ObservableObject {
             return
         }
         let state = job.state
+        let stopped = ["stop", "cancel"].contains(where: state.contains)
+        let ended = ["finish", "complete", "done", "fail", "error"].contains(where: state.contains) || stopped
+        let idle = ["free", "idle"].contains(link.workState ?? "")
+        // Just reconnected and the printer hasn't said what it's doing yet: keep following the print.
+        if active != nil, !ended, !idle { return }
         let seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
         // A print that ended while the app was closed shows up here too, as long as it hasn't been seen.
         if let previous = active?.status ?? (job.name.map { Self.describe(job, connection: .online, name: $0) }),
@@ -165,13 +173,41 @@ final class PrinterStatusModel: ObservableObject {
             if ["fail", "error"].contains(where: state.contains) {
                 var failed = previous; failed.activity = .failed; failed.finishedAt = Date()
                 outcome = failed; PrintNotifications.post(failed, printer: store()?.name)
-            } else if ["finish", "complete", "done"].contains(where: state.contains) || (previous.progress ?? 0) >= 0.99 {
+            } else if ["finish", "complete", "done"].contains(where: state.contains) || (previous.progress ?? 0) >= 0.99
+                        || (idle && !stopped && active != nil) {
+                // The last case: it ended while the app was quit or the Mac slept, and the printer keeps no record of
+                // how. Most prints finish, and you'll see the part at the printer anyway, so it's shown as Finished.
                 var finished = previous; finished.activity = .finished; finished.finishedAt = Date()
+                if !["finish", "complete", "done"].contains(where: state.contains), (previous.progress ?? 0) < 0.99 {
+                    finished.elapsed = (previous.elapsed ?? 0) + (previous.remaining ?? 0)
+                    finished.layer = previous.totalLayers ?? previous.layer
+                }
                 finished.progress = 1
                 outcome = finished; PrintNotifications.post(finished, printer: store()?.name)
             }
         }
         active = nil
+    }
+
+    /// The followed print, saved with its printer.
+    private struct SavedActive: Codable {
+        let printer: UUID, identity: String, jobName: String?, progress: Double?, elapsed: Double?, remaining: Double?
+        let layer: Int?, totalLayers: Int?
+    }
+    private func saveActive() {
+        guard let active, let printer = store()?.id else { UserDefaults.standard.removeObject(forKey: activeKey); return }
+        let s = active.status
+        let saved = SavedActive(printer: printer, identity: active.identity, jobName: s.jobName, progress: s.progress,
+                                elapsed: s.elapsed, remaining: s.remaining, layer: s.layer, totalLayers: s.totalLayers)
+        UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: activeKey)
+    }
+    private func loadActive() -> (identity: String, status: PrinterStatus, started: Date)? {
+        guard let data = UserDefaults.standard.data(forKey: activeKey),
+              let saved = try? JSONDecoder().decode(SavedActive.self, from: data), saved.printer == store()?.id else { return nil }
+        let status = PrinterStatus(connection: .offline, activity: .printing, jobName: saved.jobName, jobID: saved.identity,
+                                   progress: saved.progress, remaining: saved.remaining, elapsed: saved.elapsed,
+                                   layer: saved.layer, totalLayers: saved.totalLayers)
+        return (saved.identity, status, Date())
     }
 
     /// The unacknowledged result, saved with the printer it belongs to.
