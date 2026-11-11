@@ -240,12 +240,16 @@ private struct ButtonSurface: ViewModifier {
     var primary = false
     var pressed = false
     var hoverBackground: Color = AppTheme.controlPressed
-    /// Menu lists: the chosen row rests on a soft fill and hovers like any other row.
+    /// Menu lists: the chosen row and a hovered row get the same soft shade.
     var quietSelection = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     private var fill: Color {
-        if selected, quietSelection, !primary { return enabled && (pressed || hovered) ? hoverBackground : AppTheme.panelInputBackground }
+        // Menu lists: the chosen row and the hovered row share one soft shade (only one shows at a time).
+        if quietSelection, !primary {
+            if !enabled { return selected ? AppTheme.panelInputHover : background }
+            return pressed ? AppTheme.controlPressed : (selected || hovered ? AppTheme.panelInputHover : background)
+        }
         if selected {
             if primary { return enabled && pressed ? AppTheme.primaryPressed : (enabled && hovered ? AppTheme.primaryHover : AppTheme.primaryFill) }
             return enabled && (pressed || hovered) ? AppTheme.controlSelection : AppTheme.controlPressed
