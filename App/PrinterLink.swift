@@ -50,9 +50,14 @@ final class PrinterLink: ObservableObject {
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
     /// Temporary: what the printer says around the end of a print (state changes, and any kind of message not seen
     /// before), in Settings › Printers › Recent, to find out whether tapping OK on its screen sends anything.
-    private var traced: (kinds: Set<String>, states: [String: String]) = ([], [:])
+    private var traced: (kinds: Set<String>, states: [String: String], checks: [String: String]) = ([], [:], [:])
     private func traceEnd(_ report: PrinterReport) {
         guard report.type != "properties" else { return } // Resin temperature, every few seconds.
+        // Each pre-print check by name, whenever its status changes (to learn what -2, -1, 0 … mean).
+        for (key, value) in report.fields.sorted(by: { $0.key < $1.key }) where key.hasPrefix("check.") && traced.checks[key] != value {
+            traced.checks[key] = value
+            notice("Trace: \(report.action) \(key.dropFirst(6)) = \(value)", aboutPrint: false)
+        }
         let kind = report.type + "/" + report.action, state = report.state ?? "–"
         let isNew = traced.kinds.insert(kind).inserted, changed = traced.states[kind] != state
         traced.states[kind] = state
@@ -67,7 +72,7 @@ final class PrinterLink: ObservableObject {
         guard !message.isEmpty else { return }
         if let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
         notices.insert(Notice(message:String(message.prefix(500)),warning:warning,aboutPrint:aboutPrint),at:0)
-        if notices.count > 50 { notices.removeLast(notices.count-50) }
+        if notices.count > 200 { notices.removeLast(notices.count-200) } // Room for the temporary trace.
     }
     func refreshPrint() {
         guard phase == .online else { return }

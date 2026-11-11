@@ -112,7 +112,7 @@ struct HeaderSendControl: View {
                 StatusGlyph(status: status)
                 Text(Self.title(status)).interfaceFont(13)
                 if [.sending, .printing, .paused].contains(status.activity) {
-                    MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused).frame(width: 56)
+                    MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, working: status.starting).frame(width: 56)
                 }
                 if let detail = Self.detail(status) {
                     Text(detail).interfaceFont(13).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
@@ -137,7 +137,7 @@ struct HeaderSendControl: View {
     static func title(_ status: PrinterStatus) -> String {
         switch status.activity {
         case .idle: "Ready"
-        case .sending: "Sending"
+        case .sending: status.starting ? "Starting" : "Sending"
         case .printing: status.starting ? "Starting" : "Printing"
         case .paused: "Paused"
         case .finished: "Finished"
@@ -148,7 +148,7 @@ struct HeaderSendControl: View {
     static func detail(_ status: PrinterStatus) -> String? {
         switch status.activity {
         case .idle: return nil
-        case .sending: return status.progress.map { "\(Int(($0 * 100).rounded()))%" }
+        case .sending: return status.starting ? nil : status.progress.map { "\(Int(($0 * 100).rounded()))%" }
         case .printing:
             if status.starting { return nil }
             let percent = status.progress.map { "\(Int(($0 * 100).rounded()))%" }
@@ -183,7 +183,7 @@ private struct StatusGlyph: View {
                 Image(systemName: "checkmark.circle").foregroundStyle(.green)
             } else if status.activity == .paused {
                 Image(systemName: "pause.fill").foregroundStyle(AppTheme.warning)
-            } else if status.activity == .sending {
+            } else if status.activity == .sending, !status.starting {
                 Image(systemName: "arrow.up.circle").foregroundStyle(AppTheme.secondaryLabel)
             } else {
                 Circle().fill(.green).frame(width: 7, height: 7)
@@ -198,14 +198,27 @@ private struct MiniProgress: View {
     let value: Double
     var dimmed = false
     var height: CGFloat = 4
+    /// Busy with no number to show (the printer accepting the file and checking itself): a segment slides along.
+    var working = false
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
                 // A faint wash of the text colour, so the empty track shows on any shade the button is in.
                 Capsule().fill(AppTheme.label.opacity(0.16))
-                Capsule().fill(dimmed ? AppTheme.controlTint : Color(white: 0.85))
-                    .frame(width: geometry.size.width * min(max(value, 0), 1))
+                if working {
+                    TimelineView(.animation) { context in
+                        let width = max(geometry.size.width * 0.4, height * 4)
+                        let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+                        let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+                        Capsule().fill(Color(white: 0.85)).frame(width: width)
+                            .offset(x: -width + (geometry.size.width + width) * eased)
+                    }
+                } else {
+                    Capsule().fill(dimmed ? AppTheme.controlTint : Color(white: 0.85))
+                        .frame(width: geometry.size.width * min(max(value, 0), 1))
+                }
             }
+            .clipShape(Capsule())
         }
         .frame(height: height)
     }
@@ -490,7 +503,7 @@ struct PrinterStatusPopover: View {
                 }
             }
             if [.sending, .printing, .paused].contains(status.activity) {
-                MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, height: 5)
+                MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, height: 5, working: status.starting)
             }
             HStack {
                 Text(leftLine(status) ?? "")
@@ -504,7 +517,7 @@ struct PrinterStatusPopover: View {
     private func leftLine(_ status: PrinterStatus) -> String? {
         switch status.activity {
         case .sending:
-            if status.starting { return "Sent. The printer is checking itself before it starts." }
+            if status.starting { return "The printer is checking itself before the first layer." }
             guard let sent = status.sentBytes, let total = status.totalBytes else { return "Sending to the printer" }
             return "\(sent.formatted(.byteCount(style: .file))) of \(total.formatted(.byteCount(style: .file)))"
         case .printing: return status.starting ? "The printer is checking itself before the first layer." : layerText(status)
