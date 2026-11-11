@@ -69,10 +69,13 @@ MainActor.assumeIsolated {
         precondition(paused.pendingControl == "pause" && !paused.notices.contains { $0.warning })
         try report(paused,"a.pp1","paused")
         precondition(paused.pendingControl == nil && paused.canResume)
-        // Stop during the pre-print checks: the printer reports "monitoring", and Stop must still go out.
+        // Stop during the pre-print checks: the printer doesn't answer a print query then, so Stop goes out at once.
         let checking = ready(); checking.printFields["state"] = "monitoring"; checking.control(.stop)
-        try report(checking,"a.pp1","monitoring")
-        precondition(actions(checking) == ["query","stop"] && checking.pendingControl == "stop","Stop during the checks")
+        precondition(actions(checking) == ["stop"] && checking.pendingControl == "stop","Stop during the checks")
+        // After the first layer, "monitoring" still asks first.
+        let later = ready(); later.printFields["state"] = "monitoring"; later.printFields["curr_layer"] = "5"; later.control(.stop)
+        try report(later,"a.pp1","monitoring")
+        precondition(actions(later) == ["query","stop"],"Stop after the first layer asks first")
         let changed = ready(); changed.control(.stop); try report(changed,"other.pp1","printing")
         precondition(actions(changed) == ["query"] && changed.pendingControl == nil,"Changed job must never receive stop")
         let offline = ready(); offline.phase = .off; offline.control(.stop)

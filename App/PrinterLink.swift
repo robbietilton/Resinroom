@@ -84,10 +84,17 @@ final class PrinterLink: ObservableObject {
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
             notice("\(action.rawValue.capitalized) requested"); return
         }
+        if job.isStarting {
+            // During its pre-print checks the P1 doesn't answer a print query, so there's nothing to refresh from:
+            // send now. It's the print just started (task -1 until the first layer).
+            debug("Sending \(action.rawValue) during the checks for task \(printFields["taskid"] ?? "none")")
+            if command(action) { notice("\(action.rawValue.capitalized) requested") } else { pendingControl = nil; return }
+        } else {
         // Refresh before sending a control; reject a changed job or no longer applicable state.
         queuedControl = (action,identity)
         debug("Asking the printer for the print before sending \(action.rawValue)")
         refreshPrint()
+        }
         DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
             guard let self,self.controlRevision == revision,self.pendingControl != nil else { return }
             self.queuedControl = nil; self.pendingControl = nil
