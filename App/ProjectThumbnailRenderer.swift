@@ -49,8 +49,9 @@ enum ProjectThumbnailRenderer {
         }
         var camera = Camera(); camera.target = Bounds(points: corners).center
         let extent = corners.map { max(abs(simd_dot($0-camera.target,camera.right)),abs(simd_dot($0-camera.target,camera.up))) }.max() ?? 100
-        // Project thumbnails keep at least 40 mm in view; a focused picture fills the frame with the parts like Focus does.
-        camera.distance = focused ? max(1.5, extent) * 1.45 / 0.45 : max(40,extent * 1.6) * 1.15 / 0.45
+        // Project thumbnails keep at least 40 mm in view; a focused picture is framed exactly as the Focus button frames it.
+        if focused { camera.frame(Bounds(points: corners), aspect: Float(width) / Float(height)) }
+        else { camera.distance = max(40,extent * 1.6) * 1.15 / 0.45 }
         let vp = camera.matrix(aspect: Float(width) / Float(height))
         func uniforms(_ model: simd_float4x4,_ color: SIMD4<Float>,plate: Float = 0) {
             var u = Uniforms(vp: vp,model: model,color: color,plate: SIMD4(plate,0,0,0))

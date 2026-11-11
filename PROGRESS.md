@@ -2425,3 +2425,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Popover drops the details line entirely when it has nothing to show (a Finished noticed after being away), so Done sits under the name; a watched Finished keeps its line and height.
 
 - 2026-11-11 (Claude): Stop during Z bottom compensation timed out ("Printer did not confirm"): the P1 does not answer a print query then, as in the checks and while paused. Controls now go out at once while compensating too; check-printer-controls covers it. Not yet confirmed on hardware.
+
+- 2026-11-11 (Claude): Confirmed on the P1 (user): Stop during bottom compensation. Print pictures (popover 640x360 and printer screen 800x600) are now framed with the viewport Focus math (Camera.frame, aspect-aware, 82% fill) instead of a fixed margin that left them zoomed out. Seen on the next send.
