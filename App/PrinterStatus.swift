@@ -58,6 +58,7 @@ final class PrinterStatusModel: ObservableObject {
         case offlineBlocked = "Offline, no Local Network"
         case ready = "Ready"
         case sending = "Sending"
+        case starting = "Starting"
         case printing = "Printing"
         case paused = "Paused"
         case warning = "Printing, warning"
@@ -214,6 +215,7 @@ final class PrinterStatusModel: ObservableObject {
             s.activity = .sending; s.progress = 0.45; s.sentBytes = 12_400_000; s.totalBytes = 27_600_000
             s.layer = nil; s.elapsed = nil; s.remaining = 9
         case .printing: s.activity = .printing
+        case .starting: s.activity = .printing; s.starting = true; s.progress = 0; s.layer = 0; s.remaining = nil; s.elapsed = 0
         case .paused: s.activity = .paused
         case .warning: s.activity = .printing; s.alerts = [low]
         case .error: s.activity = .printing; s.alerts = [release]

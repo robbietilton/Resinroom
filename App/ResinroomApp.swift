@@ -242,6 +242,8 @@ private struct ButtonSurface: ViewModifier {
     var hoverBackground: Color = AppTheme.controlPressed
     /// Menu lists: the chosen row and a hovered row get the same soft shade.
     var quietSelection = false
+    /// A button whose "selected" means its popover is open: hovering it then adds no second highlight.
+    var steadySelection = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
     private var fill: Color {
@@ -250,6 +252,7 @@ private struct ButtonSurface: ViewModifier {
             if !enabled { return selected ? AppTheme.panelInputHover : background }
             return pressed ? AppTheme.controlPressed : (selected || hovered ? AppTheme.panelInputHover : background)
         }
+        if selected, steadySelection, !primary { return enabled && pressed ? AppTheme.controlSelection : AppTheme.controlPressed }
         if selected {
             if primary { return enabled && pressed ? AppTheme.primaryPressed : (enabled && hovered ? AppTheme.primaryHover : AppTheme.primaryFill) }
             return enabled && (pressed || hovered) ? AppTheme.controlSelection : AppTheme.controlPressed
@@ -275,12 +278,15 @@ struct SurfaceButtonStyle: ButtonStyle {
     var primary = false
     /// Menu lists: a soft fill for the chosen row instead of the strong one (see `ButtonSurface`).
     var quietSelection = false
+    /// Selected means "its popover is open": no extra highlight on hover (see `ButtonSurface`).
+    var steadySelection = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.foregroundStyle(selected && primary ? AppTheme.primaryLabel : AppTheme.label)
             .modifier(ButtonSurface(background: background, cornerRadius: cornerRadius,
                                     selected: selected, primary: primary,
-                                    pressed: configuration.isPressed, hoverBackground: hoverBackground, quietSelection: quietSelection))
+                                    pressed: configuration.isPressed, hoverBackground: hoverBackground, quietSelection: quietSelection,
+                                    steadySelection: steadySelection))
     }
 }
 struct NeutralButtonStyle: ButtonStyle {

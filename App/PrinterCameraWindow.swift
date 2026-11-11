@@ -56,7 +56,7 @@ struct PrinterCameraWindow: View {
                 if [.sending, .printing, .paused].contains(status.activity) {
                     GeometryReader { geometry in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(AppTheme.controlSelection)
+                            Capsule().fill(AppTheme.label.opacity(0.16))
                             Capsule().fill(Color(white: 0.85)).frame(width: geometry.size.width * min(max(status.progress ?? 0, 0), 1))
                         }
                     }

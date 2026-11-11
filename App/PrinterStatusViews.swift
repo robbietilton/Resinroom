@@ -123,7 +123,7 @@ struct HeaderSendControl: View {
             .frame(height: height)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius,
-                                        selected: popoverOpen))
+                                        selected: popoverOpen, steadySelection: true))
         .overlay {
             if let outline = Self.outline(status) {
                 RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous)
@@ -201,7 +201,8 @@ private struct MiniProgress: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(AppTheme.controlSelection)
+                // A faint wash of the text colour, so the empty track shows on any shade the button is in.
+                Capsule().fill(AppTheme.label.opacity(0.16))
                 Capsule().fill(dimmed ? AppTheme.controlTint : Color(white: 0.85))
                     .frame(width: geometry.size.width * min(max(value, 0), 1))
             }
