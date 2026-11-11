@@ -549,15 +549,20 @@ struct PrinterStatusPopover: View {
                 MiniProgress(value: status.progress ?? 0, dimmed: status.activity == .paused, height: 5, working: status.starting)
             }
             HStack {
-                Text(leftLine(status) ?? "")
-                Spacer()
-                Text(rightLine(status) ?? "")
+                // One line when it can: a long compensation count drops its total before anything wraps.
+                ViewThatFits(in: .horizontal) {
+                    Text(leftLine(status) ?? "").lineLimit(1)
+                    Text(leftLine(status, short: true) ?? "").lineLimit(1)
+                    Text(leftLine(status) ?? "")
+                }
+                Spacer(minLength: 8)
+                Text(rightLine(status) ?? "").lineLimit(1).fixedSize()
             }
             .interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).monospacedDigit()
         }
     }
 
-    private func leftLine(_ status: PrinterStatus) -> String? {
+    private func leftLine(_ status: PrinterStatus, short: Bool = false) -> String? {
         switch status.activity {
         case .sending:
             if status.starting { return status.checkProgress ?? "The printer is checking itself before the first layer." }
@@ -566,7 +571,7 @@ struct PrinterStatusPopover: View {
         case .printing:
             if status.starting { return status.checkProgress ?? "The printer is checking itself before the first layer." }
             if let layer = status.compensationLayer {
-                return "Bottom compensation · \(layer.formatted())" + (status.totalLayers.map { " of \($0.formatted())" } ?? "")
+                return "Bottom compensation · \(layer.formatted())" + (short ? "" : status.totalLayers.map { " / \($0.formatted())" } ?? "")
             }
             return status.checkProgress ?? layerText(status) // "Warming the resin" after a resume.
         case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
