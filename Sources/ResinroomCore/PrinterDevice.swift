@@ -50,7 +50,9 @@ public struct PrinterJob: Sendable {
         remaining = number("remain_time").map { $0*60 }
         currentLayer = number("curr_layer").map(Int.init)
         totalLayers = number("total_layers").flatMap { $0 > 0 ? Int($0) : nil }
-        compensationLayer = number("compensation_layers").map(Int.init).flatMap { $0 > (number("curr_layer").map(Int.init) ?? 0) ? $0 : nil }
+        // During compensation the P1 sends "cp6"; afterwards a plain number that follows curr_layer.
+        if let cp = fields["compensation_layers"], cp.lowercased().hasPrefix("cp"), let n = Int(cp.dropFirst(2)), n >= 0 { compensationLayer = n }
+        else { compensationLayer = number("compensation_layers").map(Int.init).flatMap { $0 > (number("curr_layer").map(Int.init) ?? 0) ? $0 : nil } }
         // By time when it's known: the printer's own percent stays at 0 through bottom compensation, while time moves.
         if let elapsed, let remaining, elapsed + remaining > 0 { progress = elapsed / (elapsed + remaining) }
         else if let p = number("progress"),p <= 100 { progress = p/100 }

@@ -566,7 +566,7 @@ struct PrinterStatusPopover: View {
         case .printing:
             if status.starting { return status.checkProgress ?? "The printer is checking itself before the first layer." }
             if let layer = status.compensationLayer {
-                return "Bottom compensation · layer \(layer.formatted())" + (status.totalLayers.map { " of \($0.formatted())" } ?? "")
+                return "Bottom compensation · \(layer.formatted())" + (status.totalLayers.map { " of \($0.formatted())" } ?? "")
             }
             return status.checkProgress ?? layerText(status) // "Warming the resin" after a resume.
         case .paused: return status.layer.map { "Paused at layer \($0.formatted())" }
