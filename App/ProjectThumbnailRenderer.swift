@@ -9,7 +9,9 @@ import simd
 /// Called on the save worker; Finder only reads the resulting small PNG.
 enum ProjectThumbnailRenderer {
     private struct Uniforms { var vp: simd_float4x4; var model: simd_float4x4; var color: SIMD4<Float>; var plate: SIMD4<Float> }
-    static func render(objects: [SceneObject], supports: [SupportPreviewCache.MeshInstance], lift: Float) throws -> Data? {
+    /// Square for project thumbnails; the printer popover's Plate view asks for 16:9 to fill its box.
+    static func render(objects: [SceneObject], supports: [SupportPreviewCache.MeshInstance], lift: Float,
+                       width: Int = 256, height: Int = 256, maximumBytes: Int? = ProjectThumbnail.maximumBytes) throws -> Data? {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         let library = try device.makeLibrary(source: shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -18,12 +20,11 @@ enum ProjectThumbnailRenderer {
         descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm_srgb
         descriptor.depthAttachmentPixelFormat = .depth32Float; descriptor.rasterSampleCount = 4
         let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        let size = 256
-        let outputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb,width: size,height: size,mipmapped: false)
+        let outputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb,width: width,height: height,mipmapped: false)
         outputDescriptor.usage = [.renderTarget]; outputDescriptor.storageMode = .shared
-        let msaa = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb,width: size,height: size,mipmapped: false)
+        let msaa = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb,width: width,height: height,mipmapped: false)
         msaa.textureType = .type2DMultisample; msaa.sampleCount = 4; msaa.usage = .renderTarget; msaa.storageMode = .private
-        let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float,width: size,height: size,mipmapped: false)
+        let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float,width: width,height: height,mipmapped: false)
         depthDescriptor.textureType = .type2DMultisample; depthDescriptor.sampleCount = 4; depthDescriptor.usage = .renderTarget; depthDescriptor.storageMode = .private
         guard let output = device.makeTexture(descriptor: outputDescriptor), let color = device.makeTexture(descriptor: msaa),
               let depth = device.makeTexture(descriptor: depthDescriptor), let command = queue.makeCommandBuffer() else { return nil }
@@ -48,7 +49,7 @@ enum ProjectThumbnailRenderer {
         var camera = Camera(); camera.target = Bounds(points: corners).center
         let extent = corners.map { max(abs(simd_dot($0-camera.target,camera.right)),abs(simd_dot($0-camera.target,camera.up))) }.max() ?? 100
         camera.distance = max(40,extent * 1.6) * 1.15 / 0.45
-        let vp = camera.matrix(aspect: 1)
+        let vp = camera.matrix(aspect: Float(width) / Float(height))
         func uniforms(_ model: simd_float4x4,_ color: SIMD4<Float>,plate: Float = 0) {
             var u = Uniforms(vp: vp,model: model,color: color,plate: SIMD4(plate,0,0,0))
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -77,15 +78,16 @@ enum ProjectThumbnailRenderer {
         }
         encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
         if let error = command.error { throw error }
-        var bytes = [UInt8](repeating: 0,count: size*size*4)
-        output.getBytes(&bytes,bytesPerRow: size*4,from: MTLRegionMake2D(0,0,size,size),mipmapLevel: 0)
+        var bytes = [UInt8](repeating: 0,count: width*height*4)
+        output.getBytes(&bytes,bytesPerRow: width*4,from: MTLRegionMake2D(0,0,width,height),mipmapLevel: 0)
         guard let provider = CGDataProvider(data: Data(bytes) as CFData),
-              let image = CGImage(width: size,height: size,bitsPerComponent: 8,bitsPerPixel: 32,bytesPerRow: size*4,
+              let image = CGImage(width: width,height: height,bitsPerComponent: 8,bitsPerPixel: 32,bytesPerRow: width*4,
                     space: CGColorSpace(name: CGColorSpace.sRGB)!,bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),provider: provider,decode: nil,shouldInterpolate: true,intent: .defaultIntent) else { return nil }
         let png = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(png,UTType.png.identifier as CFString,1,nil) else { return nil }
         CGImageDestinationAddImage(destination,image,nil)
-        guard CGImageDestinationFinalize(destination), png.length <= ProjectThumbnail.maximumBytes else { return nil }
+        // The size limit is for thumbnails stored in project files; the Plate view's picture lives in Caches.
+        guard CGImageDestinationFinalize(destination), maximumBytes.map({ png.length <= $0 }) ?? true else { return nil }
         return png as Data
     }
     private static let shader = """

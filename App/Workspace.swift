@@ -881,7 +881,7 @@ final class Workspace: ObservableObject {
                         for i in pp1.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try pp1.layer(i) }
                     }
                     // A failed picture never stops the print.
-                    let preview = picture.flatMap { try? ProjectThumbnailRenderer.render(objects: $0.objects, supports: $0.supports, lift: $0.lift) }
+                    let preview = picture.flatMap { try? ProjectThumbnailRenderer.render(objects: $0.objects, supports: $0.supports, lift: $0.lift, width: 640, height: 360, maximumBytes: nil) }
                     return (data, preview)
                 }.value
                 guard generation == revision else { return }
