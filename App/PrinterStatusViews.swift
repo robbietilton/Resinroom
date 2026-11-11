@@ -272,9 +272,25 @@ struct PrinterStatusPopover: View {
             }
         }
         .padding(14)
+        // Asking to stop: everything fades back and a red card rises over Pause/Stop, in the same popover and size.
+        .opacity(confirmingStop ? 0.25 : 1)
+        .allowsHitTesting(!confirmingStop)
+        .overlay {
+            if confirmingStop {
+                ZStack(alignment: .bottom) {
+                    // A click on the dimmed part means keep printing.
+                    Color.clear.contentShape(Rectangle()).onTapGesture { confirmingStop = false }
+                    stopCard(status).padding(12)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: confirmingStop)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
         .themedText()
+        // A print that ends on its own while asking has nothing left to stop.
+        .onChange(of: status.activity) { _, activity in if ![.printing, .paused].contains(activity) { confirmingStop = false } }
         .onAppear { if cameraWanted, tab == "camera", !cameraWindow.isOpen { startCamera(status) } }
         .onDisappear { stopCamera(status) }
         // The camera only runs while it's on screen.
@@ -282,10 +298,42 @@ struct PrinterStatusPopover: View {
             if tab == "model" { stopCamera(status) } else if cameraWanted, !cameraWindow.isOpen { startCamera(status) }
         }
         .onChange(of: printer.cameraURL) { _, url in camera.start(url) }
-        .confirmationDialog("Stop this print?", isPresented: $confirmingStop, titleVisibility: .visible) {
-            Button("Stop print", role: .destructive) { stop(status) }
-            Button("Keep printing", role: .cancel) {}
-        } message: { Text("The current print will end. This can’t be undone.") }
+    }
+
+    /// The deep-red question over the Pause/Stop row. Stop print is where Stop was; Esc and Return keep printing.
+    private func stopCard(_ status: PrinterStatus) -> some View {
+        let red = Color(red: 0.90, green: 0.28, blue: 0.24)
+        let done = status.progress.map { "\(Int(($0 * 100).rounded()))% done · " } ?? ""
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "stop.fill").interfaceFont(10).foregroundStyle(Color(red: 1, green: 0.54, blue: 0.5))
+                    .frame(width: 24, height: 24).background(Color(red: 1, green: 0.47, blue: 0.43).opacity(0.18), in: Circle())
+                Text("Stop this print?").interfaceFont(13, weight: .medium)
+            }
+            Text(done + "it ends now and can’t be resumed.").interfaceFont(12).foregroundStyle(Color(red: 0.89, green: 0.71, blue: 0.69))
+            HStack(spacing: 8) {
+                Button { confirmingStop = false } label: {
+                    Text("Keep printing").interfaceFont(12).frame(maxWidth: .infinity).frame(height: 32)
+                        .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.75), lineWidth: 1) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                // Return keeps printing too (a button takes one shortcut, so a hidden one carries it).
+                .background { Button("") { confirmingStop = false }.keyboardShortcut(.defaultAction).hidden() }
+                Button { confirmingStop = false; stop(status) } label: {
+                    Text("Stop print").interfaceFont(12).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 32)
+                        .background(red, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 4)
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 0.29, green: 0.11, blue: 0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(red: 0.48, green: 0.18, blue: 0.16), lineWidth: 1) }
     }
 
     // MARK: Parts
