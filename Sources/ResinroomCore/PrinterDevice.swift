@@ -48,6 +48,14 @@ extension AnycubicLAN {
         return ("\(topicBase)/pc/printer/\(c.modeId)/\(c.deviceId)/\(action.type)",payload)
     }
 
+    /// The P1's light (type 3): `on` nil asks whether it's on; true or false switches it. Verified on the printer.
+    public static func light(_ c: Credentials, on: Bool?, timestamp: Int, msgid: String) throws -> (topic: String, payload: Data) {
+        let data: Any = on.map { ["type": 3, "status": $0 ? 1 : 0] } ?? NSNull()
+        let payload = try JSONSerialization.data(withJSONObject: ["type": "light", "action": on == nil ? "query" : "control",
+                                                                  "timestamp": timestamp, "msgid": msgid, "data": data], options: .sortedKeys)
+        return ("\(topicBase)/pc/printer/\(c.modeId)/\(c.deviceId)/light", payload)
+    }
+
     /// A name the printer stores as is: letters, digits, `-`, `_` and `.` only, ending in .pp1.
     public static func printFileName(_ name: String) -> String {
         var base = name.hasSuffix(".pp1") ? String(name.dropLast(4)) : name

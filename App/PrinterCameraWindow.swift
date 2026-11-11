@@ -40,6 +40,18 @@ struct PrinterCameraWindow: View {
                     .interfaceFont(12).foregroundStyle(Color(white: 0.6)).padding(16)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if camera.hasFrame, let on = printer.lightOn {
+                    Button { printer.setLight(!on) } label: {
+                        Image(systemName: on ? "lightbulb.fill" : "lightbulb").interfaceFont(12)
+                            .foregroundStyle(Color(white: on ? 1 : 0.85))
+                            .frame(width: 28, height: 26)
+                            .background(on ? Color.white.opacity(0.25) : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain).padding(10)
+                    .help(on ? "Turn the printer light off" : "Turn the printer light on")
+                }
+            }
             HStack(spacing: 10) {
                 if [.sending, .printing, .paused].contains(status.activity) {
                     GeometryReader { geometry in

@@ -89,7 +89,7 @@ public enum AnycubicLAN {
     static let topicBase = "anycubic/anycubicCloud/v1"
     /// The P1 broker rejects wildcard filters; only these exact report topics are granted.
     public static func reportTopics(_ c: Credentials) -> [String] {
-        ["status", "print", "properties", "info", "video"].map { "\(topicBase)/printer/public/\(c.modeId)/\(c.deviceId)/\($0)/report" }
+        ["status", "print", "properties", "info", "video", "light"].map { "\(topicBase)/printer/public/\(c.modeId)/\(c.deviceId)/\($0)/report" }
     }
     /// A read-only query; never use this for commands that change printer state.
     public static func statusQuery(_ c: Credentials, timestamp: Int, msgid: String) -> (topic: String, payload: Data) {
@@ -118,6 +118,9 @@ public struct PrinterReport: Sendable, Equatable {
             default: continue
             }
         }
+        // The light's query answer is a list: {"lights":[{"type":3,"status":1}]}.
+        if let light = ((object["data"] as? [String:Any])?["lights"] as? [[String:Any]])?.first(where: { ($0["type"] as? NSNumber)?.intValue == 3 }),
+           let status = light["status"] as? NSNumber { fields["status"] = status.stringValue }
         if let checks = (object["data"] as? [String:Any])?["checkStatus"] as? [[String:Any]] {
             for check in checks {
                 if let name = check["name"] as? String,let status = check["status"] as? NSNumber {

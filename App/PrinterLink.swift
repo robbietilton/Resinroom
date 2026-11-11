@@ -35,6 +35,8 @@ final class PrinterLink: ObservableObject {
         var aboutPrint = true
     }
     @Published private(set) var notices: [Notice] = []
+    /// The P1's light, as the printer last reported it (nil until it has).
+    @Published private(set) var lightOn: Bool?
     @Published private(set) var cameraRequested = false
     @Published private(set) var cameraURL: URL?
     @Published private(set) var cameraError: String?
@@ -111,6 +113,19 @@ final class PrinterLink: ObservableObject {
             self.notice("Printer did not confirm the request. Check its status before trying again.",warning:true)
         }
     }
+    /// Switches the printer's light; the button follows the printer's answer.
+    func setLight(_ on: Bool) {
+        guard phase == .online, model == .photonP1, let credentials else { return }
+        guard let request = try? AnycubicLAN.light(credentials, on: on, timestamp: Int(Date().timeIntervalSince1970 * 1000),
+                                                    msgid: UUID().uuidString.lowercased()) else { return }
+        send(MQTT.publish(topic: request.topic, payload: request.payload))
+    }
+    private func queryLight() {
+        guard let credentials, let request = try? AnycubicLAN.light(credentials, on: nil, timestamp: Int(Date().timeIntervalSince1970 * 1000),
+                                                                      msgid: UUID().uuidString.lowercased()) else { return }
+        send(MQTT.publish(topic: request.topic, payload: request.payload))
+    }
+
     func setCameraEnabled(_ enabled: Bool) {
         cameraRevision = UUID(); cameraError = nil; cameraURL = nil
         if !enabled {
@@ -307,7 +322,7 @@ final class PrinterLink: ObservableObject {
         elegooSocket?.cancel(with: .goingAway, reason: nil); elegooSocket = nil
         elegooSession?.invalidateAndCancel(); elegooSession = nil; mainboardID = nil
         connection = nil; credentials = nil; parser = MQTT.Parser()
-        workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil
+        workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil; lightOn = nil
         cameraRequested = false; cameraURL = nil; cameraError = nil; cameraRevision = UUID()
         queuedControl = nil; pendingControl = nil; controlRevision = UUID()
     }
@@ -432,7 +447,7 @@ final class PrinterLink: ObservableObject {
             guard codes.contains(where: { $0 != 0x80 }) else { fail("Printer refused status updates.", revision: revision); return }
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
             phase = .online; lastUpdate = Date(); lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
-            queryStatus(); refreshPrint()
+            queryStatus(); refreshPrint(); queryLight()
             timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }
@@ -499,6 +514,8 @@ final class PrinterLink: ObservableObject {
                         self.pendingControl = nil; controlRevision = UUID(); notice("Printer confirmed \(pendingControl)")
                     }
                 }
+            case "light":
+                if let status = report.fields["status"] { lightOn = status == "1" }
             case "video":
                 if cameraRequested,report.action == "startCapture",report.state == "initSuccess" {
                     cameraURL = URL(string:"http://\(host):18088/flv")

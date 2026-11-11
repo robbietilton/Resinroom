@@ -855,8 +855,8 @@ final class Workspace: ObservableObject {
             destination = url
         }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
-        // Pictures of the parts, framed like Focus: one for the printer's screen (in the file, no plate), and when sending,
-        // one for the printer popover's Plate view (16:9, on the plate).
+        // Pictures of just the parts, framed like Focus: one for the printer's screen (in the file), and when sending,
+        // one for the printer popover's Plate view (16:9).
         let picture = (objects: SupportScene.displayObjects(snapshot, defaults: nil), supports: supportMeshes, lift: supportPreviewLift)
         let sending = send != nil
         let supported = snapshot.contains { SupportScene.settings(for: $0, defaults: nil) != nil }
@@ -888,7 +888,7 @@ final class Workspace: ObservableObject {
                     }
                     // A failed picture never stops the print.
                     let preview = sending ? try? ProjectThumbnailRenderer.render(objects: picture.objects, supports: picture.supports, lift: picture.lift,
-                                                                                  width: 640, height: 360, maximumBytes: nil, focused: true) : nil
+                                                                                  width: 640, height: 360, maximumBytes: nil, focused: true, plate: false) : nil
                     return (data, preview)
                 }.value
                 guard generation == revision else { return }

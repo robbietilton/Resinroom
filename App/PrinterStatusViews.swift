@@ -223,6 +223,8 @@ struct PrinterStatusPopover: View {
     /// Debug states only pretend: off, connecting, then on.
     @State private var debugCamera: CameraState = .off
     @State private var cameraHovered = false
+    /// Debug states only pretend the light switches.
+    @State private var debugLight = false
     enum CameraState { case off, connecting, on, failed(String) }
     /// Camera or Plate (the picture of what's printing); the camera each time the popover opens.
     @State private var tab = "camera"
@@ -241,7 +243,11 @@ struct PrinterStatusPopover: View {
                 Group {
                     if tab == "model" { modelBox(status) }
                     else if cameraWindow.isOpen && !status.isDebug { cameraInWindow }
-                    else { cameraBox(status).overlay(alignment: .topTrailing) { popOutButton(status) } }
+                    else {
+                        cameraBox(status)
+                            .overlay(alignment: .topTrailing) { popOutButton(status) }
+                            .overlay(alignment: .bottomLeading) { lightButton(status) }
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) { viewSwitch }
             }
@@ -360,6 +366,23 @@ struct PrinterStatusPopover: View {
         }
         .buttonStyle(.plain)
         .environment(\.colorScheme, .dark)
+    }
+
+    /// The printer's light, while the camera is live: it's what makes the picture readable in a dark room.
+    @ViewBuilder private func lightButton(_ status: PrinterStatus) -> some View {
+        if case .on = cameraState(status), status.isDebug || printer.lightOn != nil {
+            let on = status.isDebug ? debugLight : printer.lightOn == true
+            Button { if status.isDebug { debugLight.toggle() } else { printer.setLight(!on) } } label: {
+                Image(systemName: on ? "lightbulb.fill" : "lightbulb").interfaceFont(11)
+                    .foregroundStyle(Color(white: on ? 1 : 0.85))
+                    .frame(width: 24, height: 22)
+                    .background(on ? Color.white.opacity(0.25) : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .padding(7)
+            .help(on ? "Turn the printer light off" : "Turn the printer light on")
+            .accessibilityLabel(on ? "Printer light on" : "Printer light off")
+        }
     }
 
     private func popOutButton(_ status: PrinterStatus) -> some View {

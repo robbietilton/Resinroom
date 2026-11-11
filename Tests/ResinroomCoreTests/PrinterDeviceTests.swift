@@ -70,6 +70,18 @@ final class PrinterDeviceTests: XCTestCase {
         // What Workshop sent with AI detection on.
         XCTAssertEqual(custom["ai_detect"] as? Int,1); XCTAssertEqual(custom["ai_settings"] as? NSDictionary,["count":60,"status":1,"type":2])
     }
+    func testLightCommandsAndState() throws {
+        let c = try JSONDecoder().decode(AnycubicLAN.Credentials.self,from:Data(#"{"broker":"h:8883","clientId":"c","deviceId":"d","username":"u","password":"p","cacrt":"","modeId":"131"}"#.utf8))
+        let on = try AnycubicLAN.light(c,on:true,timestamp:1,msgid:"m")
+        XCTAssertEqual(on.topic,"anycubic/anycubicCloud/v1/pc/printer/131/d/light")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with:on.payload) as? [String:Any])
+        XCTAssertEqual(body["action"] as? String,"control"); XCTAssertEqual(body["data"] as? [String:Int],["type":3,"status":1])
+        XCTAssertEqual((try JSONSerialization.jsonObject(with:AnycubicLAN.light(c,on:nil,timestamp:1,msgid:"m").payload) as? [String:Any])?["action"] as? String,"query")
+        // Both answers the printer gave.
+        XCTAssertEqual(PrinterReport.decode(Data(#"{"type":"light","action":"query","state":"done","code":200,"data":{"lights":[{"type":3,"status":1}]}}"#.utf8))?.fields["status"],"1")
+        XCTAssertEqual(PrinterReport.decode(Data(#"{"type":"light","action":"control","state":"done","code":200,"data":{"type":3,"status":0}}"#.utf8))?.fields["status"],"0")
+        XCTAssertTrue(AnycubicLAN.reportTopics(c).contains("anycubic/anycubicCloud/v1/printer/public/131/d/light/report"))
+    }
     func testInProgressCodesAreNotFailures() throws {
         func report(_ json: String) throws -> PrinterReport { try XCTUnwrap(PrinterReport.decode(Data(json.utf8))) }
         XCTAssertFalse(try report(#"{"type":"print","action":"pause","state":"pausing","code":401,"data":{}}"#).isFailure)
