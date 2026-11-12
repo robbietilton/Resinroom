@@ -117,6 +117,17 @@ enum PlateChecks {
         return (immediate + result + held(workspace: workspace, preview: preview, fresh: result)).sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 
+    /// A viewport mark's identity: what it is and where, so a held mark and the same mark from the next slice are one
+    /// mark and it never blinks while the overlay places the "new" one.
+    static func markID(_ check: PlateCheck) -> String {
+        guard let p = check.point else {
+            guard check.id.hasPrefix("held-"), let part = check.part else { return check.id }
+            return String(check.id.dropFirst("held-\(part)-".count))
+        }
+        func mm(_ v: Float) -> Int { Int((v * 100).rounded()) }
+        return "\(check.kind)@\(mm(p.x)),\(mm(p.y)),\(mm(p.z))"
+    }
+
     /// What decides a part's slice checks: where it is, its mesh and its supports. Visibility of other parts doesn't.
     struct PartPrint: Equatable { let transform: Transform; let mesh: UUID; let supports: ObjectSupports? }
     private static func fingerprints(_ objects: [SceneObject]) -> [UUID: PartPrint] {

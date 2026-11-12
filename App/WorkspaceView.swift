@@ -201,13 +201,13 @@ struct WorkspaceView: View {
                                   onStepIssue: { PlateChecks.jumpToIssue(direction: $0, workspace: workspace, preview: preview) },
                                   issueMarks: plateChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
-                                      return IssueMark(id: check.id, point: check.point, isError: check.isError,
+                                      return IssueMark(id: PlateChecks.markID(check), point: check.point, isError: check.isError,
                                                        title: check.title, advice: check.advice, layers: check.layers,
                                                        outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
                                   issueMarksHidden: issueMarksHidden && layerCut,
                                   onSelectIssue: { id in
-                                      if let check = plateChecks.first(where: { $0.id == id }) { focus(check) }
+                                      if let check = plateChecks.first(where: { PlateChecks.markID($0) == id }) { focus(check) }
                                   },
                                   onToggleIssueMarks: {
                                       guard plateChecks.contains(where: { $0.layer != nil }) else { return }
