@@ -1826,7 +1826,7 @@ private struct IssuePill: View {
             } label: {
                 rowContent(group: group, chevron: true)
             }
-            .buttonStyle(SurfaceButtonStyle(cornerRadius: 10))
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: 10, hoverBackground: AppTheme.panelInputHover)) // Same as menu rows.
         } else {
             rowContent(group: group, chevron: false)
         }

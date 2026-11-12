@@ -140,8 +140,8 @@ enum AppTheme {
         case .light:
             return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0.78,0.78,0.78),
                     "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
-                    // A selected part: light cyan (#B4ECF2), under the accent-blue outline.
-                    "selectedPart": rgb(0.706,0.925,0.949)]
+                    // A selected part: cyan (#7FD9E6), under the accent-blue outline.
+                    "selectedPart": rgb(0.498,0.851,0.902)]
         case .nerv:
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
@@ -172,10 +172,10 @@ enum AppTheme {
     static let quietButtonOutline = surface(light: 214, dark: 47)
     /// Hovering anything that removes or ends something: Clear holes, Remove printer, Stop. Deep enough that white reads well on it.
     static let destructiveHover = Color(red: 217/255, green: 58/255, blue: 63/255)
+    /// The selected row in Objects: in Light the same soft grey as hovering a menu row (#E5E5E5), in Dark a near-black.
     static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let value: CGFloat = (dark ? 27 : 210) / 255 // Light: the same as a selected tool button (controlPressed).
-        return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 27 / 255, green: 27 / 255, blue: 27 / 255, alpha: 1) : NSColor(calibratedWhite: 223 / 255, alpha: 1)
     })
     static let propertySeparator = surface(light: 207, dark: 30)
     /// The main action's button. The interface is greyscale; colour is kept for status and the 3D selection.
