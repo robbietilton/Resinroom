@@ -27,6 +27,9 @@ final class PrinterDeviceTests: XCTestCase {
         XCTAssertNil(PrinterJob(fields:["curr_layer":"3","compensation_layers":"3"],state:"printing").compensationLayer)
         // What the P1 really sends during compensation.
         XCTAssertEqual(PrinterJob(fields:["curr_layer":"0","compensation_layers":"cp6"],state:"printing").compensationLayer,6)
+        // "cp0" already appears during the pre-print checks.
+        let checking = PrinterJob(fields:["curr_layer":"0","compensation_layers":"cp0"],state:"monitoring")
+        XCTAssertNil(checking.compensationLayer); XCTAssertTrue(checking.isStarting)
         // Warming the resin before layer 1 is starting; after a resume it's still printing.
         XCTAssertTrue(PrinterJob(fields:["state":"preheating","curr_layer":"0"],state:nil).isStarting)
         XCTAssertTrue(PrinterJob(fields:["state":"preheating","curr_layer":"9"],state:nil).isPrinting)

@@ -47,9 +47,8 @@ final class PrinterLink: ObservableObject {
     private var controlRevision = UUID(), cameraRevision = UUID()
     private var queuedControl: (action:AnycubicLAN.DeviceAction,identity:String)?
     var job: PrinterJob { PrinterJob(fields:printFields,state:workState) }
-    /// Nothing to pause during the checks, and the P1 refuses a pause during Z bottom compensation (code 9000; its own
-    /// screen offers only Stop then).
-    var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && job.compensationLayer == nil && pendingControl == nil }
+    /// Nothing to pause during the checks: the P1 refuses it then (code 9000; its own screen offers only Stop).
+    var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil }
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
     func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true) {

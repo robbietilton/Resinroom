@@ -705,6 +705,7 @@ private struct PrinterControlButton: View {
             .interfaceFont(13)
             .foregroundStyle(hot ? Color.white : destructive ? Color.red.opacity(0.9) : (primary ? AppTheme.primaryLabel : AppTheme.label))
             .frame(maxWidth: .infinity).frame(height: 30)
+            .opacity(isEnabled ? 1 : 0.35) // Unavailable (Pause during the checks) has to look it.
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 8, selected: primary,
                                         hoverBackground: destructive ? AppTheme.destructiveHover : AppTheme.controlPressed, primary: primary))
