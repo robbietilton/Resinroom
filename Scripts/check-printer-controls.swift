@@ -77,6 +77,7 @@ MainActor.assumeIsolated {
         precondition(actions(checking) == ["stop"] && checking.pendingControl == "stop","Stop during the checks")
         // Stop during Z bottom compensation ("cp0" of the layers): the printer doesn't answer a query then either.
         let compensating = ready(); compensating.printFields["compensation_layers"] = "cp0"; compensating.printFields["curr_layer"] = "0"
+        precondition(!compensating.canPause,"No pause during compensation: the P1 refuses it")
         compensating.control(.stop)
         precondition(actions(compensating) == ["stop"] && compensating.pendingControl == "stop","Stop during compensation")
         // After the first layer, "monitoring" still asks first.

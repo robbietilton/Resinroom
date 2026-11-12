@@ -2427,3 +2427,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Stop during Z bottom compensation timed out ("Printer did not confirm"): the P1 does not answer a print query then, as in the checks and while paused. Controls now go out at once while compensating too; check-printer-controls covers it. Not yet confirmed on hardware.
 
 - 2026-11-11 (Claude): Confirmed on the P1 (user): Stop during bottom compensation. Print pictures (popover 640x360 and printer screen 800x600) are now framed with the viewport Focus math (Camera.frame, aspect-aware, 82% fill) instead of a fixed margin that left them zoomed out. Seen on the next send.
+
+- 2026-11-11 (Claude): Confirmed (user): upload progress on a large (1559-layer) file tracks the printer. Pause during Z bottom compensation is refused by the P1 (code 9000; its screen offers only Stop), so Pause is greyed out then. Sleep test: print stopped on the printer while the Mac slept showed Send to printer on wake (likely the stop report was delivered on wake over the still-open connection, so the app saw the stop); a print finishing during sleep is still untested.
