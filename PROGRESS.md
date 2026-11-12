@@ -2484,7 +2484,7 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - 2026-11-12 (Claude): Light mode parts are #C9C9C9 (palette "part"). TEMP: Settings › Appearance › Test Light mode viewport: part and selected colours, exposure (shader multiplies lit colour by Uniforms.plate.z), fill light, shine, highlight width; only applied in Light mode (Renderer.lightTest).
 
-- 2026-11-12 (Claude): Light mode viewport settled by the user: parts #D9D9D9, selected #BFD9FF, plate #D1D1D1, grid #ABABAB, exposure 1.8 for parts and supports (AppTheme.viewportExposure → Uniforms.plate.z), warnings #FFB800 (UI and viewport dots). Fill, shine, highlight width and background unchanged. Test section and saved values removed; the Appearance page now scrolls.
+- 2026-11-12 (Claude): Light mode viewport settled by the user: parts #D9D9D9, selected #BFD9FF, plate #D1D1D1, grid #ABABAB, exposure 1.8 for parts and supports (AppTheme.viewportExposure → Uniforms.plate.z), warnings #FF9A00 (UI and viewport dots; chosen with a live picker). Fill, shine, highlight width and background unchanged. Test section and saved values removed; the Appearance page now scrolls.
 
 - 2026-11-12 (Claude): Light mode viewport background #EBEBEB → #CBCBCB, plate #C0C0C0, grid #A9A9A9 (chosen live); Settings preview updated; test pickers removed with their saved values. Orientation cube in Light mode uses brighter face shades to match the parts.
 

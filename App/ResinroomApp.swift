@@ -128,8 +128,6 @@ enum AppTheme {
     /// Light mode lights its parts and supports brighter (1.6×) so they read like their colours on the pale backdrop,
     /// with a faint, tight highlight (shine 0.46, width 1) so the bright faces don't glare.
     static var viewportExposure: Float { mode == .light ? 1.6 : 0 }
-    /// TEMP: Light mode warning colour under test, from Settings › Appearance.
-    nonisolated(unsafe) static var lightWarningTest: NSColor?
     static var viewportShine: Float? { mode == .light ? 0.46 : nil }
     static var viewportHighlightWidth: Float? { mode == .light ? 1 : nil }
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
@@ -208,13 +206,11 @@ enum AppTheme {
     })
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
-    static var warningNS: NSColor { NSColor(name: nil) { appearance in
+    static let warningNS = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow
-            : TestColor.rgb(UserDefaults.standard.string(forKey: "test.light.warning") ?? "") // TEMP: the colour under test.
-                .map { NSColor(srgbRed: CGFloat($0.x), green: CGFloat($0.y), blue: CGFloat($0.z), alpha: 1) }
-                ?? NSColor(srgbRed: 1, green: 0xB8 / 255, blue: 0, alpha: 1) // #FFB800, chosen in Light mode tuning.
-    } }
-    static var warning: Color { Color(nsColor: warningNS) } // TEMP: built each time while the Light colour is being tuned.
+            : NSColor(srgbRed: 1, green: 0x9A / 255, blue: 0, alpha: 1) // #FF9A00: visible on the selected row and as a dot.
+    }
+    static let warning = Color(nsColor: warningNS)
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
