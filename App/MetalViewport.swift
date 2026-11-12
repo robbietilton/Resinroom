@@ -10,11 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    // TEMP: cavity settings tried from Settings › Appearance (-1 = the built-in value).
-    @AppStorage("test.cavity.dark") private var cavityDark = -1.0
-    @AppStorage("test.cavity.edge") private var cavityEdge = -1.0
-    @AppStorage("test.cavity.contact") private var cavityContact = -1.0
-    @AppStorage("test.cavity.radius") private var cavityRadius = -1.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -57,10 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        let cavity: SIMD4<Float>? = [cavityDark, cavityEdge, cavityContact, cavityRadius].allSatisfy({ $0 < 0 }) ? nil
-            : SIMD4(Float(cavityDark < 0 ? 0 : cavityDark), Float(cavityEdge < 0 ? 0 : cavityEdge),
-                    Float(cavityContact < 0 ? 0.5 : cavityContact), Float(cavityRadius < 0 ? 0 : cavityRadius))
-        if view.renderer?.cavityTest != cavity { view.renderer?.cavityTest = cavity; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1584,8 +1575,6 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// TEMP: cavity (ambient occlusion) settings under test: darkness, edge highlight, contact line, radius.
-    var cavityTest: SIMD4<Float>?
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -2123,10 +2112,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Pipeline retains matching depth format, with a separate unused depth target omitted below.
         guard let c = command.makeRenderCommandEncoder(descriptor:out) else { return }
         c.setRenderPipelineState(cavityPipeline)
-        let t = cavityTest // TEMP: tried from Settings › Appearance.
         var u = Uniforms(viewProjection:vp,model:vp.inverse,
-                         color:SIMD4(t?.x ?? StudioMaterial.cavityDarkness,t?.y ?? StudioMaterial.edgeHighlight,t?.z ?? StudioMaterial.contactLine,StudioMaterial.lineWidth),
-                         options:SIMD4(Float(w),Float(h),t?.w ?? StudioMaterial.cavityRadius,Float(view.drawableSize.width/max(view.bounds.width,1))))
+                         color:SIMD4(StudioMaterial.cavityDarkness,StudioMaterial.edgeHighlight,StudioMaterial.contactLine,StudioMaterial.lineWidth),
+                         options:SIMD4(Float(w),Float(h),StudioMaterial.cavityRadius,Float(view.drawableSize.width/max(view.bounds.width,1))))
         c.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
         c.setFragmentTexture(sceneDepth,index:0); c.setFragmentTexture(mask,index:1)
         c.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); c.endEncoding()

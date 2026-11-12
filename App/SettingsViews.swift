@@ -144,11 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    // TEMP: cavity (ambient occlusion) settings under test (-1 = the built-in value).
-    @AppStorage("test.cavity.dark") private var cavityDark = -1.0
-    @AppStorage("test.cavity.edge") private var cavityEdge = -1.0
-    @AppStorage("test.cavity.contact") private var cavityContact = -1.0
-    @AppStorage("test.cavity.radius") private var cavityRadius = -1.0
 
 
     var body: some View {
@@ -164,29 +159,11 @@ struct AppearanceSettingsView: View {
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
             }
-            // TEMP: ambient occlusion (screen-space cavity) for parts and supports together.
-            SettingsSection(title: "Test shading") {
-                testSlider("Cavity darkness", $cavityDark, built: 0, range: 0...3)
-                testSlider("Cavity radius", $cavityRadius, built: 0, range: 0...4)
-                testSlider("Edge highlight", $cavityEdge, built: 0, range: 0...3)
-                testSlider("Contact line", $cavityContact, built: 0.5, range: 0...1)
-                Button("Reset") { cavityDark = -1; cavityEdge = -1; cavityContact = -1; cavityRadius = -1 }
-            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
-    }
-
-    private func testSlider(_ title: String, _ value: Binding<Double>, built: Double, range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 10) {
-            Text(title).frame(width: 110, alignment: .leading)
-            Slider(value: Binding(get: { value.wrappedValue >= 0 ? value.wrappedValue : built }, set: { value.wrappedValue = $0 }), in: range)
-            Text((value.wrappedValue >= 0 ? value.wrappedValue : built).formatted(.number.precision(.fractionLength(2))))
-                .monospacedDigit().frame(width: 36, alignment: .trailing)
-        }
-        .frame(maxWidth: 440)
     }
 }
 
