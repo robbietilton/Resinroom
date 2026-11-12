@@ -144,6 +144,11 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    // TEMP: Light mode viewport colours ("" = built in).
+    @AppStorage("test.light.top") private var lightTop = ""
+    @AppStorage("test.light.bottom") private var lightBottom = ""
+    @AppStorage("test.light.plate") private var lightPlate = ""
+    @AppStorage("test.light.grid") private var lightGrid = ""
 
 
     var body: some View {
@@ -159,12 +164,33 @@ struct AppearanceSettingsView: View {
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
             }
+            // TEMP: Light mode's viewport background and plate. Only takes effect in Light mode.
+            SettingsSection(title: "Test Light mode viewport") {
+                HStack(spacing: 16) {
+                    colorWell("Background top", $lightTop, fallback: "F5F5F5")
+                    colorWell("Bottom", $lightBottom, fallback: "D6D6D6")
+                }
+                HStack(spacing: 16) {
+                    colorWell("Plate", $lightPlate, fallback: "D1D1D1")
+                    colorWell("Grid", $lightGrid, fallback: "ABABAB")
+                }
+                Button("Reset") { lightTop = ""; lightBottom = ""; lightPlate = ""; lightGrid = "" }
+            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
+    }
+
+    private func colorWell(_ title: String, _ hex: Binding<String>, fallback: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            ColorPicker("", selection: Binding(get: { TestColor.color(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue, .gray) },
+                                               set: { hex.wrappedValue = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
+            Text(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue).monospaced().foregroundStyle(.secondary)
+        }
     }
 }
 

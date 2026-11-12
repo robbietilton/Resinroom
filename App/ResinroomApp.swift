@@ -127,6 +127,8 @@ enum AppTheme {
     static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
     /// Light mode lights its parts and supports brighter (1.8×) so they read like their colours on the pale backdrop.
     static var viewportExposure: Float { mode == .light ? 1.8 : 0 }
+    /// TEMP: Light mode viewport colours under test (top, bottom, plate, grid), from Settings › Appearance.
+    nonisolated(unsafe) static var lightPaletteTest: [String: SIMD4<Float>] = [:]
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
