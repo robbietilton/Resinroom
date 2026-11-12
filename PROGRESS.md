@@ -2449,3 +2449,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Printers settings empty state: one Add printer button (top right); the line now reads "Resinroom finds printers on this Mac’s Wi-Fi." (discovery finds the P1 with LAN Mode on or off).
 
 - 2026-11-11 (Claude): Arrange now packs only the selected parts (2 or more) across the plate, ignoring unselected parts (hidden ones were already left out; visible unselected ones stay put and the plate check flags overlaps). Selection toolbar order: Arrange (rectangle.3.group, dimmed under 2 selected), Center on plate (square.inset.filled), Drop; then Auto-Prepare.
+
+- 2026-11-11 (Claude): Fixed: clicking one visibility eye toggled every object. Each eye's hit area came from visibleRect, which (views no longer clip to bounds) was the whole visible object list, so any click crossed every eye. Hit areas are now bounds ∩ visibleRect. check-eye-drag models the real visibleRect and fails on the old code. Center on plate uses a custom cube-over-centre-lines icon (CenterOnPlateIcon in SheetParts.swift).

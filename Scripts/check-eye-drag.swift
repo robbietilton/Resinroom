@@ -37,14 +37,16 @@ class NSEvent {
 class VisibilityEyeControl {
     static var registered:[VisibilityEyeControl] = []
     let workspace:Workspace,window:NSWindow,objectID:UUID?
-    let visibleRect:NSRect
+    // Like macOS: views don't clip to their bounds, so visibleRect is the whole visible list around the eye.
+    let bounds = NSRect(x:0,y:0,width:22,height:24),visibleRect:NSRect,origin:NSPoint
     let isEnabled = true,isHiddenOrHasHiddenAncestor = false
     init(_ workspace:Workspace,_ window:NSWindow,_ index:Int) {
         self.workspace = workspace; self.window = window; objectID = workspace.objects[index].id
-        visibleRect = NSRect(x:0,y:CGFloat(index*30),width:22,height:24)
+        origin = NSPoint(x:0,y:CGFloat(index*30))
+        visibleRect = NSRect(x:-origin.x,y:-origin.y,width:276,height:756)
     }
     func autoscroll(with event:NSEvent) -> Bool { false }
-    func convert(_ rect:NSRect,to:Int?) -> NSRect { rect }
+    func convert(_ rect:NSRect,to:Int?) -> NSRect { rect.offsetBy(dx:origin.x,dy:origin.y) }
 }
 """#
 let checks = #"""
@@ -64,6 +66,7 @@ MainActor.assumeIsolated {
     VisibilityEyeDrag.begin(workspace:workspace,id:workspace.objects[0].id,window:window,point:NSPoint(x:10,y:10))
     _ = NSEvent.handler?(NSEvent(.leftMouseUp,window,NSPoint(x:10,y:10)))
     precondition(workspace.objects[0].isVisible && workspace.undoStates.count == 2,"Single click must still work")
+    precondition(!workspace.objects[1].isVisible && !workspace.objects[2].isVisible,"A click toggles only its own eye")
     VisibilityEyeDrag.begin(workspace:workspace,id:workspace.objects[1].id,window:window,point:NSPoint(x:10,y:40))
     NotificationCenter.default.post(name:NSWindow.didResignKeyNotification,object:window)
     precondition(workspace.undoStates.count == 3 && NSEvent.handler == nil,"Focus loss must finish capture")

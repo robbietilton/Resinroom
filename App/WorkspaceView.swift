@@ -935,7 +935,7 @@ struct WorkspaceView: View {
                                     : "Arrange the selected parts on the plate with support clearance. Other parts stay where they are.",
                                 action: workspace.arrange)
                         .disabled(workspace.selectedObjects.count < 2)
-                    stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
+                    stripButton("Center selection on plate",action:workspace.center) { CenterOnPlateIcon() }
                     stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
                 }
                 // Sets the selection tools apart from Auto-Prepare, which works on the whole plate.
@@ -2844,7 +2844,8 @@ private final class VisibilityEyeDrag {
         }
         _ = eyes.first?.autoscroll(with:event)
         for eye in eyes {
-            let rect = eye.convert(eye.visibleRect,to:nil)
+            // Views don't clip to their bounds, so visibleRect can be the whole visible list; keep it to the eye itself.
+            let rect = eye.convert(eye.bounds.intersection(eye.visibleRect),to:nil)
             guard !rect.isEmpty,let id = eye.objectID else { continue }
             if VisibilityStroke.crosses(from:SIMD2(Double(lastPoint.x),Double(lastPoint.y)),
                 to:SIMD2(Double(point.x),Double(point.y)),minimum:SIMD2(Double(rect.minX),Double(rect.minY)),
@@ -2860,3 +2861,4 @@ private final class VisibilityEyeDrag {
         if Self.active === self { Self.active = nil }
     }
 }
+

@@ -96,3 +96,29 @@ struct DimmedWhenDisabled: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     func body(content: Content) -> some View { content.opacity(isEnabled ? 1 : 0.35) }
 }
+
+/// Center on plate: a part (cube) on the plate's centre lines. Drawn to sit with the SF Symbols beside it.
+struct CenterOnPlateIcon: View {
+    var size: CGFloat = 17
+    var body: some View {
+        Canvas { context, canvas in
+            let k = canvas.width / 24
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * k, y: y * k) }
+            let style = StrokeStyle(lineWidth: 1.5 * k, lineCap: .round, lineJoin: .round)
+            // Centre lines, stopping at the cube so they read as passing behind it.
+            var lines = Path()
+            lines.move(to: p(12, 2.5)); lines.addLine(to: p(12, 6.5))
+            lines.move(to: p(12, 17.5)); lines.addLine(to: p(12, 21.5))
+            lines.move(to: p(2.5, 12)); lines.addLine(to: p(7, 12))
+            lines.move(to: p(17, 12)); lines.addLine(to: p(21.5, 12))
+            context.stroke(lines, with: .foreground, style: StrokeStyle(lineWidth: 1.1 * k, lineCap: .round))
+            var cube = Path()
+            cube.addLines([p(12, 6.5), p(17, 9.2), p(17, 14.8), p(12, 17.5), p(7, 14.8), p(7, 9.2)]); cube.closeSubpath()
+            cube.move(to: p(7, 9.2)); cube.addLine(to: p(12, 11.9)); cube.addLine(to: p(17, 9.2))
+            cube.move(to: p(12, 11.9)); cube.addLine(to: p(12, 17.5))
+            context.stroke(cube, with: .foreground, style: style)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
