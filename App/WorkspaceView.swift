@@ -610,7 +610,7 @@ struct WorkspaceView: View {
         }
         .interfaceFont(12).monospacedDigit().lineLimit(1)
         .padding(.horizontal, 7).padding(.vertical, estimateBackingInset)
-        .background(Color.black.opacity(estimateDetailsOpen ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 7))
+        // No backing when open (it read as a grey box in Dark and Light); full strength is enough to show it's open.
         // The whole block is one target, gaps between icons and numbers included.
         .contentShape(RoundedRectangle(cornerRadius: 7))
         .onTapGesture(perform: openDetails)
