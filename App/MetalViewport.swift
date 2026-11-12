@@ -2564,11 +2564,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         float3 c = (scene.sample(s,uv+t*float2(-1,-1)).rgb+scene.sample(s,uv+t*float2(1,-1)).rgb
                   + scene.sample(s,uv+t*float2(-1,1)).rgb+scene.sample(s,uv+t*float2(1,1)).rgb)*0.25;
         float luminance = dot(c,float3(0.2126,0.7152,0.0722));
-        // Past the threshold everything glows by the same amount: its colour at full brightness, so the dim green grid
-        // blooms as much as the bright yellow. The threshold only decides what glows.
-        float weight = smoothstep(p.x,p.x+0.08,luminance);
-        float peak = max(max(c.r,c.g),max(c.b,1e-4));
-        return float4(c/peak*weight,1);
+        float weight = smoothstep(p.x,p.x+0.2,luminance);
+        return float4(c*weight,1);
     }
     fragment float4 bloomBlurFragment(OutlineOut in [[stage_in]],texture2d<float> source [[texture(0)]],constant float4 &p [[buffer(0)]]) {
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
