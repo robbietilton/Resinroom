@@ -42,10 +42,13 @@ enum PlateChecks {
             var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
             if !Workspace.isOnPlate(object) {
                 let box = physical.worldBounds, plate = BuildPlate.size
-                let tooBig = box.size.x > plate.x || box.size.y > plate.y || box.size.z > plate.z
-                result.append(.init(id: "part-outside-\(object.id)", kind: .offPlate, title: tooBig ? "Too big for the plate" : "Off the plate",
-                                    advice: tooBig ? "Won't be sliced or printed. Scale it down to fit." : "Won't be sliced or printed. Drag it back on.",
-                                    isError: true, part: object.id))
+                let tooBig = box.size.x > plate.x || box.size.y > plate.y
+                // Its top, supports included, is above what the printer can build.
+                let over = box.maximum.z - plate.z
+                let (title, advice): (String, String) = tooBig ? ("Too big for the plate", "Won't be sliced or printed. Scale it down to fit.")
+                    : over > 0.01 ? ("Too tall", "Exceeds build height by \(Double(over).formatted(.number.precision(.fractionLength(0...1)))) mm")
+                    : ("Off the plate", "Won't be sliced or printed. Drag it back on.")
+                result.append(.init(id: "part-outside-\(object.id)", kind: .offPlate, title: title, advice: advice, isError: true, part: object.id))
             } else if let report = workspace.inspections[object.mesh.id], report.hasEdgeIssues {
                 let edges = report.boundaryEdges + report.nonManifoldEdges + report.inconsistentEdges
                 result.append(.init(id: "part-mesh-\(object.id)", kind: .part, title: "Mesh needs review",

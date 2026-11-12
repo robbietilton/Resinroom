@@ -1091,7 +1091,7 @@ struct WorkspaceView: View {
     }
     /// "Supports", or a dimmed "No supports" so an unsupported part stands out when scanning. Off the plate says so.
     static func supportsText(_ object: SceneObject) -> Text {
-        if !Workspace.isOnPlate(object) && object.isVisible { return Text("Off the plate") }
+        if !Workspace.isOnPlate(object) && object.isVisible { return Text(Workspace.isTooTall(object) ? "Too tall" : "Off the plate") }
         return object.supports?.enabled == true ? Text("Supports") : Text("No supports").foregroundStyle(.tertiary)
     }
 

@@ -367,6 +367,11 @@ final class Workspace: ObservableObject {
     var visibleObjects: [SceneObject] { objects.filter(\.isVisible) }
     /// What gets sliced. A part even partly off the plate is left out rather than cut at the edge.
     var onPlateObjects: [SceneObject] { visibleObjects.filter(Self.isOnPlate) }
+    /// Its top, supports included, is above the printer's build height.
+    static func isTooTall(_ object: SceneObject) -> Bool {
+        var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
+        return physical.worldBounds.maximum.z > BuildPlate.size.z + 0.01
+    }
     static func isOnPlate(_ object: SceneObject) -> Bool {
         var physical = object; physical.transform.position.z += Float(SupportScene.lift(for: object, defaults: nil))
         return BuildPlate.contains(physical.worldBounds)

@@ -1007,7 +1007,7 @@ fileprivate final class RelativeMouseDrag {
 /// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
 @MainActor
 private final class CameraNavigationButton: NSButton {
-    enum Action: CaseIterable { case zoom, pan, focus, projection, xray }
+    enum Action: CaseIterable { case zoom, pan, focus, projection, xray, volume }
     var isProjection: Bool { navigationAction == .projection }
     private let navigationAction: Action
     private weak var viewport: ViewportView?
@@ -1032,6 +1032,7 @@ private final class CameraNavigationButton: NSButton {
         case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
         case .xray: symbol = "square.stack.3d.up"; label = "Toggle X-Ray (Option Z)"
         case .projection: symbol = "square.grid.3x3"; label = "Switch to orthographic view"
+        case .volume: symbol = ViewportPreferences.showBuildVolume ? "cube.fill" : "cube"; label = "Show the printer's build volume"
         }
         image = action == .xray ? Self.xrayIcon(active:false) : (action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label))
         symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
@@ -1085,6 +1086,7 @@ private final class CameraNavigationButton: NSButton {
 
     private func updateIconTint() {
         if navigationAction == .xray { updateXRay(enabled:viewport?.workspace?.xrayEnabled ?? false); return }
+        if navigationAction == .volume { setAccessibilityValue(ViewportPreferences.showBuildVolume ? "On" : "Off") }
         contentTintColor = AppTheme.textColor.withAlphaComponent(hovered ? 1 : 0.7)
         needsDisplay = true
     }
@@ -1176,6 +1178,11 @@ private final class CameraNavigationButton: NSButton {
             if let bounds { workspace.cameraCommand = .init(action: .frame(bounds)) }
         case .xray: workspace.xrayEnabled.toggle()
         case .projection: viewport.renderer?.camera.orthographic.toggle()
+        case .volume:
+            ViewportPreferences.showBuildVolume.toggle()
+            baseIcon = NSImage(systemSymbolName: ViewportPreferences.showBuildVolume ? "cube.fill" : "cube", accessibilityDescription: nil)?
+                .withSymbolConfiguration(symbolConfiguration!)
+            updateIconSize(); updateIconTint()
         }
         viewport.needsDisplay = true
     }
@@ -1919,6 +1926,24 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Opaque from above. From below, draw after the model with read-only
         // depth so the translucent sheet cannot hide the geometry behind it.
         if plateOpacity==1 { drawPlate(opacity:1) }
+        // The printer's build volume (toggle in the camera tools): a post up from each plate corner and the outline at
+        // its height, as thin lines the parts hide.
+        if ViewportPreferences.showBuildVolume {
+            let size = BuildPlate.size, x = size.x/2, y = size.y/2, z0 = -plateDrop, z1 = z0 + size.z
+            let corners = [SIMD2(-x,-y), SIMD2(x,-y), SIMD2(x,y), SIMD2(-x,y)]
+            var points: [Vertex] = []
+            func line(_ a: SIMD3<Float>, _ b: SIMD3<Float>) { points += [Vertex(position: a, normal: SIMD3(0,0,1)), Vertex(position: b, normal: SIMD3(0,0,1))] }
+            for (i, c) in corners.enumerated() {
+                let n = corners[(i + 1) % 4]
+                line(SIMD3(c.x, c.y, z0), SIMD3(c.x, c.y, z1))
+                line(SIMD3(c.x, c.y, z1), SIMD3(n.x, n.y, z1))
+            }
+            if let buffer = device.makeBuffer(bytes: points, length: points.count * MemoryLayout<Vertex>.stride) {
+                uniforms(matrix_identity_float4x4, self.view?.workspace?.viewportColor("outline") ?? SIMD4(0.3, 0.3, 0.3, 1), mode: 1)
+                encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: points.count)
+            }
+        }
         if let workspace = self.view?.workspace, workspace.xrayEnabled {
             encoder.endEncoding()
             do {
@@ -3006,3 +3031,12 @@ private enum RenderTrace {
     }
 }
 
+
+/// Viewport choices kept between launches.
+enum ViewportPreferences {
+    /// The build volume outline (off by default).
+    static var showBuildVolume: Bool {
+        get { UserDefaults.standard.bool(forKey: "viewport.showBuildVolume") }
+        set { UserDefaults.standard.set(newValue, forKey: "viewport.showBuildVolume") }
+    }
+}
