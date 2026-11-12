@@ -577,13 +577,15 @@ final class Workspace: ObservableObject {
         let shift = SIMD3(bounds.center.x, bounds.center.y, ground), ids = Set(selectedObjects.map(\.id))
         change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].transform.position -= shift } }
     }
+    /// Packs the selected parts (two or more) across the plate, as if they were the only ones on it. Parts that
+    /// aren't selected, shown or hidden, are left where they are; the plate check flags any overlap before printing.
     func arrange() {
-        guard busyMessage == nil, !visibleObjects.isEmpty else { return }
-        let snapshot = visibleObjects
+        guard busyMessage == nil, selectedObjects.count >= 2 else { return }
+        let snapshot = selectedObjects
         let revision = plateRevision
         let request = UUID()
         generation = request
-        let radius = visibleObjects.compactMap { SupportScene.settings(for: $0, defaults: nil)?.padRadius }.max().map(Float.init) ?? 0
+        let radius = snapshot.compactMap { SupportScene.settings(for: $0, defaults: nil)?.padRadius }.max().map(Float.init) ?? 0
         let lift = supportPreviewLift
         busyMessage = "Arranging parts…"
         job = Task {
@@ -600,7 +602,7 @@ final class Workspace: ObservableObject {
                     errorMessage = "The plate changed while arranging. Run Arrange again."
                     return
                 }
-                let changed = zip(visibleObjects, arranged).contains {
+                let changed = zip(snapshot, arranged).contains {
                     simd_distance($0.transform.position, $1.transform.position) > 0.001 ||
                     abs(simd_dot($0.transform.orientation.vector, $1.transform.orientation.vector)) < 0.99999
                 }

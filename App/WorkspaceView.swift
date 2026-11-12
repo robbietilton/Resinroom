@@ -929,12 +929,14 @@ struct WorkspaceView: View {
             Spacer(minLength: 0)
             if !workspace.selection.isEmpty {
                 HStack(spacing: 8) {
-                    stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
-                    stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
-                    stripButton("square.grid.3x3",
-                                "Arrange all visible parts with support clearance. Select multiple objects to enable.",
+                    // Dimmed rather than hidden with one part selected, so the buttons don't shift.
+                    stripButton("rectangle.3.group",
+                                workspace.selectedObjects.count < 2 ? "Select 2 or more parts to arrange"
+                                    : "Arrange the selected parts on the plate with support clearance. Other parts stay where they are.",
                                 action: workspace.arrange)
                         .disabled(workspace.selectedObjects.count < 2)
+                    stripButton("square.inset.filled","Center selection on plate",action:workspace.center)
+                    stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
                 }
                 // Sets the selection tools apart from Auto-Prepare, which works on the whole plate.
                 AppTheme.propertySeparator.frame(width: 1, height: toolbarButtonHeight)
