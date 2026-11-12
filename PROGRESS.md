@@ -2473,3 +2473,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Material details: no source line or warning; the title includes the variant (profile.label) with a little space under it; values sit in a right-hand column in secondary grey.
 
 - 2026-11-12 (Claude): Drag-select rectangle no longer uses the old orange accent: it takes the mode's selection colour. TEMP: Settings › Appearance › Test colors has two pickers (selected part, drag-select box) stored as hex in UserDefaults test.selectedPartColor / test.marqueeColor and read live by the viewport (Renderer.selectedColorOverride, TestColor). Remove once the user picks.
+
+- 2026-11-12 (Claude): Dark mode selection colours chosen by the user: selected border white (palette "selection" 1,1,1), selected part and drag-select box 95% grey ("selectedPart", "marquee"). Light and NERV keep their selection colour for the marquee and the old 0.9 linear part colour. Temporary test pickers removed (and their saved values).

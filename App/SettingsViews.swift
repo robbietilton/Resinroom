@@ -144,9 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    @AppStorage("test.selectedPartColor") private var testSelectedPart = ""
-    @AppStorage("test.marqueeColor") private var testMarquee = ""
-    @AppStorage("test.selectedOutlineColor") private var testOutline = ""
 
 
     var body: some View {
@@ -161,18 +158,6 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
-            }
-            // TEMP: trying colours for a selected part and the drag-select rectangle.
-            SettingsSection(title: "Test colors") {
-                HStack(spacing: 18) {
-                    ColorPicker("Selected part", selection: Binding(get: { TestColor.color(testSelectedPart, Color(white: 0.96)) },
-                                                                   set: { testSelectedPart = TestColor.hex($0) }), supportsOpacity: false)
-                    ColorPicker("Selected border", selection: Binding(get: { TestColor.color(testOutline, Color(white: 0.81)) },
-                                                                     set: { testOutline = TestColor.hex($0) }), supportsOpacity: false)
-                    ColorPicker("Drag-select box", selection: Binding(get: { TestColor.color(testMarquee, Color(white: 0.81)) },
-                                                                     set: { testMarquee = TestColor.hex($0) }), supportsOpacity: false)
-                    Button("Reset") { testSelectedPart = ""; testMarquee = ""; testOutline = "" }
-                }
             }
         }
         .interfaceFont(12)
@@ -196,7 +181,7 @@ private struct ColorModeChoice: View {
     private var palette: Palette {
         switch mode {
         case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
-                          selection: color(0xCFCFD4), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
+                          selection: color(0xFFFFFF), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
         case .light: .init(top: color(0xF5F5F5), bottom: color(0xD6D6D6), plate: color(0xC7C7C7), grid: color(0x969696), edge: color(0x6B6B6B), front: color(0x0D0D0D),
                            selection: color(0x007AFF), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
