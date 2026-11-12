@@ -6,6 +6,7 @@ import ResinroomCore
 /// its size; with nothing sliced yet it shows an empty track that does nothing.
 struct LayerBar: View {
     @ObservedObject var preview: PrintPreview
+    @AppStorage("test.light.warning") private var lightWarning = "" // TEMP: redraw when the colour under test changes.
     /// Layers with something to check, and whether any is an error.
     let issues: [(layers: ClosedRange<Int>, isError: Bool)]
     let enabled: Bool

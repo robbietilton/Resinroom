@@ -1788,6 +1788,7 @@ private struct SupportGlyph: Shape {
 /// One line per problem, so a warning can't be mistaken for ordinary information.
 /// A part's issues: the count of different problems, and a click for all of them. Rows with a place on the model go there.
 private struct IssuePill: View {
+    @AppStorage("test.light.warning") private var lightWarning = "" // TEMP: redraw when the colour under test changes.
     let checks: [PlateCheck]
     let go: (PlateCheck) -> Void
     @State private var isOpen = false

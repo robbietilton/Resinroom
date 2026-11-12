@@ -208,11 +208,13 @@ enum AppTheme {
     })
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
-    static let warningNS = NSColor(name: nil) { appearance in
+    static var warningNS: NSColor { NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow
-            : lightWarningTest ?? NSColor(srgbRed: 1, green: 0xB8 / 255, blue: 0, alpha: 1) // #FFB800, chosen in Light mode tuning.
-    }
-    static let warning = Color(nsColor: warningNS)
+            : TestColor.rgb(UserDefaults.standard.string(forKey: "test.light.warning") ?? "") // TEMP: the colour under test.
+                .map { NSColor(srgbRed: CGFloat($0.x), green: CGFloat($0.y), blue: CGFloat($0.z), alpha: 1) }
+                ?? NSColor(srgbRed: 1, green: 0xB8 / 255, blue: 0, alpha: 1) // #FFB800, chosen in Light mode tuning.
+    } }
+    static var warning: Color { Color(nsColor: warningNS) } // TEMP: built each time while the Light colour is being tuned.
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
