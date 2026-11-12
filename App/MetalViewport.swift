@@ -10,6 +10,13 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    // TEMP: part tuning for the current theme, from Settings › Appearance ("" / -1 = built in).
+    @AppStorage("test.theme.part") private var tPart = ""
+    @AppStorage("test.theme.selected") private var tSelected = ""
+    @AppStorage("test.theme.exposure") private var tExposure = -1.0
+    @AppStorage("test.theme.fill") private var tFill = -1.0
+    @AppStorage("test.theme.shine") private var tShine = -1.0
+    @AppStorage("test.theme.width") private var tWidth = -1.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +59,11 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        func value(_ d: Double) -> Float? { d < 0 ? nil : Float(d) }
+        let test = Renderer.ThemeTest(part: TestColor.rgb(tPart).map(AppTheme.linearAccent), selected: TestColor.rgb(tSelected).map(AppTheme.linearAccent),
+                                      exposure: value(tExposure), fill: value(tFill), shine: value(tShine), width: value(tWidth))
+        let tuning: Renderer.ThemeTest? = test == Renderer.ThemeTest() ? nil : test
+        if view.renderer?.themeTest != tuning { view.renderer?.themeTest = tuning; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1577,6 +1589,9 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
+    /// TEMP: the current theme's part colours and lighting under test from Settings › Appearance (nil = built in).
+    struct ThemeTest: Equatable { var part, selected: SIMD4<Float>?; var exposure, fill, shine, width: Float? }
+    var themeTest: ThemeTest?
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
     let supportFresnel: Float = 0.3
     var camera = Camera() {
@@ -1882,6 +1897,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                 u.plate.z = AppTheme.viewportExposure
                 if let shine = AppTheme.viewportShine { u.gridColor.w = shine }
                 if let width = AppTheme.viewportHighlightWidth { u.edgeColor.w = width - 1 }
+                if let t = themeTest { // TEMP: the current theme's part lighting under test.
+                    if let v = t.exposure { u.plate.z = v }
+                    if let v = t.fill { u.backgroundTop.w = v - 1 }
+                    if let v = t.shine { u.gridColor.w = v }
+                    if let v = t.width { u.edgeColor.w = v - 1 }
+                }
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1957,9 +1978,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 present(command,drawable:drawable,in:view); return
             }
         }
-        let objectColor = AppTheme.viewportPalette["part"] ?? SIMD4<Float>(0.38,0.38,0.38,1)
+        let objectColor = themeTest?.part ?? AppTheme.viewportPalette["part"] ?? SIMD4<Float>(0.38,0.38,0.38,1)
         // A selected part is a step lighter all over, so it stands out even when its outline is hidden or the plate is busy.
-        let selectedColor = AppTheme.selectedPartLinear ?? SIMD4<Float>(0.9,0.9,0.9,1)
+        let selectedColor = themeTest?.selected ?? AppTheme.selectedPartLinear ?? SIMD4<Float>(0.9,0.9,0.9,1)
         let warmLight = AppTheme.isNerv
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
