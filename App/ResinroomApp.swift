@@ -200,7 +200,7 @@ enum AppTheme {
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
     static let warningNS = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(srgbRed: 0.78, green: 0.55, blue: 0.0, alpha: 1)
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(srgbRed: 0x8F / 255, green: 0x62 / 255, blue: 0, alpha: 1) // #8F6200: reads on white and the selected row.
     }
     static let warning = Color(nsColor: warningNS)
     static let subtleSurface = Color.primary.opacity(0.08)
