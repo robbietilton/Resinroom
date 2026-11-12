@@ -2475,3 +2475,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Drag-select rectangle no longer uses the old orange accent: it takes the mode's selection colour. TEMP: Settings › Appearance › Test colors has two pickers (selected part, drag-select box) stored as hex in UserDefaults test.selectedPartColor / test.marqueeColor and read live by the viewport (Renderer.selectedColorOverride, TestColor). Remove once the user picks.
 
 - 2026-11-12 (Claude): Dark mode selection colours chosen by the user: selected border white (palette "selection" 1,1,1), selected part and drag-select box 95% grey ("selectedPart", "marquee"). Light and NERV keep their selection colour for the marquee and the old 0.9 linear part colour. Temporary test pickers removed (and their saved values).
+
+- 2026-11-12 (Claude): Supports are drawn in 22% grey (sRGB #383838) in every mode, darker than the part, with the parts' shine and roughness. Temporary support colour/shine/roughness controls removed with their saved values. (Shine/roughness per draw would cost nothing: they are per-draw uniforms.)

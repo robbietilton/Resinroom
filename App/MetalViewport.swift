@@ -10,9 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    @AppStorage("test.supportColor") private var testSupportColor = "" // TEMP: tried from Settings › Appearance.
-    @AppStorage("test.supportShine") private var testSupportShine = -1.0
-    @AppStorage("test.supportRoughness") private var testSupportRoughness = -1.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -55,12 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        let support = TestColor.rgb(testSupportColor).map(AppTheme.linearAccent)
-        if view.renderer?.supportColorOverride != support { view.renderer?.supportColorOverride = support; view.needsDisplay = true }
-        let shine = testSupportShine >= 0 ? Float(testSupportShine) : nil, width = testSupportRoughness >= 0 ? Float(testSupportRoughness) : nil
-        if view.renderer?.supportShine != shine || view.renderer?.supportHighlightWidth != width {
-            view.renderer?.supportShine = shine; view.renderer?.supportHighlightWidth = width; view.needsDisplay = true
-        }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1584,10 +1575,6 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// TEMP: the supports' colour under test (linear), from Settings › Appearance.
-    var supportColorOverride: SIMD4<Float>?
-    /// TEMP: the supports' shine (highlight strength; parts use 2) and roughness (highlight width; parts use 1.8).
-    var supportShine: Float?, supportHighlightWidth: Float?
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -1859,7 +1846,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false,
-                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false, shine: Float? = nil, highlightWidth: Float? = nil) {
+                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             if let sliceArea { u.brush = sliceArea; u.paint.x = sliceColor ? 1 : 0 } // Cut face: where the sharp slice sits.
             // The plate's FRONT edge mark (mode 2) and label (mode 4): neutral in Dark and Light (colour there means "selected"),
@@ -1883,9 +1870,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 u.backgroundTop = workspace.viewportColor("top")
             }
             if mode == 0 {
-                u.gridColor = SIMD4(camera.right, shine ?? StudioMaterial.specular)
+                u.gridColor = SIMD4(camera.right, StudioMaterial.specular)
                 // The lighting uniforms use zero offsets for the original width and fill.
-                u.edgeColor = SIMD4(camera.up, (highlightWidth ?? StudioMaterial.highlightWidth) - 1)
+                u.edgeColor = SIMD4(camera.up, StudioMaterial.highlightWidth - 1)
                 u.backgroundTop = SIMD4(camera.back, StudioMaterial.fillLight - 1)
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -2005,14 +1992,16 @@ final class Renderer: NSObject, MTKViewDelegate {
         func drawSupports(color: SIMD4<Float>) {
             for supports in supports {
                 guard let mesh = cache[supports.mesh.id] else { continue }
-                uniforms(supports.placement.matrix,color,warm: warmLight,shine: supportShine,highlightWidth: supportHighlightWidth)
+                uniforms(supports.placement.matrix,color,warm: warmLight)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
         }
         // While editing supports, they're drawn later as a see-through layer so the part's surface stays in view.
         let ghostSupports = tool.editsPart
-        if !ghostSupports { drawSupports(color: supportColorOverride ?? SIMD4(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)) }
+        // Supports: a 22 % grey (sRGB), darker than the part so they read as their own material.
+        let supportColor = AppTheme.linearAccent(SIMD4(0.22,0.22,0.22,1))
+        if !ghostSupports { drawSupports(color: supportColor) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04
@@ -2070,7 +2059,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if ghostSupports {
             encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(selectionDepth)
             encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
-            drawSupports(color: supportColorOverride.map { SIMD4($0.x,$0.y,$0.z,0.22) } ?? SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
+            drawSupports(color: SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
         }
         if plateOpacity<1 { drawPlate(opacity:plateOpacity) }
         if showOutline {
