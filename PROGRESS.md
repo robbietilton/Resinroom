@@ -2481,3 +2481,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Supports and pad: colour #3D3D3D (sRGB) and a 0.3 grazing-angle fresnel (shader adds pow(1-|n·v|,3)*0.5*strength via Uniforms.plate.w, supports only). Test rows removed.
 
 - 2026-11-12 (Claude): Light mode: warnings use a dark gold (#8F6200) instead of system yellow, in the UI (AppTheme.warning) and the viewport dots (AppTheme.warningNS); Dark keeps system yellow. Selected object row in Light is grey 232.
+
+- 2026-11-12 (Claude): Light mode parts are #C9C9C9 (palette "part"). TEMP: Settings › Appearance › Test Light mode viewport: part and selected colours, exposure (shader multiplies lit colour by Uniforms.plate.z), fill light, shine, highlight width; only applied in Light mode (Renderer.lightTest).

@@ -141,7 +141,9 @@ enum AppTheme {
             return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0.78,0.78,0.78),
                     "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
                     // A selected part: soft blue (#BFD9FF), the outline's hue made light, so fill, outline and drag box match.
-                    "selectedPart": rgb(0.749,0.851,1.0)]
+                    "selectedPart": rgb(0.749,0.851,1.0),
+                    // Parts: a light grey (#C9C9C9), so they sit lightly on the pale plate and warning dots read on them.
+                    "part": rgb(0.788,0.788,0.788)]
         case .nerv:
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),

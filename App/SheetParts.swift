@@ -144,3 +144,18 @@ struct MenuFooterButtonStyle: ButtonStyle {
 
 
 
+
+/// TEMP: hex colours being tried from Settings › Appearance.
+enum TestColor {
+    static func rgb(_ hex: String) -> SIMD4<Float>? {
+        guard hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
+        return SIMD4(Float((n >> 16) & 255) / 255, Float((n >> 8) & 255) / 255, Float(n & 255) / 255, 1)
+    }
+    static func hex(_ color: Color) -> String {
+        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return "" }
+        return String(format: "%02X%02X%02X", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+    }
+    static func color(_ hex: String, _ fallback: Color) -> Color {
+        rgb(hex).map { Color(.sRGB, red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? fallback
+    }
+}
