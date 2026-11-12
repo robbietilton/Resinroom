@@ -985,10 +985,13 @@ struct WorkspaceView: View {
 
     /// Orients, arranges and supports the plate. An icon at the tool strip's right end, like the other plate tools.
     private var autoPrepareButton: some View {
-        stripButton("wand.and.stars", "Auto-Prepare: choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.") {
+        stripButton("Auto-Prepare: choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.", action: {
             preview.setCut(nil) // Same as Esc: the plate is about to change.
             NSApp.keyWindow?.focusViewport()
             workspace.autoPrepare()
+        }) {
+            // Filled and a little heavier than its neighbours: the one whole-plate action.
+            Image(systemName: "wand.and.stars.inverse").fontWeight(.medium)
         }
         .accessibilityLabel("Auto-Prepare")
         .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
