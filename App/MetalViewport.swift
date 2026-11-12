@@ -13,6 +13,7 @@ struct MetalViewport: NSViewRepresentable {
     // TEMP: colours being tried from Settings › Appearance (hex, empty = the mode's own).
     @AppStorage("test.selectedPartColor") private var testSelectedPart = ""
     @AppStorage("test.marqueeColor") private var testMarquee = ""
+    @AppStorage("test.selectedOutlineColor") private var testOutline = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -55,7 +56,7 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        view.updateTestColors(selectedPart: testSelectedPart, marquee: testMarquee)
+        view.updateTestColors(selectedPart: testSelectedPart, marquee: testMarquee, outline: testOutline)
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -170,9 +171,11 @@ final class ViewportView: MTKView {
     }
     /// TEMP: colours under test from Settings › Appearance. The marquee otherwise uses the mode's selection colour
     /// (it used the old orange accent).
-    func updateTestColors(selectedPart: String, marquee: String) {
+    func updateTestColors(selectedPart: String, marquee: String, outline: String) {
         let part = TestColor.rgb(selectedPart).map(AppTheme.linearAccent)
         if renderer?.selectedColorOverride != part { renderer?.selectedColorOverride = part; needsDisplay = true }
+        let edge = TestColor.rgb(outline).map(AppTheme.linearAccent)
+        if renderer?.selectedOutlineOverride != edge { renderer?.selectedOutlineOverride = edge; needsDisplay = true }
         let fallback = AppTheme.selectionOutlineLinear.map { l in
             NSColor(srgbRed: CGFloat(pow(Double(l.x), 1 / 2.2)), green: CGFloat(pow(Double(l.y), 1 / 2.2)), blue: CGFloat(pow(Double(l.z), 1 / 2.2)), alpha: 1)
         } ?? .white
@@ -1587,6 +1590,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 final class Renderer: NSObject, MTKViewDelegate {
     /// TEMP: a selected part's colour under test (linear), from Settings › Appearance.
     var selectedColorOverride: SIMD4<Float>?
+    /// TEMP: the selected part's outline colour under test (linear).
+    var selectedOutlineOverride: SIMD4<Float>?
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -2184,7 +2189,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                                         vp: simd_float4x4, view: MTKView) -> MTLRenderCommandEncoder? {
         let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
         let outlined = reviewedObjects.isEmpty ? selection : reviewedObjects
-        let color = reviewedObjects.isEmpty ? AppTheme.selectionOutlineLinear ?? linearAccent : SIMD4<Float>(1, 0.603827, 0, 1)
+        let color = reviewedObjects.isEmpty ? selectedOutlineOverride ?? AppTheme.selectionOutlineLinear ?? linearAccent : SIMD4<Float>(1, 0.603827, 0, 1)
         if selectionTexture?.width != width || selectionTexture?.height != height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: max(1,width), height: max(1,height), mipmapped: false)
             descriptor.usage = [.renderTarget,.shaderRead]; descriptor.storageMode = .private

@@ -146,6 +146,7 @@ struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
     @AppStorage("test.selectedPartColor") private var testSelectedPart = ""
     @AppStorage("test.marqueeColor") private var testMarquee = ""
+    @AppStorage("test.selectedOutlineColor") private var testOutline = ""
 
 
     var body: some View {
@@ -166,9 +167,11 @@ struct AppearanceSettingsView: View {
                 HStack(spacing: 18) {
                     ColorPicker("Selected part", selection: Binding(get: { TestColor.color(testSelectedPart, Color(white: 0.96)) },
                                                                    set: { testSelectedPart = TestColor.hex($0) }), supportsOpacity: false)
+                    ColorPicker("Selected border", selection: Binding(get: { TestColor.color(testOutline, Color(white: 0.81)) },
+                                                                     set: { testOutline = TestColor.hex($0) }), supportsOpacity: false)
                     ColorPicker("Drag-select box", selection: Binding(get: { TestColor.color(testMarquee, Color(white: 0.81)) },
                                                                      set: { testMarquee = TestColor.hex($0) }), supportsOpacity: false)
-                    Button("Reset") { testSelectedPart = ""; testMarquee = "" }
+                    Button("Reset") { testSelectedPart = ""; testMarquee = ""; testOutline = "" }
                 }
             }
         }
