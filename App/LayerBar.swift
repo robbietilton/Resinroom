@@ -6,6 +6,7 @@ import ResinroomCore
 /// its size; with nothing sliced yet it shows an empty track that does nothing.
 struct LayerBar: View {
     @ObservedObject var preview: PrintPreview
+    @Environment(\.colorScheme) private var colorScheme
     /// Layers with something to check, and whether any is an error.
     let issues: [(layers: ClosedRange<Int>, isError: Bool)]
     let enabled: Bool
@@ -43,8 +44,12 @@ struct LayerBar: View {
                                          with: .color(issue.isError ? .red : AppTheme.warning))
                         }
                     }.allowsHitTesting(false)
-                    // Grey while resting at the top with nothing cut; white once you reach for it or cut.
-                    Circle().fill(onIssue ? AppTheme.warning : preview.cutActive || hovering ? .white : Color(white: 0.55))
+                    // At rest it blends in; reaching for it or cutting makes it stand out: grey to white in Dark, the
+                    // other way round in Light, where white is the quiet one.
+                    let active = preview.cutActive || hovering
+                    let rest = colorScheme == .light ? Color.white : Color(white: 0.55)
+                    let inUse = colorScheme == .light ? Color(white: 0.55) : Color.white
+                    Circle().fill(onIssue ? AppTheme.warning : active ? inUse : rest)
                         .overlay(Circle().strokeBorder(.black.opacity(0.25), lineWidth: 0.5))
                         .frame(width: 11, height: 11).position(x: x, y: y)
                 }
