@@ -144,6 +144,7 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    @AppStorage("test.light.warning") private var lightWarning = "" // TEMP
 
 
     var body: some View {
@@ -158,6 +159,15 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
+            }
+            // TEMP: Light mode's warning colour, for the Objects panel, issue list, layer bar and viewport dots.
+            SettingsSection(title: "Test Light mode warning") {
+                HStack(spacing: 10) {
+                    ColorPicker("", selection: Binding(get: { TestColor.color(lightWarning.isEmpty ? "FFB800" : lightWarning, .yellow) },
+                                                       set: { lightWarning = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
+                    Text(lightWarning.isEmpty ? "FFB800" : lightWarning).monospaced().foregroundStyle(.secondary)
+                    Button("Reset") { lightWarning = "" }
+                }
             }
         }
         .interfaceFont(12)
