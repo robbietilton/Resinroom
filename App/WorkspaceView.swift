@@ -1123,7 +1123,7 @@ struct WorkspaceView: View {
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
             .opacity(object.isVisible ? 1 : 0.4) // Hidden: the whole row's text steps back, not just the name.
         }
-        .padding(.vertical, 16)
+        .padding(.vertical, 10)
         .padding(.horizontal, 8)
         .background(selected ? AppTheme.objectSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
