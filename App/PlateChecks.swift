@@ -165,11 +165,19 @@ enum PlateChecks {
         return direction > 0 ? starts.filter { $0 > current }.min() : starts.filter { $0 < current }.max()
     }
 
-    /// Cuts at the nearest issue above (+1) or below (-1). From the whole model, going up starts at the bottom and going down at the top.
+    /// Steps along the layer bar from issue to issue: up (+1) or down (-1). Past the top issue it goes to the whole plate
+    /// (like Esc), past the bottom one to layer 1, and at either end it stays put, so the arrows run end to end.
     static func jumpToIssue(direction: Int, workspace: Workspace, preview: PrintPreview) {
         let inLayers = preview.cutActive || preview.file != nil
-        let from = inLayers ? preview.layerIndex : direction > 0 ? -1 : preview.layerCount
-        if let layer = issueLayer(from: from, direction: direction, in: list(workspace: workspace, preview: preview)) { preview.setCut(layer) }
+        if !inLayers && direction > 0 { return } // Already at the top: the whole plate.
+        let from = inLayers ? preview.layerIndex : preview.layerCount
+        if let layer = issueLayer(from: from, direction: direction, in: list(workspace: workspace, preview: preview)) {
+            preview.setCut(layer)
+        } else if direction > 0 {
+            preview.setCut(nil) // Past the top issue: the whole plate.
+        } else if preview.layerCount > 0, !(inLayers && preview.layerIndex == 0) {
+            preview.setCut(0) // Past the bottom issue: layer 1.
+        }
     }
 
     private static var halfPlate: (Float, Float) { (BuildPlate.size.x / 2, BuildPlate.size.y / 2) }

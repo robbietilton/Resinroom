@@ -2489,3 +2489,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Light mode viewport background #EBEBEB → #CBCBCB, plate #C0C0C0, grid #A9A9A9 (chosen live); Settings preview updated; test pickers removed with their saved values. Orientation cube in Light mode uses brighter face shades to match the parts.
 
 - 2026-11-12 (Claude): Light mode lighting chosen live: exposure 1.6, shine 0.46, highlight width 1.0, fill 1 (AppTheme.viewportExposure/Shine/HighlightWidth applied in the lit-mesh uniforms). Controls removed with their saved values.
+
+- 2026-11-12 (Claude): Shift-↑/↓ (and Issue Above/Below) run end to end along the layer bar: past the top issue to the whole plate (like Esc), past the bottom one to layer 1, staying put at either end (no wrap; Shift-↑ from the whole plate does nothing).
