@@ -2,22 +2,37 @@ import Foundation
 import Network
 import ResinroomCore
 
-/// Printer models Resinroom can talk to.
-enum PrinterModel: String, Codable, CaseIterable, Identifiable {
-    case photonP1 = "Anycubic Photon P1"
-    case saturn4Ultra16K = "Elegoo Saturn 4 Ultra 16K"
-    var id: String { rawValue }
-    var details: String {
-        switch self {
-        case .photonP1: "Single vat · 14K mono LCD · 223 × 126 × 230 mm"
-        case .saturn4Ultra16K: "Single vat · 16K mono LCD · 212 × 118 × 220 mm"
+/// A printer model Resinroom supports: one of the definitions in ResinroomCore's `Printers/` folder.
+/// Saved by name, so a saved printer finds its definition again.
+struct PrinterModel: Codable, Hashable, Identifiable {
+    let definition: PrinterDefinition
+    init(_ definition: PrinterDefinition) { self.definition = definition }
+    init?(named name: String) { guard let d = PrinterDefinition.named(name) else { return nil }; definition = d }
+
+    static var allCases: [PrinterModel] { PrinterDefinition.all.map(PrinterModel.init) }
+    /// The model a link starts out as, before a printer is chosen.
+    static var fallback: PrinterModel { allCases.first { $0.connection == .anycubicLAN } ?? allCases[0] }
+
+    var id: String { definition.name }
+    var rawValue: String { definition.name }
+    var details: String { definition.details }
+    var defaultName: String { definition.shortName }
+    /// Build volume in mm.
+    var plate: SIMD3<Float> { definition.plate }
+    var connection: PrinterDefinition.Connection.Kind { definition.connection.kind }
+    var hasCamera: Bool { definition.connection.camera }
+    var hasLight: Bool { definition.connection.light }
+    /// Wireless send and start (Anycubic LAN Mode). Elegoo printers are monitored and controlled, but not sent to yet.
+    var canSend: Bool { connection == .anycubicLAN }
+
+    init(from decoder: any Decoder) throws {
+        let name = try decoder.singleValueContainer().decode(String.self)
+        guard let model = PrinterModel(named: name) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown printer \(name)"))
         }
+        self = model
     }
-    var defaultName: String { switch self { case .photonP1: "Photon P1"; case .saturn4Ultra16K: "Saturn 4 Ultra 16K" } }
-    /// Build volume in mm. Saturn: 15,120 × 6,230 pixels at 14 × 19 µm, 220 mm Z.
-    var plate: SIMD3<Float> {
-        switch self { case .photonP1: BuildPlate.photonP1; case .saturn4Ultra16K: SIMD3(211.68, 118.37, 220) }
-    }
+    func encode(to encoder: any Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(definition.name) }
 }
 
 extension Notification.Name {
@@ -49,10 +64,6 @@ final class PrinterStore: ObservableObject {
         let defaults = UserDefaults.standard
         if let data = defaults.data(forKey: key), let saved = try? JSONDecoder().decode([PrinterConfig].self, from: data) {
             printers = saved
-        } else if let host = defaults.string(forKey: "printerHost"), IPv4Address(host) != nil {
-            // Carry over the single IP from the earlier prototype, without reconnecting on its own.
-            printers = [PrinterConfig(model: .photonP1, name: PrinterModel.photonP1.defaultName, host: host)]
-            defaults.removeObject(forKey: "printerHost"); defaults.removeObject(forKey: "printerAutoConnect")
         }
         selectedID = defaults.string(forKey: selectedKey).flatMap(UUID.init(uuidString:)).flatMap { id in printers.first { $0.id == id }?.id }
             ?? printers.first?.id
@@ -109,7 +120,7 @@ final class PrinterStore: ObservableObject {
 
     /// The plate is the selected printer's (the P1's with none).
     private func usePlate() {
-        let size = (selected?.model ?? .photonP1).plate
+        let size = (selected?.model ?? .fallback).plate
         guard size != BuildPlate.size else { return }
         BuildPlate.use(size)
         NotificationCenter.default.post(name: .plateChanged, object: nil)

@@ -136,7 +136,7 @@ final class MaterialExportTests: XCTestCase {
     static func preset(_ id: String, bottomLayers: Int = 2, transition: Int = 0) -> MaterialProfile {
         let json = #"{"property":{"name":"\#(id)"},"slicepara":{"bott_layers":\#(bottomLayers),"bott_time":30.0,"exposure_time":3.5,"zthick":0.5,"zup_height":7.0,"zup_speed":4.0,"use_indivi_layerpara":0},"slice_extpara":{"transition_type":\#(transition)}}"#
         return MaterialProfile(id: id, resin: "Test", variant: "Normal", film: "NFEP", layerHeight: 0.5, exposure: 3.5, bottomExposure: 30,
-                               bottomLayers: bottomLayers, temperature: 25, sourceVersion: "t", sourceHash: "h", originalPreset: Data(json.utf8))
+                               bottomLayers: bottomLayers, temperature: 25, sourceVersion: "t", sourceHash: "h", originalPreset: Data(json.utf8), printer: MaterialProfile.photonP1)
     }
 
     func testActiveResinSwapPreservesOtherBytes() throws {

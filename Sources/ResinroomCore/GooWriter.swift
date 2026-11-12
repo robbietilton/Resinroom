@@ -5,8 +5,8 @@ import CoreGraphics
 /// against a CHITUBOX export for the Saturn 4 Ultra 16K: big-endian numbers, `V3.0` + `07 00 00 00 "DLP" 00`, each
 /// layer's image framed by 0x55 … checksum (NOT of the byte sum between them), and an 11-byte end marker.
 public enum GooWriter {
-    /// One printer's fixed facts, as written into the header.
-    public struct Printer: Sendable {
+    /// One printer's fixed facts, as written into the header. From the printer's definition (`file.goo`).
+    public struct Printer: Codable, Sendable, Hashable {
         public let name: String
         public let resolutionX: Int, resolutionY: Int
         public let size: SIMD3<Float> // mm
@@ -15,8 +15,10 @@ public enum GooWriter {
         /// Image row 0 is the plate's back (+Y) edge, as in an ordinary picture.
         public let topRowIsBack: Bool
 
-        public static let saturn4Ultra16K = Printer(name: "ELEGOO Saturn 4 Ultra 16K", resolutionX: 15120, resolutionY: 6230,
-                                                    size: SIMD3(211.68, 118.37, 220), mirrorX: true, topRowIsBack: true)
+        public init(name: String, resolutionX: Int, resolutionY: Int, size: SIMD3<Float>, mirrorX: Bool, topRowIsBack: Bool) {
+            self.name = name; self.resolutionX = resolutionX; self.resolutionY = resolutionY; self.size = size
+            self.mirrorX = mirrorX; self.topRowIsBack = topRowIsBack
+        }
         public var machine: PP1File.Machine {
             PP1File.Machine(name: name, resolutionX: resolutionX, resolutionY: resolutionY,
                             pixelX: Double(size.x) / Double(resolutionX) * 1000, pixelY: Double(size.y) / Double(resolutionY) * 1000,
@@ -24,9 +26,9 @@ public enum GooWriter {
         }
     }
 
-    /// Exposure and motion. Defaults are CHITUBOX's for this printer; the Saturn tilts its vat to release, so the
-    /// lift fields hold CHITUBOX's placeholder values.
-    public struct Settings: Sendable, Equatable {
+    /// Exposure and motion. A printer's starting values are in its definition (`file.defaults`); these are
+    /// CHITUBOX's for the Saturn 4 Ultra 16K, which tilts its vat to release, so the lift fields hold placeholders.
+    public struct Settings: Codable, Sendable, Hashable {
         public var thickness = 0.05, exposure = 2.3, bottomExposure = 32.0
         public var bottomLayers = 5, transitionLayers = 10
         public var waitAfterRetract = 1.2

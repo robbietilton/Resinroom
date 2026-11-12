@@ -14,7 +14,7 @@ final class PrinterLink: ObservableObject {
 
     /// Set by `PrinterStore` from the selected printer; not persisted here.
     var host = "" { didSet { if host != oldValue { notices = [] } } }
-    var model: PrinterModel = .photonP1
+    var model: PrinterModel = .fallback
     @Published private(set) var phase: Phase = .off {
         didSet {
             guard phase != oldValue else { return }
@@ -64,7 +64,7 @@ final class PrinterLink: ObservableObject {
     }
     func refreshPrint() {
         guard phase == .online else { return }
-        if model == .saturn4Ultra16K { sendElegoo(.status) } else { _ = command(.query) }
+        if model.connection == .elegooSDCP { sendElegoo(.status) } else { _ = command(.query) }
     }
     private func command(_ action: AnycubicLAN.DeviceAction) -> Bool {
         guard phase == .online, let credentials else { return false }
@@ -86,7 +86,7 @@ final class PrinterLink: ObservableObject {
         }
         pendingControl = action.rawValue; controlRevision = UUID(); busyRetries = 0
         let revision = controlRevision
-        if model == .saturn4Ultra16K {
+        if model.connection == .elegooSDCP {
             // The Saturn's status is pushed as it changes, so the job checked above is current.
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
             notice("\(action.rawValue.capitalized) requested"); return
@@ -115,7 +115,7 @@ final class PrinterLink: ObservableObject {
     static let busyRetryDelay: TimeInterval = 3
     /// Switches the printer's light; the button follows the printer's answer.
     func setLight(_ on: Bool) {
-        guard phase == .online, model == .photonP1, let credentials else { return }
+        guard phase == .online, model.hasLight, let credentials else { return }
         guard let request = try? AnycubicLAN.light(credentials, on: on, timestamp: Int(Date().timeIntervalSince1970 * 1000),
                                                     msgid: UUID().uuidString.lowercased()) else { return }
         send(MQTT.publish(topic: request.topic, payload: request.payload))
@@ -133,7 +133,7 @@ final class PrinterLink: ObservableObject {
             cameraRequested = false; return
         }
         guard phase == .online else { cameraRequested = false; cameraError = "Connect the printer to view its camera."; return }
-        guard model == .photonP1 else { cameraRequested = false; cameraError = "This printer’s camera isn’t supported yet."; return }
+        guard model.hasCamera else { cameraRequested = false; cameraError = "This printer’s camera isn’t supported yet."; return }
         cameraRequested = command(.startCapture)
         let revision = cameraRevision
         DispatchQueue.main.asyncAfter(deadline:.now()+12) { [weak self] in
@@ -157,14 +157,14 @@ final class PrinterLink: ObservableObject {
     private var sendTask: Task<Void, Never>?
     private var sendDone: ((String?) -> Void)?
     /// Only the Photon P1 can be sent to so far, and only in LAN Mode (starting needs its local broker).
-    var canSend: Bool { model == .photonP1 && phase == .online && sending == nil && !job.isPrinting && !job.isPaused }
+    var canSend: Bool { model.canSend && phase == .online && sending == nil && !job.isPrinting && !job.isPaused }
 
     /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
     func sendPrint(_ file: Data, name: String, preview: Data?, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
         let fileName = AnycubicLAN.printFileName(name)
         if let preview { PrintPreviews.save(preview, for: fileName) }
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
-            done(model == .photonP1 ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return
+            done(model.canSend ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return
         }
         sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done; preprintChecks = [:]
         let progress = UploadProgress { [weak self] sent in
@@ -284,7 +284,7 @@ final class PrinterLink: ObservableObject {
         }
         connectionDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline:.now()+ConnectionRetry.attemptTimeout,execute:deadline)
-        if model == .saturn4Ultra16K {
+        if model.connection == .elegooSDCP {
             handshake = Task {
                 do {
                     let printer = try await PrinterDiscovery.askElegoo(host: host)

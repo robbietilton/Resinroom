@@ -48,5 +48,7 @@ let products = buildRoot+"/Build/Products/Release"
 let compiler = Process(); compiler.executableURL = URL(fileURLWithPath:"/usr/bin/xcrun")
 compiler.arguments = ["swiftc","-O","-I",products,products+"/ResinroomCore.o",file.path,"-o",binary.path]
 try compiler.run(); compiler.waitUntilExit(); guard compiler.terminationStatus == 0 else { exit(compiler.terminationStatus) }
+// The core reads its printer definitions from its resource bundle, which a bare binary finds beside itself.
+try? FileManager.default.copyItem(atPath: products+"/Resinroom_ResinroomCore.bundle", toPath: temporary.appendingPathComponent("Resinroom_ResinroomCore.bundle").path)
 let check = Process(); check.executableURL = binary
 try check.run(); check.waitUntilExit(); exit(check.terminationStatus)

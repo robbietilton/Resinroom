@@ -2,9 +2,6 @@ import Foundation
 import CryptoKit
 
 public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
-    /// Printer names resins are kept under (the same names the app shows).
-    public static let photonP1 = "Anycubic Photon P1", saturn4Ultra16K = "Elegoo Saturn 4 Ultra 16K"
-
     public let id: String
     public let resin: String
     public let variant: String
@@ -18,7 +15,7 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
     public let sourceHash: String
     /// Preserve motion stages, compensation, and other currently uninterpreted vendor fields.
     public let originalPreset: Data
-    /// The printer this resin's settings are for.
+    /// The printer this resin's settings are for (`PrinterDefinition.name`).
     public let printer: String
     /// Layers after the bottom ones that step evenly down to the normal exposure (Elegoo .goo only).
     public let transitionLayers: Int
@@ -31,7 +28,7 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
 
     public init(id: String, resin: String, variant: String, film: String, layerHeight: Double, exposure: Double,
                 bottomExposure: Double, bottomLayers: Int, temperature: Double, sourceVersion: String, sourceHash: String,
-                originalPreset: Data, printer: String = photonP1, transitionLayers: Int = 0, baseID: String? = nil) {
+                originalPreset: Data, printer: String, transitionLayers: Int = 0, baseID: String? = nil) {
         self.id = id; self.resin = resin; self.variant = variant; self.film = film; self.layerHeight = layerHeight
         self.exposure = exposure; self.bottomExposure = bottomExposure; self.bottomLayers = bottomLayers
         self.temperature = temperature; self.sourceVersion = sourceVersion; self.sourceHash = sourceHash
@@ -42,7 +39,6 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
         case id, resin, variant, film, layerHeight, exposure, bottomExposure, bottomLayers, temperature, sourceVersion,
              sourceHash, originalPreset, printer, transitionLayers, baseID
     }
-    /// Projects saved before resins named their printer were all P1 resins.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try c.decode(String.self, forKey: .id), resin: try c.decode(String.self, forKey: .resin),
@@ -51,7 +47,7 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
                   bottomExposure: try c.decode(Double.self, forKey: .bottomExposure), bottomLayers: try c.decode(Int.self, forKey: .bottomLayers),
                   temperature: try c.decode(Double.self, forKey: .temperature), sourceVersion: try c.decode(String.self, forKey: .sourceVersion),
                   sourceHash: try c.decode(String.self, forKey: .sourceHash), originalPreset: try c.decode(Data.self, forKey: .originalPreset),
-                  printer: try c.decodeIfPresent(String.self, forKey: .printer) ?? Self.photonP1,
+                  printer: try c.decode(String.self, forKey: .printer),
                   transitionLayers: try c.decodeIfPresent(Int.self, forKey: .transitionLayers) ?? 0,
                   baseID: try c.decodeIfPresent(String.self, forKey: .baseID))
     }
@@ -134,13 +130,14 @@ public enum ResinPrices {
 }
 
 public enum WorkshopProfiles {
-    public static func read(_ data: Data, version: String) throws -> [MaterialProfile] {
+    /// A Workshop resin library for one printer: `suffix` is its print file's extension, which the library names.
+    public static func read(_ data: Data, version: String, printer: String, suffix: String) throws -> [MaterialProfile] {
         guard data.count <= 16*1024*1024 else { throw ModelError.invalid("Profile file exceeds 16 MB.") }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let machine = json["machine_type"] as? [String: Any], machine["key_suffix"] as? String == "pp1",
+              let machine = json["machine_type"] as? [String: Any], machine["key_suffix"] as? String == suffix,
               let info = json["machine_extern"] as? [String: Any],
               let presets = info["factory_resins"] as? [[String: Any]], !presets.isEmpty else {
-            throw ModelError.invalid("This is not a Photon P1 Workshop profile library.")
+            throw ModelError.invalid("This is not a Photon Workshop resin library for the \(printer).")
         }
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let names = ["abs_like_resin_2.0": "ABS-Like Resin 2.0", "abs_like_resin_pro2": "ABS-Like Resin Pro 2",
@@ -160,7 +157,8 @@ public enum WorkshopProfiles {
             let profile = MaterialProfile(id: id, resin: names[resin] ?? resin.replacingOccurrences(of: "_", with: " ").capitalized,
                 variant: variants[variant] ?? variant.replacingOccurrences(of: "_", with: " "), film: film,
                 layerHeight: layer, exposure: exposure, bottomExposure: bottom, bottomLayers: layers, temperature: temperature,
-                sourceVersion: version, sourceHash: hash, originalPreset: try JSONSerialization.data(withJSONObject: preset, options: .sortedKeys))
+                sourceVersion: version, sourceHash: hash, originalPreset: try JSONSerialization.data(withJSONObject: preset, options: .sortedKeys),
+                printer: printer)
             guard profile.isValid else { throw ModelError.invalid("A Workshop preset has invalid values. No profiles were imported.") }
             profiles.append(profile)
         }

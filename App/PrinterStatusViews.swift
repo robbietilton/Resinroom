@@ -98,7 +98,7 @@ struct HeaderSendControl: View {
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: HeaderControlMetrics.cornerRadius))
         // Dimmed when the plate can't go yet or has no resin; the tooltip says why, and a missing resin opens its picker.
         .opacity(plateProblem == nil && !resinMissing ? 1 : 0.4)
-        .help(plateProblem ?? (resinMissing ? "Choose resin" : store.link.model == .photonP1
+        .help(plateProblem ?? (resinMissing ? "Choose resin" : store.link.model.canSend
             ? "Check the plate, then send it to the printer and start it."
             : "Check the plate, then save a print file to copy to the printer. Sending to this printer isn’t available yet."))
         .accessibilityHint(plateProblem ?? (resinMissing ? "Choose resin first" : ""))

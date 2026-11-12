@@ -1,74 +1,3 @@
-// Anycubic Photon P1 printer profile, taken from a Photon Workshop 4.2.1 export.
-// Printer and factory resin data only: the user's own resin copies were removed, and the job-specific
-// parts (model name, counts, bounds, cost) are blank. Generated; edit by re-extracting, not by hand.
-import Foundation
-
-enum PhotonP1Data {
-    static let sceneHeader = "QU5ZQ1VCSUMtUFdTWgAAAEFueWN1YmljUGhvdG9uV29ya3Nob3AgRXhwb3J0cwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAAAAwAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
-    static let softwareInfo = #"""
-{
-    "mark": "AC-PC",
-    "opengl": "3.3-CoreProfile",
-    "os": "macos-x64Qt6Cloud4.x",
-    "version": "4.2.02026-08-07 19:47:44"
-}
-"""#
-    static let lcdFunction = #"""
-{
-    "models_processed_info": {
-        "models": [
-            {
-                "auto_support": 0,
-                "hollow": 0,
-                "makeronline_sourceid": 0,
-                "manual_support": 0,
-                "name": "",
-                "punch": 0,
-                "source_from": 0
-            }
-        ],
-        "scene_models_from": 1,
-        "slice_paras_process": 0,
-        "software_version": "AnycubicPhotonWorkshop_V4.2.1__20260917105715"
-    },
-    "rerf_function": {
-        "enable": false,
-        "model_name": "",
-        "model_type": 1,
-        "partition_exposure_array": [],
-        "partition_num": 0
-    }
-}
-"""#
-    static let printInfo = #"""
-{
-    "cost": 0.0,
-    "currency": "$",
-    "model_layers_count": 0,
-    "options_infos": [
-        {
-            "calced_time": 0.0,
-            "enabled": true,
-            "name": "dynamicRelease"
-        },
-        {
-            "calced_time": 0.0,
-            "enabled": true,
-            "name": "offLightCompensation"
-        },
-        {
-            "calced_time": 0.0,
-            "enabled": true,
-            "name": "platformOffsetComp"
-        }
-    ],
-    "print_time": 0,
-    "sub_estimated_infos": [],
-    "volume": 1.0,
-    "weight": 1.1
-}
-"""#
-    static let resins = #"""
 {
     "version": "3",
     "machine_type": {
@@ -5772,6 +5701,4 @@ enum PhotonP1Data {
             "machine_exposure_ton": 0.4000000059604645
         }
     }
-}
-"""#
 }

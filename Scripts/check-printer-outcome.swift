@@ -52,7 +52,13 @@ MainActor.assumeIsolated {
 """#
 let stub = """
 enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
-enum PrinterModel: String, Codable { case photonP1, saturn4Ultra16K }
+struct PrinterModel: Codable, Equatable {
+    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, none }
+    var connection: Kind; var hasCamera = true; var hasLight = true
+    var canSend: Bool { connection == .anycubicLAN }
+    static let fallback = PrinterModel(connection: .anycubicLAN), photonP1 = fallback
+    static let saturn4Ultra16K = PrinterModel(connection: .elegooSDCP, hasCamera: false, hasLight: false)
+}
 struct PrinterConfig: Codable, Identifiable, Equatable { var id = UUID(); var model: PrinterModel; var name: String; var host: String }
 enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
 enum PrinterStatusPopover { static func duration(_ t: Double) -> String { "" } }

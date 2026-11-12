@@ -49,11 +49,4 @@ final class CustomResinTests: XCTestCase {
         let job = PP1Writer.Job(modelName: "m", layers: [], preview: [], material: ElegooResins.saturn4Ultra16K[0])
         XCTAssertThrowsError(try PrinterProfile.photonP1.write(job))
     }
-
-    func testOlderSavedResinsAreP1Resins() throws {
-        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(ElegooResins.saturn4Ultra16K[0])) as? [String: Any])
-        json["printer"] = nil; json["transitionLayers"] = nil; json["baseID"] = nil
-        let decoded = try JSONDecoder().decode(MaterialProfile.self, from: JSONSerialization.data(withJSONObject: json))
-        XCTAssertEqual(decoded.printer, MaterialProfile.photonP1); XCTAssertEqual(decoded.transitionLayers, 0)
-    }
 }

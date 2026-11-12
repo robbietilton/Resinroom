@@ -17,7 +17,8 @@ struct CustomResinSheet: View {
     @State private var problem: String?
     @State private var confirmDelete = false
 
-    private var isSaturn: Bool { workspace.printerKey == MaterialProfile.saturn4Ultra16K }
+    /// Elegoo .goo printers step through transition layers and have no Workshop preset to start from.
+    private var isGoo: Bool { (try? workspace.printerProfile)?.definition.file.format == .elegooGoo }
     /// P1 resins start from a factory preset, which supplies the lift and other motion settings.
     private var bases: [MaterialProfile] { workspace.materials.filter { !$0.isCustom } }
 
@@ -27,7 +28,7 @@ struct CustomResinSheet: View {
             Text("For the \(workspace.printerKey). Settings are on the bottle or the resin maker’s site, or copy them from a print file.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-            if !isSaturn {
+            if !isGoo {
                 Picker("Starts from", selection: $baseID) {
                     ForEach(bases) { Text($0.label).tag($0.id) }
                 }
@@ -38,7 +39,7 @@ struct CustomResinSheet: View {
                 field("Normal exposure", DragNumberField(value: $exposure, label: "Normal exposure", unit: "s", range: 0.1...60, step: 0.1, width: 140))
                 field("Bottom exposure", DragNumberField(value: $bottomExposure, label: "Bottom exposure", unit: "s", range: 1...200, step: 1, width: 140))
                 field("Bottom layers", DragNumberField(value: $bottomLayers, label: "Bottom layers", unit: "", range: 1...50, step: 1, width: 140))
-                if isSaturn {
+                if isGoo {
                     field("Transition layers", DragNumberField(value: $transitionLayers, label: "Transition layers", unit: "", range: 0...30, step: 1, width: 140))
                         .help("Layers after the bottom ones that step evenly down to the normal exposure.")
                 }
@@ -57,7 +58,7 @@ struct CustomResinSheet: View {
                         } message: { Text("Plates using it go back to no resin.") }
                 }
                 DialogActionButton(title: "Save", kind: .primary, action: save).keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (!isSaturn && baseID.isEmpty))
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (!isGoo && baseID.isEmpty))
             }
         }
         .padding(28).frame(width: 460)
@@ -67,11 +68,10 @@ struct CustomResinSheet: View {
             if let start {
                 layerHeight = start.layerHeight; exposure = start.exposure; bottomExposure = start.bottomExposure
                 bottomLayers = Double(start.bottomLayers); transitionLayers = Double(start.transitionLayers)
-            } else if isSaturn {
-                let s = GooWriter.Settings()
+            } else if isGoo, case .goo(_, let s)? = (try? workspace.printerProfile)?.format {
                 transitionLayers = Double(s.transitionLayers)
             }
-            let defaultBase = editing?.baseID ?? workspace.material.map { $0.baseID ?? $0.id } ?? PrinterProfile.photonP1.activeResin
+            let defaultBase = editing?.baseID ?? workspace.material.map { $0.baseID ?? $0.id } ?? (try? workspace.printerProfile)?.activeResin
             baseID = bases.first { $0.id == defaultBase }?.id ?? bases.first?.id ?? ""
         }
     }
@@ -86,7 +86,7 @@ struct CustomResinSheet: View {
 
     private func copyFromFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = ["goo", "pp1"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = Set(PrinterDefinition.all.map(\.file.extension)).sorted().compactMap { UTType(filenameExtension: $0) }
         panel.message = "Choose a print file exported for the \(workspace.printerKey) with the resin you want."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
@@ -102,12 +102,12 @@ struct CustomResinSheet: View {
     }
 
     private func save() {
-        let base = isSaturn ? nil : bases.first { $0.id == baseID }
+        let base = isGoo ? nil : bases.first { $0.id == baseID }
         let resin = MaterialProfile.custom(id: editing?.id ?? "custom:" + UUID().uuidString,
                                            name: name.trimmingCharacters(in: .whitespaces), printer: workspace.printerKey,
                                            layerHeight: layerHeight, exposure: exposure, bottomExposure: bottomExposure,
                                            bottomLayers: Int(bottomLayers.rounded()),
-                                           transitionLayers: isSaturn ? Int(transitionLayers.rounded()) : 0, base: base)
+                                           transitionLayers: isGoo ? Int(transitionLayers.rounded()) : 0, base: base)
         do { _ = try PP1Writer.LayerSettings(preset: resin) } catch { problem = error.localizedDescription; return }
         workspace.saveCustomResin(resin); dismiss()
     }

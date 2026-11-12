@@ -507,7 +507,7 @@ struct WorkspaceView: View {
     /// Send goes straight to the printer (not a saved file), so the sheet offers its print options.
     private var sendsToPrinter: Bool { workspace.exportIsSend && printers.link.canSend }
 
-    private static let printOptionsKey = "printOptions.photonP1"
+    private static let printOptionsKey = "printOptions.photonP1" // Anycubic LAN start options; the name predates other printers.
     private static var savedPrintOptions: AnycubicLAN.PrintOptions {
         UserDefaults.standard.data(forKey: printOptionsKey).flatMap { try? JSONDecoder().decode(AnycubicLAN.PrintOptions.self, from: $0) }
             ?? AnycubicLAN.PrintOptions()
@@ -1719,7 +1719,7 @@ struct HeaderMaterialControl: View {
                     LabeledContent("Film", value: profile.film)
                 }
                 Text(profile.isCustom ? "Custom resin, kept on this Mac" + (profile.baseID.map { " · starts from \($0.split(separator: "@").dropFirst().joined(separator: " "))" } ?? "")
-                     : profile.id.hasPrefix("elegoo:") ? profile.sourceVersion + " Source: " + ElegooResins.source + "."
+                     : profile.id.hasPrefix("elegoo:") ? profile.sourceVersion + " Source: " + (PrinterDefinition.named(profile.printer)?.resins.source ?? "the maker") + "."
                      : "Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
                 Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -2258,7 +2258,7 @@ struct HeaderPrinterControl: View {
     /// Name over status, like the mock. On the connected P1 the camera button sits inside the selected row's highlight.
     private func printerRow(_ config: PrinterConfig, height: CGFloat) -> some View {
         let selected = config.id == store.selectedID
-        let camera = selected && config.model == .photonP1 && printer.phase == .online
+        let camera = selected && config.model.hasCamera && printer.phase == .online
         return Button {
             isOpen = false
             // Picking a printer connects to it; the header button shows "Connecting…" meanwhile.
@@ -2343,17 +2343,20 @@ struct PrinterSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("On the printer").font(.headline)
-                    switch model {
-                    case .photonP1:
+                    switch model.connection {
+                    case .anycubicLAN:
                         Text("Open Settings → Network and turn on **LAN Mode**. Its IP address is shown there.")
                             .fixedSize(horizontal: false, vertical: true)
                         Text("LAN Mode stops the Anycubic cloud app from reaching the printer until you turn it off again.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    case .saturn4Ultra16K:
+                    case .elegooSDCP:
                         Text("Nothing to change. It just needs to be on the same Wi-Fi as this Mac.")
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("Export makes .goo files for it. Sending prints over Wi-Fi isn’t available yet.")
+                        Text("Export makes .\(model.definition.file.extension) files for it. Sending prints over Wi-Fi isn’t available yet.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    case .none:
+                        Text("Nothing to change. Export makes .\(model.definition.file.extension) files to copy to it on a USB drive.")
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 TextField("Name", text: $name).textFieldStyle(.roundedBorder)

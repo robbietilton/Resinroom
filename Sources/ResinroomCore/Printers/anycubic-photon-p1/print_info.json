@@ -1,0 +1,26 @@
+{
+    "cost": 0.0,
+    "currency": "$",
+    "model_layers_count": 0,
+    "options_infos": [
+        {
+            "calced_time": 0.0,
+            "enabled": true,
+            "name": "dynamicRelease"
+        },
+        {
+            "calced_time": 0.0,
+            "enabled": true,
+            "name": "offLightCompensation"
+        },
+        {
+            "calced_time": 0.0,
+            "enabled": true,
+            "name": "platformOffsetComp"
+        }
+    ],
+    "print_time": 0,
+    "sub_estimated_infos": [],
+    "volume": 1.0,
+    "weight": 1.1
+}

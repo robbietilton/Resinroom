@@ -57,9 +57,17 @@ final class PrinterDiscovery: ObservableObject {
         return printer
     }
 
+    /// The Anycubic model whose discovery name the printer's reported model name contains; the longest match wins, so
+    /// "Photon P1 Max" isn't taken for "Photon P1".
+    nonisolated static func anycubicModel(_ name: String) -> PrinterModel? {
+        PrinterModel.allCases.filter { $0.connection == .anycubicLAN }
+            .compactMap { model in model.definition.connection.discovery.flatMap { name.localizedCaseInsensitiveContains($0) ? (model, $0.count) : nil } }
+            .max { $0.1 < $1.1 }?.0
+    }
+
     private static func describe(_ printer: ElegooSDCP.Printer) -> Found {
         let key = printer.machine.lowercased().filter { $0.isLetter || $0.isNumber }
-        let model: PrinterModel? = key.contains("saturn4ultra16k") ? .saturn4Ultra16K : nil
+        let model = PrinterModel.allCases.first { $0.connection == .elegooSDCP && $0.definition.connection.discovery.map(key.contains) == true }
         let name = printer.machine.isEmpty ? (printer.name.isEmpty ? "Elegoo printer" : printer.name) : printer.machine
         return Found(host: printer.host, model: model, name: name, note: model == nil ? "Not supported yet" : nil)
     }
@@ -123,8 +131,8 @@ final class PrinterDiscovery: ObservableObject {
                     let data: Data
                     do { data = try await session.data(from: url).0 } catch { return .failed(describe(error)) }
                     guard let info = try? JSONDecoder().decode(AnycubicLAN.Info.self, from: data),
-                          let name = info.modelName, name.localizedCaseInsensitiveContains("Photon P1") else { return .other }
-                    return .printer(Found(host: host, model: .photonP1, name: name,
+                          let name = info.modelName, let model = Self.anycubicModel(name) else { return .other }
+                    return .printer(Found(host: host, model: model, name: name,
                                           note: info.isLANMode ? nil : "Turn on LAN Mode on the printer to connect"))
                 }
             }

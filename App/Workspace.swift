@@ -72,7 +72,6 @@ final class Workspace: ObservableObject {
     func clearResinForDebug() { material = nil }
     @Published var isLoadingMaterials = false
     @Published var materialLibraryError: String?
-    private var attemptedMaterialLoad = false
     @Published var material: MaterialProfile? { didSet { plateRevision = UUID(); scheduleSupportPlan() } }
     /// Bumped to open the header's resin picker, from Send when no resin is chosen.
     @Published var resinPickerRequest = 0
@@ -444,9 +443,13 @@ final class Workspace: ObservableObject {
     }
     /// The selected printer's model (nil: none). The resin list and export follow it.
     @Published private(set) var printerModel: PrinterModel?
-    private var p1Materials: [MaterialProfile] = []
-    /// Resin names are kept under the printer's name (`MaterialProfile.printer`); with no printer, the P1's.
-    var printerKey: String { (printerModel ?? .photonP1).rawValue }
+    /// Each printer's built-in resins, read once (a Workshop library takes a moment), by printer name.
+    private var builtInMaterials: [String: [MaterialProfile]] = [:]
+    private var loadingMaterials: Set<String> = []
+    /// Resin names are kept under the printer's name (`MaterialProfile.printer`); with no printer, the first known one's.
+    var printerKey: String { (printerModel ?? .fallback).rawValue }
+    /// The selected printer's profile, for export.
+    var printerProfile: PrinterProfile { get throws { try PrinterProfile.of((printerModel ?? .fallback).definition) } }
 
     /// Resins made in Resinroom, for any printer. Kept on this Mac only.
     @Published private(set) var customResins: [MaterialProfile] = {
@@ -459,11 +462,10 @@ final class Workspace: ObservableObject {
     func usePrinter(_ model: PrinterModel?) {
         printerModel = model
         materialLibraryError = nil
-        if model == .saturn4Ultra16K { refreshMaterials() }
-        else if p1Materials.isEmpty { loadMaterials() } else { refreshMaterials() }
+        if builtInMaterials[printerKey] == nil { loadMaterials() } else { refreshMaterials() }
     }
     private func refreshMaterials() {
-        let builtIn = printerModel == .saturn4Ultra16K ? ElegooResins.saturn4Ultra16K : p1Materials
+        let builtIn = builtInMaterials[printerKey] ?? []
         materials = builtIn + customResins.filter { $0.printer == printerKey }
         if let material, material.printer != printerKey { self.material = nil }
         guard material == nil else { return }
@@ -488,14 +490,14 @@ final class Workspace: ObservableObject {
     private func storeCustomResins() { UserDefaults.standard.set(try? JSONEncoder().encode(customResins), forKey: "customResins") }
 
     private func loadMaterials() {
-        guard !attemptedMaterialLoad else { return }
-        attemptedMaterialLoad = true
+        let definition = (printerModel ?? .fallback).definition
+        guard loadingMaterials.insert(definition.name).inserted else { return }
         isLoadingMaterials = true
         Task {
-            defer { isLoadingMaterials = false }
+            defer { loadingMaterials.remove(definition.name); isLoadingMaterials = !loadingMaterials.isEmpty }
             do {
-                p1Materials = try await Task.detached(priority: .userInitiated) {
-                    try PrinterProfile.photonP1.materials(version: "4.2.1, built in")
+                builtInMaterials[definition.name] = try await Task.detached(priority: .userInitiated) {
+                    try PrinterProfile.of(definition).materials()
                 }.value
                 refreshMaterials()
             } catch { materialLibraryError = "Could not read material profiles: " + error.localizedDescription }
@@ -786,16 +788,6 @@ final class Workspace: ObservableObject {
     private var exportCancel: CancelFlag?
     private var exportPercent = -1
 
-    /// Reads a printer profile from a Photon Workshop print file. Not in the menus: it's for adding
-    /// built-in printers during development (see `PrinterProfile.photonP1`), not for users.
-    func chooseTemplate() -> PrinterProfile? {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
-        panel.message = "Choose a print file exported by Photon Workshop."
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        do { return try PrinterProfile(template: PP1File(url: url)) }
-        catch { errorMessage = "That print file can’t be read: \(error.localizedDescription)"; return nil }
-    }
-
     /// Asks Prepare to check the plate before exporting; it shows the check sheet only when there's something to see.
     @Published private(set) var exportRequest = 0
     /// The Send button's route to the same check, so the dialog can say "send".
@@ -816,7 +808,8 @@ final class Workspace: ObservableObject {
     /// file goes to the printer and starts instead of being saved (the check dialog already confirmed it).
     func exportPrint(printer: String? = nil, send: SendPrint? = nil) {
         guard busyMessage == nil, !visibleObjects.isEmpty else { return }
-        let profile: PrinterProfile = printerModel == .saturn4Ultra16K ? .saturn4Ultra16K : .photonP1
+        let profile: PrinterProfile
+        do { profile = try printerProfile } catch { errorMessage = error.localizedDescription; return }
         let chosen = material
         let settings: PP1Writer.LayerSettings?
         do { settings = try chosen.map(PP1Writer.LayerSettings.init(preset:)) } catch { errorMessage = error.localizedDescription; return }

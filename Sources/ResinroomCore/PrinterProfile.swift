@@ -1,39 +1,53 @@
 import Foundation
 
 /// What export needs to know about a printer: its screen, its resin presets and the Workshop file parts
-/// that are copied into every print. Built-in profiles ship with the app; nothing here is user-specific.
+/// that are copied into every print. Made from a `PrinterDefinition`; nothing here is user-specific.
 public struct PrinterProfile: Sendable {
     /// Which print file this printer takes.
     public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings) }
     public let format: Format
+    public let definition: PrinterDefinition
     /// The printer name resins are kept under (`MaterialProfile.printer`).
-    public var printerKey: String { if case .goo = format { return MaterialProfile.saturn4Ultra16K }; return MaterialProfile.photonP1 }
-    public var fileExtension: String { if case .goo = format { return "goo" }; return "pp1" }
+    public var printerKey: String { definition.name }
+    public var fileExtension: String { definition.file.extension }
     public let machine: PP1File.Machine
     /// Layer settings used when no resin is chosen: layer i uses entry i, then the last entry.
     public let layers: [PP1File.Layer]
     public let activeResin: String?
     private let entries: [String: Data]
 
-    /// The Anycubic Photon P1, from a Photon Workshop 4.2.1 export.
-    public static let photonP1: PrinterProfile = {
-        do {
-            let entries = ["anycubic_photon_resins.pwsp": Data(PhotonP1Data.resins.utf8),
-                           "software_info.conf": Data(PhotonP1Data.softwareInfo.utf8),
-                           "lcd_function.json": Data(PhotonP1Data.lcdFunction.utf8),
-                           "print_info.json": Data(PhotonP1Data.printInfo.utf8),
-                           "scene.slice": Data(base64Encoded: PhotonP1Data.sceneHeader) ?? Data()]
-            return try PrinterProfile(entries: entries, layers: nil)
-        } catch { fatalError("The built-in Photon P1 profile is unreadable: \(error)") }
-    }()
+    /// The profile for a printer, read once and kept.
+    public static func of(_ definition: PrinterDefinition) throws -> PrinterProfile {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let profile = cache[definition] { return profile }
+        let profile = try PrinterProfile(definition)
+        cache[definition] = profile
+        return profile
+    }
+    /// The profile for the printer with this name (`PrinterDefinition.name`).
+    public static func named(_ name: String) throws -> PrinterProfile {
+        guard let definition = PrinterDefinition.named(name) else { throw ModelError.invalid("Resinroom doesn’t know the \(name).") }
+        return try of(definition)
+    }
+    nonisolated(unsafe) private static var cache: [PrinterDefinition: PrinterProfile] = [:]
+    private static let cacheLock = NSLock()
 
-    /// The Elegoo Saturn 4 Ultra 16K, with CHITUBOX's default exposure. It has no resin presets yet.
-    public static let saturn4Ultra16K: PrinterProfile = {
-        let printer = GooWriter.Printer.saturn4Ultra16K, settings = GooWriter.Settings()
-        return PrinterProfile(goo: printer, settings: settings)
-    }()
+    init(_ definition: PrinterDefinition) throws {
+        switch definition.file.format {
+        case .anycubicPP1:
+            var entries: [String: Data] = [:]
+            for name in definition.file.template ?? [] { entries[name] = try definition.data(name) }
+            try self.init(definition: definition, entries: entries, layers: nil)
+        case .elegooGoo:
+            guard let printer = definition.file.goo, let settings = definition.file.defaults else {
+                throw ModelError.invalid("\(definition.name): its print file settings are incomplete.")
+            }
+            self.init(definition: definition, goo: printer, settings: settings)
+        }
+    }
 
-    init(goo printer: GooWriter.Printer, settings: GooWriter.Settings) {
+    init(definition: PrinterDefinition, goo printer: GooWriter.Printer, settings: GooWriter.Settings) {
+        self.definition = definition
         format = .goo(printer, settings); machine = printer.machine; activeResin = nil; entries = [:]
         layers = (0...(settings.bottomLayers + settings.transitionLayers)).map {
             PP1File.Layer(index: $0, height: Double($0) * settings.thickness, thickness: settings.thickness,
@@ -41,22 +55,23 @@ public struct PrinterProfile: Sendable {
         }
     }
 
-    /// Copies a Workshop print file's printer parts and its layer table. For adding printers.
-    public init(template: PP1File) throws {
+    /// Copies a Workshop print file's printer parts and its layer table, for the printer it was made for.
+    public init(template: PP1File, definition: PrinterDefinition) throws {
         var entries: [String: Data] = [:]
         for name in Self.copied where template.entryNames.contains(name) { entries[name] = try template.entry(name) }
-        try self.init(entries: entries, layers: template.layers)
+        try self.init(definition: definition, entries: entries, layers: template.layers)
     }
 
     /// With no layer table, the profile's active resin preset sets one.
-    init(entries: [String: Data], layers: [PP1File.Layer]?) throws {
+    init(definition: PrinterDefinition, entries: [String: Data], layers: [PP1File.Layer]?) throws {
         struct Profile: Decodable {
             struct Extern: Decodable { let active_resins: [String]? }
             let machine_type: PP1File.Machine
             let machine_extern: Extern?
         }
-        guard let resins = entries["anycubic_photon_resins.pwsp"] else { throw ModelError.invalid("The printer profile has no resin list.") }
+        guard let resins = entries[definition.resins.file] else { throw ModelError.invalid("The printer profile has no resin list.") }
         let profile = try JSONDecoder().decode(Profile.self, from: resins)
+        self.definition = definition
         format = .pp1
         machine = profile.machine_type
         let active = profile.machine_extern?.active_resins?.first
@@ -65,7 +80,8 @@ public struct PrinterProfile: Sendable {
         if let layers, !layers.isEmpty {
             self.layers = layers
         } else {
-            guard let preset = try WorkshopProfiles.read(resins, version: "").first(where: { $0.id == active }) else {
+            guard let preset = try WorkshopProfiles.read(resins, version: "", printer: definition.name, suffix: definition.file.extension)
+                .first(where: { $0.id == active }) else {
                 throw ModelError.invalid("The printer profile's default resin isn't in its resin list.")
             }
             let s = try PP1Writer.LayerSettings(preset: preset)
@@ -85,10 +101,16 @@ public struct PrinterProfile: Sendable {
     }
     public var entryNames: [String] { Array(entries.keys) }
 
-    /// The resin presets this printer comes with: Anycubic's for the P1, Elegoo's for the Saturn. Custom resins add to these.
-    public func materials(version: String) throws -> [MaterialProfile] {
-        guard case .pp1 = format else { return ElegooResins.saturn4Ultra16K }
-        return try WorkshopProfiles.read(entry("anycubic_photon_resins.pwsp"), version: version)
+    /// The resin presets this printer comes with, from its definition. Custom resins add to these.
+    public func materials() throws -> [MaterialProfile] {
+        switch definition.resins.format {
+        case .photonWorkshop:
+            return try WorkshopProfiles.read(entry(definition.resins.file), version: definition.resins.source,
+                                             printer: definition.name, suffix: definition.file.extension)
+        case .rangeTable:
+            guard case .goo(_, let settings) = format else { throw ModelError.invalid("\(definition.name): a resin table needs Elegoo defaults.") }
+            return try ResinTable.read(definition.data(definition.resins.file), printer: definition.name, defaults: settings)
+        }
     }
 
     /// Writes this printer's kind of print file.
@@ -119,10 +141,13 @@ public struct PrintFileSettings: Sendable, Equatable {
     public let bottomLayers: Int, transitionLayers: Int
 
     public static func read(_ url: URL) throws -> PrintFileSettings {
-        switch url.pathExtension.lowercased() {
-        case "goo": return try goo(Data(contentsOf: url, options: .mappedIfSafe))
-        case "pp1": return try pp1(PP1File(url: url))
-        default: throw ModelError.invalid("Choose a .goo or .pp1 print file.")
+        let ext = url.pathExtension.lowercased()
+        switch PrinterDefinition.all.first(where: { $0.file.extension == ext })?.file.format {
+        case .elegooGoo: return try goo(Data(contentsOf: url, options: .mappedIfSafe))
+        case .anycubicPP1: return try pp1(PP1File(url: url))
+        case nil:
+            let kinds = Set(PrinterDefinition.all.map { "." + $0.file.extension }).sorted().formatted(.list(type: .or))
+            throw ModelError.invalid("Choose a \(kinds) print file.")
         }
     }
 
@@ -137,7 +162,8 @@ public struct PrintFileSettings: Sendable, Equatable {
         func float(_ at: Int) -> Double { Double(Float(bitPattern: UInt32(u32(at)))) }
         let name = text(0x5C, 32), profile = text(0x9C, 32)
         let key = name.lowercased().filter { $0.isLetter || $0.isNumber }
-        return PrintFileSettings(printer: key.contains("saturn4ultra16k") ? MaterialProfile.saturn4Ultra16K : nil,
+        let printer = PrinterDefinition.all.first { $0.file.format == .elegooGoo && $0.connection.discovery.map(key.contains) == true }
+        return PrintFileSettings(printer: printer?.name,
                                  resinName: profile.isEmpty ? nil : profile,
                                  layerHeight: float(previews + 22), exposure: float(previews + 26),
                                  bottomExposure: float(previews + 59), bottomLayers: u32(previews + 63),
@@ -148,7 +174,8 @@ public struct PrintFileSettings: Sendable, Equatable {
         guard let first = file.layers.first, let last = file.layers.last else { throw ModelError.invalid("That print file has no layers.") }
         let bottom = file.layers.prefix { $0.exposure == first.exposure }.count
         let resin = file.activeResin?.split(separator: "@").dropFirst().first.map { $0.replacingOccurrences(of: "_", with: " ").capitalized }
-        return PrintFileSettings(printer: file.machine.name.contains("Photon P1") ? MaterialProfile.photonP1 : nil, resinName: resin,
+        let printer = PrinterDefinition.all.first { $0.file.format == .anycubicPP1 && $0.name == file.machine.name }
+        return PrintFileSettings(printer: printer?.name, resinName: resin,
                                  layerHeight: last.thickness, exposure: last.exposure, bottomExposure: first.exposure,
                                  bottomLayers: bottom, transitionLayers: 0)
     }

@@ -8,7 +8,8 @@ import ResinroomCore
 /// Both re-read and verify every written layer.
 /// `supports <output.pp1> <model.stl|obj>` adds Resinroom's own supports and a pad.
 let arguments = Array(CommandLine.arguments.dropFirst())
-let printer = PrinterProfile.photonP1
+guard let anycubic = PrinterDefinition.all.first(where: { $0.file.format == .anycubicPP1 }),
+      let printer = try? PrinterProfile.of(anycubic) else { print("error: no Anycubic printer definition"); exit(1) }
 if arguments.first == "supports", arguments.count == 3 {
     do {
         let started = Date()
@@ -37,7 +38,7 @@ if arguments.first == "slice", (3...5).contains(arguments.count) {
         let unit: ImportUnit = ["cm": .centimeters, "in": .inches][arguments.count >= 4 ? arguments[3] : "mm"] ?? .millimeters
         var material: MaterialProfile?
         if arguments.count == 5 {
-            material = try printer.materials(version: "built-in").first { $0.id == arguments[4] }
+            material = try printer.materials().first { $0.id == arguments[4] }
             guard material != nil else { throw ModelError.invalid("Preset \(arguments[4]) is not in the printer profile.") }
         }
         let model = URL(fileURLWithPath: arguments[2])

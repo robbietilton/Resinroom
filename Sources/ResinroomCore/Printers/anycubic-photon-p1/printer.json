@@ -1,0 +1,32 @@
+{
+  "name": "Anycubic Photon P1",
+  "shortName": "Photon P1",
+  "details": "Single vat · 14K mono LCD · 223 × 126 × 230 mm",
+  "plate": [
+    223,
+    126,
+    230
+  ],
+  "file": {
+    "format": "anycubic-pp1",
+    "extension": "pp1",
+    "template": [
+      "anycubic_photon_resins.pwsp",
+      "software_info.conf",
+      "lcd_function.json",
+      "print_info.json",
+      "scene.slice"
+    ]
+  },
+  "resins": {
+    "format": "photon-workshop",
+    "file": "anycubic_photon_resins.pwsp",
+    "source": "4.2.1, built in"
+  },
+  "connection": {
+    "kind": "anycubic-lan",
+    "discovery": "Photon P1",
+    "camera": true,
+    "light": true
+  }
+}

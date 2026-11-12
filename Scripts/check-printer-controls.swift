@@ -128,7 +128,13 @@ let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinr
 defer { try? FileManager.default.removeItem(at:file) }
 let stub = """
 enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
-enum PrinterModel { case photonP1, saturn4Ultra16K }
+struct PrinterModel: Codable, Equatable {
+    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, none }
+    var connection: Kind; var hasCamera = true; var hasLight = true
+    var canSend: Bool { connection == .anycubicLAN }
+    static let fallback = PrinterModel(connection: .anycubicLAN), photonP1 = fallback
+    static let saturn4Ultra16K = PrinterModel(connection: .elegooSDCP, hasCamera: false, hasLight: false)
+}
 enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
 
 """
