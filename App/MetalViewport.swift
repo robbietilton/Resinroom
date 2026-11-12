@@ -17,6 +17,11 @@ struct MetalViewport: NSViewRepresentable {
     @AppStorage("test.light.fill") private var lightFill = -1.0
     @AppStorage("test.light.shine") private var lightShine = -1.0
     @AppStorage("test.light.width") private var lightWidth = -1.0
+    @AppStorage("test.light.top") private var lightTop = ""
+    @AppStorage("test.light.bottom") private var lightBottom = ""
+    @AppStorage("test.light.plate") private var lightPlate = ""
+    @AppStorage("test.light.grid") private var lightGrid = ""
+    @AppStorage("test.light.warning") private var lightWarning = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -65,6 +70,15 @@ struct MetalViewport: NSViewRepresentable {
                     exposure: Float(lightExposure < 0 ? 1 : lightExposure), fill: Float(lightFill < 0 ? 1 : lightFill),
                     shine: Float(lightShine < 0 ? 2 : lightShine), width: Float(lightWidth < 0 ? 1.8 : lightWidth))
         if view.renderer?.lightTest != tuning { view.renderer?.lightTest = tuning; view.needsDisplay = true }
+        var palette: [String: SIMD4<Float>] = [:]
+        if colorScheme == .light {
+            for (key, hex) in [("top", lightTop), ("bottom", lightBottom), ("plate", lightPlate), ("grid", lightGrid)] {
+                if let c = TestColor.rgb(hex) { palette[key] = AppTheme.linearAccent(c) }
+            }
+        }
+        if AppTheme.lightPaletteTest != palette { AppTheme.lightPaletteTest = palette; view.needsDisplay = true }
+        let warning = TestColor.rgb(lightWarning).map { NSColor(srgbRed: CGFloat($0.x), green: CGFloat($0.y), blue: CGFloat($0.z), alpha: 1) }
+        if AppTheme.lightWarningTest != warning { AppTheme.lightWarningTest = warning; view.issueOverlay.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,

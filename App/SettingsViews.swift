@@ -151,10 +151,15 @@ struct AppearanceSettingsView: View {
     @AppStorage("test.light.fill") private var lightFill = -1.0
     @AppStorage("test.light.shine") private var lightShine = -1.0
     @AppStorage("test.light.width") private var lightWidth = -1.0
+    @AppStorage("test.light.top") private var lightTop = ""
+    @AppStorage("test.light.bottom") private var lightBottom = ""
+    @AppStorage("test.light.plate") private var lightPlate = ""
+    @AppStorage("test.light.grid") private var lightGrid = ""
+    @AppStorage("test.light.warning") private var lightWarning = ""
 
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        ScrollView { VStack(alignment: .leading, spacing: 16) {
             Text("Appearance").interfaceFont(20, weight: .semibold)
             SettingsSection(title: "Color mode") {
                 HStack(alignment: .top, spacing: 10) {
@@ -169,18 +174,31 @@ struct AppearanceSettingsView: View {
             // TEMP: tuning Light mode's 3D view. Only takes effect in Light mode.
             SettingsSection(title: "Test Light mode viewport") {
                 HStack(spacing: 16) {
-                    colorWell("Part", $lightPart, fallback: "C9C9C9")
+                    colorWell("Part", $lightPart, fallback: "D9D9D9")
                     colorWell("Selected part", $lightSelected, fallback: "BFD9FF")
                 }
-                lightSlider("Exposure", $lightExposure, built: 1, range: 0.5...1.8)
+                HStack(spacing: 16) {
+                    colorWell("Background top", $lightTop, fallback: "F5F5F5")
+                    colorWell("Bottom", $lightBottom, fallback: "D6D6D6")
+                }
+                HStack(spacing: 16) {
+                    colorWell("Plate", $lightPlate, fallback: "C7C7C7")
+                    colorWell("Grid", $lightGrid, fallback: "969696")
+                }
+                colorWell("Warning", $lightWarning, fallback: "8F6200")
+                lightSlider("Exposure", $lightExposure, built: 1, range: 0.5...3)
                 lightSlider("Fill light", $lightFill, built: 1, range: 0...3)
                 lightSlider("Shine", $lightShine, built: 2, range: 0...6)
                 lightSlider("Highlight width", $lightWidth, built: 1.8, range: 1...5)
-                Button("Reset") { lightPart = ""; lightSelected = ""; lightExposure = -1; lightFill = -1; lightShine = -1; lightWidth = -1 }
+                Button("Reset") {
+                    lightPart = ""; lightSelected = ""; lightExposure = -1; lightFill = -1; lightShine = -1; lightWidth = -1
+                    lightTop = ""; lightBottom = ""; lightPlate = ""; lightGrid = ""; lightWarning = ""
+                }
             }
         }
         .interfaceFont(12)
         .padding(24)
+        .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
     }

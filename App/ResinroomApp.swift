@@ -125,6 +125,10 @@ enum AppTheme {
     /// The plate's FRONT label and edge mark: a neutral a step stronger than the grid, or nil in NERV (its yellow).
     static var plateFrontLinear: SIMD4<Float>? { viewportPalette["front"] }
     static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
+    /// TEMP: Light mode viewport colours under test (top, bottom, plate, grid), from Settings › Appearance.
+    nonisolated(unsafe) static var lightPaletteTest: [String: SIMD4<Float>] = [:]
+    /// TEMP: Light mode warning colour under test.
+    nonisolated(unsafe) static var lightWarningTest: NSColor?
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
@@ -142,8 +146,8 @@ enum AppTheme {
                     "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
                     // A selected part: soft blue (#BFD9FF), the outline's hue made light, so fill, outline and drag box match.
                     "selectedPart": rgb(0.749,0.851,1.0),
-                    // Parts: a light grey (#C9C9C9), so they sit lightly on the pale plate and warning dots read on them.
-                    "part": rgb(0.788,0.788,0.788)]
+                    // Parts: a light grey (#D9D9D9), so they sit lightly on the pale plate and warning dots read on them.
+                    "part": rgb(0.851,0.851,0.851)]
         case .nerv:
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
@@ -202,7 +206,8 @@ enum AppTheme {
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
     static let warningNS = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(srgbRed: 0x8F / 255, green: 0x62 / 255, blue: 0, alpha: 1) // #8F6200: reads on white and the selected row.
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow
+            : lightWarningTest ?? NSColor(srgbRed: 0x8F / 255, green: 0x62 / 255, blue: 0, alpha: 1) // #8F6200: reads on white and the selected row.
     }
     static let warning = Color(nsColor: warningNS)
     static let subtleSurface = Color.primary.opacity(0.08)
