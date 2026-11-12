@@ -2461,3 +2461,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Layer bar kept blinking its warning mark on show: it reads the layer count from the slice, which is nil while re-slicing, so the count dropped to 0 and the bar hid its marks and handle. It keeps the last count while the plate is re-slicing.
 
 - 2026-11-11 (Claude): Objects panel rows: the triangle count became the part's placed size ("20 × 20 × 10 mm"), and "Supports: Light" became the tools that are on, supports always first: "Supports · Hollow · Holes", or a dimmed "No supports" leading the rest. Off-plate parts still say "Off the plate".
+
+- 2026-11-11 (Claude): Object rows have one detail line: "Supports" or dimmed "No supports", then small icons for hollowed (circle.dashed) and drain holes (smallcircle.filled.circle) with tooltips, and the compact size ("42×38×90") on the right, dropped if the row is too narrow. The issue badge lost its resting fill (triangle and count in the status colour; a light fill on hover/open).

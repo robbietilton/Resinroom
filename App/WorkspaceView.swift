@@ -1079,20 +1079,27 @@ struct WorkspaceView: View {
 
     /// How many issues a part has: red if any is an error, amber otherwise. Hover lists them; each click goes to the
     /// next one, starting from the first.
-    /// Width × depth × height as placed, in mm.
+    /// Width × depth × height as placed, in mm, compact for the row's right edge: "42×38×90".
     static func sizeText(_ object: SceneObject) -> String {
         let size = object.worldBounds.size
-        let mm = [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(0...1))) }
-        return mm.joined(separator: " × ") + " mm"
+        return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(0...1))) }.joined(separator: "×")
     }
-    /// What's been done to the part, supports always first: "Supports · Hollow · Holes", or a dimmed "No supports"
-    /// leading the rest, so an unsupported part stands out when scanning the list.
-    static func toolsText(_ object: SceneObject) -> Text {
-        let supported = object.supports?.enabled == true
-        var text = supported ? Text("Supports") : Text("No supports").foregroundStyle(.tertiary)
-        if object.adjustments.hollow?.enabled == true { text = text + Text(" · Hollow") }
-        if let holes = object.adjustments.holes, holes.enabled, !holes.items.isEmpty { text = text + Text(" · Holes") }
-        return text
+    /// What's been done to the part: "Supports" or a dimmed "No supports" (so an unsupported part stands out when
+    /// scanning), then small icons for hollowed and holes. Off the plate says so instead.
+    @ViewBuilder static func toolsLabel(_ object: SceneObject) -> some View {
+        if !Workspace.isOnPlate(object) && object.isVisible {
+            Text("Off the plate")
+        } else {
+            HStack(spacing: 5) {
+                if object.supports?.enabled == true { Text("Supports") } else { Text("No supports").foregroundStyle(.tertiary) }
+                if object.adjustments.hollow?.enabled == true {
+                    Image(systemName: "circle.dashed").help("Hollowed").accessibilityLabel("Hollowed")
+                }
+                if let holes = object.adjustments.holes, holes.enabled, !holes.items.isEmpty {
+                    Image(systemName: "smallcircle.filled.circle").help("Has drain holes").accessibilityLabel("Has drain holes")
+                }
+            }
+        }
     }
 
     private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
@@ -1114,9 +1121,10 @@ struct WorkspaceView: View {
                         if !checks.isEmpty { IssuePill(checks: checks, go: focus) }
                     }
                 }
-                Text(Self.sizeText(object)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                Group {
-                    if Workspace.isOnPlate(object) || !object.isVisible { Self.toolsText(object) } else { Text("Off the plate") }
+                // One line: what's been done on the left, the size on the right. Too tight for both, the size goes.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { Self.toolsLabel(object); Spacer(minLength: 0); Text(Self.sizeText(object)).monospacedDigit() }
+                    HStack(spacing: 0) { Self.toolsLabel(object); Spacer(minLength: 0) }
                 }
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -1796,7 +1804,7 @@ private struct IssuePill: View {
             }
             .foregroundStyle(tint)
             .padding(.leading, 5).padding(.trailing, 7).padding(.vertical, 1)
-            .background(tint.opacity(hovering || isOpen ? 0.32 : 0.15), in: Capsule())
+            .background(tint.opacity(hovering || isOpen ? 0.18 : 0), in: Capsule()) // A fill only on hover, as a button.
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
