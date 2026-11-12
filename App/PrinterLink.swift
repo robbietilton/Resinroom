@@ -33,6 +33,8 @@ final class PrinterLink: ObservableObject {
         let warning: Bool
         /// False for the connection's own news (can't reach it), which is never a warning about the print.
         var aboutPrint = true
+        /// A refused or unconfirmed pause, resume or stop: worth a moment's warning, not one that lasts the whole print.
+        var expires: Date? = nil
     }
     @Published private(set) var notices: [Notice] = []
     /// The pre-print checks' latest statuses by name (see `PrinterJob.preprintChecks`), for "3 of 5" while starting.
@@ -51,10 +53,13 @@ final class PrinterLink: ObservableObject {
     var canPause: Bool { phase == .online && job.isPrinting && !job.isStarting && pendingControl == nil }
     var canResume: Bool { phase == .online && job.isPaused && pendingControl == nil }
     var canStop: Bool { phase == .online && (job.isPrinting || job.isPaused) && pendingControl == nil }
-    func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true) {
+    func notice(_ message: String,warning: Bool = false,aboutPrint: Bool = true,lasts: TimeInterval? = nil) {
         guard !message.isEmpty else { return }
-        if let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
-        notices.insert(Notice(message:String(message.prefix(500)),warning:warning,aboutPrint:aboutPrint),at:0)
+        if lasts == nil,let last = notices.first,last.message == message,Date().timeIntervalSince(last.date) < 30 { return }
+        notices.insert(Notice(message:String(message.prefix(500)),warning:warning,aboutPrint:aboutPrint,
+                              expires:lasts.map { Date().addingTimeInterval($0) }),at:0)
+        // Redraw when it lapses, even if the printer has gone quiet (paused).
+        if let lasts { DispatchQueue.main.asyncAfter(deadline:.now()+lasts+0.1) { [weak self] in self?.objectWillChange.send() } }
         if notices.count > 50 { notices.removeLast(notices.count-50) }
     }
     func refreshPrint() {
@@ -98,7 +103,7 @@ final class PrinterLink: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
             guard let self,self.controlRevision == revision,self.pendingControl != nil else { return }
             self.queuedControl = nil; self.pendingControl = nil
-            self.notice("Printer did not confirm the request. Check its status before trying again.",warning:true)
+            self.notice("Printer did not confirm the request. Check its status before trying again.",warning:true,lasts:30)
         }
     }
     /// Switches the printer's light; the button follows the printer's answer.
@@ -461,7 +466,10 @@ final class PrinterLink: ObservableObject {
                 }
                 // Camera reports other than a failed start are stream housekeeping, not problems.
                 if report.type == "video", report.action != "startCapture" { return }
-                notice(message ?? "Printer reported code \(code)",warning:true)
+                if report.type == "print", let action = report.action, ["pause","resume","stop"].contains(action) {
+                    // Usually a second click while the printer is still busy with the first. It carries on as before.
+                    notice(message ?? "\(action.capitalized) didn't go through (code \(code)). Try again in a moment.",warning:true,lasts:20)
+                } else { notice(message ?? "Printer reported code \(code)",warning:true) }
                 if report.type == "video" { cameraError = message ?? "Camera request failed." }
                 if report.type == "print",pendingControl != nil { queuedControl = nil; pendingControl = nil; controlRevision = UUID() }
                 return

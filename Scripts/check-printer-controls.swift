@@ -92,7 +92,7 @@ MainActor.assumeIsolated {
         let offline = ready(); offline.phase = .off; offline.control(.stop)
         precondition(offline.sent.isEmpty)
         let rejected = ready(); rejected.control(.pause); try report(rejected,"a.pp1","printing",code:500)
-        precondition(rejected.pendingControl == nil && rejected.notices.first!.warning)
+        precondition(rejected.pendingControl == nil && rejected.notices.first!.warning && rejected.notices.first!.expires != nil,"A refused pause warns briefly")
         let camera = ready(); camera.setCameraEnabled(true)
         precondition(actions(camera) == ["startCapture"])
         let payload = Data(#"{"type":"video","action":"startCapture","state":"initSuccess","code":200}"#.utf8)
