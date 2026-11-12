@@ -92,7 +92,11 @@ MainActor.assumeIsolated {
         let offline = ready(); offline.phase = .off; offline.control(.stop)
         precondition(offline.sent.isEmpty)
         let rejected = ready(); rejected.control(.pause); try report(rejected,"a.pp1","printing",code:500)
-        precondition(rejected.pendingControl == nil && rejected.notices.first!.warning && rejected.notices.first!.expires != nil,"A refused pause warns briefly")
+        precondition(rejected.pendingControl == nil && rejected.notices.first!.warning)
+        // The printer's own refusal of a pause (code 102 after quick repeat clicks) warns only briefly.
+        let refused = ready(); refused.control(.pause); try report(refused,"a.pp1","printing")
+        refused.handle(.publish(topic:"test",payload:Data(#"{"type":"print","action":"pause","state":"failed","code":102,"data":{"taskid":"0"}}"#.utf8)),revision:refused.generation)
+        precondition(refused.pendingControl == nil && refused.notices.first!.expires != nil && refused.notices.first!.message.hasPrefix("Pause didn't go through"),"A refused pause warns briefly")
         let camera = ready(); camera.setCameraEnabled(true)
         precondition(actions(camera) == ["startCapture"])
         let payload = Data(#"{"type":"video","action":"startCapture","state":"initSuccess","code":200}"#.utf8)

@@ -466,7 +466,8 @@ final class PrinterLink: ObservableObject {
                 }
                 // Camera reports other than a failed start are stream housekeeping, not problems.
                 if report.type == "video", report.action != "startCapture" { return }
-                if report.type == "print", let action = report.action, ["pause","resume","stop"].contains(action) {
+                if report.type == "print", ["pause","resume","stop"].contains(report.action) {
+                    let action = report.action
                     // Usually a second click while the printer is still busy with the first. It carries on as before.
                     notice(message ?? "\(action.capitalized) didn't go through (code \(code)). Try again in a moment.",warning:true,lasts:20)
                 } else { notice(message ?? "Printer reported code \(code)",warning:true) }
