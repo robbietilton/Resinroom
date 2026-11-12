@@ -144,6 +144,7 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    @AppStorage("test.supportFresnel") private var testFresnel = 0.0 // TEMP
 
 
     var body: some View {
@@ -158,6 +159,15 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
+            }
+            // TEMP: a grazing-angle lift on supports and the pad, so the pad reads against the plate at low angles.
+            SettingsSection(title: "Test support fresnel") {
+                HStack(spacing: 10) {
+                    Slider(value: $testFresnel, in: 0...1)
+                    Text(testFresnel.formatted(.number.precision(.fractionLength(2)))).monospacedDigit().frame(width: 36, alignment: .trailing)
+                    Button("Reset") { testFresnel = 0 }
+                }
+                .frame(maxWidth: 440)
             }
         }
         .interfaceFont(12)

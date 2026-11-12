@@ -10,6 +10,7 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    @AppStorage("test.supportFresnel") private var testFresnel = 0.0 // TEMP: tried from Settings › Appearance.
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +53,7 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        if view.renderer?.supportFresnel != Float(testFresnel) { view.renderer?.supportFresnel = Float(testFresnel); view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1575,6 +1577,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
+    /// Supports' and pad's grazing-angle lift (0 = none). TEMP: tried from Settings › Appearance.
+    var supportFresnel: Float = 0
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -1846,9 +1850,10 @@ final class Renderer: NSObject, MTKViewDelegate {
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false,
-                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false) {
+                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false, fresnel: Float = 0) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             if let sliceArea { u.brush = sliceArea; u.paint.x = sliceColor ? 1 : 0 } // Cut face: where the sharp slice sits.
+            u.plate.w = fresnel
             // The plate's FRONT edge mark (mode 2) and label (mode 4): neutral in Dark and Light (colour there means "selected"),
             // the theme's yellow in NERV.
             u.accent = mode == 2 || mode == 4 ? AppTheme.plateFrontLinear ?? linearAccent : linearAccent
@@ -1992,7 +1997,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         func drawSupports(color: SIMD4<Float>) {
             for supports in supports {
                 guard let mesh = cache[supports.mesh.id] else { continue }
-                uniforms(supports.placement.matrix,color,warm: warmLight)
+                uniforms(supports.placement.matrix,color,warm: warmLight,fresnel: supportFresnel)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
@@ -2620,6 +2625,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         if (more) albedo = mix(albedo,float3(0.18,0.62,0.30),0.7);
         if (none) albedo = mix(albedo,float3(0.85,0.18,0.16),0.7);
         float3 lit = albedo*(0.11+0.72*diffuse+0.13*secondary*fillStrength)+spec*u.gridColor.w;
+        // Fresnel (supports and pad only, plate.w > 0): a slight lift at grazing angles, so the pad still reads
+        // against the plate when its top faces away from the light.
+        if (u.plate.w > 0) lit += pow(1.0-abs(dot(normal,viewDir)),3.0)*u.plate.w*0.5;
         if (u.holes.y > 0.5 && !more && !none) {
             // NERV: keep the studio light's contrast with a deeper orange ramp.
             float3 w = float3(0.2126,0.7152,0.0722);
