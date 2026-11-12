@@ -60,6 +60,7 @@ struct MetalViewport: NSViewRepresentable {
         view.refreshSupportPaint()
         view.updateCameraControls()
         view.orientationCube.warmLighting = AppTheme.isNerv
+        view.orientationCube.lightMode = colorScheme == .light && !AppTheme.isNerv
         RenderTrace.write("scene update objects=\(workspace.visibleObjects.count)")
         view.requestFrame()
     }
@@ -2657,6 +2658,9 @@ final class OrientationCubeView: NSView {
     var warmLighting = false {
         didSet { if oldValue != warmLighting { needsDisplay = true } }
     }
+    var lightMode = false {
+        didSet { if oldValue != lightMode { needsDisplay = true } }
+    }
     /// NERV: each face keeps its brightness and takes a hue from it, red when dark to yellow when bright.
     static func warm(_ color: NSColor) -> NSColor {
         guard let c = color.usingColorSpace(.sRGB) else { return color }
@@ -2719,15 +2723,17 @@ final class OrientationCubeView: NSView {
             let path = NSBezierPath()
             path.move(to: point(projection.points[0]))
             for p in projection.points.dropFirst() { path.line(to: point(p)) }; path.close()
-            let color: NSColor
+            // Lit like the parts in the view: Light mode's are bright (light grey at 1.8× exposure), so its cube is too.
+            let shade: CGFloat
             switch projection.face {
-            case .top: color = NSColor(calibratedWhite: 0.58, alpha: 1)
-            case .bottom: color = NSColor(calibratedWhite: 0.33, alpha: 1)
-            case .front: color = NSColor(calibratedWhite: 0.34, alpha: 1)
-            case .back: color = NSColor(calibratedWhite: 0.27, alpha: 1)
-            case .left: color = NSColor(calibratedWhite: 0.40, alpha: 1)
-            case .right: color = NSColor(calibratedWhite: 0.22, alpha: 1)
+            case .top: shade = lightMode ? 0.97 : 0.58
+            case .bottom: shade = lightMode ? 0.55 : 0.33
+            case .front: shade = lightMode ? 0.74 : 0.34
+            case .back: shade = lightMode ? 0.62 : 0.27
+            case .left: shade = lightMode ? 0.80 : 0.40
+            case .right: shade = lightMode ? 0.60 : 0.22
             }
+            let color = NSColor(calibratedWhite: shade, alpha: 1)
             (warmLighting ? Self.warm(color) : color).setFill(); path.fill()
             let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
             if projection.face == hovered {
@@ -2736,7 +2742,8 @@ final class OrientationCubeView: NSView {
                 inset.move(to: corners[0])
                 for corner in corners.dropFirst() { inset.line(to: corner) }
                 inset.close()
-                let highlight = NSColor(calibratedWhite: 0.65, alpha: 1)
+                // Hovered face: a step lighter in Dark; in Light, where faces are already near white, a step darker.
+                let highlight = NSColor(calibratedWhite: lightMode ? max(0.45, shade - 0.18) : 0.65, alpha: 1)
                 (warmLighting ? Self.warm(highlight) : highlight).setFill(); inset.fill()
             }
         }
