@@ -10,6 +10,7 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false // Redraws when it's toggled.
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +53,7 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        if view.buildVolumeShown != showBuildVolume { view.buildVolumeShown = showBuildVolume; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -162,6 +164,7 @@ final class ViewportView: MTKView {
             )
         }
     }
+    var buildVolumeShown = false
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
         // The drag-select box in the mode's selection colours (it used the old orange accent).
@@ -1007,7 +1010,7 @@ fileprivate final class RelativeMouseDrag {
 /// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
 @MainActor
 private final class CameraNavigationButton: NSButton {
-    enum Action: CaseIterable { case zoom, pan, focus, projection, xray, volume }
+    enum Action: CaseIterable { case zoom, pan, focus, projection, xray }
     var isProjection: Bool { navigationAction == .projection }
     private let navigationAction: Action
     private weak var viewport: ViewportView?
@@ -1032,7 +1035,6 @@ private final class CameraNavigationButton: NSButton {
         case .focus: symbol = "viewfinder"; label = "Focus selected parts (all parts if none selected)"
         case .xray: symbol = "square.stack.3d.up"; label = "Toggle X-Ray (Option Z)"
         case .projection: symbol = "square.grid.3x3"; label = "Switch to orthographic view"
-        case .volume: symbol = ViewportPreferences.showBuildVolume ? "cube.fill" : "cube"; label = "Show the printer's build volume"
         }
         image = action == .xray ? Self.xrayIcon(active:false) : (action == .projection ? Self.projectionIcon(orthographic: false) : NSImage(systemSymbolName: symbol, accessibilityDescription: label))
         symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
@@ -1086,7 +1088,6 @@ private final class CameraNavigationButton: NSButton {
 
     private func updateIconTint() {
         if navigationAction == .xray { updateXRay(enabled:viewport?.workspace?.xrayEnabled ?? false); return }
-        if navigationAction == .volume { setAccessibilityValue(ViewportPreferences.showBuildVolume ? "On" : "Off") }
         contentTintColor = AppTheme.textColor.withAlphaComponent(hovered ? 1 : 0.7)
         needsDisplay = true
     }
@@ -1178,11 +1179,6 @@ private final class CameraNavigationButton: NSButton {
             if let bounds { workspace.cameraCommand = .init(action: .frame(bounds)) }
         case .xray: workspace.xrayEnabled.toggle()
         case .projection: viewport.renderer?.camera.orthographic.toggle()
-        case .volume:
-            ViewportPreferences.showBuildVolume.toggle()
-            baseIcon = NSImage(systemSymbolName: ViewportPreferences.showBuildVolume ? "cube.fill" : "cube", accessibilityDescription: nil)?
-                .withSymbolConfiguration(symbolConfiguration!)
-            updateIconSize(); updateIconTint()
         }
         viewport.needsDisplay = true
     }
@@ -1926,7 +1922,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Opaque from above. From below, draw after the model with read-only
         // depth so the translucent sheet cannot hide the geometry behind it.
         if plateOpacity==1 { drawPlate(opacity:1) }
-        // The printer's build volume (toggle in the camera tools): a post up from each plate corner and the outline at
+        // The printer's build volume (Viewport › Show Build Volume): a post up from each plate corner and the outline at
         // its height, as thin lines the parts hide.
         if ViewportPreferences.showBuildVolume {
             let size = BuildPlate.size, x = size.x/2, y = size.y/2, z0 = -plateDrop, z1 = z0 + size.z
@@ -3034,9 +3030,7 @@ private enum RenderTrace {
 
 /// Viewport choices kept between launches.
 enum ViewportPreferences {
-    /// The build volume outline (off by default).
-    static var showBuildVolume: Bool {
-        get { UserDefaults.standard.bool(forKey: "viewport.showBuildVolume") }
-        set { UserDefaults.standard.set(newValue, forKey: "viewport.showBuildVolume") }
-    }
+    static let buildVolumeKey = "viewport.showBuildVolume"
+    /// The build volume outline (Viewport menu; off by default).
+    static var showBuildVolume: Bool { UserDefaults.standard.bool(forKey: buildVolumeKey) }
 }

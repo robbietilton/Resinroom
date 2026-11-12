@@ -489,6 +489,8 @@ struct ResinroomApp: App {
     @StateObject private var appearance = AppearanceSettings()
     @StateObject private var workspace = Workspace()
     @StateObject private var printers = PrinterStore(link: PrinterLink())
+    /// The printer's build volume outline in the 3D view: off by default, remembered.
+    @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false
     @StateObject private var preview = PrintPreview()
     var body: some Scene {
         Window("Resinroom", id: "workspace") {
@@ -549,6 +551,9 @@ struct ResinroomApp: App {
                 Button("Right") { workspace.cameraCommand = .init(action: .right) }.configuredShortcut(.cameraRight)
                 Button("Top") { workspace.cameraCommand = .init(action: .top) }.configuredShortcut(.cameraTop)
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }.configuredShortcut(.projection)
+                Divider()
+                Toggle("X-Ray", isOn: Binding(get: { workspace.xrayEnabled }, set: { workspace.xrayEnabled = $0 })).configuredShortcut(.xray)
+                Toggle("Show Build Volume", isOn: $showBuildVolume)
             }
         }
         Window("Printer camera", id: CameraWindowState.id) {

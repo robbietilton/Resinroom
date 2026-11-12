@@ -2501,3 +2501,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Dark mode slice (cut) face is orange #FF651E; picker removed.
 
 - 2026-11-12 (Claude): Too-tall parts (top, supports included, above the build height) now read "Too tall · Exceeds build height by N mm" (PlateChecks) and "Too tall" in the object row; the size check no longer ignores the supports' lift. New camera-tools toggle (cube icon) shows the build volume: corner posts and top outline as depth-tested lines in the outline colour; off by default, remembered (UserDefaults viewport.showBuildVolume).
+
+- 2026-11-12 (Claude): Build volume toggle moved to the menu bar (Viewport › Show Build Volume, @AppStorage viewport.showBuildVolume); the side camera button was removed. Viewport menu also has an X-Ray toggle (same Option-Z shortcut) alongside the camera-tools button.
