@@ -3,8 +3,6 @@ import ResinroomCore
 import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
-    /// TEMP: redraw everything when the Light mode warning colour under test changes.
-    @AppStorage("test.light.warning") private var lightWarning = ""
     @ObservedObject var workspace: Workspace
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview

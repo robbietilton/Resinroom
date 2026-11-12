@@ -125,10 +125,8 @@ enum AppTheme {
     /// The plate's FRONT label and edge mark: a neutral a step stronger than the grid, or nil in NERV (its yellow).
     static var plateFrontLinear: SIMD4<Float>? { viewportPalette["front"] }
     static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
-    /// TEMP: Light mode viewport colours under test (top, bottom, plate, grid), from Settings › Appearance.
-    nonisolated(unsafe) static var lightPaletteTest: [String: SIMD4<Float>] = [:]
-    /// TEMP: Light mode warning colour under test.
-    nonisolated(unsafe) static var lightWarningTest: NSColor?
+    /// Light mode lights its parts and supports brighter (1.8×) so they read like their colours on the pale backdrop.
+    static var viewportExposure: Float { mode == .light ? 1.8 : 0 }
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
@@ -142,8 +140,8 @@ enum AppTheme {
         func rgb(_ r: Float, _ g: Float, _ b: Float) -> SIMD4<Float> { SIMD4(linear(r), linear(g), linear(b), 1) }
         switch mode {
         case .light:
-            return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0.78,0.78,0.78),
-                    "grid": rgb(0.59,0.59,0.59), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
+            return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0xD1/255.0,0xD1/255.0,0xD1/255.0),
+                    "grid": rgb(0xAB/255.0,0xAB/255.0,0xAB/255.0), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
                     // A selected part: soft blue (#BFD9FF), the outline's hue made light, so fill, outline and drag box match.
                     "selectedPart": rgb(0.749,0.851,1.0),
                     // Parts: a light grey (#D9D9D9), so they sit lightly on the pale plate and warning dots read on them.
@@ -207,7 +205,7 @@ enum AppTheme {
     /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
     static let warningNS = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow
-            : lightWarningTest ?? NSColor(srgbRed: 0x8F / 255, green: 0x62 / 255, blue: 0, alpha: 1) // #8F6200: reads on white and the selected row.
+            : NSColor(srgbRed: 1, green: 0xB8 / 255, blue: 0, alpha: 1) // #FFB800, chosen in Light mode tuning.
     }
     static let warning = Color(nsColor: warningNS)
     static let subtleSurface = Color.primary.opacity(0.08)
