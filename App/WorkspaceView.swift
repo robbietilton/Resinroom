@@ -1729,23 +1729,25 @@ struct HeaderMaterialControl: View {
         isOpen = false
     }
 
+    private func detailRow(_ label: String, _ value: String) -> some View {
+        HStack { Text(label); Spacer(minLength: 12); Text(value).foregroundStyle(.secondary).monospacedDigit() }
+    }
+
     private var materialDetails: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { showingDetails = false } label: { Label("Materials", systemImage: "chevron.left") }
             if let profile = workspace.material {
-                Text(profile.resin).interfaceFont(13, weight: .semibold)
-                LabeledContent("Layer height", value: "\(profile.layerHeight.formatted()) mm")
-                LabeledContent("Normal exposure", value: "\(profile.exposure.formatted()) s")
-                LabeledContent("Bottom exposure", value: "\(profile.bottomExposure.formatted()) s")
-                LabeledContent("Bottom layers", value: "\(profile.bottomLayers)")
-                if profile.transitionLayers > 0 { LabeledContent("Transition layers", value: "\(profile.transitionLayers)") }
+                // The resin and its variant, then its settings with the values in a right-hand column.
+                Text(profile.label).interfaceFont(13, weight: .semibold).padding(.bottom, 4)
+                detailRow("Layer height", "\(profile.layerHeight.formatted()) mm")
+                detailRow("Normal exposure", "\(profile.exposure.formatted()) s")
+                detailRow("Bottom exposure", "\(profile.bottomExposure.formatted()) s")
+                detailRow("Bottom layers", "\(profile.bottomLayers)")
+                if profile.transitionLayers > 0 { detailRow("Transition layers", "\(profile.transitionLayers)") }
                 if !profile.film.isEmpty {
-                    LabeledContent("Temperature", value: "\(profile.temperature.formatted()) °C")
-                    LabeledContent("Film", value: profile.film)
+                    detailRow("Temperature", "\(profile.temperature.formatted()) °C")
+                    detailRow("Film", profile.film)
                 }
-                Text(profile.isCustom ? "Custom resin, kept on this Mac" + (profile.baseID.map { " · starts from \($0.split(separator: "@").dropFirst().joined(separator: " "))" } ?? "")
-                     : profile.id.hasPrefix("elegoo:") ? profile.sourceVersion + " Source: " + (PrinterDefinition.named(profile.printer)?.resins.source ?? "the maker") + "."
-                     : "Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
             }
         }
         .interfaceFont(12)

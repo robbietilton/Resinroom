@@ -2469,3 +2469,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Object row detail line is now one phrase: "Supports · 64×22×18 mm" (size and dot dimmed; "No supports" dimmed too), truncating at the end when narrow. Row padding settled at 10 pt.
 
 - 2026-11-11 (Claude): Removed "Copy from Print File…" from the custom resin sheet, with PrintFileSettings (the .goo/.pp1 settings readers it alone used). New file formats now need only a writer. The resin tests check the .goo header bytes directly instead. 354 tests and all checks pass.
+
+- 2026-11-11 (Claude): Material details: no source line or warning; the title includes the variant (profile.label) with a little space under it; values sit in a right-hand column in secondary grey.
