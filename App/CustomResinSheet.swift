@@ -57,7 +57,9 @@ struct CustomResinSheet: View {
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (!isGoo && baseID.isEmpty))
             }
         }
-        .padding(28).frame(width: 460)
+        // As wide as the settings column (130 label + 12 + 140 field) plus padding, so the name, picker and Save end
+        // where the number fields do. Long preset names end in "…" in the closed picker.
+        .padding(28).frame(width: 130 + 12 + 140 + 2 * 28)
         .onAppear {
             let start = editing ?? workspace.material
             if let editing { name = editing.resin }
