@@ -145,6 +145,7 @@ struct NavigationSettingsView: View {
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
+    @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
 
 
     var body: some View {
@@ -163,6 +164,14 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Viewport") {
                 Toggle("Show plate grid", isOn: $showGrid)
+                HStack(spacing: 10) {
+                    Text("Grid spacing").foregroundStyle(showGrid ? AppTheme.label : AppTheme.secondaryLabel)
+                    Picker("", selection: $gridSpacing) {
+                        Text("5 mm").tag(5.0); Text("10 mm").tag(10.0); Text("20 mm").tag(20.0)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                .disabled(!showGrid)
             }
         }
         .interfaceFont(12)

@@ -2505,3 +2505,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Build volume toggle moved to the menu bar (Viewport › Show Build Volume, @AppStorage viewport.showBuildVolume); the side camera button was removed. Viewport menu also has an X-Ray toggle (same Option-Z shortcut) alongside the camera-tools button.
 
 - 2026-11-12 (Claude): Appearance: Automatic colour mode (follows macOS Light/Dark via KVO on NSApp.effectiveAppearance; NSApp.appearance nil; stored "automatic"; tile drawn half Dark, half Light). Viewport section with "Show plate grid" (on by default; hidden grid drawn in the plate colour). Perspective/orthographic is remembered between launches (viewport.orthographic) instead of being a setting.
+
+- 2026-11-12 (Claude): Plate grid off now really hides it (shader multiplies the grid by Uniforms.gridColor.w; drawing it in the plate colour left dark lines in Dark, where the plate gets a small lighting lift). Grid spacing 5/10/20 mm in Settings › Appearance › Viewport (plate.z in the plate pass; viewport.gridSpacing).

@@ -12,6 +12,7 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.interfaceSize) private var interfaceSize
     @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false // Redraws when it's toggled.
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
+    @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -55,7 +56,7 @@ struct MetalViewport: NSViewRepresentable {
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         if view.buildVolumeShown != showBuildVolume { view.buildVolumeShown = showBuildVolume; view.needsDisplay = true }
-        if view.gridShown != showGrid { view.gridShown = showGrid; view.needsDisplay = true }
+        if view.gridShown != "\(showGrid)\(gridSpacing)" { view.gridShown = "\(showGrid)\(gridSpacing)"; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -166,7 +167,7 @@ final class ViewportView: MTKView {
             )
         }
     }
-    var buildVolumeShown = false, gridShown = true
+    var buildVolumeShown = false, gridShown = ""
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
         // The drag-select box in the mode's selection colours (it used the old orange accent).
@@ -1885,8 +1886,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentBuffer(paintBuffer,offset: 0,index: 2)
             }
             if let workspace = self.view?.workspace {
-                // Settings › Appearance can hide the plate's grid: drawn in the plate's own colour.
-                u.gridColor = mode == 2 && !ViewportPreferences.showGrid ? color : workspace.viewportColor("grid")
+                u.gridColor = workspace.viewportColor("grid")
+                // Settings › Appearance: the plate grid's spacing (plate.z) and whether it shows at all (gridColor.w).
+                if mode == 2 { u.plate.z = ViewportPreferences.gridSpacing; u.gridColor.w = ViewportPreferences.showGrid ? 1 : 0 }
                 u.edgeColor = workspace.viewportColor("outline")
                 u.backgroundTop = workspace.viewportColor("top")
             }
@@ -2611,13 +2613,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         if (u.options.x > 1.5) {
             // Grid and plate share one fragment/depth value: no competing line primitives.
-            float2 cell = in.plateXY / 10.0;
+            float2 cell = in.plateXY / (u.plate.z > 0 ? u.plate.z : 10.0);
             float2 footprint = max(fwidth(cell),float2(0.000001));
             float2 distanceToLine = abs(fract(cell + 0.5) - 0.5) / footprint;
             float2 coverage = 1.0 - smoothstep(float2(0.35),float2(1.35),distanceToLine);
             // Fade each axis separately when cells become smaller than a few pixels.
             coverage *= 1.0 - smoothstep(float2(0.12),float2(0.5),footprint);
-            float grid = max(coverage.x,coverage.y);
+            float grid = max(coverage.x,coverage.y)*u.gridColor.w;
             float2 edgePixels = (u.plate.xy*0.5-abs(in.plateXY)) / max(fwidth(in.plateXY),float2(0.000001));
             float edge = 1.0 - smoothstep(0.5,1.5,min(edgePixels.x,edgePixels.y));
             // Neutral matte plate under a broad, soft environment light. A small
@@ -3039,8 +3041,10 @@ enum ViewportPreferences {
     static let buildVolumeKey = "viewport.showBuildVolume"
     static let orthographicKey = "viewport.orthographic"
     static let gridKey = "viewport.showGrid"
-    /// The plate's 10 mm grid (on by default).
+    /// The plate's grid (on by default) and its spacing in mm (10 by default).
     static var showGrid: Bool { UserDefaults.standard.object(forKey: gridKey) as? Bool ?? true }
+    static let gridSpacingKey = "viewport.gridSpacing"
+    static var gridSpacing: Float { let v = UserDefaults.standard.double(forKey: gridSpacingKey); return v > 0 ? Float(v) : 10 }
     /// The build volume outline (Viewport menu; off by default).
     static var showBuildVolume: Bool { UserDefaults.standard.bool(forKey: buildVolumeKey) }
 }
