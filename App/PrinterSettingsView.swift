@@ -17,17 +17,19 @@ struct PrinterSettingsView: View {
                 Spacer()
                 Button { sheet = .add } label: { Label("Add printer…",systemImage:"plus") }
             }
-            ScrollView {
-                VStack(spacing:10) {
-                    if store.printers.isEmpty {
-                        VStack(spacing:12) {
-                            ResinPrinterIcon(size: 40, lineWidth: 0.9)
-                            Text("No printers added").interfaceFont(14, weight: .semibold)
-                            Text("Resinroom finds printers on this Mac’s Wi-Fi.")
-                                .interfaceFont(12).foregroundStyle(.secondary)
-                        }.frame(maxWidth:.infinity).padding(40)
+            if store.printers.isEmpty {
+                // Centred in the space between the header and the note at the bottom.
+                VStack(spacing:12) {
+                    ResinPrinterIcon(size: 40, lineWidth: 0.9)
+                    Text("No printers added").interfaceFont(14, weight: .semibold)
+                    Text("Resinroom finds printers on this Mac’s Wi-Fi.")
+                        .interfaceFont(12).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity, maxHeight:.infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing:10) {
+                        ForEach(store.printers) { config in printerRow(config) }
                     }
-                    ForEach(store.printers) { config in printerRow(config) }
                 }
             }
             Text("Resinroom keeps trying to reach the selected printer while it’s open, and lets go of it when you quit.")
