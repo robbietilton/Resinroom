@@ -2493,3 +2493,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Shift-↑/↓ (and Issue Above/Below) run end to end along the layer bar: past the top issue to the whole plate (like Esc), past the bottom one to layer 1, staying put at either end (no wrap; Shift-↑ from the whole plate does nothing).
 
 - 2026-11-12 (Claude): NERV part look chosen live: selected part #D5D5D5 (palette selectedPart), exposure 1.25, shine 1.15, highlight width 2 (fill 1, part unchanged). Tuning controls removed with their saved values.
+
+- 2026-11-12 (Claude): NERV cut face is red-orange #FF460E (apart from its yellow selection); NERV keeps system yellow for warnings (red stays errors only). Test pickers removed.

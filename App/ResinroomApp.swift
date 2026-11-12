@@ -209,21 +209,9 @@ enum AppTheme {
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
     /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
     static let warningNS = NSColor(name: nil) { appearance in
-        if isNerv, let c = testColor("test.nerv.warning") { return c } // TEMP: NERV colour under test.
-        return appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow
             : NSColor(srgbRed: 1, green: 0x9A / 255, blue: 0, alpha: 1) // #FF9A00: visible on the selected row and as a dot.
     }
-    /// TEMP: a colour being tried from Settings › Appearance, read from its setting each time.
-    static func testColor(_ key: String) -> NSColor? {
-        guard let hex = UserDefaults.standard.string(forKey: key), hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
-        return NSColor(srgbRed: CGFloat((n >> 16) & 255) / 255, green: CGFloat((n >> 8) & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
-    }
-    /// TEMP: the warning colour as a plain colour, so views repaint the moment the NERV colour under test changes.
-    static var warningPlainNS: NSColor {
-        if isNerv, let c = testColor("test.nerv.warning") { return c }
-        return mode == .light ? NSColor(srgbRed: 1, green: 0x9A / 255, blue: 0, alpha: 1) : .systemYellow
-    }
-    static var warningPlain: Color { Color(nsColor: warningPlainNS) }
     static let warning = Color(nsColor: warningNS)
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in

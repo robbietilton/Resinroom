@@ -10,9 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    // TEMP: NERV colours tried from Settings › Appearance; read where they're used, these just trigger a redraw.
-    @AppStorage("test.nerv.warning") private var nervWarning = ""
-    @AppStorage("test.nerv.slice") private var nervSlice = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -55,9 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        if view.testColorsSeen != nervWarning + nervSlice {
-            view.testColorsSeen = nervWarning + nervSlice; view.needsDisplay = true; view.issueOverlay.needsDisplay = true
-        }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -168,7 +162,6 @@ final class ViewportView: MTKView {
             )
         }
     }
-    var testColorsSeen = "" // TEMP
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
         // The drag-select box in the mode's selection colours (it used the old orange accent).
@@ -1336,7 +1329,7 @@ final class IssueMarksOverlay: NSView {
     }
     override func resetCursorRects() {}
 
-    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : AppTheme.warningPlainNS }
+    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : AppTheme.warningNS }
 
     override func draw(_ dirtyRect: NSRect) {
         let visible = stacked
@@ -1584,9 +1577,9 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// The cut face: the selection outline's colour (TEMP: or NERV's colour under test).
+    /// The cut face: the selection outline's colour; in NERV a red-orange (#FF460E) so it stands apart from its yellow.
     private var sliceFaceColor: SIMD4<Float> {
-        if AppTheme.isNerv, let c = TestColor.rgb(UserDefaults.standard.string(forKey: "test.nerv.slice") ?? "") { return AppTheme.linearAccent(c) }
+        if AppTheme.isNerv { return AppTheme.linearAccent(SIMD4(0xFF, 0x46, 0x0E, 0xFF) / 255) }
         return AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
     }
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
