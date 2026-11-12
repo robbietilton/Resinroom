@@ -1746,8 +1746,6 @@ struct HeaderMaterialControl: View {
                 Text(profile.isCustom ? "Custom resin, kept on this Mac" + (profile.baseID.map { " · starts from \($0.split(separator: "@").dropFirst().joined(separator: " "))" } ?? "")
                      : profile.id.hasPrefix("elegoo:") ? profile.sourceVersion + " Source: " + (PrinterDefinition.named(profile.printer)?.resins.source ?? "the maker") + "."
                      : "Workshop \(profile.sourceVersion) · \(profile.sourceHash.prefix(10))").foregroundStyle(.secondary)
-                Text("Imported baseline, not calibrated. Preserved with this project; not applied to a printer.")
-                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }
         .interfaceFont(12)
