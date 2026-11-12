@@ -1328,7 +1328,7 @@ final class IssueMarksOverlay: NSView {
     }
     override func resetCursorRects() {}
 
-    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : .systemYellow }
+    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : AppTheme.warningNS }
 
     override func draw(_ dirtyRect: NSRect) {
         let visible = stacked

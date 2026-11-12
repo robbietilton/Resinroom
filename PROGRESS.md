@@ -2479,3 +2479,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Supports are drawn in 22% grey (sRGB #383838) in every mode, darker than the part, with the parts' shine and roughness. Temporary support colour/shine/roughness controls removed with their saved values. (Shine/roughness per draw would cost nothing: they are per-draw uniforms.)
 
 - 2026-11-12 (Claude): Supports and pad: colour #3D3D3D (sRGB) and a 0.3 grazing-angle fresnel (shader adds pow(1-|n·v|,3)*0.5*strength via Uniforms.plate.w, supports only). Test rows removed.
+
+- 2026-11-12 (Claude): Light mode: warnings use a deeper amber (#C78C00) instead of system yellow, in the UI (AppTheme.warning) and the viewport dots (AppTheme.warningNS); Dark keeps system yellow. Selected object row in Light is grey 232.

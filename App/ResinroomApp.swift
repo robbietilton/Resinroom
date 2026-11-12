@@ -198,7 +198,11 @@ enum AppTheme {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
     })
     /// A sidebar edge under the pointer: just a step more visible than its resting separator.
-    static let warning = Color(nsColor: .systemYellow)
+    /// Status: needs a look. System yellow on dark surfaces; a deeper amber in Light, where yellow washes out.
+    static let warningNS = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .systemYellow : NSColor(srgbRed: 0.78, green: 0.55, blue: 0.0, alpha: 1)
+    }
+    static let warning = Color(nsColor: warningNS)
     static let subtleSurface = Color.primary.opacity(0.08)
     static let pressedOverlay = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
