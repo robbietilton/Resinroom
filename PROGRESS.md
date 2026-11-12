@@ -2463,3 +2463,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Objects panel rows: the triangle count became the part's placed size ("20 × 20 × 10 mm"), and "Supports: Light" became the tools that are on, supports always first: "Supports · Hollow · Holes", or a dimmed "No supports" leading the rest. Off-plate parts still say "Off the plate".
 
 - 2026-11-11 (Claude): Object rows have one detail line: "Supports" or dimmed "No supports", then small icons for hollowed (circle.dashed) and drain holes (smallcircle.filled.circle) with tooltips, and the compact size ("42×38×90") on the right, dropped if the row is too narrow. The issue badge lost its resting fill (triangle and count in the status colour; a light fill on hover/open).
+
+- 2026-11-11 (Claude): Object rows simplified: detail line is just "Supports" / dimmed "No supports" (or "Off the plate") with the size dimmed on the right; no hollow/hole icons. Rows have 8 pt top/bottom padding (was 5). A hidden part dims its whole text block to 40% (name, detail line, badge), not just the name.

@@ -1084,22 +1084,11 @@ struct WorkspaceView: View {
         let size = object.worldBounds.size
         return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(0...1))) }.joined(separator: "×")
     }
-    /// What's been done to the part: "Supports" or a dimmed "No supports" (so an unsupported part stands out when
-    /// scanning), then small icons for hollowed and holes. Off the plate says so instead.
-    @ViewBuilder static func toolsLabel(_ object: SceneObject) -> some View {
-        if !Workspace.isOnPlate(object) && object.isVisible {
-            Text("Off the plate")
-        } else {
-            HStack(spacing: 5) {
-                if object.supports?.enabled == true { Text("Supports") } else { Text("No supports").foregroundStyle(.tertiary) }
-                if object.adjustments.hollow?.enabled == true {
-                    Image(systemName: "circle.dashed").help("Hollowed").accessibilityLabel("Hollowed")
-                }
-                if let holes = object.adjustments.holes, holes.enabled, !holes.items.isEmpty {
-                    Image(systemName: "smallcircle.filled.circle").help("Has drain holes").accessibilityLabel("Has drain holes")
-                }
-            }
-        }
+    /// "Supports", or a dimmed "No supports" so an unsupported part stands out when scanning. Off the plate says so.
+    @ViewBuilder static func supportsLabel(_ object: SceneObject) -> some View {
+        if !Workspace.isOnPlate(object) && object.isVisible { Text("Off the plate") }
+        else if object.supports?.enabled == true { Text("Supports") }
+        else { Text("No supports").foregroundStyle(.tertiary) }
     }
 
     private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
@@ -1116,21 +1105,25 @@ struct WorkspaceView: View {
                         .onChange(of: renameFocused) { _, focused in if !focused { finishRename(object.id) } }
                 } else {
                     HStack(spacing: 6) {
-                        Text(object.name).lineLimit(1).foregroundStyle(object.isVisible ? .primary : .secondary)
+                        Text(object.name).lineLimit(1)
                         Spacer(minLength: 0)
                         if !checks.isEmpty { IssuePill(checks: checks, go: focus) }
                     }
                 }
-                // One line: what's been done on the left, the size on the right. Too tight for both, the size goes.
+                // Supports on the left, the size dimmed on the right. Too tight for both, the size goes.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { Self.toolsLabel(object); Spacer(minLength: 0); Text(Self.sizeText(object)).monospacedDigit() }
-                    HStack(spacing: 0) { Self.toolsLabel(object); Spacer(minLength: 0) }
+                    HStack(spacing: 8) {
+                        Self.supportsLabel(object); Spacer(minLength: 0)
+                        Text(Self.sizeText(object)).monospacedDigit().foregroundStyle(.tertiary)
+                    }
+                    HStack(spacing: 0) { Self.supportsLabel(object); Spacer(minLength: 0) }
                 }
                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
+            .opacity(object.isVisible ? 1 : 0.4) // Hidden: the whole row's text steps back, not just the name.
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 8)
         .padding(.horizontal, 8)
         .background(selected ? AppTheme.objectSelection : .clear, in: RoundedRectangle(cornerRadius: 7))
         .contentShape(Rectangle())
