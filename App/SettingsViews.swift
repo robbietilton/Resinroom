@@ -144,8 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    @AppStorage("test.supportFresnel") private var testFresnel = 0.3 // TEMP
-    @AppStorage("test.supportColor") private var testSupportColor = ""
 
 
     var body: some View {
@@ -160,22 +158,6 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
-            }
-            // TEMP: a grazing-angle lift on supports and the pad, so the pad reads against the plate at low angles.
-            SettingsSection(title: "Test supports") {
-                HStack(spacing: 10) {
-                    Text("Color").frame(width: 60, alignment: .leading)
-                    ColorPicker("", selection: Binding(get: { TestColor.color(testSupportColor, Color(white: 0.22)) },
-                                                       set: { testSupportColor = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
-                    Text(testSupportColor.isEmpty ? "383838" : testSupportColor).monospaced().foregroundStyle(.secondary)
-                }
-                HStack(spacing: 10) {
-                    Text("Fresnel").frame(width: 60, alignment: .leading)
-                    Slider(value: $testFresnel, in: 0...1)
-                    Text(testFresnel.formatted(.number.precision(.fractionLength(2)))).monospacedDigit().frame(width: 36, alignment: .trailing)
-                }
-                .frame(maxWidth: 440)
-                Button("Reset") { testFresnel = 0.3; testSupportColor = "" }
             }
         }
         .interfaceFont(12)

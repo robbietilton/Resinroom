@@ -10,8 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    @AppStorage("test.supportFresnel") private var testFresnel = 0.3 // TEMP: tried from Settings › Appearance.
-    @AppStorage("test.supportColor") private var testSupportColor = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -54,9 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        if view.renderer?.supportFresnel != Float(testFresnel) { view.renderer?.supportFresnel = Float(testFresnel); view.needsDisplay = true }
-        let support = TestColor.rgb(testSupportColor).map(AppTheme.linearAccent)
-        if view.renderer?.supportColorOverride != support { view.renderer?.supportColorOverride = support; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1580,10 +1575,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// Supports' and pad's grazing-angle lift (0 = none). TEMP: tried from Settings › Appearance.
-    var supportFresnel: Float = 0.3
-    /// TEMP: the supports' colour under test (linear).
-    var supportColorOverride: SIMD4<Float>?
+    /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
+    let supportFresnel: Float = 0.3
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -2009,9 +2002,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         // While editing supports, they're drawn later as a see-through layer so the part's surface stays in view.
         let ghostSupports = tool.editsPart
-        // Supports: a 22 % grey (sRGB), darker than the part so they read as their own material.
-        let supportColor = AppTheme.linearAccent(SIMD4(0.22,0.22,0.22,1))
-        if !ghostSupports { drawSupports(color: supportColorOverride ?? supportColor) }
+        // Supports: a dark grey (sRGB #3D3D3D), darker than the part so they read as their own material.
+        let supportColor = AppTheme.linearAccent(SIMD4(0x3D,0x3D,0x3D,0xFF) / 255)
+        if !ghostSupports { drawSupports(color: supportColor) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04
