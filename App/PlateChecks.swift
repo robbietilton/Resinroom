@@ -59,7 +59,10 @@ enum PlateChecks {
         }
         let immediate = result
         result = []
-        guard preview.matches(workspace.plateRevision) else { return immediate + held(workspace: workspace, preview: preview, fresh: []) }
+        guard preview.matches(workspace.plateRevision) else {
+            let h = held(workspace: workspace, preview: preview, fresh: [])
+            return immediate + h
+        }
         if let plate = preview.plate, let diagnostics = plate.supports?.diagnostics {
             for (index, point) in diagnostics.unresolvedPoints.enumerated() {
                 result.append(.init(id: "support-start-\(index)", kind: .unattachedSupport, title: "Support with nothing under it",
@@ -104,17 +107,20 @@ enum PlateChecks {
         // hiding or showing one part doesn't make every other part's marks blink out and back.
         let settled = preview.plate != nil && !preview.isChecking
         if settled {
-            preview.heldChecks = result; preview.heldParts = fingerprints(workspace.visibleObjects)
+            // Hidden parts keep their last results, so showing one again brings its marks straight back.
+            let visible = Set(workspace.visibleObjects.map(\.id)), existing = Set(workspace.objects.map(\.id))
+            let hidden = { (id: UUID?) in id.map { !visible.contains($0) && existing.contains($0) } ?? false }
+            preview.heldChecks = result + preview.heldChecks.filter { hidden($0.part) }
+            preview.heldParts = fingerprints(workspace.visibleObjects).merging(preview.heldParts.filter { hidden($0.key) }) { now, _ in now }
             return (immediate + result).sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
         }
         return (immediate + result + held(workspace: workspace, preview: preview, fresh: result)).sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
     }
 
     /// What decides a part's slice checks: where it is, its mesh and its supports. Visibility of other parts doesn't.
-    struct PartPrint: Equatable { let transform: Transform; let mesh: UUID; let supports: Data? }
+    struct PartPrint: Equatable { let transform: Transform; let mesh: UUID; let supports: ObjectSupports? }
     private static func fingerprints(_ objects: [SceneObject]) -> [UUID: PartPrint] {
-        Dictionary(uniqueKeysWithValues: objects.map { ($0.id, PartPrint(transform: $0.transform, mesh: $0.mesh.id,
-                                                                     supports: $0.supports.flatMap { try? JSONEncoder().encode($0) })) })
+        Dictionary(uniqueKeysWithValues: objects.map { ($0.id, PartPrint(transform: $0.transform, mesh: $0.mesh.id, supports: $0.supports)) })
     }
     /// Last finished checks for parts still shown and unchanged, minus any the new slice already found again.
     private static func held(workspace: Workspace, preview: PrintPreview, fresh: [PlateCheck]) -> [PlateCheck] {
@@ -123,7 +129,7 @@ enum PlateChecks {
         return preview.heldChecks.compactMap { check in
             guard let part = check.part, let before = preview.heldParts[part], now[part] == before else { return nil }
             if fresh.contains(where: { $0.kind == check.kind && $0.part == part && $0.point.map { p in check.point.map { simd_distance(p, $0) < 0.01 } ?? false } ?? (check.point == nil) }) { return nil }
-            var held = check; held.id = "held-" + check.id
+            var held = check; held.id = "held-\(part)-" + check.id // Indexed ids repeat between slices.
             return held
         }
     }
@@ -244,3 +250,4 @@ enum ResinCost {
         return overrides(json)[resin] ?? ResinPrices.perKilogram[resin]
     }
 }
+
