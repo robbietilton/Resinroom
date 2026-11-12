@@ -77,12 +77,22 @@ extension View {
 
 @MainActor
 final class AppearanceSettings: ObservableObject {
-    @Published var mode: AppAppearance {
-        didSet {
-            UserDefaults.standard.set(mode.rawValue, forKey: "appearanceMode")
-            AppTheme.setMode(mode)
-            apply()
-        }
+    /// The colour mode in use. With `automatic` it's Dark or Light, following macOS.
+    @Published private(set) var mode: AppAppearance {
+        didSet { AppTheme.setMode(mode); apply() }
+    }
+    /// Follow macOS: Dark or Light as the system switches (NERV is only ever chosen by hand).
+    @Published private(set) var automatic: Bool
+    private var systemObservation: NSKeyValueObservation?
+
+    /// A mode by hand, or nil for Automatic.
+    func choose(_ choice: AppAppearance?) {
+        automatic = choice == nil
+        UserDefaults.standard.set(choice?.rawValue ?? "automatic", forKey: "appearanceMode")
+        if let choice { mode = choice } else { apply(); mode = Self.systemMode }
+    }
+    private static var systemMode: AppAppearance {
+        NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua ? .light : .dark
     }
 
     @Published var interfaceSize: InterfaceSize {
@@ -94,13 +104,24 @@ final class AppearanceSettings: ObservableObject {
         let defaults = UserDefaults.standard
         interfaceSize = defaults.string(forKey: "interfaceSize").flatMap(InterfaceSize.init(rawValue:)) ?? .small
         defaults.removeObject(forKey: "interfaceAccent") // The accent now comes with the colour mode.
-        mode = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearanceMode") ?? "") ?? .dark
+        let saved = UserDefaults.standard.string(forKey: "appearanceMode") ?? ""
+        automatic = saved == "automatic"
+        mode = AppAppearance(rawValue: saved) ?? .dark
+        if automatic { NSApplication.shared.appearance = nil; mode = Self.systemMode }
         AppTheme.setMode(mode)
         apply()
+        // In Automatic, macOS switching between Light and Dark switches the mode too.
+        systemObservation = NSApplication.shared.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async {
+                guard let self, self.automatic, self.mode != Self.systemMode else { return }
+                self.mode = Self.systemMode
+            }
+        }
     }
 
     private func apply() {
-        NSApplication.shared.appearance = NSAppearance(named: mode == .light ? .aqua : .darkAqua)
+        // Automatic leaves the app following the system; otherwise the chosen mode sets it.
+        NSApplication.shared.appearance = automatic ? nil : NSAppearance(named: mode == .light ? .aqua : .darkAqua)
     }
 }
 

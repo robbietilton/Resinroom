@@ -144,6 +144,7 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
 
 
     var body: some View {
@@ -151,13 +152,17 @@ struct AppearanceSettingsView: View {
             Text("Appearance").interfaceFont(20, weight: .semibold)
             SettingsSection(title: "Color mode") {
                 HStack(alignment: .top, spacing: 10) {
+                    ColorModeChoice(mode: nil, selected: settings.automatic) { settings.choose(nil) }
                     ForEach(AppAppearance.allCases) { mode in
-                        ColorModeChoice(mode: mode, selected: settings.mode == mode) { settings.mode = mode }
+                        ColorModeChoice(mode: mode, selected: !settings.automatic && settings.mode == mode) { settings.choose(mode) }
                     }
                 }
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
+            }
+            SettingsSection(title: "Viewport") {
+                Toggle("Show plate grid", isOn: $showGrid)
             }
         }
         .interfaceFont(12)
@@ -170,7 +175,8 @@ struct AppearanceSettingsView: View {
 
 /// A selected cube on the plate in a colour mode's own colours, whichever mode is on now, with its name underneath.
 private struct ColorModeChoice: View {
-    let mode: AppAppearance
+    /// nil: Automatic, drawn half Dark and half Light.
+    let mode: AppAppearance?
     let selected: Bool
     let action: () -> Void
     @State private var hovering = false
@@ -179,7 +185,7 @@ private struct ColorModeChoice: View {
         let top, bottom, plate, grid, edge, front, selection, cubeTop, cubeLeft, cubeRight: Color
     }
     private func color(_ n: UInt32) -> Color { Color(red: Double((n>>16)&255)/255, green: Double((n>>8)&255)/255, blue: Double(n&255)/255) }
-    private var palette: Palette {
+    private func palette(_ mode: AppAppearance) -> Palette {
         switch mode {
         case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
                           selection: color(0xFFFFFF), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
@@ -191,10 +197,35 @@ private struct ColorModeChoice: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous), colors = palette
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button(action: action) {
             VStack(spacing: 0) {
                 Canvas { context, size in
+                    if let mode { draw(context, size, palette(mode)); return }
+                    // Automatic: Dark, with Light over the lower-right half.
+                    draw(context, size, palette(.dark))
+                    var light = context
+                    var half = Path(); half.addLines([CGPoint(x: size.width, y: 0), CGPoint(x: size.width, y: size.height), CGPoint(x: 0, y: size.height)]); half.closeSubpath()
+                    light.clip(to: half)
+                    draw(light, size, palette(.light))
+                }
+                .frame(width: 96, height: 64)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
+                Text(mode?.title ?? "Automatic").interfaceFont(11, weight: selected ? .medium : nil)
+                    .foregroundStyle(selected ? AppTheme.label : AppTheme.secondaryLabel)
+                    .padding(.top, 5)
+                if mode == .dark { Text("Default").interfaceFont(10.5).foregroundStyle(AppTheme.secondaryLabel) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(mode == .dark ? "Dark, default" : mode?.title ?? "Automatic, follows macOS")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func draw(_ context: GraphicsContext, _ size: CGSize, _ colors: Palette) {
                     func at(_ u: CGFloat, _ v: CGFloat, lift: CGFloat = 0) -> CGPoint { CGPoint(x: 48 + (u - v) * 19, y: 34 + (u + v) * 9.5 - lift) }
                     func polygon(_ points: [CGPoint]) -> Path { var path = Path(); path.addLines(points); path.closeSubpath(); return path }
                     context.fill(Path(CGRect(origin: .zero, size: size)),
@@ -216,21 +247,6 @@ private struct ColorModeChoice: View {
                     context.fill(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeTop))
                     context.stroke(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, -r), at(r, r), at(-r, r), at(-r, r, lift: tall)]),
                                    with: .color(colors.selection), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
-                }
-                .frame(width: 96, height: 64)
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
-                Text(mode.title).interfaceFont(11, weight: selected ? .medium : nil)
-                    .foregroundStyle(selected ? AppTheme.label : AppTheme.secondaryLabel)
-                    .padding(.top, 5)
-                if mode == .dark { Text("Default").interfaceFont(10.5).foregroundStyle(AppTheme.secondaryLabel) }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(mode == .dark ? "Dark, default" : mode.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

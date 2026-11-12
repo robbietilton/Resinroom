@@ -11,6 +11,7 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
     @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false // Redraws when it's toggled.
+    @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -54,6 +55,7 @@ struct MetalViewport: NSViewRepresentable {
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         if view.buildVolumeShown != showBuildVolume { view.buildVolumeShown = showBuildVolume; view.needsDisplay = true }
+        if view.gridShown != showGrid { view.gridShown = showGrid; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -164,7 +166,7 @@ final class ViewportView: MTKView {
             )
         }
     }
-    var buildVolumeShown = false
+    var buildVolumeShown = false, gridShown = true
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
         // The drag-select box in the mode's selection colours (it used the old orange accent).
@@ -1591,6 +1593,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     let supportFresnel: Float = 0.3
     var camera = Camera() {
         didSet {
+            // Perspective or orthographic is kept between launches: the app opens the way it was last used.
+            if camera.orthographic != oldValue.orthographic { UserDefaults.standard.set(camera.orthographic, forKey: ViewportPreferences.orthographicKey) }
             view?.requestFrame()
             RenderTrace.write("camera changed")
             view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
@@ -1716,6 +1720,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let saved = view.workspace?.cameraState {
             lastCommand = view.workspace?.cameraStateCommand; camera = saved
         }
+        if let orthographic = UserDefaults.standard.object(forKey: ViewportPreferences.orthographicKey) as? Bool { camera.orthographic = orthographic }
     }
     /// The plate sheet, then the FRONT label's quad just outside its front (−Y) edge.
     private static func makePlate(device: MTLDevice, size: SIMD3<Float>) -> MTLBuffer? {
@@ -1880,7 +1885,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentBuffer(paintBuffer,offset: 0,index: 2)
             }
             if let workspace = self.view?.workspace {
-                u.gridColor = workspace.viewportColor("grid")
+                // Settings › Appearance can hide the plate's grid: drawn in the plate's own colour.
+                u.gridColor = mode == 2 && !ViewportPreferences.showGrid ? color : workspace.viewportColor("grid")
                 u.edgeColor = workspace.viewportColor("outline")
                 u.backgroundTop = workspace.viewportColor("top")
             }
@@ -3031,6 +3037,10 @@ private enum RenderTrace {
 /// Viewport choices kept between launches.
 enum ViewportPreferences {
     static let buildVolumeKey = "viewport.showBuildVolume"
+    static let orthographicKey = "viewport.orthographic"
+    static let gridKey = "viewport.showGrid"
+    /// The plate's 10 mm grid (on by default).
+    static var showGrid: Bool { UserDefaults.standard.object(forKey: gridKey) as? Bool ?? true }
     /// The build volume outline (Viewport menu; off by default).
     static var showBuildVolume: Bool { UserDefaults.standard.bool(forKey: buildVolumeKey) }
 }
