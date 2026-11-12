@@ -1707,11 +1707,16 @@ struct HeaderMaterialControl: View {
                 .frame(height: min(280, CGFloat(results.count) * rowHeight + 8))
             }
             AppTheme.propertySeparator.frame(height: 1)
+            // The app's own button surface, so these light up on hover like every other button (system bordered
+            // buttons in a popover don't, and look inactive).
             HStack {
-                Button("New Custom Resin…") { isOpen = false; editing = EditRequest(resin: nil) }
+                Button { isOpen = false; editing = EditRequest(resin: nil) } label: { Text("New Custom Resin…").padding(.horizontal, 10).frame(height: 26) }
                 Spacer()
-                if workspace.material != nil { Button("Material Details…") { showingDetails = true } }
+                if workspace.material != nil {
+                    Button { showingDetails = true } label: { Text("Material Details…").padding(.horizontal, 10).frame(height: 26) }
+                }
             }
+            .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 7))
             .padding(8)
         }
         .interfaceFont(12)
