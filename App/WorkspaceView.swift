@@ -990,8 +990,8 @@ struct WorkspaceView: View {
             NSApp.keyWindow?.focusViewport()
             workspace.autoPrepare()
         }) {
-            // Filled and a little heavier than its neighbours: the one whole-plate action.
-            Image(systemName: "wand.and.stars.inverse").interfaceFont(14, weight: .medium) // 1 pt over the toolbar's 13.
+            // Bolder than its neighbours: the one whole-plate action.
+            Image(systemName: "sparkles").interfaceFont(14, weight: .medium) // 1 pt over the toolbar's 13.
         }
         .accessibilityLabel("Auto-Prepare")
         .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
