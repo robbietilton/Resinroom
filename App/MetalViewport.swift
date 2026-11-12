@@ -10,11 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    // TEMP: Light mode viewport colours tried from Settings › Appearance ("" = built in).
-    @AppStorage("test.light.top") private var lightTop = ""
-    @AppStorage("test.light.bottom") private var lightBottom = ""
-    @AppStorage("test.light.plate") private var lightPlate = ""
-    @AppStorage("test.light.grid") private var lightGrid = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -57,13 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        var palette: [String: SIMD4<Float>] = [:]
-        if colorScheme == .light {
-            for (key, hex) in [("top", lightTop), ("bottom", lightBottom), ("plate", lightPlate), ("grid", lightGrid)] {
-                if let c = TestColor.rgb(hex) { palette[key] = AppTheme.linearAccent(c) }
-            }
-        }
-        if AppTheme.lightPaletteTest != palette { AppTheme.lightPaletteTest = palette; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,

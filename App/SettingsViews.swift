@@ -144,11 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    // TEMP: Light mode viewport colours ("" = built in).
-    @AppStorage("test.light.top") private var lightTop = ""
-    @AppStorage("test.light.bottom") private var lightBottom = ""
-    @AppStorage("test.light.plate") private var lightPlate = ""
-    @AppStorage("test.light.grid") private var lightGrid = ""
 
 
     var body: some View {
@@ -164,33 +159,12 @@ struct AppearanceSettingsView: View {
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
             }
-            // TEMP: Light mode's viewport background and plate. Only takes effect in Light mode.
-            SettingsSection(title: "Test Light mode viewport") {
-                HStack(spacing: 16) {
-                    colorWell("Background top", $lightTop, fallback: "F5F5F5")
-                    colorWell("Bottom", $lightBottom, fallback: "D6D6D6")
-                }
-                HStack(spacing: 16) {
-                    colorWell("Plate", $lightPlate, fallback: "D1D1D1")
-                    colorWell("Grid", $lightGrid, fallback: "ABABAB")
-                }
-                Button("Reset") { lightTop = ""; lightBottom = ""; lightPlate = ""; lightGrid = "" }
-            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
-    }
-
-    private func colorWell(_ title: String, _ hex: Binding<String>, fallback: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-            ColorPicker("", selection: Binding(get: { TestColor.color(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue, .gray) },
-                                               set: { hex.wrappedValue = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
-            Text(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue).monospaced().foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -209,7 +183,7 @@ private struct ColorModeChoice: View {
         switch mode {
         case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
                           selection: color(0xFFFFFF), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
-        case .light: .init(top: color(0xF5F5F5), bottom: color(0xD6D6D6), plate: color(0xD1D1D1), grid: color(0xABABAB), edge: color(0x6B6B6B), front: color(0x0D0D0D),
+        case .light: .init(top: color(0xEBEBEB), bottom: color(0xCBCBCB), plate: color(0xC0C0C0), grid: color(0xA9A9A9), edge: color(0x6B6B6B), front: color(0x0D0D0D),
                            selection: color(0x007AFF), cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
                           selection: color(0xFFCC00), cubeTop: color(0xCBA878), cubeLeft: color(0x8A6C45), cubeRight: color(0x6D5434))

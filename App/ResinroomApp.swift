@@ -127,8 +127,6 @@ enum AppTheme {
     static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
     /// Light mode lights its parts and supports brighter (1.8×) so they read like their colours on the pale backdrop.
     static var viewportExposure: Float { mode == .light ? 1.8 : 0 }
-    /// TEMP: Light mode viewport colours under test (top, bottom, plate, grid), from Settings › Appearance.
-    nonisolated(unsafe) static var lightPaletteTest: [String: SIMD4<Float>] = [:]
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
@@ -142,8 +140,8 @@ enum AppTheme {
         func rgb(_ r: Float, _ g: Float, _ b: Float) -> SIMD4<Float> { SIMD4(linear(r), linear(g), linear(b), 1) }
         switch mode {
         case .light:
-            return ["top": rgb(0.96,0.96,0.96), "bottom": rgb(0.84,0.84,0.84), "plate": rgb(0xD1/255.0,0xD1/255.0,0xD1/255.0),
-                    "grid": rgb(0xAB/255.0,0xAB/255.0,0xAB/255.0), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
+            func hex(_ n: Float) -> SIMD4<Float> { rgb(n/255, n/255, n/255) }
+            return ["top": hex(0xEB), "bottom": hex(0xCB), "plate": hex(0xC0), "grid": hex(0xA9), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
                     // A selected part: soft blue (#BFD9FF), the outline's hue made light, so fill, outline and drag box match.
                     "selectedPart": rgb(0.749,0.851,1.0),
                     // Parts: a light grey (#D9D9D9), so they sit lightly on the pale plate and warning dots read on them.

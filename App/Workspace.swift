@@ -33,7 +33,7 @@ final class Workspace: ObservableObject {
     let xrayGrain = false
     @Published var xrayObjectDensity: [UUID: Double] = [:]
     /// The 3D view's colours for the current mode, worked out when the mode changes, not while drawing.
-    func viewportColor(_ key:String) -> SIMD4<Float> { AppTheme.lightPaletteTest[key] ?? AppTheme.viewportPalette[key] ?? SIMD4(0,0,0,1) }
+    func viewportColor(_ key:String) -> SIMD4<Float> { AppTheme.viewportPalette[key] ?? SIMD4(0,0,0,1) }
     struct PreparationSummary: Identifiable {
         let id = UUID()
         let revision: UUID
