@@ -1085,10 +1085,9 @@ struct WorkspaceView: View {
         return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(0...1))) }.joined(separator: "×")
     }
     /// "Supports", or a dimmed "No supports" so an unsupported part stands out when scanning. Off the plate says so.
-    @ViewBuilder static func supportsLabel(_ object: SceneObject) -> some View {
-        if !Workspace.isOnPlate(object) && object.isVisible { Text("Off the plate") }
-        else if object.supports?.enabled == true { Text("Supports") }
-        else { Text("No supports").foregroundStyle(.tertiary) }
+    static func supportsText(_ object: SceneObject) -> Text {
+        if !Workspace.isOnPlate(object) && object.isVisible { return Text("Off the plate") }
+        return object.supports?.enabled == true ? Text("Supports") : Text("No supports").foregroundStyle(.tertiary)
     }
 
     private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
@@ -1110,15 +1109,9 @@ struct WorkspaceView: View {
                         if !checks.isEmpty { IssuePill(checks: checks, go: focus) }
                     }
                 }
-                // Supports on the left, the size dimmed on the right. Too tight for both, the size goes.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Self.supportsLabel(object); Spacer(minLength: 0)
-                        Text(Self.sizeText(object)).monospacedDigit().foregroundStyle(.tertiary)
-                    }
-                    HStack(spacing: 0) { Self.supportsLabel(object); Spacer(minLength: 0) }
-                }
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                // "Supports · 64×22×18 mm", the size dimmed; it's cut short at the end if the panel is narrow.
+                (Self.supportsText(object) + Text(" · " + Self.sizeText(object) + " mm").foregroundStyle(.tertiary))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
             .opacity(object.isVisible ? 1 : 0.4) // Hidden: the whole row's text steps back, not just the name.
