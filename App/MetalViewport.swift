@@ -1577,11 +1577,11 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// The cut face: in NERV a red-orange (#FF460E) apart from its yellow, in Dark an orange (#FF6F24) apart from its white
+    /// The cut face: in NERV a red-orange (#FF460E) apart from its yellow, in Dark an orange (#FF651E) apart from its white
     /// selection, in Light the selection outline's blue.
     private var sliceFaceColor: SIMD4<Float> {
         if AppTheme.isNerv { return AppTheme.linearAccent(SIMD4(0xFF, 0x46, 0x0E, 0xFF) / 255) }
-        if AppTheme.mode == .dark { return AppTheme.linearAccent(SIMD4(0xFF, 0x6F, 0x24, 0xFF) / 255) } // Dark: orange #FF6F24.
+        if AppTheme.mode == .dark { return AppTheme.linearAccent(SIMD4(0xFF, 0x65, 0x1E, 0xFF) / 255) } // Dark: orange #FF651E.
         return AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
     }
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.

@@ -2498,4 +2498,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - 2026-11-12 (Claude): NERV bloom tried and removed at the user's request (both commits reverted).
 
-- 2026-11-12 (Claude): Dark mode slice (cut) face is orange #FF6F24; picker removed.
+- 2026-11-12 (Claude): Dark mode slice (cut) face is orange #FF651E; picker removed.
