@@ -2459,3 +2459,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Viewport warning dots blinked for a frame on hide/show: the overlay places marks by id, and held marks had different ids ("held-…") from the same mark in the next slice, so each hand-over was a "new" mark with no position for one frame. Marks now use PlateChecks.markID (kind plus point to 0.01 mm, or the base id for outline marks).
 
 - 2026-11-11 (Claude): Layer bar kept blinking its warning mark on show: it reads the layer count from the slice, which is nil while re-slicing, so the count dropped to 0 and the bar hid its marks and handle. It keeps the last count while the plate is re-slicing.
+
+- 2026-11-11 (Claude): Objects panel rows: the triangle count became the part's placed size ("20 × 20 × 10 mm"), and "Supports: Light" became the tools that are on, supports always first: "Supports · Hollow · Holes", or a dimmed "No supports" leading the rest. Off-plate parts still say "Off the plate".

@@ -1079,6 +1079,22 @@ struct WorkspaceView: View {
 
     /// How many issues a part has: red if any is an error, amber otherwise. Hover lists them; each click goes to the
     /// next one, starting from the first.
+    /// Width × depth × height as placed, in mm.
+    static func sizeText(_ object: SceneObject) -> String {
+        let size = object.worldBounds.size
+        let mm = [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(0...1))) }
+        return mm.joined(separator: " × ") + " mm"
+    }
+    /// What's been done to the part, supports always first: "Supports · Hollow · Holes", or a dimmed "No supports"
+    /// leading the rest, so an unsupported part stands out when scanning the list.
+    static func toolsText(_ object: SceneObject) -> Text {
+        let supported = object.supports?.enabled == true
+        var text = supported ? Text("Supports") : Text("No supports").foregroundStyle(.tertiary)
+        if object.adjustments.hollow?.enabled == true { text = text + Text(" · Hollow") }
+        if let holes = object.adjustments.holes, holes.enabled, !holes.items.isEmpty { text = text + Text(" · Holes") }
+        return text
+    }
+
     private func objectRow(_ object: SceneObject, checks: [PlateCheck]) -> some View {
         let selected = workspace.selection.contains(object.id)
         return HStack(spacing: 10) {
@@ -1098,9 +1114,11 @@ struct WorkspaceView: View {
                         if !checks.isEmpty { IssuePill(checks: checks, go: focus) }
                     }
                 }
-                Text("\(object.mesh.triangleCount.formatted()) triangles").font(.caption2).foregroundStyle(.secondary)
-                Text(Workspace.isOnPlate(object) || !object.isVisible ? "Supports: \(object.supports.map { $0.enabled ? $0.settings.displayName : "Off" } ?? "Off")" : "Off the plate")
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(Self.sizeText(object)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Group {
+                    if Workspace.isOnPlate(object) || !object.isVisible { Self.toolsText(object) } else { Text("Off the plate") }
+                }
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
         }
