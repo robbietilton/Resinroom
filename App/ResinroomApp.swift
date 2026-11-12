@@ -215,7 +215,8 @@ enum AppTheme {
     }
     /// TEMP: a colour being tried from Settings › Appearance, read from its setting each time.
     static func testColor(_ key: String) -> NSColor? {
-        TestColor.rgb(UserDefaults.standard.string(forKey: key) ?? "").map { NSColor(srgbRed: CGFloat($0.x), green: CGFloat($0.y), blue: CGFloat($0.z), alpha: 1) }
+        guard let hex = UserDefaults.standard.string(forKey: key), hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((n >> 16) & 255) / 255, green: CGFloat((n >> 8) & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
     }
     /// TEMP: the warning colour as a plain colour, so views repaint the moment the NERV colour under test changes.
     static var warningPlainNS: NSColor {
