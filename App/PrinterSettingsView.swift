@@ -23,9 +23,8 @@ struct PrinterSettingsView: View {
                         VStack(spacing:12) {
                             ResinPrinterIcon(size: 40, lineWidth: 0.9)
                             Text("No printers added").interfaceFont(14, weight: .semibold)
-                            Text("Add a printer using its LAN IP address to get started.")
+                            Text("Resinroom finds printers on this Mac’s Wi-Fi.")
                                 .interfaceFont(12).foregroundStyle(.secondary)
-                            Button("Add printer…") { sheet = .add }
                         }.frame(maxWidth:.infinity).padding(40)
                     }
                     ForEach(store.printers) { config in printerRow(config) }
