@@ -8,6 +8,10 @@ import ResinroomCore
 @MainActor
 final class PrintPreview: ObservableObject {
     @Published private(set) var plate: PlateSlice?
+    /// The last finished plate checks and the parts they were for (see `PlateChecks.held`). Not published: they only
+    /// fill the gap while a new slice runs.
+    var heldChecks: [PlateCheck] = []
+    var heldParts: [UUID: PlateChecks.PartPrint] = [:]
     @Published private(set) var file: PP1File?
     @Published private(set) var plateError: String?
     @Published private(set) var currentIssues: [String] = []

@@ -1,11 +1,12 @@
 import Foundation
+import simd
 import ResinroomCore
 
 /// One thing worth a look before printing: from the parts, their supports, or the sliced layers.
 /// Prepare shows these as marks on the model, ticks on the layer bar and the issues chip.
 struct PlateCheck: Identifiable, Equatable {
     enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, suctionCup, flatArea, screenEdge, emptyLayer, unreadable, plate, part, offPlate }
-    let id: String
+    var id: String
     let kind: Kind
     let title: String
     /// What it means and what to do, in a sentence or two.
@@ -56,7 +57,9 @@ enum PlateChecks {
                                     advice: notice.advice, isError: false, part: object.id))
             }
         }
-        guard preview.matches(workspace.plateRevision) else { return result }
+        let immediate = result
+        result = []
+        guard preview.matches(workspace.plateRevision) else { return immediate + held(workspace: workspace, preview: preview, fresh: []) }
         if let plate = preview.plate, let diagnostics = plate.supports?.diagnostics {
             for (index, point) in diagnostics.unresolvedPoints.enumerated() {
                 result.append(.init(id: "support-start-\(index)", kind: .unattachedSupport, title: "Support with nothing under it",
@@ -97,7 +100,32 @@ enum PlateChecks {
                 result[i].part = (result[i].kind == .screenEdge ? spanning.max { reach($0.1) < reach($1.1) } : spanning.first)?.0
             }
         }
-        return result.sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
+        // Hold the last finished results for parts that haven't changed until this slice and its checks finish, so
+        // hiding or showing one part doesn't make every other part's marks blink out and back.
+        let settled = preview.plate != nil && !preview.isChecking
+        if settled {
+            preview.heldChecks = result; preview.heldParts = fingerprints(workspace.visibleObjects)
+            return (immediate + result).sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
+        }
+        return (immediate + result + held(workspace: workspace, preview: preview, fresh: result)).sorted { ($0.layer ?? -1) < ($1.layer ?? -1) }
+    }
+
+    /// What decides a part's slice checks: where it is, its mesh and its supports. Visibility of other parts doesn't.
+    struct PartPrint: Equatable { let transform: Transform; let mesh: UUID; let supports: Data? }
+    private static func fingerprints(_ objects: [SceneObject]) -> [UUID: PartPrint] {
+        Dictionary(uniqueKeysWithValues: objects.map { ($0.id, PartPrint(transform: $0.transform, mesh: $0.mesh.id,
+                                                                     supports: $0.supports.flatMap { try? JSONEncoder().encode($0) })) })
+    }
+    /// Last finished checks for parts still shown and unchanged, minus any the new slice already found again.
+    private static func held(workspace: Workspace, preview: PrintPreview, fresh: [PlateCheck]) -> [PlateCheck] {
+        guard !preview.heldChecks.isEmpty else { return [] }
+        let now = fingerprints(workspace.visibleObjects)
+        return preview.heldChecks.compactMap { check in
+            guard let part = check.part, let before = preview.heldParts[part], now[part] == before else { return nil }
+            if fresh.contains(where: { $0.kind == check.kind && $0.part == part && $0.point.map { p in check.point.map { simd_distance(p, $0) < 0.01 } ?? false } ?? (check.point == nil) }) { return nil }
+            var held = check; held.id = "held-" + check.id
+            return held
+        }
     }
 
     /// One group per kind of problem, errors first: 44 unreachable spots are one thing to fix. Problems with a whole part
