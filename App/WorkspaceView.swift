@@ -930,10 +930,12 @@ struct WorkspaceView: View {
             if !workspace.selection.isEmpty {
                 HStack(spacing: 8) {
                     // Dimmed rather than hidden with one part selected, so the buttons don't shift.
-                    stripButton("rectangle.3.group",
-                                workspace.selectedObjects.count < 2 ? "Select 2 or more parts to arrange"
+                    stripButton(workspace.selectedObjects.count < 2 ? "Select 2 or more parts to arrange"
                                     : "Arrange the selected parts on the plate with support clearance. Other parts stay where they are.",
-                                action: workspace.arrange)
+                                action: workspace.arrange) {
+                        // This symbol fills its box more than its neighbours, so it's drawn 1.5 pt smaller to match them.
+                        Image(systemName: "rectangle.3.group").interfaceFont(11.5)
+                    }
                         .disabled(workspace.selectedObjects.count < 2)
                     stripButton("Center selection on plate",action:workspace.center) { CenterOnPlateIcon() }
                     stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
