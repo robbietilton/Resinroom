@@ -991,7 +991,7 @@ struct WorkspaceView: View {
             workspace.autoPrepare()
         }) {
             // Filled and a little heavier than its neighbours: the one whole-plate action.
-            Image(systemName: "wand.and.stars.inverse").interfaceFont(15, weight: .medium) // 2 pt over the toolbar's 13.
+            Image(systemName: "wand.and.stars.inverse").interfaceFont(14, weight: .medium) // 1 pt over the toolbar's 13.
         }
         .accessibilityLabel("Auto-Prepare")
         .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
