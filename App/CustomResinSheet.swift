@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import ResinroomCore
 
 /// Make or edit a resin: type its settings, or copy them from a print file exported for the same printer.
@@ -25,7 +24,7 @@ struct CustomResinSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(editing == nil ? "New custom resin" : "Edit resin").font(.title2.bold())
-            Text("For the \(workspace.printerKey). Settings are on the bottle or the resin maker’s site, or copy them from a print file.")
+            Text("For the \(workspace.printerKey). Settings are on the bottle or the resin maker’s site.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
             if !isGoo {
@@ -44,10 +43,7 @@ struct CustomResinSheet: View {
                         .help("Layers after the bottom ones that step evenly down to the normal exposure.")
                 }
             }
-            HStack {
-                Button("Copy from Print File…", action: copyFromFile)
-                if let problem { Text(problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            }
+            if let problem { Text(problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 DialogActionButton(title: "Cancel", kind: .plain) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -82,23 +78,6 @@ struct CustomResinSheet: View {
             input
             Spacer(minLength: 0)
         }
-    }
-
-    private func copyFromFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = Set(PrinterDefinition.all.map(\.file.extension)).sorted().compactMap { UTType(filenameExtension: $0) }
-        panel.message = "Choose a print file exported for the \(workspace.printerKey) with the resin you want."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let read = try PrintFileSettings.read(url)
-            guard read.printer == workspace.printerKey else {
-                problem = "That file is for \(read.printer ?? "another printer"), not the \(workspace.printerKey)."; return
-            }
-            layerHeight = read.layerHeight; exposure = read.exposure; bottomExposure = read.bottomExposure
-            bottomLayers = Double(read.bottomLayers); transitionLayers = Double(read.transitionLayers)
-            if name.trimmingCharacters(in: .whitespaces).isEmpty, let resin = read.resinName, resin != "Profile" { name = resin }
-            problem = nil
-        } catch { problem = error.localizedDescription }
     }
 
     private func save() {

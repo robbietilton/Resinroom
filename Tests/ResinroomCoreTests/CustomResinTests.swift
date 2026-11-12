@@ -23,10 +23,16 @@ final class CustomResinTests: XCTestCase {
         let raster = PlateRaster(machine: profile.machine)
         let layer = EncodedLayer.rasterize([PlateRect(x0: 0, y0: 0, x1: 2, y1: 2)], on: raster, contours: 1)
         let data = try profile.write(PP1Writer.Job(modelName: "m", layers: [layer], preview: [], material: resin))
-        let read = try PrintFileSettings.goo(data)
-        XCTAssertEqual(read.printer, MaterialProfile.saturn4Ultra16K); XCTAssertEqual(read.resinName, "Water Wash · Custom")
-        XCTAssertEqual(read.layerHeight, 0.03, accuracy: 1e-6); XCTAssertEqual(read.exposure, 2.6, accuracy: 1e-6)
-        XCTAssertEqual(read.bottomExposure, 30, accuracy: 1e-6); XCTAssertEqual(read.bottomLayers, 4); XCTAssertEqual(read.transitionLayers, 6)
+        // The header CHITUBOX reads: profile name, layer height, exposures, bottom and transition layers.
+        let bytes = [UInt8](data)
+        func text(_ at: Int, _ n: Int) -> String { String(decoding: bytes[at..<at + n].prefix { $0 != 0 }, as: UTF8.self) }
+        func u32(_ at: Int) -> Int { bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) } }
+        func float(_ at: Int) -> Double { Double(Float(bitPattern: UInt32(u32(at)))) }
+        let settings = 0xC2 + 2 * 116 * 116 + 2 + 2 * 290 * 290 + 2
+        XCTAssertEqual(text(0x9C, 32), "Water Wash · Custom")
+        XCTAssertEqual(float(settings + 22), 0.03, accuracy: 1e-6); XCTAssertEqual(float(settings + 26), 2.6, accuracy: 1e-6)
+        XCTAssertEqual(float(settings + 59), 30, accuracy: 1e-6); XCTAssertEqual(u32(settings + 63), 4)
+        XCTAssertEqual(Int(bytes[settings + 165]) << 8 | Int(bytes[settings + 166]), 6)
     }
 
     func testCustomP1ResinKeepsItsBasePresetInTheFile() throws {
@@ -41,8 +47,6 @@ final class CustomResinTests: XCTestCase {
         let file = try PP1File(archive: ZipArchive(data: p1.write(PP1Writer.Job(modelName: "m", layers: job.layers, preview: [], material: resin))))
         XCTAssertEqual(file.activeResin, base.id)
         XCTAssertEqual(file.layers.map(\.exposure), job.layers.indices.map { $0 < 4 ? 28 : Double(Float(1.9)) }) // Stored as float32.
-        let read = try PrintFileSettings.pp1(file)
-        XCTAssertEqual(read.bottomLayers, 4); XCTAssertEqual(read.exposure, 1.9, accuracy: 1e-6)
     }
 
     func testResinForAnotherPrinterIsRefused() {

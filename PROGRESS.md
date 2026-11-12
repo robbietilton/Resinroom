@@ -2467,3 +2467,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Object rows simplified: detail line is just "Supports" / dimmed "No supports" (or "Off the plate") with the size dimmed on the right; no hollow/hole icons. Rows have 8 pt top/bottom padding (was 5). A hidden part dims its whole text block to 40% (name, detail line, badge), not just the name.
 
 - 2026-11-11 (Claude): Object row detail line is now one phrase: "Supports · 64×22×18 mm" (size and dot dimmed; "No supports" dimmed too), truncating at the end when narrow. Row padding settled at 10 pt.
+
+- 2026-11-11 (Claude): Removed "Copy from Print File…" from the custom resin sheet, with PrintFileSettings (the .goo/.pp1 settings readers it alone used). New file formats now need only a writer. The resin tests check the .goo header bytes directly instead. 354 tests and all checks pass.
