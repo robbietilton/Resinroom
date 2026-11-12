@@ -1789,13 +1789,15 @@ private struct SupportGlyph: Shape {
 /// A part's issues: the count of different problems, and a click for all of them. Rows with a place on the model go there.
 private struct IssuePill: View {
     @AppStorage("test.light.warning") private var lightWarning = "" // TEMP: redraw when the colour under test changes.
+    @Environment(\.colorScheme) private var colorScheme
+    private var warningTint: Color { AppTheme.warning(colorScheme, test: lightWarning) }
     let checks: [PlateCheck]
     let go: (PlateCheck) -> Void
     @State private var isOpen = false
     @State private var hovering = false
 
     var body: some View {
-        let rows = PlateChecks.grouped(checks), isError = checks.contains(where: \.isError), tint = isError ? Color.red : AppTheme.warning
+        let rows = PlateChecks.grouped(checks), isError = checks.contains(where: \.isError), tint = isError ? Color.red : warningTint
         Button { isOpen.toggle() } label: {
             HStack(spacing: 3) {
                 Image(systemName: isError ? "exclamationmark.octagon" : "exclamationmark.triangle").interfaceFont(10)
@@ -1838,7 +1840,7 @@ private struct IssuePill: View {
     private func rowContent(group: [PlateCheck], chevron: Bool) -> some View {
         let check = group[0]
         return HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Circle().fill(check.isError ? Color.red : AppTheme.warning).frame(width: 7, height: 7)
+            Circle().fill(check.isError ? Color.red : warningTint).frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1) {
                 Text(check.title).interfaceFont(12, weight: .medium)
                 Text(detail(group)).interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)

@@ -162,3 +162,11 @@ enum TestColor {
         rgb(hex).map { Color(.sRGB, red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? fallback
     }
 }
+
+extension AppTheme {
+    /// TEMP: the warning colour as a plain colour for this scheme, so a view repaints as soon as the Light colour under
+    /// test changes (an auto-switching colour is treated as unchanged and skipped).
+    static func warning(_ scheme: ColorScheme, test: String) -> Color {
+        scheme == .dark ? Color(nsColor: .systemYellow) : TestColor.color(test.isEmpty ? "FFB800" : test, .yellow)
+    }
+}
