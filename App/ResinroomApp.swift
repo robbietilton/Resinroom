@@ -125,8 +125,11 @@ enum AppTheme {
     /// The plate's FRONT label and edge mark: a neutral a step stronger than the grid, or nil in NERV (its yellow).
     static var plateFrontLinear: SIMD4<Float>? { viewportPalette["front"] }
     static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
-    /// Light mode lights its parts and supports brighter (1.8×) so they read like their colours on the pale backdrop.
-    static var viewportExposure: Float { mode == .light ? 1.8 : 0 }
+    /// Light mode lights its parts and supports brighter (1.6×) so they read like their colours on the pale backdrop,
+    /// with a faint, tight highlight (shine 0.46, width 1) so the bright faces don't glare.
+    static var viewportExposure: Float { mode == .light ? 1.6 : 0 }
+    static var viewportShine: Float? { mode == .light ? 0.46 : nil }
+    static var viewportHighlightWidth: Float? { mode == .light ? 1 : nil }
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }

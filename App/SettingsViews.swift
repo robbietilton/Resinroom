@@ -144,13 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    // TEMP: Light mode tuning ("" / -1 = built in).
-    @AppStorage("test.light.part") private var lightPart = ""
-    @AppStorage("test.light.selected") private var lightSelected = ""
-    @AppStorage("test.light.exposure") private var lightExposure = -1.0
-    @AppStorage("test.light.fill") private var lightFill = -1.0
-    @AppStorage("test.light.shine") private var lightShine = -1.0
-    @AppStorage("test.light.width") private var lightWidth = -1.0
 
 
     var body: some View {
@@ -166,42 +159,12 @@ struct AppearanceSettingsView: View {
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
             }
-            // TEMP: Light mode parts. Only takes effect in Light mode.
-            SettingsSection(title: "Test Light mode parts") {
-                HStack(spacing: 16) {
-                    colorWell("Part", $lightPart, fallback: "D9D9D9")
-                    colorWell("Selected part", $lightSelected, fallback: "BFD9FF")
-                }
-                lightSlider("Exposure", $lightExposure, built: 1.8, range: 0.5...3)
-                lightSlider("Fill light", $lightFill, built: 1, range: 0...3)
-                lightSlider("Shine", $lightShine, built: 2, range: 0...6)
-                lightSlider("Highlight width", $lightWidth, built: 1.8, range: 1...5)
-                Button("Reset") { lightPart = ""; lightSelected = ""; lightExposure = -1; lightFill = -1; lightShine = -1; lightWidth = -1 }
-            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
-    }
-
-    private func colorWell(_ title: String, _ hex: Binding<String>, fallback: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-            ColorPicker("", selection: Binding(get: { TestColor.color(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue, .gray) },
-                                               set: { hex.wrappedValue = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
-            Text(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue).monospaced().foregroundStyle(.secondary)
-        }
-    }
-    private func lightSlider(_ title: String, _ value: Binding<Double>, built: Double, range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 10) {
-            Text(title).frame(width: 110, alignment: .leading)
-            Slider(value: Binding(get: { value.wrappedValue >= 0 ? value.wrappedValue : built }, set: { value.wrappedValue = $0 }), in: range)
-            Text((value.wrappedValue >= 0 ? value.wrappedValue : built).formatted(.number.precision(.fractionLength(2))))
-                .monospacedDigit().frame(width: 36, alignment: .trailing)
-        }
-        .frame(maxWidth: 440)
     }
 }
 

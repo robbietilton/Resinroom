@@ -2487,3 +2487,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Light mode viewport settled by the user: parts #D9D9D9, selected #BFD9FF, plate #D1D1D1, grid #ABABAB, exposure 1.8 for parts and supports (AppTheme.viewportExposure → Uniforms.plate.z), warnings #FFB800 (UI and viewport dots). Fill, shine, highlight width and background unchanged. Test section and saved values removed; the Appearance page now scrolls.
 
 - 2026-11-12 (Claude): Light mode viewport background #EBEBEB → #CBCBCB, plate #C0C0C0, grid #A9A9A9 (chosen live); Settings preview updated; test pickers removed with their saved values. Orientation cube in Light mode uses brighter face shades to match the parts.
+
+- 2026-11-12 (Claude): Light mode lighting chosen live: exposure 1.6, shine 0.46, highlight width 1.0, fill 1 (AppTheme.viewportExposure/Shine/HighlightWidth applied in the lit-mesh uniforms). Controls removed with their saved values.

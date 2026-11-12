@@ -10,13 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    // TEMP: Light mode tuning from Settings › Appearance ("" / -1 = built in).
-    @AppStorage("test.light.part") private var lightPart = ""
-    @AppStorage("test.light.selected") private var lightSelected = ""
-    @AppStorage("test.light.exposure") private var lightExposure = -1.0
-    @AppStorage("test.light.fill") private var lightFill = -1.0
-    @AppStorage("test.light.shine") private var lightShine = -1.0
-    @AppStorage("test.light.width") private var lightWidth = -1.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -59,12 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        let tuning: Renderer.LightTest? = colorScheme != .light || ([lightPart, lightSelected].allSatisfy(\.isEmpty)
-            && [lightExposure, lightFill, lightShine, lightWidth].allSatisfy { $0 < 0 }) ? nil
-            : .init(part: TestColor.rgb(lightPart).map(AppTheme.linearAccent), selected: TestColor.rgb(lightSelected).map(AppTheme.linearAccent),
-                    exposure: Float(lightExposure < 0 ? 1.8 : lightExposure), fill: Float(lightFill < 0 ? 1 : lightFill),
-                    shine: Float(lightShine < 0 ? 2 : lightShine), width: Float(lightWidth < 0 ? 1.8 : lightWidth))
-        if view.renderer?.lightTest != tuning { view.renderer?.lightTest = tuning; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1590,9 +1577,6 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// TEMP: Light mode part colours and lighting under test from Settings › Appearance (nil outside Light mode).
-    struct LightTest: Equatable { var part, selected: SIMD4<Float>?; var exposure, fill, shine, width: Float }
-    var lightTest: LightTest?
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
     let supportFresnel: Float = 0.3
     var camera = Camera() {
@@ -1896,9 +1880,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                 u.edgeColor = SIMD4(camera.up, StudioMaterial.highlightWidth - 1)
                 u.backgroundTop = SIMD4(camera.back, StudioMaterial.fillLight - 1)
                 u.plate.z = AppTheme.viewportExposure
-                if let t = lightTest { // TEMP: Light mode lighting under test.
-                    u.gridColor.w = t.shine; u.edgeColor.w = t.width - 1; u.backgroundTop.w = t.fill - 1; u.plate.z = t.exposure
-                }
+                if let shine = AppTheme.viewportShine { u.gridColor.w = shine }
+                if let width = AppTheme.viewportHighlightWidth { u.edgeColor.w = width - 1 }
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -1974,9 +1957,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 present(command,drawable:drawable,in:view); return
             }
         }
-        let objectColor = lightTest?.part ?? AppTheme.viewportPalette["part"] ?? SIMD4<Float>(0.38,0.38,0.38,1)
+        let objectColor = AppTheme.viewportPalette["part"] ?? SIMD4<Float>(0.38,0.38,0.38,1)
         // A selected part is a step lighter all over, so it stands out even when its outline is hidden or the plate is busy.
-        let selectedColor = lightTest?.selected ?? AppTheme.selectedPartLinear ?? SIMD4<Float>(0.9,0.9,0.9,1)
+        let selectedColor = AppTheme.selectedPartLinear ?? SIMD4<Float>(0.9,0.9,0.9,1)
         let warmLight = AppTheme.isNerv
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
