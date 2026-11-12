@@ -10,6 +10,9 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    // TEMP: NERV bloom tried from Settings › Appearance (-1 = built in).
+    @AppStorage("test.bloom.strength") private var bloomStrength = -1.0
+    @AppStorage("test.bloom.threshold") private var bloomThreshold = -1.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +55,12 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        if let renderer = view.renderer {
+            let strength = Float(bloomStrength < 0 ? 0.8 : bloomStrength), threshold = Float(bloomThreshold < 0 ? 0.55 : bloomThreshold)
+            if renderer.bloomStrength != strength || renderer.bloomThreshold != threshold {
+                renderer.bloomStrength = strength; renderer.bloomThreshold = threshold; view.needsDisplay = true
+            }
+        }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1601,6 +1610,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let outlinePipeline: MTLRenderPipelineState
     private let cavityPipeline: MTLRenderPipelineState
     private let antialiasPipeline: MTLRenderPipelineState
+    /// NERV's bloom: keep the brightest parts at quarter size, blur them, add them back over the frame.
+    private let bloomBrightPipeline: MTLRenderPipelineState, bloomBlurPipeline: MTLRenderPipelineState, bloomAddPipeline: MTLRenderPipelineState
+    private var bloomA: MTLTexture?, bloomB: MTLTexture?
+    /// How strong the glow is (0 = none) and how bright something must be to glow (linear luminance).
+    var bloomStrength: Float = 0.8, bloomThreshold: Float = 0.55
     private var shadedScene: MTLTexture?
     private var frameScene: MTLTexture?
     private let backgroundPipeline: MTLRenderPipelineState
@@ -1698,6 +1712,20 @@ final class Renderer: NSObject, MTKViewDelegate {
         aa.fragmentFunction = library.makeFunction(name:"antialiasFragment")
         aa.colorAttachments[0].pixelFormat = view.colorPixelFormat
         antialiasPipeline = try device.makeRenderPipelineState(descriptor:aa)
+        func bloomPipeline(_ fragment: String, format: MTLPixelFormat, additive: Bool) throws -> MTLRenderPipelineState {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name:"outlineVertex"); d.fragmentFunction = library.makeFunction(name:fragment)
+            d.colorAttachments[0].pixelFormat = format
+            if additive {
+                d.colorAttachments[0].isBlendingEnabled = true
+                d.colorAttachments[0].sourceRGBBlendFactor = .one; d.colorAttachments[0].destinationRGBBlendFactor = .one
+                d.colorAttachments[0].sourceAlphaBlendFactor = .zero; d.colorAttachments[0].destinationAlphaBlendFactor = .one
+            }
+            return try device.makeRenderPipelineState(descriptor:d)
+        }
+        bloomBrightPipeline = try bloomPipeline("bloomBrightFragment", format: .rgba16Float, additive: false)
+        bloomBlurPipeline = try bloomPipeline("bloomBlurFragment", format: .rgba16Float, additive: false)
+        bloomAddPipeline = try bloomPipeline("bloomAddFragment", format: view.colorPixelFormat, additive: true)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -2160,6 +2188,36 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     /// Native path rasterization and the Metal drawable must become visible together.
     /// Waiting for scheduling (not GPU completion) is required by transactional presentation.
+    /// Bright pass and quarter-size downsample, a two-pass blur there, then the glow added over the finished frame.
+    /// Cheap because everything but the final add runs at a sixteenth of the pixels.
+    private func encodeBloom(command: MTLCommandBuffer, scene: MTLTexture, target: MTLTexture) {
+        let w = max(1, scene.width / 4), h = max(1, scene.height / 4)
+        if bloomA?.width != w || bloomA?.height != h {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]; d.storageMode = .private
+            bloomA = device.makeTexture(descriptor: d); bloomB = device.makeTexture(descriptor: d)
+        }
+        guard let a = bloomA, let b = bloomB else { return }
+        func pass(_ pipeline: MTLRenderPipelineState, from source: MTLTexture, to destination: MTLTexture, load: MTLLoadAction,
+                  params: SIMD4<Float>) {
+            let p = MTLRenderPassDescriptor()
+            p.colorAttachments[0].texture = destination; p.colorAttachments[0].loadAction = load; p.colorAttachments[0].storeAction = .store
+            p.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            guard let e = command.makeRenderCommandEncoder(descriptor: p) else { return }
+            var params = params
+            e.setRenderPipelineState(pipeline); e.setFragmentTexture(source, index: 0)
+            e.setFragmentBytes(&params, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3); e.endEncoding()
+        }
+        let size = SIMD2<Float>(Float(w), Float(h))
+        pass(bloomBrightPipeline, from: scene, to: a, load: .dontCare, params: SIMD4(bloomThreshold, 0, size.x, size.y))
+        for _ in 0..<2 { // Two rounds for a soft, wide glow.
+            pass(bloomBlurPipeline, from: a, to: b, load: .dontCare, params: SIMD4(1, 0, size.x, size.y))
+            pass(bloomBlurPipeline, from: b, to: a, load: .dontCare, params: SIMD4(0, 1, size.x, size.y))
+        }
+        pass(bloomAddPipeline, from: a, to: target, load: .load, params: SIMD4(bloomStrength, 0, Float(target.width), Float(target.height)))
+    }
+
     private func present(_ command: MTLCommandBuffer,drawable: CAMetalDrawable,in view: MTKView) {
         if let scene = frameScene {
             let pass = MTLRenderPassDescriptor()
@@ -2169,6 +2227,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 e.setRenderPipelineState(antialiasPipeline); e.setFragmentTexture(scene,index:0)
                 e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
             }
+            if AppTheme.isNerv, bloomStrength > 0 { encodeBloom(command: command, scene: scene, target: drawable.texture) }
         }
         if let viewport = self.view {
             viewport.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
@@ -2497,6 +2556,31 @@ final class Renderer: NSObject, MTKViewDelegate {
         // UNorm render targets clamp values above one before blending. Encode
         // darkening in alpha and a restrained additive lift for convex ridges.
         return float4(float3(max(factor-1,0.0)*0.35),min(factor,1.0));
+    }
+    // Bloom. p = (threshold or strength or direction.x, direction.y, target width, target height).
+    fragment float4 bloomBrightFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]],constant float4 &p [[buffer(0)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 uv = in.position.xy/p.zw, t = 1.0/float2(scene.get_width(),scene.get_height());
+        float3 c = (scene.sample(s,uv+t*float2(-1,-1)).rgb+scene.sample(s,uv+t*float2(1,-1)).rgb
+                  + scene.sample(s,uv+t*float2(-1,1)).rgb+scene.sample(s,uv+t*float2(1,1)).rgb)*0.25;
+        float luminance = dot(c,float3(0.2126,0.7152,0.0722));
+        float weight = smoothstep(p.x,p.x+0.2,luminance);
+        return float4(c*weight,1);
+    }
+    fragment float4 bloomBlurFragment(OutlineOut in [[stage_in]],texture2d<float> source [[texture(0)]],constant float4 &p [[buffer(0)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 uv = in.position.xy/p.zw, step = p.xy/p.zw;
+        const float w[5] = {0.227027,0.1945946,0.1216216,0.054054,0.016216};
+        float3 sum = source.sample(s,uv).rgb*w[0];
+        for (int i = 1; i < 5; i++) {
+            sum += source.sample(s,uv+step*float(i)*1.5).rgb*w[i];
+            sum += source.sample(s,uv-step*float(i)*1.5).rgb*w[i];
+        }
+        return float4(sum,1);
+    }
+    fragment float4 bloomAddFragment(OutlineOut in [[stage_in]],texture2d<float> glow [[texture(0)]],constant float4 &p [[buffer(0)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        return float4(glow.sample(s,in.position.xy/p.zw).rgb*p.x,0);
     }
     fragment float4 antialiasFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
