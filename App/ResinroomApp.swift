@@ -174,7 +174,7 @@ enum AppTheme {
     static let destructiveHover = Color(red: 217/255, green: 58/255, blue: 63/255)
     static let objectSelection = Color(nsColor: NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let value: CGFloat = (dark ? 27 : 232) / 255 // Light: a soft grey, so status colours on the row keep their contrast.
+        let value: CGFloat = (dark ? 27 : 210) / 255 // Light: the same as a selected tool button (controlPressed).
         return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
     })
     static let propertySeparator = surface(light: 207, dark: 30)
