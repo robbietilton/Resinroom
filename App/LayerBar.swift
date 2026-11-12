@@ -6,6 +6,7 @@ import ResinroomCore
 /// its size; with nothing sliced yet it shows an empty track that does nothing.
 struct LayerBar: View {
     @ObservedObject var preview: PrintPreview
+    @AppStorage("test.nerv.warning") private var nervWarning = "" // TEMP: repaint when the colour under test changes.
     @Environment(\.colorScheme) private var colorScheme
     /// Layers with something to check, and whether any is an error.
     let issues: [(layers: ClosedRange<Int>, isError: Bool)]
@@ -41,7 +42,7 @@ struct LayerBar: View {
                             let top = layerY(issue.layers.upperBound), bottom = layerY(issue.layers.lowerBound)
                             let height = max(6, bottom - top), mid = (top + bottom) / 2
                             context.fill(Path(roundedRect: CGRect(x: x - 2, y: mid - height / 2, width: 4, height: height), cornerRadius: 2),
-                                         with: .color(issue.isError ? .red : AppTheme.warning))
+                                         with: .color(issue.isError ? .red : AppTheme.warningPlain))
                         }
                     }.allowsHitTesting(false)
                     // At rest it blends in; reaching for it or cutting makes it stand out: grey to white in Dark, the
@@ -49,7 +50,7 @@ struct LayerBar: View {
                     let active = preview.cutActive || hovering
                     let rest = colorScheme == .light ? Color.white : Color(white: 0.55)
                     let inUse = colorScheme == .light ? Color(white: 0.55) : Color.white
-                    Circle().fill(onIssue ? AppTheme.warning : active ? inUse : rest)
+                    Circle().fill(onIssue ? AppTheme.warningPlain : active ? inUse : rest)
                         .overlay(Circle().strokeBorder(.black.opacity(0.25), lineWidth: 0.5))
                         .frame(width: 11, height: 11).position(x: x, y: y)
                 }

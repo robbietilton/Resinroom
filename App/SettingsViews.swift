@@ -144,6 +144,9 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    // TEMP: NERV colours ("" = built in).
+    @AppStorage("test.nerv.warning") private var nervWarning = ""
+    @AppStorage("test.nerv.slice") private var nervSlice = ""
 
 
     var body: some View {
@@ -159,12 +162,29 @@ struct AppearanceSettingsView: View {
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
             }
+            // TEMP: NERV's warning colour (panels and viewport dots) and cut face. Only takes effect in NERV.
+            SettingsSection(title: "Test NERV colors") {
+                HStack(spacing: 16) {
+                    colorWell("Warning", $nervWarning, fallback: "FFD60A")
+                    colorWell("Slice face", $nervSlice, fallback: "FFCC00")
+                }
+                Button("Reset") { nervWarning = ""; nervSlice = "" }
+            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
+    }
+
+    private func colorWell(_ title: String, _ hex: Binding<String>, fallback: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            ColorPicker("", selection: Binding(get: { TestColor.color(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue, .gray) },
+                                               set: { hex.wrappedValue = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
+            Text(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue).monospaced().foregroundStyle(.secondary)
+        }
     }
 }
 

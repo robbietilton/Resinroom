@@ -10,6 +10,9 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    // TEMP: NERV colours tried from Settings › Appearance; read where they're used, these just trigger a redraw.
+    @AppStorage("test.nerv.warning") private var nervWarning = ""
+    @AppStorage("test.nerv.slice") private var nervSlice = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +55,9 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        if view.testColorsSeen != nervWarning + nervSlice {
+            view.testColorsSeen = nervWarning + nervSlice; view.needsDisplay = true; view.issueOverlay.needsDisplay = true
+        }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -162,6 +168,7 @@ final class ViewportView: MTKView {
             )
         }
     }
+    var testColorsSeen = "" // TEMP
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
         // The drag-select box in the mode's selection colours (it used the old orange accent).
@@ -1329,7 +1336,7 @@ final class IssueMarksOverlay: NSView {
     }
     override func resetCursorRects() {}
 
-    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : AppTheme.warningNS }
+    private func color(_ mark: IssueMark) -> NSColor { mark.isError ? .systemRed : AppTheme.warningPlainNS }
 
     override func draw(_ dirtyRect: NSRect) {
         let visible = stacked
@@ -1577,6 +1584,11 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
+    /// The cut face: the selection outline's colour (TEMP: or NERV's colour under test).
+    private var sliceFaceColor: SIMD4<Float> {
+        if AppTheme.isNerv, let c = TestColor.rgb(UserDefaults.standard.string(forKey: "test.nerv.slice") ?? "") { return AppTheme.linearAccent(c) }
+        return AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
+    }
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
     let supportFresnel: Float = 0.3
     var camera = Camera() {
@@ -2046,7 +2058,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let buffer = quad(-x,-y,x,y,z: height+0.002) {
                 // The cut face in the selection outline's colour, converted for the view like the outline (it used the raw
                 // accent, which showed lighter and, in Dark, still the old orange).
-                uniforms(matrix_identity_float4x4,AppTheme.selectionOutlineLinear ?? linearAccent,mode: 3,sliceArea: area)
+                uniforms(matrix_identity_float4x4,sliceFaceColor,mode: 3,sliceArea: area)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
             }
@@ -2054,7 +2066,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let area, let detailTexture,
                let buffer = quad((area.x-0.5)*2*x,(area.y-0.5)*2*y,(area.x+area.z-0.5)*2*x,(area.y+area.w-0.5)*2*y,z: height+0.003) {
                 encoder.setFragmentTexture(detailTexture,index: 0)
-                uniforms(matrix_identity_float4x4,AppTheme.selectionOutlineLinear ?? linearAccent,mode: 5,sliceArea: area,sliceColor: detailIsColor)
+                uniforms(matrix_identity_float4x4,sliceFaceColor,mode: 5,sliceArea: area,sliceColor: detailIsColor)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
                 encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
