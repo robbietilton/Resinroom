@@ -10,6 +10,7 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    @AppStorage("test.supportColor") private var testSupportColor = "" // TEMP: tried from Settings › Appearance.
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +53,8 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        let support = TestColor.rgb(testSupportColor).map(AppTheme.linearAccent)
+        if view.renderer?.supportColorOverride != support { view.renderer?.supportColorOverride = support; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1575,6 +1578,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
+    /// TEMP: the supports' colour under test (linear), from Settings › Appearance.
+    var supportColorOverride: SIMD4<Float>?
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -1999,7 +2004,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         // While editing supports, they're drawn later as a see-through layer so the part's surface stays in view.
         let ghostSupports = tool.editsPart
-        if !ghostSupports { drawSupports(color: SIMD4(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)) }
+        if !ghostSupports { drawSupports(color: supportColorOverride ?? SIMD4(objectColor.x*0.45,objectColor.y*0.45,objectColor.z*0.45,1)) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04
@@ -2057,7 +2062,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if ghostSupports {
             encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(selectionDepth)
             encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
-            drawSupports(color: SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
+            drawSupports(color: supportColorOverride.map { SIMD4($0.x,$0.y,$0.z,0.22) } ?? SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
         }
         if plateOpacity<1 { drawPlate(opacity:plateOpacity) }
         if showOutline {

@@ -144,6 +144,7 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    @AppStorage("test.supportColor") private var testSupportColor = "" // TEMP
 
 
     var body: some View {
@@ -158,6 +159,19 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
+            }
+            // TEMP: trying a colour for supports. Presets to start from, then the picker for anything else.
+            SettingsSection(title: "Test support color") {
+                HStack(spacing: 10) {
+                    ForEach([("Slate", "6E7C8C"), ("Steel", "5A6B80"), ("Sage", "6F8577"), ("Sand", "8C8170"), ("Light", "A8A8AC")], id: \.1) { name, hex in
+                        Button { testSupportColor = hex } label: {
+                            HStack(spacing: 5) { RoundedRectangle(cornerRadius: 3).fill(TestColor.color(hex, .gray)).frame(width: 14, height: 14); Text(name) }
+                        }.buttonStyle(.plain)
+                    }
+                    ColorPicker("", selection: Binding(get: { TestColor.color(testSupportColor, Color(white: 0.3)) },
+                                                       set: { testSupportColor = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
+                    Button("Reset") { testSupportColor = "" }
+                }
             }
         }
         .interfaceFont(12)
