@@ -127,9 +127,10 @@ enum AppTheme {
     static var selectionOutlineLinear: SIMD4<Float>? { viewportPalette["selection"] }
     /// Light mode lights its parts and supports brighter (1.6×) so they read like their colours on the pale backdrop,
     /// with a faint, tight highlight (shine 0.46, width 1) so the bright faces don't glare.
-    static var viewportExposure: Float { mode == .light ? 1.6 : 0 }
-    static var viewportShine: Float? { mode == .light ? 0.46 : nil }
-    static var viewportHighlightWidth: Float? { mode == .light ? 1 : nil }
+    /// NERV (chosen live): exposure 1.25, shine 1.15, highlight width 2.
+    static var viewportExposure: Float { switch mode { case .light: 1.6; case .nerv: 1.25; case .dark: 0 } }
+    static var viewportShine: Float? { switch mode { case .light: 0.46; case .nerv: 1.15; case .dark: nil } }
+    static var viewportHighlightWidth: Float? { switch mode { case .light: 1; case .nerv: 2; case .dark: nil } }
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
@@ -152,7 +153,8 @@ enum AppTheme {
         case .nerv:
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
-                    "grid": rgb(0.12,0.62,0.3), "outline": rgb(1.0,0.5,0.08)]
+                    "grid": rgb(0.12,0.62,0.3), "outline": rgb(1.0,0.5,0.08),
+                    "selectedPart": rgb(0xD5/255.0,0xD5/255.0,0xD5/255.0)]
         case .dark:
             // Keep the previously chosen background gradient when retiring the palette UI.
             let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]

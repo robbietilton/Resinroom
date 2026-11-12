@@ -144,13 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    // TEMP: part tuning for the current theme ("" / -1 = built in).
-    @AppStorage("test.theme.part") private var tPart = ""
-    @AppStorage("test.theme.selected") private var tSelected = ""
-    @AppStorage("test.theme.exposure") private var tExposure = -1.0
-    @AppStorage("test.theme.fill") private var tFill = -1.0
-    @AppStorage("test.theme.shine") private var tShine = -1.0
-    @AppStorage("test.theme.width") private var tWidth = -1.0
 
 
     var body: some View {
@@ -166,42 +159,12 @@ struct AppearanceSettingsView: View {
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
             }
-            // TEMP: tuning the current theme's parts. Applies to whichever color mode is on; Reset before switching.
-            SettingsSection(title: "Test parts (\(settings.mode.title))") {
-                HStack(spacing: 16) {
-                    colorWell("Part", $tPart, fallback: TestColor.hex(linear: AppTheme.viewportPalette["part"] ?? SIMD4(0.38, 0.38, 0.38, 1)))
-                    colorWell("Selected part", $tSelected, fallback: TestColor.hex(linear: AppTheme.selectedPartLinear ?? SIMD4(0.9, 0.9, 0.9, 1)))
-                }
-                tuneSlider("Exposure", $tExposure, built: Double(AppTheme.viewportExposure > 0 ? AppTheme.viewportExposure : 1), range: 0.5...3)
-                tuneSlider("Fill light", $tFill, built: 1, range: 0...3)
-                tuneSlider("Shine", $tShine, built: Double(AppTheme.viewportShine ?? 2), range: 0...6)
-                tuneSlider("Highlight width", $tWidth, built: Double(AppTheme.viewportHighlightWidth ?? 1.8), range: 1...5)
-                Button("Reset") { tPart = ""; tSelected = ""; tExposure = -1; tFill = -1; tShine = -1; tWidth = -1 }
-            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
-    }
-
-    private func colorWell(_ title: String, _ hex: Binding<String>, fallback: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-            ColorPicker("", selection: Binding(get: { TestColor.color(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue, .gray) },
-                                               set: { hex.wrappedValue = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
-            Text(hex.wrappedValue.isEmpty ? fallback : hex.wrappedValue).monospaced().foregroundStyle(.secondary)
-        }
-    }
-    private func tuneSlider(_ title: String, _ value: Binding<Double>, built: Double, range: ClosedRange<Double>) -> some View {
-        HStack(spacing: 10) {
-            Text(title).frame(width: 110, alignment: .leading)
-            Slider(value: Binding(get: { value.wrappedValue >= 0 ? value.wrappedValue : built }, set: { value.wrappedValue = $0 }), in: range)
-            Text((value.wrappedValue >= 0 ? value.wrappedValue : built).formatted(.number.precision(.fractionLength(2))))
-                .monospacedDigit().frame(width: 36, alignment: .trailing)
-        }
-        .frame(maxWidth: 440)
     }
 }
 
