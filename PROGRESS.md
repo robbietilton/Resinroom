@@ -2495,5 +2495,3 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): NERV part look chosen live: selected part #D5D5D5 (palette selectedPart), exposure 1.25, shine 1.15, highlight width 2 (fill 1, part unchanged). Tuning controls removed with their saved values.
 
 - 2026-11-12 (Claude): NERV cut face is red-orange #FF460E (apart from its yellow selection); NERV keeps system yellow for warnings (red stays errors only). Test pickers removed.
-
-- 2026-11-12 (Claude): NERV viewport bloom: after the scene is copied to the drawable, a bright pass (smoothstep over linear luminance from the threshold) downsamples to quarter size (rgba16Float), two rounds of separable 9-tap Gaussian blur run there, and the glow is added over the frame (Renderer.encodeBloom). NERV only, skipped in x-ray. Defaults strength 0.8, threshold 0.55; TEMP sliders in Settings › Appearance › Test NERV bloom. Real shader compiled separately: all functions present.
