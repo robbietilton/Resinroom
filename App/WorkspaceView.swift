@@ -935,7 +935,7 @@ struct WorkspaceView: View {
                                     : "Arrange the selected parts on the plate with support clearance. Other parts stay where they are.",
                                 action: workspace.arrange)
                         .disabled(workspace.selectedObjects.count < 2)
-                    stripButton("square.inset.filled","Center selection on plate",action:workspace.center)
+                    stripButton("align.horizontal.center","Center selection on plate",action:workspace.center)
                     stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
                 }
                 // Sets the selection tools apart from Auto-Prepare, which works on the whole plate.
@@ -965,6 +965,7 @@ struct WorkspaceView: View {
         Button(action: action) {
             label()
                 .interfaceFont(13)
+                .modifier(DimmedWhenDisabled())
                 .frame(width: toolbarButtonWidth, height: toolbarButtonHeight)
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))

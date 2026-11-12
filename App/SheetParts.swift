@@ -90,3 +90,9 @@ struct LocalNetworkToastHost: View {
         }
     }
 }
+
+/// A toolbar icon that can't be used right now looks it (Arrange with one part, Auto-Prepare on an empty plate).
+struct DimmedWhenDisabled: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    func body(content: Content) -> some View { content.opacity(isEnabled ? 1 : 0.35) }
+}
