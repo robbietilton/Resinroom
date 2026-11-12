@@ -164,7 +164,8 @@ final class ViewportView: MTKView {
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
         // The drag-select box in the mode's selection colours (it used the old orange accent).
-        let l = AppTheme.marqueeLinear ?? SIMD4(1, 1, 1, 1)
+        // Light and NERV have no palette selection colour: their selection outline is the accent, so the box is too.
+        let l = AppTheme.marqueeLinear ?? AppTheme.linearAccent(accent)
         func srgb(_ x: Float) -> CGFloat { CGFloat(x <= 0.0031308 ? x * 12.92 : 1.055 * pow(x, 1 / 2.4) - 0.055) }
         let color = NSColor(srgbRed: srgb(l.x), green: srgb(l.y), blue: srgb(l.z), alpha: 1)
         if selectionMarquee.accent != color { selectionMarquee.accent = color; selectionMarquee.needsDisplay = true }
