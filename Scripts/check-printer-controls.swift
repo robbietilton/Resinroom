@@ -96,7 +96,9 @@ MainActor.assumeIsolated {
         // The printer's own refusal of a pause (code 102 after quick repeat clicks) warns only briefly.
         let refused = ready(); refused.control(.pause); try report(refused,"a.pp1","printing")
         refused.handle(.publish(topic:"test",payload:Data(#"{"type":"print","action":"pause","state":"failed","code":102,"data":{"taskid":"0"}}"#.utf8)),revision:refused.generation)
-        precondition(refused.pendingControl == nil && refused.notices.first!.expires != nil && refused.notices.first!.message.hasPrefix("Pause didn't go through"),"A refused pause warns briefly")
+        precondition(refused.pendingControl == "pause" && !refused.notices.contains { $0.warning },"Busy (102): still pending, no warning")
+        for _ in 0..<3 { refused.handle(.publish(topic:"test",payload:Data(#"{"type":"print","action":"pause","state":"failed","code":102,"data":{"taskid":"0"}}"#.utf8)),revision:refused.generation) }
+        precondition(refused.pendingControl == nil && refused.notices.first!.expires != nil && refused.notices.first!.message.hasPrefix("Pause didn't go through"),"Still busy after the retries: a brief warning")
         let camera = ready(); camera.setCameraEnabled(true)
         precondition(actions(camera) == ["startCapture"])
         let payload = Data(#"{"type":"video","action":"startCapture","state":"initSuccess","code":200}"#.utf8)

@@ -84,7 +84,7 @@ final class PrinterLink: ObservableObject {
                   : job.identity == nil ? "no task id or file name yet" : "doesn't apply in state \(job.state)"))
             return
         }
-        pendingControl = action.rawValue; controlRevision = UUID()
+        pendingControl = action.rawValue; controlRevision = UUID(); busyRetries = 0
         let revision = controlRevision
         if model == .saturn4Ultra16K {
             // The Saturn's status is pushed as it changes, so the job checked above is current.
@@ -100,12 +100,19 @@ final class PrinterLink: ObservableObject {
         queuedControl = (action,identity)
         refreshPrint()
         }
+        controlTimeout(revision)
+    }
+    private func controlTimeout(_ revision: UUID) {
         DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
             guard let self,self.controlRevision == revision,self.pendingControl != nil else { return }
             self.queuedControl = nil; self.pendingControl = nil
             self.notice("Printer did not confirm the request. Check its status before trying again.",warning:true,lasts:30)
         }
     }
+    /// Code 102 is the P1 saying it's busy: it reports Paused while the plate is still rising, and refuses a Resume
+    /// sent a couple of seconds later. Try again quietly a few times before saying anything.
+    var busyRetries = 0
+    static let busyRetryDelay: TimeInterval = 3
     /// Switches the printer's light; the button follows the printer's answer.
     func setLight(_ on: Bool) {
         guard phase == .online, model == .photonP1, let credentials else { return }
@@ -466,6 +473,16 @@ final class PrinterLink: ObservableObject {
                 }
                 // Camera reports other than a failed start are stream housekeeping, not problems.
                 if report.type == "video", report.action != "startCapture" { return }
+                if report.type == "print", code == 102, let pending = pendingControl, pending == report.action, busyRetries < 3,
+                   let retry = AnycubicLAN.DeviceAction(rawValue: pending) {
+                    busyRetries += 1; controlRevision = UUID(); let revision = controlRevision
+                    DispatchQueue.main.asyncAfter(deadline:.now()+Self.busyRetryDelay) { [weak self] in
+                        // Already done (the printer confirmed meanwhile) or cleared: nothing to resend.
+                        guard let self,self.controlRevision == revision,self.pendingControl == pending else { return }
+                        if self.command(retry) { self.controlTimeout(revision) } else { self.pendingControl = nil }
+                    }
+                    return
+                }
                 if report.type == "print", ["pause","resume","stop"].contains(report.action) {
                     let action = report.action
                     // Usually a second click while the printer is still busy with the first. It carries on as before.
