@@ -10,6 +10,9 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
+    // TEMP: colours being tried from Settings › Appearance (hex, empty = the mode's own).
+    @AppStorage("test.selectedPartColor") private var testSelectedPart = ""
+    @AppStorage("test.marqueeColor") private var testMarquee = ""
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -52,6 +55,7 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
+        view.updateTestColors(selectedPart: testSelectedPart, marquee: testMarquee)
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -163,8 +167,17 @@ final class ViewportView: MTKView {
     }
     func updateAccent(_ accent: SIMD4<Float>) {
         renderer?.accent = accent
-        selectionMarquee.accent = NSColor(AppTheme.accentColor(accent))
-        selectionMarquee.needsDisplay = true
+    }
+    /// TEMP: colours under test from Settings › Appearance. The marquee otherwise uses the mode's selection colour
+    /// (it used the old orange accent).
+    func updateTestColors(selectedPart: String, marquee: String) {
+        let part = TestColor.rgb(selectedPart).map(AppTheme.linearAccent)
+        if renderer?.selectedColorOverride != part { renderer?.selectedColorOverride = part; needsDisplay = true }
+        let fallback = AppTheme.selectionOutlineLinear.map { l in
+            NSColor(srgbRed: CGFloat(pow(Double(l.x), 1 / 2.2)), green: CGFloat(pow(Double(l.y), 1 / 2.2)), blue: CGFloat(pow(Double(l.z), 1 / 2.2)), alpha: 1)
+        } ?? .white
+        let color = TestColor.rgb(marquee).map { NSColor(srgbRed: CGFloat($0.x), green: CGFloat($0.y), blue: CGFloat($0.z), alpha: 1) } ?? fallback
+        if selectionMarquee.accent != color { selectionMarquee.accent = color; selectionMarquee.needsDisplay = true }
     }
     func updateCameraControls() {
         navigationButtons.forEach { $0.updateXRay(enabled:workspace?.xrayEnabled ?? false) }
@@ -1572,6 +1585,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
+    /// TEMP: a selected part's colour under test (linear), from Settings › Appearance.
+    var selectedColorOverride: SIMD4<Float>?
     var camera = Camera() {
         didSet {
             view?.requestFrame()
@@ -1948,7 +1963,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         let objectColor = SIMD4<Float>(0.38,0.38,0.38,1)
         // A selected part is a step lighter all over, so it stands out even when its outline is hidden or the plate is busy.
-        let selectedColor = SIMD4<Float>(0.9,0.9,0.9,1)
+        let selectedColor = selectedColorOverride ?? SIMD4<Float>(0.9,0.9,0.9,1)
         let warmLight = AppTheme.isNerv
         for object in objects {
             guard let mesh = cache[object.mesh.id] else { continue }
@@ -2971,5 +2986,20 @@ private enum RenderTrace {
         defer { try? file.close() }
         if (try? file.seekToEnd()) ?? 0 > 2_000_000 { try? file.truncate(atOffset:0) }
         try? file.write(contentsOf:Data("\(Date().timeIntervalSince1970) \(message)\n".utf8))
+    }
+}
+
+/// TEMP: hex colours being tried from Settings › Appearance.
+enum TestColor {
+    static func rgb(_ hex: String) -> SIMD4<Float>? {
+        guard hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
+        return SIMD4(Float((n >> 16) & 255) / 255, Float((n >> 8) & 255) / 255, Float(n & 255) / 255, 1)
+    }
+    static func hex(_ color: Color) -> String {
+        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return "" }
+        return String(format: "%02X%02X%02X", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+    }
+    static func color(_ hex: String, _ fallback: Color) -> Color {
+        rgb(hex).map { Color(.sRGB, red: Double($0.x), green: Double($0.y), blue: Double($0.z)) } ?? fallback
     }
 }

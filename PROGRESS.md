@@ -2471,3 +2471,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-11 (Claude): Removed "Copy from Print File…" from the custom resin sheet, with PrintFileSettings (the .goo/.pp1 settings readers it alone used). New file formats now need only a writer. The resin tests check the .goo header bytes directly instead. 354 tests and all checks pass.
 
 - 2026-11-11 (Claude): Material details: no source line or warning; the title includes the variant (profile.label) with a little space under it; values sit in a right-hand column in secondary grey.
+
+- 2026-11-12 (Claude): Drag-select rectangle no longer uses the old orange accent: it takes the mode's selection colour. TEMP: Settings › Appearance › Test colors has two pickers (selected part, drag-select box) stored as hex in UserDefaults test.selectedPartColor / test.marqueeColor and read live by the viewport (Renderer.selectedColorOverride, TestColor). Remove once the user picks.

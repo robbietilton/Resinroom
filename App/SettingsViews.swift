@@ -144,6 +144,8 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
+    @AppStorage("test.selectedPartColor") private var testSelectedPart = ""
+    @AppStorage("test.marqueeColor") private var testMarquee = ""
 
 
     var body: some View {
@@ -158,6 +160,16 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
+            }
+            // TEMP: trying colours for a selected part and the drag-select rectangle.
+            SettingsSection(title: "Test colors") {
+                HStack(spacing: 18) {
+                    ColorPicker("Selected part", selection: Binding(get: { TestColor.color(testSelectedPart, Color(white: 0.96)) },
+                                                                   set: { testSelectedPart = TestColor.hex($0) }), supportsOpacity: false)
+                    ColorPicker("Drag-select box", selection: Binding(get: { TestColor.color(testMarquee, Color(white: 0.81)) },
+                                                                     set: { testMarquee = TestColor.hex($0) }), supportsOpacity: false)
+                    Button("Reset") { testSelectedPart = ""; testMarquee = "" }
+                }
             }
         }
         .interfaceFont(12)
