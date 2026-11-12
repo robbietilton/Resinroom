@@ -2042,7 +2042,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             let area = detailTexture == nil ? nil : detailRect.map {
                 SIMD4(Float($0.minX),Float($0.minY),Float($0.width),Float($0.height)) }
             if let buffer = quad(-x,-y,x,y,z: height+0.002) {
-                uniforms(matrix_identity_float4x4,accent,mode: 3,sliceArea: area)
+                // The cut face in the selection outline's colour, converted for the view like the outline (it used the raw
+                // accent, which showed lighter and, in Dark, still the old orange).
+                uniforms(matrix_identity_float4x4,AppTheme.selectionOutlineLinear ?? linearAccent,mode: 3,sliceArea: area)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
             }
@@ -2050,7 +2052,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let area, let detailTexture,
                let buffer = quad((area.x-0.5)*2*x,(area.y-0.5)*2*y,(area.x+area.z-0.5)*2*x,(area.y+area.w-0.5)*2*y,z: height+0.003) {
                 encoder.setFragmentTexture(detailTexture,index: 0)
-                uniforms(matrix_identity_float4x4,accent,mode: 5,sliceArea: area,sliceColor: detailIsColor)
+                uniforms(matrix_identity_float4x4,AppTheme.selectionOutlineLinear ?? linearAccent,mode: 5,sliceArea: area,sliceColor: detailIsColor)
                 encoder.setVertexBuffer(buffer,offset: 0,index: 0)
                 encoder.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 6)
                 encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
