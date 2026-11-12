@@ -10,11 +10,15 @@ struct LayerBar: View {
     let issues: [(layers: ClosedRange<Int>, isError: Bool)]
     let enabled: Bool
     @State private var hovering = false
+    /// The last slice's layer count, kept while the plate re-slices (hiding or showing a part) so the bar and its marks
+    /// don't blink out for the moment there's no slice.
+    @State private var lastCount = 0
     private let inset: CGFloat = 14
     static let width: CGFloat = 26
 
     var body: some View {
-        let count = enabled ? preview.layerCount : 0
+        let live = preview.layerCount
+        let count = enabled ? (live > 0 ? live : preview.isOpening ? lastCount : 0) : 0
         GeometryReader { geometry in
             let span = max(geometry.size.height - 2 * inset, 1)
             let x = geometry.size.width / 2
@@ -55,6 +59,8 @@ struct LayerBar: View {
             .allowsHitTesting(count > 1)
         }
         .frame(width: Self.width)
+        .onChange(of: preview.layerCount) { _, n in if n > 0 { lastCount = n } }
+        .onAppear { if preview.layerCount > 0 { lastCount = preview.layerCount } }
         .onHover { hovering = $0 && enabled }
         .modifier(LayerScroll(preview: preview))
         .accessibilityElement()
