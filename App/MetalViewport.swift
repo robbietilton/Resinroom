@@ -10,7 +10,6 @@ struct MetalViewport: NSViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.interfaceAccent) private var accent
     @Environment(\.interfaceSize) private var interfaceSize
-    @AppStorage("test.dark.slice") private var darkSlice = "" // TEMP: tried from Settings › Appearance.
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -53,8 +52,6 @@ struct MetalViewport: NSViewRepresentable {
         view.issueOverlay.onSelect = onSelectIssue
         view.contentInsets = contentInsets
         view.updateAccent(accent)
-        let slice = TestColor.rgb(darkSlice).map(AppTheme.linearAccent)
-        if view.renderer?.darkSliceTest != slice { view.renderer?.darkSliceTest = slice; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
@@ -1580,12 +1577,11 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// The cut face: the selection outline's colour; in NERV a red-orange (#FF460E) so it stands apart from its yellow.
-    /// TEMP: Dark mode's slice face colour under test (linear), from Settings › Appearance.
-    var darkSliceTest: SIMD4<Float>?
+    /// The cut face: in NERV a red-orange (#FF460E) apart from its yellow, in Dark an orange (#FF6F24) apart from its white
+    /// selection, in Light the selection outline's blue.
     private var sliceFaceColor: SIMD4<Float> {
         if AppTheme.isNerv { return AppTheme.linearAccent(SIMD4(0xFF, 0x46, 0x0E, 0xFF) / 255) }
-        if AppTheme.mode == .dark, let test = darkSliceTest { return test } // TEMP: Dark colour under test.
+        if AppTheme.mode == .dark { return AppTheme.linearAccent(SIMD4(0xFF, 0x6F, 0x24, 0xFF) / 255) } // Dark: orange #FF6F24.
         return AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
     }
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.

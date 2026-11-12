@@ -144,7 +144,6 @@ struct NavigationSettingsView: View {
 
 struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
-    @AppStorage("test.dark.slice") private var darkSlice = "" // TEMP
 
 
     var body: some View {
@@ -159,15 +158,6 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
-            }
-            // TEMP: Dark mode's slice face colour. Only takes effect in Dark.
-            SettingsSection(title: "Test Dark slice face") {
-                HStack(spacing: 10) {
-                    ColorPicker("", selection: Binding(get: { TestColor.color(darkSlice.isEmpty ? "FFFFFF" : darkSlice, .white) },
-                                                       set: { darkSlice = TestColor.hex($0) }), supportsOpacity: false).labelsHidden()
-                    Text(darkSlice.isEmpty ? "FFFFFF" : darkSlice).monospaced().foregroundStyle(.secondary)
-                    Button("Reset") { darkSlice = "" }
-                }
             }
         }
         .interfaceFont(12)
