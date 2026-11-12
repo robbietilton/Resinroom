@@ -122,3 +122,22 @@ struct CenterOnPlateIcon: View {
         .accessibilityHidden(true)
     }
 }
+
+/// A menu's footer action (New Custom Resin…): grey text with no fill, filling like the menu's rows on hover, so it
+/// reads as part of the menu rather than a separate button.
+struct MenuFooterButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { MenuFooterButton(configuration: configuration) }
+    private struct MenuFooterButton: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            let lit = (hovering || configuration.isPressed) && isEnabled
+            configuration.label
+                .foregroundStyle(lit ? AppTheme.label : AppTheme.secondaryLabel)
+                .background(lit ? AppTheme.panelInputHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+                .onHover { hovering = $0 }
+        }
+    }
+}

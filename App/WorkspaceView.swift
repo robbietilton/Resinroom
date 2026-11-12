@@ -1707,8 +1707,8 @@ struct HeaderMaterialControl: View {
                 .frame(height: min(280, CGFloat(results.count) * rowHeight + 8))
             }
             AppTheme.propertySeparator.frame(height: 1)
-            // The app's own button surface, so these light up on hover like every other button (system bordered
-            // buttons in a popover don't, and look inactive).
+            // Quiet like the rows above: grey text, filling on hover (system bordered buttons in a popover don't
+            // react to hover and look inactive).
             HStack {
                 Button { isOpen = false; editing = EditRequest(resin: nil) } label: { Text("New Custom Resin…").padding(.horizontal, 10).frame(height: 26) }
                 Spacer()
@@ -1716,7 +1716,7 @@ struct HeaderMaterialControl: View {
                     Button { showingDetails = true } label: { Text("Material Details…").padding(.horizontal, 10).frame(height: 26) }
                 }
             }
-            .buttonStyle(SurfaceButtonStyle(background: AppTheme.controlBackground, cornerRadius: 7))
+            .buttonStyle(MenuFooterButtonStyle())
             .padding(8)
         }
         .interfaceFont(12)
