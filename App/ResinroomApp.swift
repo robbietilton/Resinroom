@@ -545,13 +545,14 @@ struct ResinroomApp: App {
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
             }
             CommandMenu("Viewport") {
-                Button("Frame Selected", action: workspace.frameSelection).configuredShortcut(.frame)
+                // Camera angles, then how the view is shown.
                 Button("Home") { workspace.cameraCommand = .init(action: .home) }
                 Button("Front") { workspace.cameraCommand = .init(action: .front) }.configuredShortcut(.cameraFront)
                 Button("Right") { workspace.cameraCommand = .init(action: .right) }.configuredShortcut(.cameraRight)
                 Button("Top") { workspace.cameraCommand = .init(action: .top) }.configuredShortcut(.cameraTop)
-                Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }.configuredShortcut(.projection)
                 Divider()
+                Button("Frame Selected", action: workspace.frameSelection).configuredShortcut(.frame)
+                Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }.configuredShortcut(.projection)
                 Toggle("X-Ray", isOn: Binding(get: { workspace.xrayEnabled }, set: { workspace.xrayEnabled = $0 })).configuredShortcut(.xray)
                 Toggle("Show Build Volume", isOn: $showBuildVolume)
             }
