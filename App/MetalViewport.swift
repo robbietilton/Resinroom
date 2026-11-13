@@ -13,7 +13,6 @@ struct MetalViewport: NSViewRepresentable {
     @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false // Redraws when it's toggled.
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
     @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
-    @AppStorage(ViewportPreferences.plateMetallicKey) private var plateMetallic = 0.0
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -62,7 +61,7 @@ struct MetalViewport: NSViewRepresentable {
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         if view.buildVolumeShown != showBuildVolume { view.buildVolumeShown = showBuildVolume; view.needsDisplay = true }
-        if view.gridShown != "\(showGrid)\(gridSpacing)\(plateMetallic)" { view.gridShown = "\(showGrid)\(gridSpacing)\(plateMetallic)"; view.needsDisplay = true }
+        if view.gridShown != "\(showGrid)\(gridSpacing)" { view.gridShown = "\(showGrid)\(gridSpacing)"; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         // While cut, supports show as sliced, except while editing them or while parts move (live cut), when the
@@ -1922,12 +1921,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if let workspace = self.view?.workspace {
                 u.gridColor = workspace.viewportColor("grid")
                 // Settings › Appearance: the plate grid's spacing (plate.z) and whether it shows at all (gridColor.w).
-                if mode == 2 {
-                    u.plate.z = ViewportPreferences.gridSpacing; u.gridColor.w = ViewportPreferences.showGrid ? 1 : 0
-                    // Plate metallic: where the eye is (paint, w = 1 when orthographic) and the view direction and amount (brush).
-                    u.paint = SIMD4(camera.eye, camera.orthographic ? 1 : 0)
-                    u.brush = SIMD4(camera.back, ViewportPreferences.plateMetallic)
-                }
+                if mode == 2 { u.plate.z = ViewportPreferences.gridSpacing; u.gridColor.w = ViewportPreferences.showGrid ? 1 : 0 }
                 u.edgeColor = workspace.viewportColor("outline")
                 u.backgroundTop = workspace.viewportColor("top")
             }
@@ -2728,21 +2722,6 @@ final class Renderer: NSObject, MTKViewDelegate {
             float2 lightOffset = (in.plateXY-float2(-45.0,25.0))/float2(145.0,100.0);
             float diffuse = 0.003 * exp(-dot(lightOffset,lightOffset)*1.5);
             float3 plateColor = u.color.rgb+diffuse;
-            if (u.brush.w > 0) {
-                // Plate metallic: the plate mirrors a soft studio around it, fixed in the world, so the reflections slide
-                // across the plate as the view orbits. Stronger at grazing angles, like real metal.
-                float3 v = u.paint.w > 0.5 ? normalize(u.brush.xyz) : normalize(u.paint.xyz-in.worldPosition);
-                if (v.z > 0) {
-                    float3 r = float3(-v.x,-v.y,v.z);
-                    float env = mix(0.03,0.32,exp(-r.z*4.0));
-                    env += 0.9*pow(max(dot(r,normalize(float3(-0.5,0.35,0.8))),0.0),48.0);
-                    env += 0.45*pow(max(dot(r,normalize(float3(0.65,-0.3,0.7))),0.0),20.0);
-                    env += 0.08*pow(max(r.z,0.0),2.0);
-                    float3 reflected = env*mix(float3(1.0),u.color.rgb/max(max(u.color.r,max(u.color.g,u.color.b)),0.001),0.25);
-                    float f = 0.6+0.4*pow(1.0-v.z,5.0);
-                    plateColor = mix(plateColor,reflected,u.brush.w*f);
-                }
-            }
             float3 color = mix(plateColor,u.gridColor.rgb,grid);
             color = mix(color,u.edgeColor.rgb,edge);
             // Front is -Y, consistent with the camera cube's Front view.
@@ -3164,9 +3143,6 @@ enum ViewportPreferences {
     static let gridKey = "viewport.showGrid"
     /// The plate's grid (on by default) and its spacing in mm (10 by default).
     static var showGrid: Bool { UserDefaults.standard.object(forKey: gridKey) as? Bool ?? true }
-    /// How much the plate reflects like metal, 0 (matte, the default) to 1.
-    static let plateMetallicKey = "viewport.plateMetallic"
-    static var plateMetallic: Float { Float(min(max(UserDefaults.standard.double(forKey: plateMetallicKey), 0), 1)) }
     static let gridSpacingKey = "viewport.gridSpacing"
     static var gridSpacing: Float { let v = UserDefaults.standard.double(forKey: gridSpacingKey); return v > 0 ? Float(v) : 10 }
     /// The build volume outline (Viewport menu; off by default).

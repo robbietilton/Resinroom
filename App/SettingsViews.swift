@@ -168,7 +168,6 @@ struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
     @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
-    @AppStorage(ViewportPreferences.plateMetallicKey) private var plateMetallic = 0.0
     @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue
 
 
@@ -209,10 +208,6 @@ struct AppearanceSettingsView: View {
                         .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
                     .disabled(!showGrid).modifier(DimWhenDisabled())
-                    SettingsDivider()
-                    SettingsRow("Plate metallic") {
-                        Slider(value: $plateMetallic, in: 0...1).controlSize(.small).frame(width: 180)
-                    }
                 }
                 // The last row's own padding would add to the card's.
                 .padding(.bottom, -8)
