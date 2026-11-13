@@ -156,11 +156,6 @@ enum AppTheme {
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
     static var isNerv: Bool { mode == .nerv }
-    /// Debug: colours picked in Settings > Appearance > Debug, kept per mode as "RRGGBB".
-    static func debugColorKey(_ name: String, _ mode: AppAppearance) -> String { "viewport.debug.\(mode.rawValue).\(name)" }
-    /// Bumped whenever a debug colour changes, so the 3D view redraws.
-    static let debugRevisionKey = "viewport.debug.revision"
-    static func reloadPalette() { viewportPalette = makeViewportPalette(mode) }
     static func setMode(_ newMode: AppAppearance) {
         mode = newMode
         viewportPalette = makeViewportPalette(newMode)
@@ -168,14 +163,6 @@ enum AppTheme {
     private static func makeViewportPalette(_ mode: AppAppearance) -> [String: SIMD4<Float>] {
         func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
         func rgb(_ r: Float, _ g: Float, _ b: Float) -> SIMD4<Float> { SIMD4(linear(r), linear(g), linear(b), 1) }
-        var palette = basePalette(mode, rgb)
-        for name in ["selectedPart", "cut", "selectedSupports"] {
-            guard let text = UserDefaults.standard.string(forKey: debugColorKey(name, mode)), let n = UInt32(text, radix: 16) else { continue }
-            palette[name] = rgb(Float((n>>16)&255)/255, Float((n>>8)&255)/255, Float(n&255)/255)
-        }
-        return palette
-    }
-    private static func basePalette(_ mode: AppAppearance, _ rgb: (Float, Float, Float) -> SIMD4<Float>) -> [String: SIMD4<Float>] {
         switch mode {
         case .light:
             func hex(_ n: Float) -> SIMD4<Float> { rgb(n/255, n/255, n/255) }
@@ -190,11 +177,13 @@ enum AppTheme {
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
                     "grid": rgb(0.12,0.62,0.3), "outline": rgb(1.0,0.5,0.08),
-                    "selectedPart": rgb(0xD5/255.0,0xD5/255.0,0xD5/255.0),
-                    // The cut face: a red-orange (#FF460E) apart from its yellow.
-                    "cut": rgb(1, 0x46/255.0, 0x0E/255.0),
-                    // A selected part's supports: their grey a third of the way to the selection yellow (#816F28).
-                    "selectedSupports": rgb(0x81/255.0, 0x6F/255.0, 0x28/255.0)]
+                    // Selected: Eva-01 against the orange parts: a purple part (#8632EC), its supports and base a deep purple
+                    // (#400078), and a bright green cut face (#1FBD4C).
+                    "selectedPart": rgb(0x86/255.0,0x32/255.0,0xEC/255.0),
+                    "cut": rgb(0x1F/255.0, 0xBD/255.0, 0x4C/255.0),
+                    "selectedSupports": rgb(0x40/255.0, 0x00/255.0, 0x78/255.0),
+                    // The X-ray cut face: a yellow-green (#B3C700).
+                    "xrayCut": rgb(0xB3/255.0, 0xC7/255.0, 0x00/255.0)]
         case .dark:
             // Keep the previously chosen background gradient when retiring the palette UI.
             let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]

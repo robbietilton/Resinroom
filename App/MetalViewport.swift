@@ -13,7 +13,6 @@ struct MetalViewport: NSViewRepresentable {
     @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false // Redraws when it's toggled.
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
     @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
-    @AppStorage(AppTheme.debugRevisionKey) private var debugColors = 0 // Redraws when a debug colour changes.
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -60,7 +59,7 @@ struct MetalViewport: NSViewRepresentable {
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         if view.buildVolumeShown != showBuildVolume { view.buildVolumeShown = showBuildVolume; view.needsDisplay = true }
-        if view.gridShown != "\(showGrid)\(gridSpacing)\(debugColors)" { view.gridShown = "\(showGrid)\(gridSpacing)\(debugColors)"; view.needsDisplay = true }
+        if view.gridShown != "\(showGrid)\(gridSpacing)" { view.gridShown = "\(showGrid)\(gridSpacing)"; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         // While cut, supports show as sliced, except while editing them, when the editable ones show.
@@ -1604,7 +1603,7 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// The cut face: the mode's own (NERV red-orange, Dark blue), else the selection outline's colour (Light's blue).
+    /// The cut face: the mode's own (NERV green, Dark blue), else the selection outline's colour (Light's blue).
     private var sliceFaceColor: SIMD4<Float> {
         AppTheme.viewportPalette["cut"] ?? AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
     }
@@ -2025,7 +2024,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             let offPlate = !BuildPlate.contains(physical.worldBounds)
             let color: SIMD4<Float> = offPlate ? SIMD4(0.85,0.05,0.04,1) : selection.contains(object.id) ? selectedColor : objectColor
             let holes = holeCylinders[object.id]?.cylinders ?? []
-            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && !offPlate)
+            // NERV's warm light would turn a selection's colour orange; selected parts keep theirs.
+            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && !offPlate && !selection.contains(object.id))
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             // The cavity is only seen through a hole or an opening.
@@ -2059,7 +2059,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             for supports in supports {
                 guard let mesh = cache[supports.mesh.id] else { continue }
                 let held = selectedColor != nil && !supports.objectIDs.isDisjoint(with: selection)
-                uniforms(supports.placement.matrix,held ? selectedColor! : color,warm: warmLight,fresnel: supportFresnel)
+                uniforms(supports.placement.matrix,held ? selectedColor! : color,warm: warmLight && !held,fresnel: supportFresnel)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
@@ -2203,7 +2203,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         layer.depthAttachment.texture = pass.depthAttachment.texture
         layer.depthAttachment.loadAction = .clear; layer.depthAttachment.storeAction = .dontCare
         guard let e = command.makeRenderCommandEncoder(descriptor:layer) else { return }
-        var color = accent; color.w = 0.5
+        // The X-ray cut face: the mode's own (NERV yellow-green), else the accent; half see-through either way.
+        var color = AppTheme.viewportPalette["xrayCut"] ?? accent; color.w = 0.5
         var u = Uniforms(viewProjection:vp,model:matrix_identity_float4x4,color:color,options:SIMD4(3,0,0,0))
         e.setRenderPipelineState(pipeline); e.setDepthStencilState(overlay); e.setCullMode(.none)
         e.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)

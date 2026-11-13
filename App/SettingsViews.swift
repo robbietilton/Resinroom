@@ -183,11 +183,6 @@ struct AppearanceSettingsView: View {
                 }
                 .disabled(!showGrid)
             }
-            SettingsSection(title: "Debug") {
-                DebugColorRow(title: "Selected part", name: "selectedPart", mode: settings.mode)
-                DebugColorRow(title: "Cut face", name: "cut", mode: settings.mode)
-                DebugColorRow(title: "Selected supports", name: "selectedSupports", mode: settings.mode)
-            }
         }
         .interfaceFont(12)
         .padding(24)
@@ -195,39 +190,6 @@ struct AppearanceSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
     }
-}
-
-/// Debug: picks one of the 3D view's colours for the current mode. Reset goes back to the built-in colour.
-private struct DebugColorRow: View {
-    let title: String
-    let name: String
-    let mode: AppAppearance
-    @AppStorage(AppTheme.debugRevisionKey) private var revision = 0
-    private var key: String { AppTheme.debugColorKey(name, mode) }
-    var body: some View {
-        let _ = revision
-        HStack {
-            Text(title)
-            Spacer()
-            if UserDefaults.standard.string(forKey: key) != nil {
-                Button("Reset") { UserDefaults.standard.removeObject(forKey: key); changed() }.buttonStyle(.link)
-            }
-            ColorPicker(title, selection: Binding(get: { current }, set: { set($0) }), supportsOpacity: false).labelsHidden()
-        }
-    }
-    /// The colour in use, back from linear light.
-    private var current: Color {
-        guard let c = AppTheme.viewportPalette[name] else { return .gray }
-        func srgb(_ x: Float) -> Double { Double(x <= 0.0031308 ? x*12.92 : 1.055*pow(x,1/2.4)-0.055) }
-        return Color(.sRGB, red: srgb(c.x), green: srgb(c.y), blue: srgb(c.z))
-    }
-    private func set(_ color: Color) {
-        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return }
-        func byte(_ x: CGFloat) -> Int { Int((min(max(x, 0), 1)*255).rounded()) }
-        UserDefaults.standard.set(String(format: "%02X%02X%02X", byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent)), forKey: key)
-        changed()
-    }
-    private func changed() { AppTheme.reloadPalette(); revision += 1 }
 }
 
 /// A selected cube on the plate in a colour mode's own colours, whichever mode is on now, with its name underneath.
@@ -249,7 +211,7 @@ private struct ColorModeChoice: View {
         case .light: .init(top: color(0xEBEBEB), bottom: color(0xCBCBCB), plate: color(0xC0C0C0), grid: color(0xA9A9A9), edge: color(0x6B6B6B), front: color(0x0D0D0D),
                            cubeTop: color(0xDDE9FF), cubeLeft: color(0xB7C9E6), cubeRight: color(0x91A3BF))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
-                          cubeTop: color(0xCBA878), cubeLeft: color(0x8A6C45), cubeRight: color(0x6D5434))
+                          cubeTop: color(0x8632EC), cubeLeft: color(0x6E29C2), cubeRight: color(0x562097))
         }
     }
 
