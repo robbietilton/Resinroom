@@ -2531,3 +2531,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Slice view selection outline is back and solid: the outline mask draws the outside of the part as before (front faces), then its back faces seen through the cut at the cut face's depth (selectionCutFragment, only where the slice image is lit), so the outline goes round the cut face instead of breaking into dots along it. Faces lying exactly on the cut (within 0.001 mm) count as above it, so the layer just under a part no longer shows its bottom face.
 
 - 2026-11-12 (Claude): Mouse controls: ZBrush preset (right orbit, Option-right pan, Control-right zoom; its left-drag orbit is left out since left drag selects) with a traced logo; Plasticity logo is now the solid P with blocks under the bowl. Both drawn by Scripts/render-navigation-logos.swift.
+
+- 2026-11-12 (Claude): Mouse controls order: ... Alias, 3ds Max, Cinema 4D, Maya, ZBrush. Alias (A only) and 3ds Max (3ds + MAX band) are drawn on Maya's exact tile.

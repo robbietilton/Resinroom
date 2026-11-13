@@ -70,8 +70,24 @@ func tile(_ c: CGContext, letter: String, letterSize: CGFloat, letterY: CGFloat,
 
 let tileSpace = CGRect(x: 0, y: 0, width: 512, height: 512)
 try render("Fusion", space: tileSpace) { tile($0, letter: "F", letterSize: 220, letterY: 275, band: "FUS") }
-try render("Alias", space: tileSpace) { tile($0, letter: "A", letterSize: 240, letterY: 305, band: nil) }
-try render("3dsMax", space: tileSpace) { tile($0, letter: "3ds", letterSize: 150, letterY: 262, band: "MAX") }
+// Alias and 3ds Max: Maya's tile (Simple Icons, CC0) with their own letters cut in.
+func mayaTile(_ c: CGContext) {
+    let front = CGMutablePath()
+    front.move(to: CGPoint(x: 4.348, y: 0)); front.addLine(to: CGPoint(x: 0.69, y: 2.203)); front.addLine(to: CGPoint(x: 0.69, y: 19.078))
+    front.addLine(to: CGPoint(x: 4.347, y: 16.875)); front.addLine(to: CGPoint(x: 21.644, y: 16.875)); front.addLine(to: CGPoint(x: 21.644, y: 1.219))
+    front.addCurve(to: CGPoint(x: 20.424, y: 0), control1: CGPoint(x: 21.644, y: 0.549), control2: CGPoint(x: 21.093, y: 0)); front.closeSubpath()
+    let back = CGMutablePath()
+    back.move(to: CGPoint(x: 22.645, y: 3.75)); back.addLine(to: CGPoint(x: 22.645, y: 17.875)); back.addLine(to: CGPoint(x: 4.627, y: 17.875))
+    back.addLine(to: CGPoint(x: 2.684, y: 19.045)); back.addLine(to: CGPoint(x: 2.684, y: 22.781))
+    back.addCurve(to: CGPoint(x: 3.902, y: 24), control1: CGPoint(x: 2.684, y: 23.451), control2: CGPoint(x: 3.234, y: 24))
+    back.addLine(to: CGPoint(x: 23.31, y: 24)); back.addLine(to: CGPoint(x: 23.31, y: 3.75)); back.closeSubpath()
+    c.addPath(front); c.fillPath(); c.addPath(back); c.fillPath()
+}
+let mayaSpace = CGRect(x: 0, y: 0, width: 24, height: 24)
+try render("Alias", space: mayaSpace) { c in mayaTile(c); cut(c, "A", x: 12, y: 13.13, size: 13) }
+try render("3dsMax", space: mayaSpace) { c in
+    mayaTile(c); cut(c, "3ds", x: 12, y: 11.9, size: 7.6); cut(c, "MAX", x: 12.85, y: 22.08, size: 4.9)
+}
 
 // SolidWorks: a cube with S and W cut into its sides.
 try render("SolidWorks", space: CGRect(x: 0, y: 0, width: 24, height: 24)) { c in
