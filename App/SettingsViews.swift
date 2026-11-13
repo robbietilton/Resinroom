@@ -45,6 +45,18 @@ private struct SettingsSection<Content: View>: View {
             .padding(16).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
     }
 }
+/// One setting: its name on the left, its control on the right.
+private struct SettingsRow<Control: View>: View {
+    let title: String
+    @ViewBuilder let control: Control
+    init(_ title: String, @ViewBuilder control: () -> Control) { self.title = title; self.control = control() }
+    var body: some View {
+        HStack { Text(title); Spacer(); control }.padding(.vertical, 8)
+    }
+}
+private struct SettingsDivider: View {
+    var body: some View { Divider().overlay(AppTheme.propertySeparator) }
+}
 struct KeyboardSettingsView: View {
     @ObservedObject private var settings = ShortcutSettings.shared
     @StateObject private var recorder = ShortcutRecorder()
@@ -170,28 +182,32 @@ struct AppearanceSettingsView: View {
                     }
                 }
             }
-            SettingsSection(title: "Interface size") {
-                InterfaceSizeControl(selection: $settings.interfaceSize)
-            }
-            SettingsSection(title: "Interface units") {
-                HStack(spacing: 10) {
-                    Text("Lengths")
-                    Picker("", selection: $interfaceUnit) {
-                        ForEach(InterfaceUnit.allCases) { Text($0.title).tag($0.rawValue) }
+            SettingsSection(title: "Interface") {
+                VStack(spacing: 0) {
+                    SettingsRow("Size") { InterfaceSizeControl(selection: $settings.interfaceSize) }
+                    SettingsDivider()
+                    SettingsRow("Units") {
+                        Picker("", selection: $interfaceUnit) {
+                            ForEach(InterfaceUnit.allCases) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
             }
             SettingsSection(title: "Viewport") {
-                Toggle("Show plate grid", isOn: $showGrid)
-                HStack(spacing: 10) {
-                    Text("Grid spacing").foregroundStyle(showGrid ? AppTheme.label : AppTheme.secondaryLabel)
-                    Picker("", selection: $gridSpacing) {
-                        Text("5 mm").tag(5.0); Text("10 mm").tag(10.0); Text("20 mm").tag(20.0)
+                VStack(spacing: 0) {
+                    SettingsRow("Plate grid") {
+                        Toggle("Plate grid", isOn: $showGrid).labelsHidden().toggleStyle(NeutralSwitchStyle()).controlSize(.mini)
                     }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    SettingsDivider()
+                    SettingsRow("Grid spacing") {
+                        Picker("", selection: $gridSpacing) {
+                            Text("5 mm").tag(5.0); Text("10 mm").tag(10.0); Text("20 mm").tag(20.0)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    }
+                    .disabled(!showGrid).modifier(DimWhenDisabled())
                 }
-                .disabled(!showGrid)
             }
         }
         .interfaceFont(12)
