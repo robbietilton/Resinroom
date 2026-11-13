@@ -370,7 +370,12 @@ struct UpdatesSettingsView: View {
 @MainActor
 final class NavigationSettings: ObservableObject {
     static let shared = NavigationSettings()
-    @Published var preset: NavigationPreset { didSet { UserDefaults.standard.set(preset.rawValue, forKey: "navigationPreset") } }
+    @Published var preset: NavigationPreset {
+        didSet {
+            UserDefaults.standard.set(preset.rawValue, forKey: "navigationPreset")
+            if preset != oldValue { ShortcutSettings.shared.useFocusKey(preset.focusKey) }
+        }
+    }
     @Published var rotateAroundCursor: Bool { didSet { UserDefaults.standard.set(rotateAroundCursor, forKey: "navigationRotateAroundCursor") } }
     @Published var invertScrollZoom: Bool { didSet { UserDefaults.standard.set(invertScrollZoom, forKey: "navigationInvertScrollZoom") } }
     private init() {

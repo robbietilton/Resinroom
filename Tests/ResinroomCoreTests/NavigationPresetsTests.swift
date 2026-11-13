@@ -36,4 +36,10 @@ final class NavigationPresetsTests: XCTestCase {
         XCTAssertEqual(NavigationPreset.cinema4D.action(button: .right, modifiers: 4), .zoom)
         XCTAssertEqual(NavigationPreset.max.action(button: .middle, modifiers: 4), .orbit)
     }
+    func testFocusKeyFollowsTheApp() {
+        for preset in NavigationPreset.allCases {
+            XCTAssertEqual(preset.focusKey, [.maya, .max, .zbrush].contains(preset) ? ShortcutBinding("f") : ShortcutBinding("."), "\(preset)")
+        }
+        XCTAssertEqual(NavigationPreset.default.focusKey, ShortcutAction.frame.defaultBinding)
+    }
 }

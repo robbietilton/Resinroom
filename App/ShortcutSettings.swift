@@ -24,6 +24,15 @@ final class ShortcutSettings: ObservableObject {
         save(); return nil
     }
     func reset() { preferences = .init(); save() }
+    /// Picking mouse controls sets Focus to that app's key (`NavigationPreset.focusKey`). Left alone if the key is
+    /// taken by another action.
+    func useFocusKey(_ key: ShortcutBinding) {
+        guard preferences.problem(for: .frame, binding: key) == nil else { return }
+        if key == ShortcutAction.frame.defaultBinding { preferences.overrides.removeValue(forKey: ShortcutAction.frame.rawValue) }
+        else { preferences.overrides[ShortcutAction.frame.rawValue] = key }
+        preferences.disabled.remove(ShortcutAction.frame.rawValue)
+        save()
+    }
     private func save() { defaults.set(try? JSONEncoder().encode(preferences),forKey:storageKey) }
     static func captured(_ event: NSEvent) -> ShortcutBinding? {
         let keys: [UInt16:String] = [48:"tab",123:"left",124:"right",125:"down",126:"up",51:"delete",117:"forwarddelete",49:"space"]

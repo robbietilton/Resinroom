@@ -72,3 +72,8 @@ public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
         action(for: button, modifiers & 1 != 0 ? (modifiers & ~1) | Self.control : modifiers)
     }
 }
+
+extension NavigationPreset {
+    /// The Focus key that app's users expect: F in Maya, 3ds Max and ZBrush, period everywhere else.
+    public var focusKey: ShortcutBinding { [.maya, .max, .zbrush].contains(self) ? ShortcutBinding("f") : ShortcutBinding(".") }
+}
