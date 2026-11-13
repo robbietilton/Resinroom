@@ -385,8 +385,7 @@ final class Workspace: ObservableObject {
     }
     /// The objects list's folders (see `ObjectFolder`). Which parts are in each is on the parts.
     @Published private(set) var folders: [ObjectFolder] = []
-    /// A folder just made, for the list to start renaming it.
-    @Published var folderToRename: UUID?
+
     private var interactionStart: HistoryState?
     private var undoStates: [HistoryState] = []
     private var redoStates: [HistoryState] = []
@@ -472,7 +471,7 @@ final class Workspace: ObservableObject {
 
     // MARK: Folders
 
-    /// Puts the selected parts in a new folder, where the first of them is in the list, and starts renaming it.
+    /// Puts the selected parts in a new folder ("Folder 1"…), where the first of them is in the list.
     /// Folders don't hold folders, so a selection that takes in a whole folder can't become one.
     var canMakeFolder: Bool {
         guard !selection.isEmpty else { return false }
@@ -488,7 +487,6 @@ final class Workspace: ObservableObject {
             folders.append(folder)
             for i in objects.indices where ids.contains(objects[i].id) { objects[i].folder = folder.id }
         }
-        folderToRename = folder.id
     }
     func renameFolder(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)

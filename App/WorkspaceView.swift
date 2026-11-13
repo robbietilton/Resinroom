@@ -368,13 +368,6 @@ struct WorkspaceView: View {
             if target != nil { workspace.tool = .holes }
         }
         .onChange(of: workspace.supportsPanelRequest) { _, _ in partPanel = .supports }
-        // A new folder starts with its name ready to type.
-        .onChange(of: workspace.folderToRename) { _, id in
-            guard let id, let folder = workspace.folders.first(where: { $0.id == id }) else { return }
-            workspace.folderToRename = nil
-            if folder.isCollapsed { workspace.toggleFolderCollapsed(id) }
-            renameDraft = folder.name; renamingObject = id
-        }
         .onChange(of: workspace.selectedStep) { _, step in
             if step == .hollow {
                 if workspace.tool.editsPart { workspace.confirmSupportEdits() }
