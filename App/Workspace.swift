@@ -239,25 +239,33 @@ final class Workspace: ObservableObject {
         guard adjustments != objects[i].adjustments else { return }
         change { objects in objects[i].adjustments = adjustments }
     }
+    /// Changes every selected part's hollow or hole settings as one undo step, like the Supports settings.
+    func editSelectedAdjustments(_ edit: (inout PartAdjustments) -> Void) {
+        guard busyMessage == nil, interactionStart == nil, !selection.isEmpty else { return }
+        let ids = Set(selectedObjects.map(\.id))
+        var next = objects
+        for i in next.indices where ids.contains(next[i].id) { edit(&next[i].adjustments) }
+        guard zip(next, objects).contains(where: { $0.adjustments != $1.adjustments }) else { return }
+        change { $0 = next }
+    }
     func addHollow() {
-        guard let id = supportEditTarget?.id else { return }
-        editAdjustments(of: id) {
+        editSelectedAdjustments {
             var hollow = $0.hollow ?? .init()
             hollow.enabled = true
             $0.hollow = hollow
         }
-        if supportEditTarget?.adjustments.hollow?.enabled == true { selectedStep = .hollow }
+        if selectedObjects.contains(where: { $0.adjustments.hollow?.enabled == true }) { selectedStep = .hollow }
     }
     func addHoles() {
-        guard let id = supportEditTarget?.id else { return }
-        editAdjustments(of: id) {
+        editSelectedAdjustments {
             var holes = $0.holes ?? .init()
             holes.enabled = true
             $0.holes = holes
         }
-        guard supportEditTarget?.adjustments.holes?.enabled == true else { return }
+        guard selectedObjects.contains(where: { $0.adjustments.holes?.enabled == true }) else { return }
         selectedStep = .holes
-        tool = .holes
+        // Placing holes works on one part at a time, like editing supports.
+        if supportEditTarget != nil { tool = .holes }
     }
     /// Adds a hole where the part was clicked, or removes one that was clicked on.
     func toggleHole(on id: UUID, at local: SIMD3<Float>, outward: SIMD3<Float>) {

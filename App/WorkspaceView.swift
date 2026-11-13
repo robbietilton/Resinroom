@@ -1435,30 +1435,36 @@ private struct PartStepsView: View {
 
     private var title: String { step == .hollow ? "Hollow" : "Holes" }
 
+    /// Like Supports: the part's name, or how many are selected.
+    private var selectionTitle: String? {
+        let selected = workspace.selectedObjects
+        return selected.isEmpty ? nil : selected.count == 1 ? selected[0].name : "\(selected.count) objects selected"
+    }
+
     var body: some View {
-        let part = workspace.supportEditTarget
+        let parts = workspace.selectedObjects
         PrintSettingsCard {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                    if let part {
-                        Text(part.name).interfaceFont(10, weight: .regular).foregroundStyle(.secondary).lineLimit(1)
+                    if let selectionTitle {
+                        Text(selectionTitle).interfaceFont(10, weight: .regular).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer()
-                stepToggle(part)
+                stepToggle(parts.first)
             }
         } content: {
             VStack(alignment: .leading, spacing: 10) {
-                if let part {
+                if !parts.isEmpty {
                     switch step {
                     case .hollow:
-                        hollowSettings(part)
+                        hollowSettings(parts)
                     case .holes:
-                        holeSettings(part)
+                        holeSettings(parts)
                     }
                 } else {
-                    Text("Select one object to edit this step.")
+                    Text("Select an object to edit this step.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -1479,7 +1485,7 @@ private struct PartStepsView: View {
                 case .holes: workspace.addHoles()
                 }
             } else {
-                workspace.editAdjustments(of: part.id) { adjustments in
+                workspace.editSelectedAdjustments { adjustments in
                     switch step {
                     case .hollow: adjustments.hollow?.enabled = false
                     case .holes: adjustments.holes?.enabled = false
@@ -1494,31 +1500,35 @@ private struct PartStepsView: View {
         .disabled(part == nil)
     }
 
-    private func hollowSettings(_ part: SceneObject) -> some View {
-        let hollow = part.adjustments.hollow ?? PartAdjustments.Hollow()
+    private func hollowSettings(_ parts: [SceneObject]) -> some View {
+        let hollowed = parts.filter { $0.adjustments.hollow?.enabled == true }
+        let walls = hollowed.map { $0.adjustments.hollow?.wall ?? PartAdjustments.Hollow().wall }
+        let wall = walls.first ?? parts.first?.adjustments.hollow?.wall ?? PartAdjustments.Hollow().wall
+        let mixed = Set(walls).count > 1
         return VStack(alignment: .leading, spacing: 8) {
-            // Dragging shows the new wall straight away and hollows the part once, on release.
+            // Dragging shows the new wall straight away and hollows the parts once, on release. Mixed walls show
+            // "Mixed" until changed; then every selected part gets the new wall.
             HStack {
                 Text("Wall thickness")
                 Spacer(minLength: 12)
-                DragNumberField(value: Binding(get: { Double(hollow.wall) }, set: { value in
-                    guard value > 0 else { return }
-                    workspace.editAdjustments(of: part.id) { $0.hollow?.wall = Float(value) }
-                }), label: "Wall thickness", unit: "mm", range: 1...6, step: 0.5)
+                DragNumberField(value: Binding(get: { Double(wall) }, set: { value in
+                    guard value > 0, !(mixed && value == Double(wall)) else { return }
+                    workspace.editSelectedAdjustments { $0.hollow?.wall = Float(value) }
+                }), label: "Wall thickness", unit: "mm", mixed: mixed, range: 1...6, step: 0.5)
             }
-            .opacity(part.adjustments.hollow?.enabled == true ? 1 : DimWhenDisabled.faded)
-            .disabled(part.adjustments.hollow?.enabled != true)
-            if part.hollowIsPending || workspace.hollowCalculating && part.adjustments.hollow?.enabled == true {
+            .opacity(hollowed.isEmpty ? DimWhenDisabled.faded : 1)
+            .disabled(hollowed.isEmpty)
+            if hollowed.contains(where: \.hollowIsPending) || workspace.hollowCalculating && !hollowed.isEmpty {
                 Text("Calculating…").interfaceFont(11).foregroundStyle(.secondary)
-            } else if part.adjustments.hollow?.enabled == true, part.resolvedShell?.mesh == nil {
+            } else if hollowed.contains(where: { $0.resolvedShell?.mesh == nil }) {
                 Text("Too thin to hollow at this wall.").interfaceFont(11).foregroundStyle(AppTheme.warning)
             }
         }
     }
 
-    private func holeSettings(_ part: SceneObject) -> some View {
-        let enabled = part.adjustments.holes?.enabled == true
-        let holes = part.adjustments.holes?.items.count ?? 0
+    private func holeSettings(_ parts: [SceneObject]) -> some View {
+        let enabled = parts.contains { $0.adjustments.holes?.enabled == true }
+        let holes = parts.reduce(0) { $0 + ($1.adjustments.holes?.items.count ?? 0) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("Hole diameter")
@@ -1527,9 +1537,9 @@ private struct PartStepsView: View {
                     if value > 0 { workspace.holeDiameter = Float(value) }
                 }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5, width: 78)
                 ClearHolesButton(count: holes) {
-                    workspace.editAdjustments(of: part.id) { $0.holes?.items.removeAll() }
+                    workspace.editSelectedAdjustments { $0.holes?.items.removeAll() }
                 }
-                .disabled(holes == 0 || workspace.tool != .holes)
+                .disabled(holes == 0 || (workspace.tool != .holes && parts.count == 1))
             }
             .opacity(enabled ? 1 : DimWhenDisabled.faded)
             .disabled(!enabled)
