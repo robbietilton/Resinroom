@@ -86,7 +86,7 @@ func mayaTile(_ c: CGContext) {
 let mayaSpace = CGRect(x: 0, y: 0, width: 24, height: 24)
 try render("Alias", space: mayaSpace) { c in mayaTile(c); cut(c, "A", x: 12, y: 13.13, size: 13) }
 try render("3dsMax", space: mayaSpace) { c in
-    mayaTile(c); cut(c, "3ds", x: 12, y: 11.9, size: 7.6); cut(c, "MAX", x: 12.85, y: 22.08, size: 4.9)
+    mayaTile(c); cut(c, "3ds", x: 12, y: 11.9, size: 7.6); cut(c, "MAX", x: 12.85, y: 22.71, size: 4.9) // Centred in the band (17.875 to 24), like Maya's AYA
 }
 
 // SolidWorks: a cube with S and W cut into its sides.
