@@ -102,7 +102,7 @@ struct NavigationSettingsView: View {
                     VStack(spacing: 2) {
                         ForEach(NavigationPreset.allCases) { preset in row(preset) }
                     }
-                    .padding(.horizontal, -8)
+                    .padding(.horizontal, -8).padding(.bottom, -8) // The last row's highlight sits as far from the bottom as from the sides.
                 }
             }
             .padding(24)
