@@ -488,8 +488,24 @@ struct SupportGeometry {
     let triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]
     /// Per triangle: whether it belongs to a hollowed part's inner shell (the cavity's surface).
     private let cavity: [Bool]
+    private let hasCavity: Bool
     private let cell = 2.0
+    /// A coarse grid, for the nearest-surface search (its candidates reach past a point's own cell).
     private var buckets: [SIMD2<Int>: [Int]] = [:]
+    /// A grid sized to the triangles' density, for the straight up/down tests: on a dense mesh each cell holds a
+    /// handful of triangles instead of thousands. Cells list triangles in order, so results match the coarse grid.
+    private var fine = FineGrid()
+    private struct FineGrid {
+        var origin = SIMD2<Double>.zero, cell = 2.0, width = 0, height = 0
+        var starts: [Int32] = [0], items: [Int32] = []
+        /// The triangles whose XY box covers the cell holding (x, y).
+        func candidates(_ x: Double, _ y: Double) -> ArraySlice<Int32> {
+            let cx = Int(((x - origin.x) / cell).rounded(.down)), cy = Int(((y - origin.y) / cell).rounded(.down))
+            guard cx >= 0, cy >= 0, cx < width, cy < height else { return [] }
+            let c = cy * width + cx
+            return items[Int(starts[c])..<Int(starts[c + 1])]
+        }
+    }
 
     /// Drain holes cut through the part. The triangles above don't show them, so anything that would stand on the
     /// part checks here first: where a hole is cut, there's nothing to stand on.
@@ -515,14 +531,47 @@ struct SupportGeometry {
                 }
             }
         }
-        self.triangles = triangles; self.cavity = cavity
+        self.triangles = triangles; self.cavity = cavity; hasCavity = cavity.contains(true)
         holes = objects.flatMap { $0.holeCylinders() }
+        fine = Self.fineGrid(triangles)
         for (i, t) in triangles.enumerated() {
             let lo = simd_min(simd_min(t.0, t.1), t.2), hi = simd_max(simd_max(t.0, t.1), t.2)
             for x in Int((lo.x / cell).rounded(.down))...Int((hi.x / cell).rounded(.down)) {
                 for y in Int((lo.y / cell).rounded(.down))...Int((hi.y / cell).rounded(.down)) { buckets[SIMD2(x, y), default: []].append(i) }
             }
         }
+    }
+
+    private static func fineGrid(_ triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]) -> FineGrid {
+        var grid = FineGrid()
+        guard let first = triangles.first else { return grid }
+        var lo = SIMD2(first.0.x, first.0.y), hi = lo
+        for t in triangles { for p in [t.0, t.1, t.2] { lo = simd_min(lo, SIMD2(p.x, p.y)); hi = simd_max(hi, SIMD2(p.x, p.y)) } }
+        // A margin so a point just outside every triangle (the height test's tolerance) still finds its cell.
+        lo -= 0.01; hi += 0.01
+        let extent = hi - lo
+        // About eight triangles a cell, no coarser than the 2 mm grid and no more than ~4 million cells.
+        var cell = min(2.0, max(0.05, (extent.x * extent.y * 8 / Double(triangles.count)).squareRoot()))
+        while (extent.x / cell + 1) * (extent.y / cell + 1) > 4_000_000 { cell *= 1.5 }
+        grid.origin = lo; grid.cell = cell
+        grid.width = Int(extent.x / cell) + 1; grid.height = Int(extent.y / cell) + 1
+        let width = grid.width, height = grid.height
+        func span(_ t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)) -> (ClosedRange<Int>, ClosedRange<Int>) {
+            let a = simd_min(simd_min(t.0, t.1), t.2), b = simd_max(simd_max(t.0, t.1), t.2)
+            let x0 = max(0, Int(((a.x - lo.x) / cell).rounded(.down))), x1 = min(width - 1, Int(((b.x - lo.x) / cell).rounded(.down)))
+            let y0 = max(0, Int(((a.y - lo.y) / cell).rounded(.down))), y1 = min(height - 1, Int(((b.y - lo.y) / cell).rounded(.down)))
+            return (x0...max(x0, x1), y0...max(y0, y1))
+        }
+        var counts = [Int32](repeating: 0, count: width * height + 1)
+        for t in triangles { let (xs, ys) = span(t); for y in ys { for x in xs { counts[y * width + x + 1] += 1 } } }
+        for i in 1..<counts.count { counts[i] += counts[i - 1] }
+        var next = counts, items = [Int32](repeating: 0, count: Int(counts.last!))
+        for (i, t) in triangles.enumerated() {
+            let (xs, ys) = span(t)
+            for y in ys { for x in xs { let c = y * width + x; items[Int(next[c])] = Int32(i); next[c] += 1 } }
+        }
+        grid.starts = counts; grid.items = items
+        return grid
     }
 
     /// Where a pillar from (x, y, z) straight down lands. `facesDown` is true when the first surface under the
@@ -532,7 +581,7 @@ struct SupportGeometry {
         var best: (z: Double, facesDown: Bool)?
         let probes=radius>0 ? [(x,y),(x+radius,y),(x-radius,y),(x,y+radius),(x,y-radius)]:[(x,y)]
         for (k, (sx, sy)) in probes.enumerated() {
-            for i in buckets[SIMD2(Int((sx / cell).rounded(.down)), Int((sy / cell).rounded(.down)))] ?? [] {
+            for i in fine.candidates(sx, sy).lazy.map(Int.init) {
                 if ignoringCavities && cavity[i] { continue }
                 let t = triangles[i], down = simd_cross(t.1 - t.0, t.2 - t.0).z < 0
                 guard k == 0 || !down, let hz = Self.height(of: t, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
@@ -545,14 +594,14 @@ struct SupportGeometry {
     /// Whether a point on a part's underside is the ceiling of a hollowed part's cavity: with the cavities taken
     /// away, it's inside solid part.
     func inCavity(_ p: SIMD3<Double>) -> Bool {
-        guard cavity.contains(true) else { return false }
+        guard hasCavity else { return false }
         return highestSurface(belowX: p.x, y: p.y, z: p.z - 0.05, radius: 0, ignoringCavities: true)?.facesDown == true
     }
 
     /// Lowest triangle surface strictly above `z` at (x, y), and whether it faces up (meaning the point is inside a part).
     func lowestSurface(aboveX x: Double, y: Double, z: Double) -> (z: Double, facesUp: Bool)? {
         var best: (z: Double, facesUp: Bool)?
-        for i in buckets[SIMD2(Int((x / cell).rounded(.down)), Int((y / cell).rounded(.down)))] ?? [] {
+        for i in fine.candidates(x, y).lazy.map(Int.init) {
             let t = triangles[i]
             guard let hz = Self.height(of: t, x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
             best = (hz, simd_cross(t.1 - t.0, t.2 - t.0).z > 0)
@@ -581,7 +630,7 @@ struct SupportGeometry {
     func contains(_ point: SIMD3<Double>) -> Bool {
         let x=point.x+1.234e-7,y=point.y+2.345e-7
         var winding=0
-        for i in buckets[SIMD2(Int(floor(x/cell)),Int(floor(y/cell)))] ?? [] {
+        for i in fine.candidates(x, y).lazy.map(Int.init) {
             let t=triangles[i]
             if let z=Self.height(of:t,x:x,y:y),z<point.z-1e-6 {
                 winding += simd_cross(t.1-t.0,t.2-t.0).z<0 ? 1:-1

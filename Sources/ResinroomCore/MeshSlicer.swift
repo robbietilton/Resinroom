@@ -17,6 +17,10 @@ public struct MeshSlicer: Sendable {
 
     private let triangles: [Triangle] // Sorted by zMin.
     public let height: Double
+    /// Height slabs, each listing (in sorted order) the triangles that reach into it, so a cut at one height looks only
+    /// at triangles near it instead of every triangle starting below it.
+    private let slabLow: Double, slabHeight: Double
+    private let slabStarts: [Int32], slabItems: [Int32]
 
     public init(objects: [SceneObject]) throws { try self.init(objects: objects, sourceLift: 0) }
 
@@ -45,7 +49,18 @@ public struct MeshSlicer: Sendable {
         guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
         guard triangles.allSatisfy({ $0.zMin + sourceLift >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
         height = triangles.map(\.zMax).max() ?? 0
-        self.triangles = (triangles+cutters).sorted { $0.zMin < $1.zMin }
+        let sorted = (triangles+cutters).sorted { $0.zMin < $1.zMin }
+        self.triangles = sorted
+        let low = sorted.first!.zMin, high = sorted.map(\.zMax).max()!
+        let slabs = max(1, min(4096, sorted.count / 64))
+        let slabHeight = max((high - low) / Double(slabs), 1e-9)
+        func slab(_ z: Double) -> Int { min(slabs - 1, max(0, Int((z - low) / slabHeight))) }
+        var starts = [Int32](repeating: 0, count: slabs + 1)
+        for t in sorted { for k in slab(t.zMin)...slab(t.zMax) { starts[k + 1] += 1 } }
+        for k in 1...slabs { starts[k] += starts[k - 1] }
+        var next = starts, items = [Int32](repeating: 0, count: Int(starts[slabs]))
+        for (i, t) in sorted.enumerated() { for k in slab(t.zMin)...slab(t.zMax) { items[Int(next[k])] = Int32(i); next[k] += 1 } }
+        slabLow = low; self.slabHeight = slabHeight; slabStarts = starts; slabItems = items
     }
 
     public func layerCount(thickness: Double) -> Int { max(Int((height / thickness).rounded(.up)), 1) }
@@ -53,10 +68,13 @@ public struct MeshSlicer: Sendable {
     /// Cross-section segments at height `z`.
     func segments(at z: Double) -> [Segment] {
         var out: [Segment] = []
-        // Binary search the first triangle that could start above z, then scan back over candidates.
-        var lo = 0, hi = triangles.count
-        while lo < hi { let mid = (lo + hi) / 2; if triangles[mid].zMin <= z { lo = mid + 1 } else { hi = mid } }
-        for t in triangles[..<lo] where t.zMax > z {
+        // Only the triangles in z's slab: the same ones (zMin <= z < zMax), in the same order, as scanning them all.
+        let slabs = slabStarts.count - 1
+        guard z >= slabLow, slabs > 0 else { return out }
+        let k = min(slabs - 1, Int((z - slabLow) / slabHeight))
+        for i in slabItems[Int(slabStarts[k])..<Int(slabStarts[k + 1])] {
+            let t = triangles[Int(i)]
+            guard t.zMin <= z, t.zMax > z else { continue }
             var points: [SIMD3<Double>] = []
             for (u, v) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] where (u.z <= z) != (v.z <= z) {
                 points.append(u + (v - u) * ((z - u.z) / (v.z - u.z)))

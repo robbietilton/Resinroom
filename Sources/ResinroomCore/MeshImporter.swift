@@ -81,38 +81,77 @@ public enum MeshImporter {
     }
     private static func malformedSTL() -> ModelError { .invalid("The ASCII STL has malformed or incomplete facets.") }
 
+    /// Reads OBJ bytes directly (no String or per-line splitting), which on a multi-million-triangle file is several
+    /// times faster. Numbers parse exactly as before, with the same parser, whole tokens only.
     private static func obj(_ data: Data, _ scale: Float) throws -> Mesh {
-        guard let source = String(data: data, encoding: .utf8) else { throw ModelError.invalid("OBJ must contain UTF-8 text.") }
+        guard String(data: data, encoding: .utf8) != nil else { throw ModelError.invalid("OBJ must contain UTF-8 text.") }
         var points: [SIMD3<Float>] = []; var indices: [UInt32] = []
-        for (lineNumber,line) in source.split(whereSeparator: \.isNewline).enumerated() {
-            if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation() }
-            let t = line.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0].split(whereSeparator: \.isWhitespace)
-            guard let key = t.first else { continue }
-            switch key {
-            case "v":
-                guard t.count >= 4, let x = Float(t[1]), let y = Float(t[2]), let z = Float(t[3]), x.isFinite, y.isFinite, z.isFinite else {
-                    throw ModelError.invalid("Invalid OBJ vertex on line \(lineNumber+1).")
+        let bytes = [UInt8](data)
+        try bytes.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            let count = buffer.count
+            var i = 0, lineNumber = 0
+            func isSpace(_ b: UInt8) -> Bool { b == 32 || b == 9 || b == 11 || b == 12 || b == 13 }
+            func isBreak(_ b: UInt8) -> Bool { b == 10 || b == 13 }
+            while i < count {
+                if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation() }
+                // One line: [lineStart, lineEnd), with a comment cut off.
+                let lineStart = i
+                while i < count && !isBreak(base[i]) { i += 1 }
+                var lineEnd = i
+                while i < count && isBreak(base[i]) { if base[i] == 10 { lineNumber += 1 }; i += 1 }
+                if let hash = (lineStart..<lineEnd).first(where: { base[$0] == 35 }) { lineEnd = hash }
+                // Tokens of the line.
+                var tokens: [Range<Int>] = []
+                var j = lineStart
+                while j < lineEnd {
+                    while j < lineEnd && isSpace(base[j]) { j += 1 }
+                    let tokenStart = j
+                    while j < lineEnd && !isSpace(base[j]) { j += 1 }
+                    if j > tokenStart { tokens.append(tokenStart..<j) }
+                    if tokens.count > 258 { break }
                 }
-                var w: Float = 1
-                if t.count == 5 {
-                    guard let value = Float(t[4]), value.isFinite, abs(value) > 1e-12 else { throw ModelError.invalid("Invalid OBJ homogeneous coordinate.") }
-                    w = value
+                guard let key = tokens.first else { continue }
+                func keyIs(_ text: String) -> Bool { key.count == text.utf8.count && zip(key, text.utf8).allSatisfy { base[$0] == $1 } }
+                // The same parser as before (Swift's, correctly rounded), on just the token's bytes.
+                func float(_ token: Range<Int>) -> Float? {
+                    Float(String(decoding: UnsafeBufferPointer(start: base + token.lowerBound, count: token.count), as: UTF8.self))
                 }
-                points.append(SIMD3(x,y,z)*(scale/w))
-                guard points.count <= maximumTriangles*3 else { throw ModelError.invalid("Too many OBJ vertices.") }
-            case "f":
-                guard t.count >= 4, t.count <= 257 else { throw ModelError.invalid("OBJ faces need 3–256 vertices.") }
-                let polygon: [Int] = try t.dropFirst().map { token in
-                    guard let head = token.split(separator: "/", omittingEmptySubsequences: false).first,
-                          let index = Int(head), index != 0 else { throw ModelError.invalid("Invalid OBJ face index.") }
-                    let resolved = index > 0 ? index-1 : points.count+index
-                    guard resolved >= 0, resolved < points.count else { throw ModelError.invalid("OBJ face references a missing vertex.") }
-                    return resolved
+                if keyIs("v") {
+                    guard tokens.count >= 4, let x = float(tokens[1]), let y = float(tokens[2]), let z = float(tokens[3]),
+                          x.isFinite, y.isFinite, z.isFinite else {
+                        throw ModelError.invalid("Invalid OBJ vertex on line \(lineNumber+1).")
+                    }
+                    var w: Float = 1
+                    if tokens.count == 5 {
+                        guard let value = float(tokens[4]), value.isFinite, abs(value) > 1e-12 else { throw ModelError.invalid("Invalid OBJ homogeneous coordinate.") }
+                        w = value
+                    }
+                    points.append(SIMD3(x,y,z)*(scale/w))
+                    guard points.count <= maximumTriangles*3 else { throw ModelError.invalid("Too many OBJ vertices.") }
+                } else if keyIs("f") {
+                    guard tokens.count >= 4, tokens.count <= 257 else { throw ModelError.invalid("OBJ faces need 3–256 vertices.") }
+                    var polygon: [Int] = []; polygon.reserveCapacity(tokens.count - 1)
+                    for token in tokens.dropFirst() {
+                        // The vertex number before any "/": an optional sign, then digits.
+                        var k = token.lowerBound, negative = false, digits = 0, value = 0
+                        if base[k] == 45 || base[k] == 43 { negative = base[k] == 45; k += 1 }
+                        while k < token.upperBound, base[k] != 47 {
+                            let d = Int(base[k]) - 48
+                            guard d >= 0, d <= 9, value <= Int.max / 10 - 9 else { throw ModelError.invalid("Invalid OBJ face index.") }
+                            value = value * 10 + d; digits += 1; k += 1
+                        }
+                        let index = negative ? -value : value
+                        guard digits > 0, index != 0 else { throw ModelError.invalid("Invalid OBJ face index.") }
+                        let resolved = index > 0 ? index-1 : points.count+index
+                        guard resolved >= 0, resolved < points.count else { throw ModelError.invalid("OBJ face references a missing vertex.") }
+                        polygon.append(resolved)
+                    }
+                    indices += try triangulate(polygon, points).map(UInt32.init)
+                    guard indices.count/3 <= maximumTriangles else { throw ModelError.invalid("Too many OBJ triangles.") }
+                } else if keyIs("l") || keyIs("p") || keyIs("curv") || keyIs("surf") {
+                    throw ModelError.invalid("OBJ curves, points, and surfaces are not printable meshes. Export polygon geometry.")
                 }
-                indices += try triangulate(polygon, points).map(UInt32.init)
-                guard indices.count/3 <= maximumTriangles else { throw ModelError.invalid("Too many OBJ triangles.") }
-            case "l", "p", "curv", "surf": throw ModelError.invalid("OBJ curves, points, and surfaces are not printable meshes. Export polygon geometry.")
-            default: break
             }
         }
         return try Mesh(positions: points, indices: indices)
