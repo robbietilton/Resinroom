@@ -120,10 +120,22 @@ struct NavigationSettingsView: View {
         }
     }
 
+    /// One-colour logos (Simple Icons, CC0), drawn in the text colour. Apps without their own use their maker's.
+    private static func logo(_ preset: NavigationPreset) -> String? {
+        switch preset {
+        case .blender: "LogoBlender"; case .rhino: "LogoRhino"; case .cinema4D: "LogoCinema4D"; case .maya: "LogoMaya"
+        case .fusion, .alias, .max: "LogoAutodesk"; case .solidworks: "LogoDassault"; case .plasticity: nil
+        }
+    }
+
     private func row(_ preset: NavigationPreset) -> some View {
         let chosen = settings.preset == preset
         return Button { settings.preset = preset } label: {
-            HStack {
+            HStack(spacing: 10) {
+                Group {
+                    if let logo = Self.logo(preset) { Image(logo).resizable().scaledToFit() } else { Color.clear }
+                }
+                .frame(width: 16, height: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(preset.title).interfaceFont(13, weight: chosen ? .medium : nil)
