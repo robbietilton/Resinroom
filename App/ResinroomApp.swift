@@ -156,8 +156,6 @@ enum AppTheme {
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
     static var isNerv: Bool { mode == .nerv }
-    /// Whether a selected part gets an outline. Dark shows a selection by its blue alone.
-    static var outlinesSelection: Bool { mode != .dark }
     /// Debug: colours picked in Settings > Appearance > Debug, kept per mode as "RRGGBB".
     static func debugColorKey(_ name: String, _ mode: AppAppearance) -> String { "viewport.debug.\(mode.rawValue).\(name)" }
     /// Bumped whenever a debug colour changes, so the 3D view redraws.
@@ -184,8 +182,8 @@ enum AppTheme {
             return ["top": hex(0xEB), "bottom": hex(0xCB), "plate": hex(0xC0), "grid": hex(0xA9), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
                     // A selected part: soft blue (#BFD9FF), the outline's hue made light, so fill, outline and drag box match.
                     "selectedPart": rgb(0.749,0.851,1.0),
-                    // A selected part's supports: their grey (#3D3D3D) a third of the way to the selection blue (#3D5476).
-                    "selectedSupports": rgb(0x3D/255.0,0x54/255.0,0x76/255.0),
+                    // A selected part's supports: their grey a third of the way to the selection blue, a little darker (#354966).
+                    "selectedSupports": rgb(0x35/255.0,0x49/255.0,0x66/255.0),
                     // Parts: a light grey (#D9D9D9), so they sit lightly on the pale plate and warning dots read on them.
                     "part": rgb(0.851,0.851,0.851)]
         case .nerv:
@@ -195,8 +193,8 @@ enum AppTheme {
                     "selectedPart": rgb(0xD5/255.0,0xD5/255.0,0xD5/255.0),
                     // The cut face: a red-orange (#FF460E) apart from its yellow.
                     "cut": rgb(1, 0x46/255.0, 0x0E/255.0),
-                    // A selected part's supports: their grey a third of the way to the selection yellow (#816F28).
-                    "selectedSupports": rgb(0x81/255.0, 0x6F/255.0, 0x28/255.0)]
+                    // A selected part's supports: their grey a third of the way to the selection yellow, a little darker (#706023).
+                    "selectedSupports": rgb(0x70/255.0, 0x60/255.0, 0x23/255.0)]
         case .dark:
             // Keep the previously chosen background gradient when retiring the palette UI.
             let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]
@@ -209,8 +207,8 @@ enum AppTheme {
                     // Selected: a soft blue (#A9C8F5) with no outline; the cut face a stronger blue (#4C8DF6).
                     // The drag-select box stays at 95 % white.
                     "selectedPart": rgb(0xA9/255.0,0xC8/255.0,0xF5/255.0), "cut": rgb(0x4C/255.0,0x8D/255.0,0xF6/255.0),
-                    // A selected part's supports: their grey (#3D3D3D) a third of the way to the cut blue (#42597E).
-                    "selectedSupports": rgb(0x42/255.0,0x59/255.0,0x7E/255.0),
+                    // A selected part's supports: their grey a third of the way to the cut blue, a little darker (#394D6D).
+                    "selectedSupports": rgb(0x39/255.0,0x4D/255.0,0x6D/255.0),
                     "marquee": rgb(0.95,0.95,0.95)]
         }
     }

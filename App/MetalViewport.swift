@@ -19,7 +19,7 @@ struct MetalViewport: NSViewRepresentable {
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
     var sectionDetail: CGImage? = nil
     var sectionDetailRect: CGRect? = nil
-    var previewSupports: Mesh? = nil
+    var previewSupports: [SupportPreviewCache.MeshInstance]? = nil
     var previewLift: Float = 0
     var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
@@ -67,7 +67,7 @@ struct MetalViewport: NSViewRepresentable {
         let slicedSupports = clipHeight != nil && !editingSupports
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
                               tool: hidesObjects ? .select : workspace.tool, command: workspace.cameraCommand,
-                              supports: slicedSupports ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
+                              supports: slicedSupports ? (previewSupports ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
                               plateDrop: slicedSupports ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
         view.updateCameraControls()
@@ -1878,7 +1878,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let showOutline = !reviewedObjects.isEmpty || (!selection.isEmpty && AppTheme.outlinesSelection)
+        // Only parts under review get an outline; a selection shows by its colour.
+        let showOutline = !reviewedObjects.isEmpty
         pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder
@@ -2005,7 +2006,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                         encoder=e;drawPlate(opacity:plateOpacity);e.endEncoding()
                     }
                 }
-                if !reviewedObjects.isEmpty, let e = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) {
+                if !reviewedObjects.isEmpty, let e = encodeReviewOutline(command: command, pass: pass, vp: vp, view: view) {
                     e.endEncoding()
                 }
                 present(command,drawable:drawable,in:view); return
@@ -2133,7 +2134,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if plateOpacity<1 { drawPlate(opacity:plateOpacity) }
         if showOutline {
             encoder.endEncoding()
-            guard let resumed = encodeSelectionOutline(command: command, pass: pass, vp: vp, view: view) else {
+            guard let resumed = encodeReviewOutline(command: command, pass: pass, vp: vp, view: view) else {
                 present(command,drawable: drawable,in: view); return
             }
             encoder = resumed
@@ -2239,11 +2240,11 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     /// Outline only the visible selection silhouette, at constant screen width. Reuse one R8 mask;
     /// scene depth prevents outlining hidden parts or drawing triangulation edges across the model.
-    private func encodeSelectionOutline(command: MTLCommandBuffer, pass: MTLRenderPassDescriptor,
+    private func encodeReviewOutline(command: MTLCommandBuffer, pass: MTLRenderPassDescriptor,
                                         vp: simd_float4x4, view: MTKView) -> MTLRenderCommandEncoder? {
         let width = Int(view.drawableSize.width), height = Int(view.drawableSize.height)
-        let outlined = reviewedObjects.isEmpty ? selection : reviewedObjects
-        let color = reviewedObjects.isEmpty ? AppTheme.selectionOutlineLinear ?? linearAccent : SIMD4<Float>(1, 0.603827, 0, 1)
+        // Only parts under review are outlined, in orange.
+        let outlined = reviewedObjects, color = SIMD4<Float>(1, 0.603827, 0, 1)
         if selectionTexture?.width != width || selectionTexture?.height != height {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: max(1,width), height: max(1,height), mipmapped: false)
             descriptor.usage = [.renderTarget,.shaderRead]; descriptor.storageMode = .private

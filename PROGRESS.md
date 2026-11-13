@@ -2535,3 +2535,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Mouse controls order: ... Alias, 3ds Max, Cinema 4D, Maya, ZBrush. Alias (A only) and 3ds Max (3ds + MAX band) are drawn on Maya's exact tile.
 
 - 2026-11-12 (Claude): Dark selection is now option B: selected part soft blue #A9C8F5, cut face #4C8DF6, no selection outline in Dark (AppTheme.outlinesSelection). Selected parts' supports get a light tint (palette selectedSupports: Dark #42597E, Light #3D5476, NERV #816F28) via MeshInstance.objectIDs. Settings > Appearance > Debug has per-mode pickers for Selected part, Cut face, Selected supports (viewport.debug.<mode>.<name>).
+
+- 2026-11-12 (Claude): No selection outline in any theme (only parts under review are outlined, encodeReviewOutline). Selected-support tints a touch darker: Dark #394D6D, Light #354966, NERV #706023. Slice view keeps the tint: PrintPreview.sliceSupports is one sliced mesh per support group (Plan.partMeshes) carrying its part IDs.

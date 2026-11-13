@@ -138,6 +138,15 @@ public enum SLASupports {
 
     public struct Plan: Sendable {
         /// Pillars, tips and pad as a triangle mesh for previews, in plate space (print z minus `lift`).
+        /// One mesh per group of parts that share supports, each with the parts it holds, in this plan's lift.
+        public func partMeshes(sides: Int = 10) throws -> [(mesh: Mesh, objectIDs: Set<UUID>)] {
+            guard usesComponentGeometry else { return try mesh(sides: sides).map { [($0, objectIDs)] } ?? [] }
+            return try components.compactMap { plan in
+                guard let mesh = try plan.mesh(sides: sides) else { return nil }
+                let z = Float(plan.lift - lift)
+                return (try Mesh(positions: mesh.positions.map { $0 + SIMD3(0, 0, z) }, indices: mesh.indices), plan.objectIDs)
+            }
+        }
         public func mesh(sides: Int = 10) throws -> Mesh? {
             if usesComponentGeometry {
                 var positions: [SIMD3<Float>] = [], indices: [UInt32] = []

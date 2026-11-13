@@ -239,17 +239,17 @@ private struct ColorModeChoice: View {
     @State private var hovering = false
 
     private struct Palette {
-        let top, bottom, plate, grid, edge, front, selection, cubeTop, cubeLeft, cubeRight: Color
+        let top, bottom, plate, grid, edge, front, cubeTop, cubeLeft, cubeRight: Color
     }
     private func color(_ n: UInt32) -> Color { Color(red: Double((n>>16)&255)/255, green: Double((n>>8)&255)/255, blue: Double(n&255)/255) }
     private func palette(_ mode: AppAppearance) -> Palette {
         switch mode {
         case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
-                          selection: color(0xA9C8F5), cubeTop: color(0xA9C8F5), cubeLeft: color(0x8AA4C9), cubeRight: color(0x6C80A0))
+                          cubeTop: color(0xA9C8F5), cubeLeft: color(0x8AA4C9), cubeRight: color(0x6C80A0))
         case .light: .init(top: color(0xEBEBEB), bottom: color(0xCBCBCB), plate: color(0xC0C0C0), grid: color(0xA9A9A9), edge: color(0x6B6B6B), front: color(0x0D0D0D),
-                           selection: color(0x007AFF), cubeTop: color(0xDDE9FF), cubeLeft: color(0xB7C9E6), cubeRight: color(0x91A3BF))
+                           cubeTop: color(0xDDE9FF), cubeLeft: color(0xB7C9E6), cubeRight: color(0x91A3BF))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
-                          selection: color(0xFFCC00), cubeTop: color(0xCBA878), cubeLeft: color(0x8A6C45), cubeRight: color(0x6D5434))
+                          cubeTop: color(0xCBA878), cubeLeft: color(0x8A6C45), cubeRight: color(0x6D5434))
         }
     }
 
@@ -302,8 +302,6 @@ private struct ColorModeChoice: View {
                     context.fill(polygon([at(-r, r), at(r, r), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeLeft))
                     context.fill(polygon([at(r, -r), at(r, r), at(r, r, lift: tall), at(r, -r, lift: tall)]), with: .color(colors.cubeRight))
                     context.fill(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeTop))
-                    context.stroke(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, -r), at(r, r), at(-r, r), at(-r, r, lift: tall)]),
-                                   with: .color(colors.selection), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
     }
 }
 

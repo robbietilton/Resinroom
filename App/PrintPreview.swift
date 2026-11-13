@@ -17,21 +17,22 @@ final class PrintPreview: ObservableObject {
     @Published private(set) var currentIssues: [String] = []
     @Published private(set) var estimatedVolume: Double?
     @Published private(set) var estimatedSeconds: Double?
-    @Published private(set) var sliceSupportMesh: Mesh?
+    /// The supports as sliced, one piece per group of parts, so a selected part's supports can show as selected.
+    @Published private(set) var sliceSupports: [SupportPreviewCache.MeshInstance] = []
     var cutHeight: Float? {
         let layer = renderedIndex ?? layerIndex
         if let plate { return Float(Double(layer+1)*plate.thickness - plate.lift) }
         return fileLayerTops.indices.contains(layer) ? Float(fileLayerTops[layer]) : nil
     }
     /// What the viewport draws while cut: the cut height, its section, and the supports sliced with it.
-    struct Cut { var height: Float; var image: CGImage?; var detail: CGImage?; var detailRect: CGRect?; var supports: Mesh?; var lift: Float }
+    struct Cut { var height: Float; var image: CGImage?; var detail: CGImage?; var detailRect: CGRect?; var supports: [SupportPreviewCache.MeshInstance]; var lift: Float }
     /// The last cut, kept on screen while the plate re-slices (an edit made while cut) so the view doesn't flash uncut.
     @Published private(set) var heldCut: Cut?
     /// The cut to draw: the held one until the new slice has drawn its first layer.
     var shownCut: Cut? {
         if let heldCut { return heldCut }
         guard let height = cutHeight else { return nil }
-        return Cut(height: height, image: image, detail: detailImage, detailRect: detailRect, supports: sliceSupportMesh, lift: Float(plate?.lift ?? 0))
+        return Cut(height: height, image: image, detail: detailImage, detailRect: detailRect, supports: sliceSupports, lift: Float(plate?.lift ?? 0))
     }
     /// For an opened file: the top of each layer above the plate, in mm.
     private var fileLayerTops: [Double] = []
@@ -90,7 +91,7 @@ final class PrintPreview: ObservableObject {
         if cutActive, plate != nil { heldCut = shownCut } else if !cutActive { heldCut = nil }
         plate = nil; file = nil; image = nil; plateError = nil; contentRect = nil
         detailImage = nil; detailRect = nil; settledIndex = nil
-        estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
+        estimatedVolume = nil; estimatedSeconds = nil; sliceSupports = []
         renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocations = []; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
         guard !objects.isEmpty else { heldCut = nil; plateError = "Add models in Prepare to preview their layers."; return }
@@ -108,10 +109,11 @@ final class PrintPreview: ObservableObject {
                 contentRect = Self.plateFraction(footprint)
                 estimatedSeconds = PrintEstimate.seconds(layers: result.count, material: material)
                 if let plan = result.supports {
-                    sliceSupportMesh = try await Task.detached(priority: .utility) { try plan.mesh() }.value
+                    let pieces = try await Task.detached(priority: .utility) { try plan.partMeshes() }.value
                     guard generation == token else { return }
+                    sliceSupports = pieces.map { SupportPreviewCache.MeshInstance(mesh: $0.mesh, objectIDs: $0.objectIDs) }
                     // Pads and leaning supports can reach past the parts.
-                    if let supports = sliceSupportMesh { contentRect = Self.plateFraction(footprint + [supports.bounds]) }
+                    if !pieces.isEmpty { contentRect = Self.plateFraction(footprint + pieces.map(\.mesh.bounds)) }
                 }
                 checkLayers(plate: result, revision: token)
                 // A cut stays where it was across a re-slice; otherwise the whole plate shows.
@@ -146,7 +148,7 @@ final class PrintPreview: ObservableObject {
     func open(_ url: URL) {
         plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil; contentRect = nil; heldCut = nil
         detailImage = nil; detailRect = nil; settledIndex = nil
-        sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
+        sliceSupports = []; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocations = []; checkedLayers = 0; isChecking = false
         let revision = UUID(); generation = revision
         cutActive = false; fileLayerTops = []
