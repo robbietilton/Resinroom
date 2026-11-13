@@ -20,6 +20,8 @@ struct MetalViewport: NSViewRepresentable {
     var sectionDetailRect: CGRect? = nil
     var previewSupports: [SupportPreviewCache.MeshInstance]? = nil
     var previewLift: Float = 0
+    /// Parts moved in the cut view and the slice hasn't caught up: cut faces come from the parts, not the slice picture.
+    var liveCut = false
     var reviewedObjects: Set<UUID> = []
     var contentInsets = NSEdgeInsets()
     var cutLayer: Int? = nil
@@ -62,8 +64,10 @@ struct MetalViewport: NSViewRepresentable {
         if view.gridShown != "\(showGrid)\(gridSpacing)" { view.gridShown = "\(showGrid)\(gridSpacing)"; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
-        // While cut, supports show as sliced, except while editing them, when the editable ones show.
-        let slicedSupports = clipHeight != nil && !editingSupports
+        // While cut, supports show as sliced, except while editing them or while parts move (live cut), when the
+        // supports that follow the parts show.
+        let slicedSupports = clipHeight != nil && !editingSupports && !liveCut
+        view.renderer?.liveCut = liveCut && clipHeight != nil
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
                               tool: hidesObjects || workspace.transformHidden ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: slicedSupports ? (previewSupports ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
@@ -1626,6 +1630,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let pipeline: MTLRenderPipelineState
     private let selectionPipeline: MTLRenderPipelineState
     private let selectionCutPipeline: MTLRenderPipelineState
+    private let cutCapPipeline: MTLRenderPipelineState
+    /// Set while parts have moved in the cut view and the slice picture hasn't caught up: cut faces come from the parts.
+    var liveCut = false
     private let outlinePipeline: MTLRenderPipelineState
     private let cavityPipeline: MTLRenderPipelineState
     private let antialiasPipeline: MTLRenderPipelineState
@@ -1693,6 +1700,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.fragmentFunction = library.makeFunction(name: "cutCapFragment")
+        cutCapPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         let mask = MTLRenderPipelineDescriptor()
         mask.vertexFunction = library.makeFunction(name: "vertexMain")
         mask.fragmentFunction = library.makeFunction(name: "selectionFragment")
@@ -2082,6 +2091,20 @@ final class Renderer: NSObject, MTKViewDelegate {
         let supportColor = AppTheme.linearAccent(SIMD4(0x3D,0x3D,0x3D,0xFF) / 255)
         // A selected part's supports take on a light tint of the selection: they move, copy and delete with it.
         if !ghostSupports { drawSupports(color: supportColor, selectedColor: AppTheme.viewportPalette["selectedSupports"]) }
+        func drawLiveCaps(height: Float) {
+            encoder.setRenderPipelineState(cutCapPipeline); encoder.setCullMode(.front)
+            var draws: [(GPUMesh, simd_float4x4)] = objects.compactMap { o in cache[o.mesh.id].map { ($0, o.transform.matrix) } }
+            if !ghostSupports { draws += supports.compactMap { s in cache[s.mesh.id].map { ($0, s.placement.matrix) } } }
+            for (mesh, model) in draws {
+                var u = Uniforms(viewProjection: vp, model: model, color: sliceFaceColor, options: SIMD4(0, 1, height, 0))
+                encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+                encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+            }
+            encoder.setRenderPipelineState(pipeline); encoder.setCullMode(.none)
+        }
+        if liveCut, let height = clipHeight { drawLiveCaps(height: height) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04
@@ -2528,6 +2551,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     // cut height. Such pixels count as the part at the cut face's depth, so the outline goes round the cut face too
     // instead of fighting it pixel by pixel along the far edge.
     struct MaskOut { float mask [[color(0)]]; float depth [[depth(any)]]; };
+    // While a part moves in the cut view: the cut face drawn from the part itself. The part's inside (its back faces)
+    // only shows where you look in through the cut, so drawing those in the cut face's colour, at their own depth,
+    // fills exactly the cut face and follows the part until the plate has been sliced again.
+    fragment float4 cutCapFragment(Out in [[stage_in]],constant Uniforms &u [[buffer(1)]]) {
+        if (in.worldZ > u.options.z-0.001) discard_fragment();
+        return float4(u.color.rgb,1);
+    }
     // Back faces only; the outside of the part goes through selectionFragment with its own depth untouched.
     fragment MaskOut selectionCutFragment(Out in [[stage_in]],constant Uniforms &u [[buffer(1)]],constant float4x4 &inverseVP [[buffer(2)]],
                                           texture2d<float> section [[texture(0)]]) {

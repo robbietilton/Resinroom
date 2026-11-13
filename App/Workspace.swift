@@ -11,6 +11,7 @@ final class Workspace: ObservableObject {
             // Each newly imported object starts with its own Light supports.
             if objects.contains(where: { $0.supports == nil }) { objects = SupportScene.materialized(objects, template: newObjectSupports) }
             syncShells()
+            if oldValue.count != objects.count || zip(oldValue, objects).contains(where: { $0.transform != $1.transform }) { cutMoved = true }
             plateRevision = UUID(); scheduleSupportPlan(); scheduleInspections()
         }
     }
@@ -104,6 +105,9 @@ final class Workspace: ObservableObject {
     /// Entering the slice view puts the move/rotate/scale gizmo away so the issue dots and the cut stay clear.
     /// Picking a transform tool again (toolbar or key) brings it back; leaving the slice view does too.
     @Published var transformHidden = false
+    /// Parts were moved, added or removed since the last slice; the cut view draws its cut faces from the parts until
+    /// the plate has been sliced again (WorkspaceView clears it).
+    @Published var cutMoved = false
     @Published var tool: TransformTool = .move {
         didSet {
             transformHidden = false

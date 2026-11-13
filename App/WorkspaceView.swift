@@ -81,6 +81,10 @@ struct WorkspaceView: View {
         (viewingFile || (preview.cutActive && (preview.plate != nil || preview.heldCut != nil) && !workspace.showExternalPrint))
     }
     private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
+    /// Parts moved in the cut view and the slice picture hasn't caught up: the cut faces come from the parts.
+    private var liveCut: Bool { layerCut && !viewingFile && workspace.cutMoved }
+    /// The slice picture shows the plate as it is now.
+    private var cutCurrent: Bool { preview.matches(workspace.plateRevision) && preview.heldCut == nil && preview.image != nil }
     private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
 
     private let prepareMessageBottomInset: CGFloat = 50
@@ -189,11 +193,12 @@ struct WorkspaceView: View {
                 ZStack {
                     MetalViewport(workspace: workspace,
                                   clipHeight: layerCut ? preview.shownCut?.height : nil,
-                                  sectionImage: layerCut ? preview.shownCut?.image : nil,
-                                  sectionDetail: layerCut ? preview.shownCut?.detail : nil,
+                                  sectionImage: layerCut && !liveCut ? preview.shownCut?.image : nil,
+                                  sectionDetail: layerCut && !liveCut ? preview.shownCut?.detail : nil,
                                   sectionDetailRect: preview.shownCut?.detailRect,
                                   previewSupports: layerCut ? preview.shownCut?.supports : nil,
                                   previewLift: preview.shownCut?.lift ?? Float(preview.plate?.lift ?? 0),
+                                  liveCut: liveCut,
                                   cutLayer: preview.layerIndex,
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
@@ -316,6 +321,7 @@ struct WorkspaceView: View {
             await refreshPrepareEstimate()
         }
         .onChange(of: workspace.importCount) { _, _ in if !viewingFile { preview.setCut(nil) } }
+        .onChange(of: cutCurrent) { _, current in if current { workspace.cutMoved = false } }
         .onChange(of: layerCut) { _, cut in
             if !cut { issueMarksHidden = false }
             // The transform gizmo goes away in the slice view and comes back when it ends.
@@ -926,7 +932,7 @@ struct WorkspaceView: View {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
                     .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
             }
-            if workspace.tool.isTransform, !workspace.instantTransformActive, canResetTransform {
+            if workspace.tool.isTransform, !workspace.transformHidden, !workspace.instantTransformActive, canResetTransform {
                 TransformResetButton(tool: workspace.tool) { workspace.resetTransform(workspace.tool) }
                     .padding(.leading, -6)
             }

@@ -2549,3 +2549,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Light keeps its own selected part (#3D86FF); its selected supports are a deeper saturated blue (#2954C2) so part/support contrast reads like Dark's.
 
 - 2026-11-13 (Claude): Entering the slice view (layer bar or an issue dot) puts the transform gizmo away (Workspace.transformHidden; tool unhighlighted, fields and keys off); picking a transform tool brings it back, and leaving the slice view restores it.
+
+- 2026-11-13 (Claude): Moving parts in the cut view: cut faces are drawn from the parts (their back faces, in the cut colour, at their own depth; cutCapFragment) while Workspace.cutMoved is set, i.e. until the slice catches up; supports follow the parts meanwhile. Reset button hides with the transform gizmo in the cut view.
