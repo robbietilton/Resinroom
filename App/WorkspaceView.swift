@@ -3036,6 +3036,8 @@ struct SupportSettingsView: View {
             .frame(width: 88)
         }
         .interfaceFont(12)
+        // Lined up with the section headings below (Advanced settings, Edit Supports).
+        .padding(.leading, 4)
     }
 
     private var presetLabel: String {
