@@ -253,7 +253,8 @@ struct WorkspaceView: View {
                             .padding(.bottom, viewportCornerInset - estimateBackingInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
-                    if workspace.busyMessage == nil, !layerCut, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
+                    // The part tools stay open while cut at a layer, to fix a warning where it shows.
+                    if workspace.busyMessage == nil, !viewingFile, !workspace.selectedObjects.isEmpty || workspace.tool.editsPart {
                         partInspector
                     }
                     if let summary = workspace.preparationSummary,

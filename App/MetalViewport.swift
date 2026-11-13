@@ -46,7 +46,10 @@ struct MetalViewport: NSViewRepresentable {
     }
     func updateNSView(_ view: ViewportView, context: Context) {
         view.appearance = NSAppearance(named: colorScheme == .light ? .aqua : .darkAqua)
-        view.isSlicePreview = clipHeight != nil
+        // Cut at a layer, the parts stay selectable and editable; only an opened print file (no parts) is view-only.
+        view.isCut = clipHeight != nil
+        view.isSlicePreview = clipHeight != nil && hidesObjects
+        let editingSupports = workspace.tool.editsPart && !hidesObjects
         view.onExitCut = onExitCut; view.onStepLayer = onStepLayer; view.onStepIssue = onStepIssue; view.onToggleIssueMarks = onToggleIssueMarks
         view.issueOverlay.cutLayer = clipHeight != nil ? cutLayer : nil
         view.issueOverlay.cutHeight = clipHeight
@@ -59,9 +62,12 @@ struct MetalViewport: NSViewRepresentable {
         if view.gridShown != "\(showGrid)\(gridSpacing)" { view.gridShown = "\(showGrid)\(gridSpacing)"; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
-        view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: clipHeight != nil ? [] : workspace.selection, tool: clipHeight != nil ? .select : workspace.tool, command: workspace.cameraCommand,
-                              supports: clipHeight != nil ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
-                              plateDrop: clipHeight != nil ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
+        // While cut, supports show as sliced, except while editing them, when the editable ones show.
+        let slicedSupports = clipHeight != nil && !editingSupports
+        view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
+                              tool: hidesObjects ? .select : workspace.tool, command: workspace.cameraCommand,
+                              supports: slicedSupports ? (previewSupports.map { [SupportPreviewCache.MeshInstance(mesh:$0)] } ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
+                              plateDrop: slicedSupports ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
         view.updateCameraControls()
         view.orientationCube.warmLighting = AppTheme.isNerv
@@ -87,7 +93,10 @@ final class ViewportView: MTKView {
         }
     }
     var renderer: Renderer?
+    /// Viewing an opened print file: nothing to select or edit.
     var isSlicePreview = false
+    /// Cut at a layer (Prepare's slice view or an opened file): Esc lifts the cut.
+    var isCut = false
     var onExitCut: (() -> Void)?
     var onStepLayer: ((Int) -> Void)?
     var onStepIssue: ((Int) -> Void)?
@@ -354,7 +363,7 @@ final class ViewportView: MTKView {
         if beginNavigation(event, button: .left) { return }
         backgroundNavigationActive = event.modifierFlags.contains(.option)
         if backgroundNavigationActive { prepareOrbitPivot(at: point); return }
-        if isSlicePreview { onExitCut?(); return } // Clicking the model while cut goes back to editing.
+        if isSlicePreview { return } // An opened print file has nothing to select.
         guard let renderer, let workspace else { return }
         if workspace.tool.editsPart { beginSupportGesture(point,erase: event.modifierFlags.contains(.shift)); return }
         if workspace.busyMessage == nil, let axis = renderer.hitGizmo(point: point, size: bounds.size),
@@ -376,10 +385,20 @@ final class ViewportView: MTKView {
     private func pickClick(at point: NSPoint, extend: Bool) {
         guard let renderer, let workspace else { return }
         let ray = renderer.ray(point: point, size: bounds.size), objects = workspace.displayObjects
+        // Cut at a layer, what's above the cut isn't drawn, so a click passes through it to what is.
+        let cut = renderer.clipHeight // Same space as the parts are drawn and picked in.
         picking?.cancel()
         picking = Task {
             // Exact triangle picking runs off the UI thread. A BVH is the next optimization.
-            let worker = Task.detached(priority: .userInitiated) { try SupportEditing.surface(objects: objects, origin: ray.0, direction: ray.1)?.objectID }
+            let worker = Task.detached(priority: .userInitiated) { () throws -> UUID? in
+                var origin = ray.0
+                for _ in 0..<64 {
+                    guard let hit = try SupportEditing.surface(objects: objects, origin: origin, direction: ray.1) else { return nil }
+                    guard let cut, hit.world.z > cut else { return hit.objectID }
+                    origin = hit.world + ray.1 * 0.01
+                }
+                return nil
+            }
             do {
                 let id = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                 guard !Task.isCancelled else { return }; workspace.select(id, extend: extend)
@@ -699,13 +718,14 @@ final class ViewportView: MTKView {
     /// Arrow keys step layers while the 3D view has focus; Escape leaves a cut.
     private func handleLayerKey(_ event: NSEvent) -> Bool {
         guard let onStepLayer, window?.firstResponder === self, NSEvent.pressedMouseButtons == 0 else { return false }
-        if event.keyCode == 53, isSlicePreview, let onExitCut { onExitCut(); return true }
+        // Esc lifts the cut, unless a support or hole edit is under way: then it cancels that first.
+        if event.keyCode == 53, isCut, workspace?.tool.editsPart != true || isSlicePreview, let onExitCut { onExitCut(); return true }
         let shortcuts = ShortcutSettings.shared
         if let onStepIssue {
             if shortcuts.matches(.nextIssue, event) { onStepIssue(1); return true }
             if shortcuts.matches(.previousIssue, event) { onStepIssue(-1); return true }
         }
-        if isSlicePreview, shortcuts.matches(.toggleIssueMarks, event), let onToggleIssueMarks, !event.isARepeat { onToggleIssueMarks(); return true }
+        if isCut, shortcuts.matches(.toggleIssueMarks, event), let onToggleIssueMarks, !event.isARepeat { onToggleIssueMarks(); return true }
         if shortcuts.matches(.nextLayer, event) { onStepLayer(1); return true }
         if shortcuts.matches(.previousLayer, event) { onStepLayer(-1); return true }
         return false
@@ -1761,7 +1781,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// Support preview geometry (plate space) and how far the plate is drawn below the parts while it shows.
     private var supports: [SupportPreviewCache.MeshInstance] = []
     private var plateDrop: Float = 0
-    private var clipHeight: Float?
+    private(set) var clipHeight: Float?
     private var sectionImage: CGImage?
     private var sectionTexture: MTLTexture?
     private let emptySlice: MTLTexture
@@ -1857,7 +1877,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let showOutline = !reviewedObjects.isEmpty || (!selection.isEmpty && clipHeight == nil)
+        let showOutline = !reviewedObjects.isEmpty || !selection.isEmpty
         pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder
