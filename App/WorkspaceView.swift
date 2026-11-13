@@ -3,7 +3,9 @@ import ResinroomCore
 import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
-    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue // Redraws lengths when it changes.
+    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue
+    /// Read here (not from UserDefaults) so every length shown redraws when the unit changes.
+    private var unit: InterfaceUnit { InterfaceUnit(rawValue: interfaceUnit) ?? .millimeters }
     @ObservedObject var workspace: Workspace
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
@@ -669,7 +671,7 @@ struct WorkspaceView: View {
                 row("Supports", workspace.showSupports ? quick.supports.map(millilitres) ?? "Calculating…" : "Off")
                 Divider().gridCellUnsizedAxes(.horizontal)
                 row("Layers", quick.layers.formatted())
-                row("Height", InterfaceUnit.current.format(Double(quick.height)))
+                row("Height", unit.format(Double(quick.height)))
                 row("Layer", "\(quick.thickness.formatted(.number.precision(.fractionLength(2...3)))) mm")
             } else {
                 Text("Calculating…").foregroundStyle(.secondary)
@@ -1124,8 +1126,8 @@ struct WorkspaceView: View {
     /// next one, starting from the first.
     /// Width × depth × height as placed, in mm, compact for the row's right edge: "42×38×90".
     /// Its size in the interface's units, with the unit: "40×20×12 mm" or "1.575×0.787×0.472 in".
-    static func sizeText(_ object: SceneObject) -> String {
-        let unit = InterfaceUnit.current, size = object.worldBounds.size * unit.perMillimeter
+    static func sizeText(_ object: SceneObject, unit: InterfaceUnit) -> String {
+        let size = object.worldBounds.size * unit.perMillimeter
         return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(unit == .inches ? 0...3 : 0...1))) }
             .joined(separator: "×") + " " + unit.rawValue
     }
@@ -1155,7 +1157,7 @@ struct WorkspaceView: View {
                     }
                 }
                 // "Supports · 64×22×18 mm", the size dimmed; it's cut short at the end if the panel is narrow.
-                (Self.supportsText(object) + Text(" · " + Self.sizeText(object)).foregroundStyle(.tertiary))
+                (Self.supportsText(object) + Text(" · " + Self.sizeText(object, unit: unit)).foregroundStyle(.tertiary))
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
@@ -2033,7 +2035,8 @@ private struct ResetGlyphPoint: Shape {
 
 private struct TransformToolbarInputs: View {
     @Environment(\.interfaceSize) private var interfaceSize
-    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue // Redraws when it changes.
+    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue
+    private var unit: InterfaceUnit { InterfaceUnit(rawValue: interfaceUnit) ?? .millimeters }
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
 
@@ -2043,7 +2046,7 @@ private struct TransformToolbarInputs: View {
                 if let value = workspace.transformReadout {
                     switch value {
                     case .move(let delta):
-                        ForEach(0..<3) { axis in readout(delta[axis] * InterfaceUnit.current.perMillimeter, unit: InterfaceUnit.current.rawValue, axis: axis) }
+                        ForEach(0..<3) { axis in readout(delta[axis] * unit.perMillimeter, unit: unit.rawValue, axis: axis) }
                     case .rotate(let radians):
                         Text(workspace.transformConstraint).interfaceFont(11).foregroundStyle(.secondary)
                         readout(radians * 180 / .pi, unit: "°")
