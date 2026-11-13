@@ -2543,3 +2543,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): NERV selection: part #8632EC, its supports and base #400078, cut face #1FBD4C, X-ray cut face #B3C700 (palette xrayCut; other modes keep the accent). Selected parts and their supports skip NERV's warm light so their colours show true. Debug colour pickers removed.
 
 - 2026-11-12 (Claude): Dark selected supports drawn exactly like Light's: colour #3D5476 with Light's lighting (AppTheme.lightLighting: exposure 1.6, shine 0.46, width 1; selectedSupportsLitLikeLight).
+
+- 2026-11-12 (Claude): Selection look: saturated blue in Dark (#6997DE on #8C8C8C parts) and Light (#3D86FF on #C4C4C4), selected parts lit with a fixed 0.6 highlight and a side-face rim toward a deeper colour (palette selectionRim; AppTheme.selectionRim strength), selected supports matte (Dark #2449A1). NERV rim pale violet.

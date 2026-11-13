@@ -207,9 +207,9 @@ private struct ColorModeChoice: View {
     private func palette(_ mode: AppAppearance) -> Palette {
         switch mode {
         case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
-                          cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
+                          cubeTop: color(0x8E8E90), cubeLeft: color(0x5C5C5F), cubeRight: color(0x464649))
         case .light: .init(top: color(0xEBEBEB), bottom: color(0xCBCBCB), plate: color(0xC0C0C0), grid: color(0xA9A9A9), edge: color(0x6B6B6B), front: color(0x0D0D0D),
-                           cubeTop: color(0xD9D9D9), cubeLeft: color(0xB4B4B4), cubeRight: color(0x8F8F8F))
+                           cubeTop: color(0xC4C4C4), cubeLeft: color(0xA2A2A2), cubeRight: color(0x818181))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
                           cubeTop: color(0xDD9824), cubeLeft: color(0xC76A13), cubeRight: color(0xAB4A0D))
         }

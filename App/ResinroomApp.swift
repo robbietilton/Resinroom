@@ -153,6 +153,11 @@ enum AppTheme {
     static var viewportShine: Float? { switch mode { case .light: lightLighting.shine; case .nerv: 1.15; case .dark: nil } }
     static var viewportHighlightWidth: Float? { switch mode { case .light: lightLighting.width; case .nerv: 2; case .dark: nil } }
     static let lightLighting = (exposure: Float(1.6), shine: Float(0.46), width: Float(1))
+    /// A selected part's rim: faces turned away from the view lean toward the mode's rim colour, so its shape stands out
+    /// without an outline. The colour is the palette's "selectionRim", else a deeper shade of the selection colour.
+    static var selectionRim: Float { switch mode { case .dark: 1.6; case .light: 1.1; case .nerv: 1.0 } }
+    /// The white highlight on a selected part, in every mode: a little gloss without greying the colour.
+    static let selectionShine: Float = 0.6
     /// Dark draws a selected part's supports exactly as Light does: Light's colour under Light's lighting.
     static var selectedSupportsLitLikeLight: Bool { mode == .dark }
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
@@ -170,12 +175,12 @@ enum AppTheme {
         case .light:
             func hex(_ n: Float) -> SIMD4<Float> { rgb(n/255, n/255, n/255) }
             return ["top": hex(0xEB), "bottom": hex(0xCB), "plate": hex(0xC0), "grid": hex(0xA9), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
-                    // A selected part: soft blue (#BFD9FF), the outline's hue made light, so fill, outline and drag box match.
-                    "selectedPart": rgb(0.749,0.851,1.0),
+                    // A selected part: a saturated blue (#3D86FF) that holds up under shading and at a distance.
+                    "selectedPart": rgb(0x3D/255.0,0x86/255.0,1.0),
                     // A selected part's supports: their grey (#3D3D3D) a third of the way to the selection blue (#3D5476).
                     "selectedSupports": rgb(0x3D/255.0,0x54/255.0,0x76/255.0),
-                    // Parts: a light grey (#D9D9D9), so they sit lightly on the pale plate and warning dots read on them.
-                    "part": rgb(0.851,0.851,0.851)]
+                    // Parts: a mid-light grey (#C4C4C4): light on the pale plate, but a step below white so the blue reads.
+                    "part": rgb(0xC4/255.0,0xC4/255.0,0xC4/255.0)]
         case .nerv:
             // NERV screens: black sky with a faint amber floor, near-black plate, green grid, orange plate edge.
             return ["top": rgb(0,0,0), "bottom": rgb(0.09,0.04,0.01), "plate": rgb(0.03,0.015,0.005),
@@ -185,6 +190,8 @@ enum AppTheme {
                     "selectedPart": rgb(0x86/255.0,0x32/255.0,0xEC/255.0),
                     "cut": rgb(0x1F/255.0, 0xBD/255.0, 0x4C/255.0),
                     "selectedSupports": rgb(0x40/255.0, 0x00/255.0, 0x78/255.0),
+                    // Its rim lightens to a pale violet (#C8A3F6).
+                    "selectionRim": rgb(0xC8/255.0, 0xA3/255.0, 0xF6/255.0),
                     // The X-ray cut face: a yellow-green (#B3C700).
                     "xrayCut": rgb(0xB3/255.0, 0xC7/255.0, 0x00/255.0)]
         case .dark:
@@ -196,11 +203,13 @@ enum AppTheme {
             }
             return ["top": hex("top","000000"), "bottom": hex("bottom","1D1D1D"), "plate": rgb(0.06,0.06,0.06),
                     "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3), "front": rgb(0.72,0.72,0.72),
-                    // Selected: a soft blue (#A9C8F5) with no outline; the cut face a stronger blue (#4C8DF6).
-                    // The drag-select box stays at 95 % white.
-                    "selectedPart": rgb(0xA9/255.0,0xC8/255.0,0xF5/255.0), "cut": rgb(0x4C/255.0,0x8D/255.0,0xF6/255.0),
-                    // A selected part's supports: Light's colour (#3D5476), drawn with Light's lighting.
-                    "selectedSupports": rgb(0x3D/255.0,0x54/255.0,0x76/255.0),
+                    // Selected: a matte blue (#6997DE) whose turned-away faces deepen to a saturated blue (#1E46A8), on darker
+                    // grey parts (#8C8C8C); the cut face a stronger blue (#4C8DF6). The drag-select box stays at 95 % white.
+                    "selectedPart": rgb(0x69/255.0,0x97/255.0,0xDE/255.0), "cut": rgb(0x4C/255.0,0x8D/255.0,0xF6/255.0),
+                    "selectionRim": rgb(0x1E/255.0,0x46/255.0,0xA8/255.0),
+                    "part": rgb(0x8C/255.0,0x8C/255.0,0x8C/255.0),
+                    // A selected part's supports: a saturated blue (#2449A1), drawn with Light's lighting, matte.
+                    "selectedSupports": rgb(0x24/255.0,0x49/255.0,0xA1/255.0),
                     "marquee": rgb(0.95,0.95,0.95)]
         }
     }

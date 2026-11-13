@@ -1887,7 +1887,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false,
-                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false, fresnel: Float = 0, lightLighting: Bool = false) {
+                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false, fresnel: Float = 0, lightLighting: Bool = false, rim: Float = 0, matte: Bool = false, shine: Float = 0) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             if let sliceArea { u.brush = sliceArea; u.paint.x = sliceColor ? 1 : 0 } // Cut face: where the sharp slice sits.
             u.plate.w = fresnel
@@ -1895,6 +1895,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             // the theme's yellow in NERV.
             u.accent = mode == 2 || mode == 4 ? AppTheme.plateFrontLinear ?? linearAccent : linearAccent
             u.holes.y = warm ? 1 : 0 // NERV: warm lighting for parts and supports.
+            u.holes.z = rim // A selected part's rim (AppTheme.selectionRim), toward the colour in accent.
+            if rim > 0 { u.accent = AppTheme.viewportPalette["selectionRim"] ?? SIMD4(color.x*0.35,color.y*0.35,color.z*0.35,1) }
             if !holes.isEmpty {
                 // Each hole hides the part inside it, so it looks cut without changing the mesh.
                 var values = holes.prefix(64).flatMap { [SIMD4($0.start,$0.radius),SIMD4($0.end,0)] }
@@ -1925,6 +1927,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                     let l = AppTheme.lightLighting
                     u.plate.z = l.exposure; u.gridColor.w = l.shine; u.edgeColor.w = l.width - 1
                 }
+                // Selected: a set white highlight (supports: none), so the selection colour stays clear.
+                if matte { u.gridColor.w = shine }
             }
             encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
             encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
@@ -2029,7 +2033,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             let color: SIMD4<Float> = offPlate ? SIMD4(0.85,0.05,0.04,1) : selection.contains(object.id) ? selectedColor : objectColor
             let holes = holeCylinders[object.id]?.cylinders ?? []
             // NERV's warm light would turn a selection's colour orange; selected parts keep theirs.
-            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && !offPlate && !selection.contains(object.id))
+            let selected = !offPlate && selection.contains(object.id)
+            uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && !offPlate && !selected,
+                     rim: selected ? AppTheme.selectionRim : 0, matte: selected, shine: AppTheme.selectionShine)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             // The cavity is only seen through a hole or an opening.
@@ -2063,8 +2069,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             for supports in supports {
                 guard let mesh = cache[supports.mesh.id] else { continue }
                 let held = selectedColor != nil && !supports.objectIDs.isDisjoint(with: selection)
-                uniforms(supports.placement.matrix,held ? selectedColor! : color,warm: warmLight && !held,fresnel: supportFresnel,
-                         lightLighting: held && AppTheme.selectedSupportsLitLikeLight)
+                // Selected: no grazing lift or highlight, which would grey the selection colour.
+                uniforms(supports.placement.matrix,held ? selectedColor! : color,warm: warmLight && !held,fresnel: held ? 0 : supportFresnel,
+                         lightLighting: held && AppTheme.selectedSupportsLitLikeLight, matte: held)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
@@ -2727,6 +2734,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         // against the plate when its top faces away from the light.
         if (u.plate.w > 0) lit += pow(1.0-abs(dot(normal,viewDir)),3.0)*u.plate.w*0.5;
         if (u.plate.z > 0) lit *= u.plate.z; // Overall exposure: Light mode lights parts brighter.
+        if (u.holes.z > 0 && !more && !none) {
+            // A selected part's rim: faces turned away from the view lean toward the rim colour (accent).
+            float rim = pow(1.0-abs(dot(normal,viewDir)),3.0)*u.holes.z;
+            lit = mix(lit,u.accent.rgb,clamp(rim,0.0,1.0));
+        }
         if (u.holes.y > 0.5 && !more && !none) {
             // NERV: keep the studio light's contrast with a deeper orange ramp.
             float3 w = float3(0.2126,0.7152,0.0722);
