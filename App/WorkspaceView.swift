@@ -1512,7 +1512,7 @@ private struct PartStepsView: View {
                 Text("Wall thickness")
                 Spacer(minLength: 12)
                 DragNumberField(value: Binding(get: { Double(wall) }, set: { value in
-                    guard value > 0, !(mixed && value == Double(wall)) else { return }
+                    guard value > 0 else { return }
                     workspace.editSelectedAdjustments { $0.hollow?.wall = Float(value) }
                 }), label: "Wall thickness", unit: "mm", mixed: mixed, range: 1...6, step: 0.5)
             }
@@ -2664,8 +2664,6 @@ struct SupportSettingsView: View {
             let mixed = workspace.supportValueIsMixed(path)
             DragNumberField(value: Binding(get: { workspace.editedSupportSettings[keyPath: path] * scale },
                                                set: { value in
-                                                   // Leaving a Mixed field untouched must not flatten the objects' values.
-                                                   if mixed, value == workspace.editedSupportSettings[keyPath: path] * scale { return }
                                                    workspace.editSupportSettings { $0[keyPath: path] = value / scale }
                                                }),
                                label: label,unit:unit,mixed:mixed,range:range,step:step)
@@ -2688,6 +2686,9 @@ struct DragNumberField: View {
     var width: CGFloat = 104
     @FocusState private var focused: Bool
     @State private var editing = false
+    /// What's typed while editing. Only a typed or dragged number is written back, even one equal to the hidden value,
+    /// so a Mixed field takes whatever you enter and leaving it untouched changes nothing.
+    @State private var typed = ""
     @State private var dragged: Double?
     @State private var dragStart: Double?
     @State private var hovering = false
@@ -2701,10 +2702,10 @@ struct DragNumberField: View {
         HStack(spacing:4) {
             ZStack(alignment: .trailing) {
                 if editing {
-                    TextField("",value:$value,format:.number.precision(.fractionLength(0...2)))
+                    TextField(mixed ? "Mixed" : "", text: $typed)
                         .textFieldStyle(.plain).multilineTextAlignment(.trailing)
                         .foregroundStyle(AppTheme.label).focused($focused).accessibilityLabel(label)
-                        .onSubmit { editing = false }
+                        .onSubmit { commitTyped(); editing = false }
                 } else if mixed && dragged == nil {
                     Text("Mixed").foregroundStyle(.secondary)
                 } else {
@@ -2731,10 +2732,11 @@ struct DragNumberField: View {
                 dragged = nil; dragStart = nil
             })
             .simultaneousGesture(editing ? nil : TapGesture().onEnded {
+                typed = mixed ? "" : value.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
                 editing = true
                 DispatchQueue.main.async { focused = true }
             })
-            .onChange(of: focused) { _, isFocused in if !isFocused { editing = false } }
+            .onChange(of: focused) { _, isFocused in if !isFocused, editing { commitTyped(); editing = false } }
             .onHover { inside in
                 guard inside != hovering else { return }
                 hovering = inside
@@ -2749,6 +2751,14 @@ struct DragNumberField: View {
                 let next = (mixed ? range.lowerBound : value)+(direction == .increment ? step : -step)
                 value = min(range.upperBound,max(range.lowerBound,(next/step).rounded()*step))
             }
+    }
+
+    /// Writes what was typed, if it's a number. Empty or unchanged text in a field that wasn't Mixed leaves it alone.
+    private func commitTyped() {
+        let text = typed.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let number = Double(text), number.isFinite else { return }
+        if !mixed && number == value { return }
+        value = number
     }
 }
 
