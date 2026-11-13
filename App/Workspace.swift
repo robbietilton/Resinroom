@@ -439,14 +439,15 @@ final class Workspace: ObservableObject {
     private var visibilityStroke: VisibilityStroke?
     func beginVisibilityPaint(_ id: UUID) -> Bool {
         guard busyMessage == nil,interactionStart == nil,visibilityStart == nil,
-              let object = objects.first(where:{ $0.id == id }) else { return false }
+              let object = objects.first(where:{ $0.id == id }),!object.hiddenByFolder else { return false }
         visibilityStart = historyState; visibilityStroke = VisibilityStroke(startingVisible:object.ownVisible)
         paintVisibility(id)
         return true
     }
     func paintVisibility(_ id: UUID) {
         guard visibilityStroke?.visit(id) == true,let visible = visibilityStroke?.visible,
-              let index = objects.firstIndex(where:{ $0.id == id }),objects[index].ownVisible != visible else { return }
+              let index = objects.firstIndex(where:{ $0.id == id }),!objects[index].hiddenByFolder,
+              objects[index].ownVisible != visible else { return }
         objects[index].ownVisible = visible
         if !objects[index].isVisible { selection.remove(id) }
     }

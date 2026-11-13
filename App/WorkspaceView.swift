@@ -3186,9 +3186,10 @@ private struct ObjectVisibilityEye: NSViewRepresentable {
     let object: SceneObject
     func makeNSView(context: Context) -> VisibilityEyeControl { VisibilityEyeControl(frame:.zero) }
     func updateNSView(_ control: VisibilityEyeControl,context: Context) {
-        control.workspace = workspace; control.objectID = object.id; control.objectVisible = object.ownVisible
-        control.isEnabled = workspace.busyMessage == nil && !workspace.instantTransformActive
-        control.setAccessibilityLabel("\(object.ownVisible ? "Hide" : "Show") \(object.name)")
+        // In a hidden folder the part shows as hidden and its eye waits: showing the folder brings back its own setting.
+        control.workspace = workspace; control.objectID = object.id; control.objectVisible = object.isVisible
+        control.isEnabled = workspace.busyMessage == nil && !workspace.instantTransformActive && !object.hiddenByFolder
+        control.setAccessibilityLabel("\(object.isVisible ? "Hide" : "Show") \(object.name)")
         control.needsDisplay = true
     }
 }
