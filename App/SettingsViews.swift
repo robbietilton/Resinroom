@@ -120,11 +120,12 @@ struct NavigationSettingsView: View {
         }
     }
 
-    /// One-colour logos (Simple Icons, CC0), drawn in the text colour. Apps without their own use their maker's.
-    private static func logo(_ preset: NavigationPreset) -> String? {
+    /// Each app's logo in one colour, drawn in the text colour. Blender, Rhino and Maya are Simple Icons (CC0);
+    /// the rest come from Scripts/render-navigation-logos.swift.
+    private static func logo(_ preset: NavigationPreset) -> String {
         switch preset {
-        case .blender: "LogoBlender"; case .rhino: "LogoRhino"; case .cinema4D: "LogoCinema4D"; case .maya: "LogoMaya"
-        case .fusion, .alias, .max: "LogoAutodesk"; case .solidworks: "LogoDassault"; case .plasticity: nil
+        case .blender: "LogoBlender"; case .plasticity: "LogoPlasticity"; case .fusion: "LogoFusion"; case .solidworks: "LogoSolidWorks"
+        case .rhino: "LogoRhino"; case .alias: "LogoAlias"; case .cinema4D: "LogoCinema4D"; case .maya: "LogoMaya"; case .max: "Logo3dsMax"
         }
     }
 
@@ -132,10 +133,7 @@ struct NavigationSettingsView: View {
         let chosen = settings.preset == preset
         return Button { settings.preset = preset } label: {
             HStack(spacing: 10) {
-                Group {
-                    if let logo = Self.logo(preset) { Image(logo).resizable().scaledToFit() } else { Color.clear }
-                }
-                .frame(width: 16, height: 16)
+                Image(Self.logo(preset)).resizable().scaledToFit().frame(width: 16, height: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(preset.title).interfaceFont(13, weight: chosen ? .medium : nil)

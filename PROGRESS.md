@@ -2525,3 +2525,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): No selection outline while cut at a layer (it traced the walls and broke into dots along the cut face); the selected colour shows the selection. Review outlines unchanged.
 
 - 2026-11-12 (Claude): Settings > Navigation > Mouse controls rows show a one-colour template logo (Simple Icons 13.21.0, CC0; App/Assets.xcassets/Logo*.imageset): Blender, Rhino, Cinema 4D, Maya; Autodesk mark for Fusion/Alias/3ds Max; Dassault for SolidWorks; Plasticity has none (blank slot keeps alignment).
+
+- 2026-11-12 (Claude): Mouse controls logos are now each app's own mark (no maker logos): Blender/Rhino/Maya from Simple Icons SVG; SolidWorks, Plasticity, Alias, Fusion, 3ds Max (guessed tile, needs the real icon) and Cinema 4D drawn by Scripts/render-navigation-logos.swift as template PNGs.
