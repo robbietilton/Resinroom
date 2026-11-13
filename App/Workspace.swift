@@ -94,6 +94,8 @@ final class Workspace: ObservableObject {
     @Published var transformMask = SIMD3<Float>(repeating:1)
     enum PartStep { case hollow, holes }
     @Published var selectedStep: PartStep?
+    /// Bumped when supports are added from the object menu, so the Supports panel opens like Hollow's and Holes' do.
+    @Published var supportsPanelRequest = 0
     @Published var holeDiameter: Float = 3
     @Published private(set) var hollowCalculating = false
     private var shellCache: [ShellKey:Mesh?] = [:], shellTasks: [ShellKey:Task<Void,Never>] = [:]

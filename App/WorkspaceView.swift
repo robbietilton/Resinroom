@@ -347,6 +347,7 @@ struct WorkspaceView: View {
             if previous != nil, workspace.tool == .holes { workspace.confirmSupportEdits() }
             if target != nil { workspace.tool = .holes }
         }
+        .onChange(of: workspace.supportsPanelRequest) { _, _ in partPanel = .supports }
         .onChange(of: workspace.selectedStep) { _, step in
             if step == .hollow {
                 if workspace.tool.editsPart { workspace.confirmSupportEdits() }
@@ -1039,6 +1040,7 @@ struct WorkspaceView: View {
             selecting(object) {
                 if supported && workspace.tool == .supports { workspace.cancelSupportEdits() }
                 workspace.setEditedSupportsEnabled(!supported)
+                if !supported { workspace.supportsPanelRequest &+= 1 }
             }
         }.disabled(!object.isVisible)
         Button(hollow ? "Remove Hollow" : "Add Hollow") {
