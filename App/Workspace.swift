@@ -549,7 +549,8 @@ final class Workspace: ObservableObject {
         inspectionTask = Task {
             for mesh in meshes {
                 guard !Task.isCancelled else { return }
-                let worker = Task.detached(priority: .utility) { try MeshInspection.inspect(mesh) }
+                // Also readies the part's lowest-point index, so its first turn or resize doesn't stall building it.
+                let worker = Task.detached(priority: .utility) { BuildPlate.prepareLowestPoint(mesh); return try MeshInspection.inspect(mesh) }
                 do {
                     let report = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                     guard !Task.isCancelled, inspectedIDs.contains(mesh.id) else { return }

@@ -256,6 +256,13 @@ public struct SceneObject: Codable, Sendable, Identifiable {
 }
 
 public enum BuildPlate {
+    /// The height of a part's lowest point where it stands now: the same answer as checking every vertex, found
+    /// through the mesh's LowestPointIndex so a turn or a resize can settle the part on every step.
+    public static func lowestPoint(_ object: SceneObject) -> Float {
+        LowestPointIndex.for(object.mesh).lowest(object.transform.matrix)
+    }
+    /// Builds a mesh's lowest-point index ahead of time (it takes a moment on a large mesh).
+    public static func prepareLowestPoint(_ mesh: Mesh) { _ = LowestPointIndex.for(mesh) }
     /// The selected printer's build volume (mm), set when the printer changes. The first known printer's until then.
     public static var size: SIMD3<Float> { lock.lock(); defer { lock.unlock() }; return current }
     public static func use(_ size: SIMD3<Float>) { lock.lock(); current = size; lock.unlock() }
@@ -266,10 +273,7 @@ public enum BuildPlate {
     @discardableResult
     public static func raiseToPlate(_ objects: inout [SceneObject], ids: Set<UUID>) -> Float {
         var lowest: Float = 0
-        for object in objects where ids.contains(object.id) {
-            let matrix = object.transform.matrix
-            for point in object.mesh.positions { lowest = min(lowest, (matrix * SIMD4(point, 1)).z) }
-        }
+        for object in objects where ids.contains(object.id) { lowest = min(lowest, lowestPoint(object)) }
         guard lowest < 0 else { return 0 }
         for i in objects.indices where ids.contains(objects[i].id) { objects[i].transform.position.z -= lowest }
         return -lowest
@@ -277,10 +281,7 @@ public enum BuildPlate {
     /// After a rotate or scale, each part that was resting on the plate goes back down to it, so turning a part can't
     /// leave it hovering. Moves never drop a part, and a part already lifted off the plate stays at its height.
     public static func settleOnPlate(_ objects: inout [SceneObject], before: [SceneObject], ids: Set<UUID>) {
-        func lowest(_ object: SceneObject) -> Float {
-            let matrix = object.transform.matrix
-            return object.mesh.positions.map { (matrix * SIMD4($0, 1)).z }.min() ?? 0
-        }
+        func lowest(_ object: SceneObject) -> Float { lowestPoint(object) }
         func linear(_ t: Transform) -> [SIMD4<Float>] { let m = t.matrix; return [m.columns.0, m.columns.1, m.columns.2] }
         let earlier = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for i in objects.indices where ids.contains(objects[i].id) {
@@ -347,4 +348,72 @@ public struct Project: Codable, Sendable {
 
 extension SIMD3 where Scalar == Float {
     public var maxComponent: Float { Swift.max(x,Swift.max(y,z)) }
+}
+
+/// A mesh's points grouped into small clusters, each with a bounding sphere, so its lowest point under any transform
+/// is found without visiting every vertex: a cluster whose sphere can't reach below the best point so far is skipped.
+/// The answer is the same as checking every vertex. Built once per mesh, in linear time (a grid bucket sort).
+final class LowestPointIndex: @unchecked Sendable {
+    private struct Cluster { var center: SIMD3<Float>; var radius: Float; var start: Int; var end: Int }
+    private let points: [SIMD3<Float>]
+    private let clusters: [Cluster]
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [UUID: LowestPointIndex] = [:]
+    static func `for`(_ mesh: Mesh) -> LowestPointIndex {
+        lock.lock(); if let index = known[mesh.id] { lock.unlock(); return index }; lock.unlock()
+        let index = LowestPointIndex(mesh)
+        lock.lock(); if known.count > 64 { known.removeAll() }; known[mesh.id] = index; lock.unlock()
+        return index
+    }
+
+    private init(_ mesh: Mesh) {
+        let source = mesh.positions
+        // Small meshes: one cluster, checked point by point.
+        guard source.count > 2048 else {
+            points = source; clusters = source.isEmpty ? [] : [Cluster(center: .zero, radius: .infinity, start: 0, end: source.count)]
+            return
+        }
+        let low = mesh.bounds.minimum, size = simd_max(mesh.bounds.maximum - low, SIMD3(repeating: 1e-6))
+        let side = max(1, Int(cbrt(Double(source.count) / 64)))
+        func cell(_ p: SIMD3<Float>) -> Int {
+            let q = simd_clamp(SIMD3<Int>(((p - low) / size * Float(side)).rounded(.down)), SIMD3(repeating: 0), SIMD3(repeating: side - 1))
+            return (q.z * side + q.y) * side + q.x
+        }
+        var counts = [Int](repeating: 0, count: side * side * side + 1)
+        let cells = source.map(cell)
+        for c in cells { counts[c + 1] += 1 }
+        for i in 1..<counts.count { counts[i] += counts[i - 1] }
+        var next = counts, sorted = [SIMD3<Float>](repeating: .zero, count: source.count)
+        for (i, c) in cells.enumerated() { sorted[next[c]] = source[i]; next[c] += 1 }
+        var result: [Cluster] = []
+        for c in 0..<(counts.count - 1) where counts[c + 1] > counts[c] {
+            let slice = sorted[counts[c]..<counts[c + 1]]
+            var lo = slice.first!, hi = lo
+            for p in slice { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+            let center = (lo + hi) / 2
+            let radius = slice.reduce(Float(0)) { max($0, simd_distance($1, center)) }
+            result.append(Cluster(center: center, radius: radius, start: counts[c], end: counts[c + 1]))
+        }
+        points = sorted; clusters = result
+    }
+
+    /// The lowest world height of the mesh under `matrix`, exactly as `min((matrix * point).z)` over every point.
+    func lowest(_ matrix: simd_float4x4) -> Float {
+        guard !clusters.isEmpty else { return 0 }
+        let row = SIMD3(matrix.columns.0.z, matrix.columns.1.z, matrix.columns.2.z), shift = matrix.columns.3.z
+        let reach = simd_length(row)
+        func scan(_ c: Cluster, _ best: Float) -> Float {
+            var best = best
+            for i in c.start..<c.end { best = min(best, (matrix * SIMD4(points[i], 1)).z) }
+            return best
+        }
+        if clusters.count == 1 { return scan(clusters[0], .infinity) }
+        // The lowest a cluster could reach, with a little room for rounding so nothing is skipped wrongly.
+        let floors = clusters.map { simd_dot(row, $0.center) + shift - reach * $0.radius }
+        let slack = 1e-4 * (abs(shift) + reach * simd_reduce_max(abs(clusters[0].center)) + 1)
+        var best = scan(clusters[floors.indices.min { floors[$0] < floors[$1] }!], .infinity)
+        for (i, c) in clusters.enumerated() where floors[i] - slack < best { best = scan(c, best) }
+        return best
+    }
 }
