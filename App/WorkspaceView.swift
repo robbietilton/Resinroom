@@ -299,21 +299,22 @@ struct WorkspaceView: View {
                         .padding(.bottom, prepareMessageBottomInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     if let message = workspace.busyMessage {
+                        let importing = message.hasPrefix("Importing")
                         HStack(spacing: 12) {
-                            if message.hasPrefix("Importing") {
-                                // A bar that fills as the file is read, or slides when the importer can't say how far it is.
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text(message)
+                            if !importing { ProgressView().controlSize(.small) }
+                            Text(message)
+                            if importing || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
+                        }.padding(16).padding(.bottom, importing ? 6 : 0)
+                            // Importing: a bar along the toast's bottom that fills as the file is read, or slides when the
+                            // importer can't say how far it is. As an overlay it takes the toast's width, never more.
+                            .overlay(alignment: .bottom) {
+                                if importing {
                                     MiniProgress(value: workspace.importProgress ?? 0, fill: AppTheme.label, working: workspace.importProgress == nil)
                                         .animation(.linear(duration: 0.15), value: workspace.importProgress)
+                                        .padding(.horizontal, 16).padding(.bottom, 12)
                                 }
-                                .frame(minWidth: 200)
-                            } else {
-                                ProgressView().controlSize(.small)
-                                Text(message)
                             }
-                            if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
-                        }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                             .padding(.bottom, prepareMessageBottomInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
