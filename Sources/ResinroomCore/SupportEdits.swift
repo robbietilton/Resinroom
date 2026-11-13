@@ -89,24 +89,27 @@ public enum SupportEditing {
             let o4 = inverse*SIMD4(origin,1), d4 = inverse*SIMD4(direction,0)
             let o = SIMD3(o4.x,o4.y,o4.z), d = SIMD3(d4.x,d4.y,d4.z)
             let mesh = object.mesh
-            for i in stride(from: 0,to: mesh.indices.count,by: 3) {
-                if i.isMultiple(of: 12288) { try Task.checkCancellation() }
+            try Task.checkCancellation()
+            // Only the triangles in boxes the ray passes through, nearest first (MeshRayIndex); the same hit as all.
+            try MeshRayIndex.for(mesh).walk(origin: o, direction: d, limit: nearest?.distance ?? .infinity) { triangle, limit in
+                let i = triangle*3
                 let a = mesh.positions[Int(mesh.indices[i])], b = mesh.positions[Int(mesh.indices[i+1])], c = mesh.positions[Int(mesh.indices[i+2])]
                 let e1 = b-a, e2 = c-a, h = simd_cross(d,e2), determinant = simd_dot(e1,h)
-                if abs(determinant) < 1e-10 { continue }
+                if abs(determinant) < 1e-10 { return limit }
                 let f = 1/determinant, s = o-a, u = f*simd_dot(s,h)
-                if u < 0 || u > 1 { continue }
+                if u < 0 || u > 1 { return limit }
                 let q = simd_cross(s,e1), v = f*simd_dot(d,q)
-                if v < 0 || u+v > 1 { continue }
+                if v < 0 || u+v > 1 { return limit }
                 // The local direction keeps the world ray's length scale, so t compares across parts.
                 let t = f*simd_dot(e2,q)
-                guard t > 0, t < (nearest?.distance ?? .infinity) else { continue }
+                guard t > 0, t < (nearest?.distance ?? .infinity) else { return limit }
                 let local = o+d*t, n = simd_cross(e1,e2)
                 // Normals transform by the inverse transpose, which also handles a mirrored part.
                 let w = inverse.transpose*SIMD4(n,0)
                 let flip: Float = simd_determinant(matrix) < 0 ? -1 : 1
                 nearest = SurfaceHit(objectID: object.id,local: local,world: origin+direction*t,
                                      worldNormal: simd_normalize(SIMD3(w.x,w.y,w.z)*flip),localNormal: simd_normalize(n),distance: t)
+                return t
             }
         }
         return nearest

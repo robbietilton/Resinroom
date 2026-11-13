@@ -59,17 +59,20 @@ extension SceneObject {
         func world(_ p: SIMD3<Float>) -> SIMD3<Float> { let w = m*SIMD4(p,1); return SIMD3(w.x,w.y,w.z) }
         return holes.map { hole in
             var nearest: Float = .infinity
+            // Only the triangles in boxes along the hole's axis (MeshRayIndex); the same depth as testing them all.
             for piece in [mesh,innerShell].compactMap({ $0 }) {
-                for i in stride(from: 0,to: piece.indices.count,by: 3) {
+                MeshRayIndex.for(piece).walk(origin: hole.point, direction: hole.axis, limit: nearest) { triangle, limit in
+                    let i = triangle*3
                     let a = piece.positions[Int(piece.indices[i])], b = piece.positions[Int(piece.indices[i+1])], c = piece.positions[Int(piece.indices[i+2])]
                     let e1 = b-a, e2 = c-a, h = simd_cross(hole.axis,e2), det = simd_dot(e1,h)
-                    if abs(det) < 1e-10 { continue }
+                    if abs(det) < 1e-10 { return limit }
                     let f = 1/det, s = hole.point-a, u = f*simd_dot(s,h)
-                    if u < 0 || u > 1 { continue }
+                    if u < 0 || u > 1 { return limit }
                     let q = simd_cross(s,e1), v = f*simd_dot(hole.axis,q)
-                    if v < 0 || u+v > 1 { continue }
+                    if v < 0 || u+v > 1 { return limit }
                     let t = f*simd_dot(e2,q)
                     if t > 1e-3, t < nearest { nearest = t }
+                    return nearest
                 }
             }
             // Nothing beyond the surface means an open mesh. Cut a modest depth rather than the whole plate.

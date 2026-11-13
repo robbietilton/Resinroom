@@ -177,21 +177,23 @@ public struct Transform: Codable, Sendable, Equatable {
 }
 
 /// Shared by value copies, but keyed by the complete transform. Excluded from saved files.
+/// A part's world bounds for its last few transforms. Several, because copies of a part share this cache and are often
+/// asked at once at slightly different places (the part and its lifted, as-printed copy); one entry would keep
+/// evicting the other and re-measuring every frame. Measured through the mesh's LowestPointIndex: exact, and fast.
 private final class SceneBoundsCache: @unchecked Sendable {
     private let lock = NSLock()
-    private var entry:(Transform,Bounds)?
+    private var entries: [(Transform,Bounds)] = []
     func bounds(mesh:Mesh,transform:Transform) -> Bounds {
-        lock.lock(); defer { lock.unlock() }
-        if let (previous,bounds) = entry, previous == transform { return bounds }
-        let matrix = transform.matrix
-        var low = SIMD3<Float>(repeating:.infinity), high = SIMD3<Float>(repeating:-.infinity)
-        for point in mesh.positions {
-            let world = matrix*SIMD4(point,1)
-            let p = SIMD3(world.x,world.y,world.z)
-            low = simd_min(low,p); high = simd_max(high,p)
+        lock.lock()
+        if let hit = entries.firstIndex(where: { $0.0 == transform }) {
+            let found = entries[hit].1
+            if hit > 0 { entries.insert(entries.remove(at: hit), at: 0) }
+            lock.unlock(); return found
         }
+        lock.unlock()
+        let (low, high) = LowestPointIndex.for(mesh).bounds(transform.matrix)
         var result = mesh.bounds; result.minimum = low; result.maximum = high
-        entry = (transform,result)
+        lock.lock(); entries.insert((transform,result), at: 0); if entries.count > 4 { entries.removeLast() }; lock.unlock()
         return result
     }
 }
@@ -262,7 +264,7 @@ public enum BuildPlate {
         LowestPointIndex.for(object.mesh).lowest(object.transform.matrix)
     }
     /// Builds a mesh's lowest-point index ahead of time (it takes a moment on a large mesh).
-    public static func prepareLowestPoint(_ mesh: Mesh) { _ = LowestPointIndex.for(mesh) }
+    public static func prepareLowestPoint(_ mesh: Mesh) { _ = LowestPointIndex.for(mesh); _ = MeshRayIndex.for(mesh) }
     /// The selected printer's build volume (mm), set when the printer changes. The first known printer's until then.
     public static var size: SIMD3<Float> { lock.lock(); defer { lock.unlock() }; return current }
     public static func use(_ size: SIMD3<Float>) { lock.lock(); current = size; lock.unlock() }
@@ -399,21 +401,32 @@ final class LowestPointIndex: @unchecked Sendable {
     }
 
     /// The lowest world height of the mesh under `matrix`, exactly as `min((matrix * point).z)` over every point.
-    func lowest(_ matrix: simd_float4x4) -> Float {
-        guard !clusters.isEmpty else { return 0 }
-        let row = SIMD3(matrix.columns.0.z, matrix.columns.1.z, matrix.columns.2.z), shift = matrix.columns.3.z
+    func lowest(_ matrix: simd_float4x4) -> Float { clusters.isEmpty ? 0 : extreme(matrix, axis: 2, highest: false) }
+    /// The mesh's world bounds under `matrix`, exactly as transforming every point.
+    func bounds(_ matrix: simd_float4x4) -> (low: SIMD3<Float>, high: SIMD3<Float>) {
+        guard !clusters.isEmpty else { return (SIMD3(repeating: .infinity), SIMD3(repeating: -.infinity)) }
+        let low = SIMD3((0..<3).map { extreme(matrix, axis: $0, highest: false) })
+        let high = SIMD3((0..<3).map { extreme(matrix, axis: $0, highest: true) })
+        return (low, high)
+    }
+    /// The smallest (or largest) world coordinate on `axis` under `matrix`, over every point.
+    private func extreme(_ matrix: simd_float4x4, axis: Int, highest: Bool) -> Float {
+        let sign: Float = highest ? -1 : 1
+        let row = SIMD3(matrix.columns.0[axis], matrix.columns.1[axis], matrix.columns.2[axis]) * sign
+        let shift = matrix.columns.3[axis] * sign
         let reach = simd_length(row)
+        // Values are compared negated for the largest, so one search finds both.
         func scan(_ c: Cluster, _ best: Float) -> Float {
             var best = best
-            for i in c.start..<c.end { best = min(best, (matrix * SIMD4(points[i], 1)).z) }
+            for i in c.start..<c.end { best = min(best, (matrix * SIMD4(points[i], 1))[axis] * sign) }
             return best
         }
-        if clusters.count == 1 { return scan(clusters[0], .infinity) }
-        // The lowest a cluster could reach, with a little room for rounding so nothing is skipped wrongly.
+        if clusters.count == 1 { return scan(clusters[0], .infinity) * sign }
+        // The least a cluster could reach, with a little room for rounding so nothing is skipped wrongly.
         let floors = clusters.map { simd_dot(row, $0.center) + shift - reach * $0.radius }
         let slack = 1e-4 * (abs(shift) + reach * simd_reduce_max(abs(clusters[0].center)) + 1)
         var best = scan(clusters[floors.indices.min { floors[$0] < floors[$1] }!], .infinity)
         for (i, c) in clusters.enumerated() where floors[i] - slack < best { best = scan(c, best) }
-        return best
+        return best * sign
     }
 }
