@@ -27,6 +27,13 @@ struct WorkspaceView: View {
     @FocusState private var renameFocused: Bool
     @FocusState private var objectListFocused: Bool
     @State private var objectSelectionAnchor: UUID?
+    /// Objects list drag: where each row is, what's being dragged and where it would land.
+    @State private var objectRowFrames: [UUID: CGRect] = [:]
+    @State private var objectListDrag: ObjectListDrag?
+    /// The row under the pointer, and whether the copy cursor is up (Option held over a row, or while dragging).
+    @State private var hoveredObjectRow: UUID?
+    @State private var copyCursorShown = false
+    @State private var modifierMonitor: Any?
     @State private var objectSelectionCursor: UUID?
     @AppStorage("objectsPanelWidth") private var objectsWidth = 260.0
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
@@ -1106,9 +1113,27 @@ struct WorkspaceView: View {
                 LazyVStack(spacing: 3) {
                     ForEach(workspace.objects) { object in
                         objectRow(object, checks: partChecks[object.id] ?? []).id(object.id)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: ObjectRowFrames.self,
+                                                       value: [object.id: geometry.frame(in: .named("objectsList"))])
+                            })
+                            .opacity(objectListDrag?.ids.contains(object.id) == true && objectListDrag?.copying == false ? 0.5 : 1)
+                    }
+                }
+                .coordinateSpace(name: "objectsList")
+                .onPreferenceChange(ObjectRowFrames.self) { objectRowFrames = $0 }
+                // Where a dragged row would land.
+                .overlay(alignment: .topLeading) {
+                    if let drag = objectListDrag, let y = insertionY(drag.index) {
+                        Capsule().fill(AppTheme.label).frame(height: 2).offset(y: y - 1).allowsHitTesting(false)
                     }
                 }
                 .padding(10)
+            }
+            .onAppear(perform: watchModifiers)
+            .onDisappear {
+                if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }; modifierMonitor = nil
+                setCopyCursor(false)
             }
             .focusable()
             .focusEffectDisabled()
@@ -1192,10 +1217,62 @@ struct WorkspaceView: View {
             objectListFocused = true
             selectObjectRow(object.id, extendRange: modifiers.contains(.shift), toggle: modifiers.contains(.command))
         }
+        .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("objectsList"))
+            .onChanged { drag in
+                guard renamingObject == nil, workspace.busyMessage == nil else { return }
+                if objectListDrag == nil {
+                    // A selected row brings the rest of the selection along; another row is selected and dragged alone.
+                    if !workspace.selection.contains(object.id) { selectObjectRow(object.id) }
+                    let ids = workspace.objects.map(\.id).filter { workspace.selection.contains($0) }
+                    objectListDrag = ObjectListDrag(ids: ids, index: 0, copying: false)
+                }
+                objectListDrag?.index = insertionIndex(at: drag.location.y)
+                objectListDrag?.copying = NSEvent.modifierFlags.contains(.option)
+                updateCopyCursor()
+            }
+            .onEnded { _ in
+                guard let drag = objectListDrag else { return }
+                objectListDrag = nil
+                workspace.moveInList(drag.ids, to: drag.index, copying: NSEvent.modifierFlags.contains(.option))
+                updateCopyCursor()
+            })
+        .onHover { inside in
+            if inside { hoveredObjectRow = object.id } else if hoveredObjectRow == object.id { hoveredObjectRow = nil }
+            updateCopyCursor()
+        }
         .contextMenu { objectMenu(object) }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction(named: "Select") { selectObjectRow(object.id) }
+    }
+
+    /// The place in the list (0 to the count) a drag at `y` would land: before the first row whose middle is below it.
+    private func insertionIndex(at y: CGFloat) -> Int {
+        let ids = workspace.objects.map(\.id)
+        return ids.firstIndex { id in objectRowFrames[id].map { y < $0.midY } ?? false } ?? ids.count
+    }
+    /// Where the landing line is drawn for a place in the list: in the gap above that row, or below the last.
+    private func insertionY(_ index: Int) -> CGFloat? {
+        let ids = workspace.objects.map(\.id)
+        if index < ids.count { return objectRowFrames[ids[index]].map { $0.minY - 1.5 } }
+        return ids.last.flatMap { objectRowFrames[$0] }.map { $0.maxY + 1.5 }
+    }
+    /// Option over a row (or Option while dragging) shows the copy cursor, so you can see a drag will duplicate.
+    private func watchModifiers() {
+        guard modifierMonitor == nil else { return }
+        modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            if objectListDrag != nil { objectListDrag?.copying = event.modifierFlags.contains(.option) }
+            updateCopyCursor(event.modifierFlags)
+            return event
+        }
+    }
+    private func updateCopyCursor(_ flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        setCopyCursor(flags.contains(.option) && (hoveredObjectRow != nil || objectListDrag != nil) && renamingObject == nil)
+    }
+    private func setCopyCursor(_ shown: Bool) {
+        guard shown != copyCursorShown else { return }
+        copyCursorShown = shown
+        if shown { NSCursor.dragCopy.push() } else { NSCursor.pop() }
     }
 
     private func selectObjectRow(_ id: UUID, extendRange: Bool = false, toggle: Bool = false) {
@@ -1220,6 +1297,17 @@ struct WorkspaceView: View {
         objectSelectionCursor = id
     }
 
+}
+
+/// The rows being dragged in the objects list, where they'd land, and whether they'd be copied (Option held).
+private struct ObjectListDrag {
+    var ids: [UUID]
+    var index: Int
+    var copying: Bool
+}
+private struct ObjectRowFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
 }
 
 private struct ImportTrayIcon: View {

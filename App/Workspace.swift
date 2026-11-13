@@ -734,16 +734,35 @@ final class Workspace: ObservableObject {
     }
     func duplicate() {
         guard busyMessage == nil, !selection.isEmpty, interactionStart == nil else { return }
+        guard let copies = copies(of: selection) else { return }
+        change { $0.append(contentsOf: copies) }; selection = Set(copies.map(\.id))
+    }
+    /// Copies placed clear of the other parts and their supports, or nil (with the reason shown) when they can't be.
+    private func copies(of ids: Set<UUID>) -> [SceneObject]? {
         guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else {
-            errorMessage = "Fix the support settings before duplicating with support clearance."; return
+            errorMessage = "Fix the support settings before duplicating with support clearance."; return nil
         }
         let padding = visibleObjects.compactMap { SupportScene.settings(for: $0, defaults: nil)?.padRadius }.max().map(Float.init) ?? 0
-        let lift = supportPreviewLift
         do {
-            let copies = try SceneDuplicator.copies(of: selection,in: objects,padding: padding,lift: lift)
-            guard !copies.isEmpty else { return }
-            change { $0.append(contentsOf: copies) }; selection = Set(copies.map(\.id))
-        } catch { errorMessage = error.localizedDescription }
+            let copies = try SceneDuplicator.copies(of: ids,in: objects,padding: padding,lift: supportPreviewLift)
+            return copies.isEmpty ? nil : copies
+        } catch { errorMessage = error.localizedDescription; return nil }
+    }
+    /// Objects list drag: puts the parts at `index` (a place in the list as it is now, 0 to the count), in their list
+    /// order, or with `copying` (Option held) puts copies there instead, placed like Duplicate. One undo step.
+    func moveInList(_ ids: [UUID], to index: Int, copying: Bool) {
+        guard busyMessage == nil, interactionStart == nil, !ids.isEmpty else { return }
+        let moving = Set(ids), index = min(max(index, 0), objects.count)
+        if copying {
+            guard let copies = copies(of: moving) else { return }
+            change { $0.insert(contentsOf: copies, at: index) }; selection = Set(copies.map(\.id))
+        } else {
+            let before = objects.prefix(index).filter { moving.contains($0.id) }.count
+            var next = objects.filter { !moving.contains($0.id) }
+            next.insert(contentsOf: objects.filter { moving.contains($0.id) }, at: index - before)
+            guard next.map(\.id) != objects.map(\.id) else { return }
+            change { $0 = next }
+        }
     }
     func deleteFromKeyboard() {
         guard !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
