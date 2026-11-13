@@ -61,7 +61,8 @@ fn fbx(input: &str, output: &mut Output) -> Result<()> {
     Ok(())
 }
 // Resolve physical length units from STEP entities. Mixed length contexts are rejected rather than mis-scaled.
-fn step_scale(text: &str) -> Result<f64> {
+// Also returns radians per angle unit: CAD apps such as Plasticity work in degrees.
+fn step_scale(text: &str) -> Result<(f64,f64)> {
     let entity = regex::Regex::new(r"(?is)#(\d+)\s*=\s*([^;]+);").unwrap();
     let entities: HashMap<u64,String> = entity.captures_iter(text).filter_map(|c|Some((c[1].parse().ok()?,c[2].to_uppercase()))).collect();
     let si = regex::Regex::new(r"SI_UNIT\s*\(\s*(\$|\.[A-Z]+\.)\s*,\s*\.METRE\.\s*\)").unwrap();
@@ -81,14 +82,28 @@ fn step_scale(text: &str) -> Result<f64> {
         Err("Unsupported STEP length unit.".into())
     }
     let mut scales = Vec::new();
+    let mut angles = Vec::new();
     let radians = regex::Regex::new(r"SI_UNIT\s*\(\s*\$\s*,\s*\.RADIAN\.\s*\)").unwrap();
+    let angle_measure = regex::Regex::new(r"PLANE_ANGLE_MEASURE\s*\(\s*([+\-0-9.E]+)\s*\)").unwrap();
+    // Radians per unit: 1 for radians, or a conversion (DEGREE is 0.0174532925 radians) followed to radians.
+    fn resolve_angle(id: u64, entities: &HashMap<u64,String>, radians: &regex::Regex, reference: &regex::Regex, measure: &regex::Regex, depth: usize) -> Result<f64> {
+        if depth > 8 { return Err("Invalid STEP unit reference cycle.".into()); }
+        let e = entities.get(&id).ok_or("Missing STEP angle unit.")?;
+        if radians.is_match(e) { return Ok(1.0); }
+        if e.contains("CONVERSION_BASED_UNIT") || e.contains("MEASURE_WITH_UNIT") {
+            let factor = measure.captures(e).map(|c|c[1].parse::<f64>().map_err(|e|e.to_string())).transpose()?.unwrap_or(1.0);
+            let id = reference.captures(e).ok_or("Missing STEP conversion unit.")?[1].parse().map_err(|_|"Invalid unit reference")?;
+            return Ok(factor*resolve_angle(id,entities,radians,reference,measure,depth+1)?);
+        }
+        Err("Unsupported STEP angle unit.".into())
+    }
     let contexts = regex::Regex::new(r"GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\s*\(([^)]+)\)\s*\)").unwrap();
     for e in entities.values() {
         for context in contexts.captures_iter(e) {
             for id in reference.captures_iter(&context[1]) {
                 let id: u64 = id[1].parse().map_err(|_|"Invalid context unit")?;
-                if entities.get(&id).is_some_and(|e|e.contains("PLANE_ANGLE_UNIT") && !radians.is_match(e)) {
-                    return Err("STEP angular units other than radians are not supported yet.".into());
+                if entities.get(&id).is_some_and(|e|e.contains("PLANE_ANGLE_UNIT")) {
+                    angles.push(resolve_angle(id,&entities,&radians,&reference,&angle_measure,0)?);
                 }
                 if entities.get(&id).is_some_and(|e|e.contains("LENGTH_UNIT")) {
                     scales.push(resolve(id,&entities,&si,&reference,&measure,0)?);
@@ -98,11 +113,23 @@ fn step_scale(text: &str) -> Result<f64> {
     }
     let scale = *scales.first().ok_or("STEP has no supported physical length unit.")?;
     if !scale.is_finite() || scale <= 0.0 || scales.iter().any(|s|(s-scale).abs()>scale*1.0e-9) { return Err("STEP with mixed length units is not supported yet.".into()); }
-    Ok(scale)
+    let angle = angles.first().copied().unwrap_or(1.0);
+    if !angle.is_finite() || angle <= 0.0 || angles.iter().any(|a|(a-angle).abs()>angle*1.0e-9) { return Err("STEP with mixed angle units is not supported yet.".into()); }
+    Ok((scale,angle))
 }
 fn step(input: &str, output: &mut Output) -> Result<()> {
     let text = fs::read_to_string(input).map_err(|e|e.to_string())?;
-    let scale = step_scale(&text)?;
+    let (scale,angle) = step_scale(&text)?;
+    // The reader takes angles as radians. A cone's half-angle is the only angle it reads (arcs come from their end
+    // points), so in a file using other angle units, cones are converted.
+    let text = if (angle-1.0).abs() > 1.0e-12 {
+        let cone = regex::Regex::new(r"(?i)(CONICAL_SURFACE\s*\([^;]*,\s*)([+\-0-9.E]+)(\s*\))").unwrap();
+        cone.replace_all(&text,|c: &regex::Captures| format!("{}{:e}{}",&c[1],c[2].parse::<f64>().unwrap_or(0.0)*angle,&c[3])).into_owned()
+    } else { text };
+    // The parser can't read an empty list. Apps such as Plasticity write them in appearance entries (STYLED_ITEM,
+    // DRAUGHTING_MODEL) that the geometry doesn't use, so they become "unset".
+    let empty = regex::Regex::new(r"([(,])\s*\(\s*\)\s*([,)])").unwrap();
+    let text = empty.replace_all(&text,"${1}$$${2}").into_owned();
     let table = Table::from_step(&text).ok_or("STEP parsing failed.")?;
     // The upstream converter can omit unsupported faces. Detect this before any tessellation.
     for source in table.shell.values() {
@@ -122,6 +149,7 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
         }
         NodeEntity { shape: Ok(meshes),attrs: () }
     }, |edge: &AssembleEntity| EdgeEntity { matrix: Matrix4::try_from(&edge.matrix).expect("Unsupported STEP assembly placement"),attrs: () });
+    let before = output.triangles;
     for top in meshed.top_nodes() {
         for path in meshed.paths_iter(top.index()) {
             let matrix = path.matrix();
@@ -137,6 +165,24 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
                     if matrix.determinant() < 0.0 { points.swap(1,2); }
                     output.triangle(points)?;
                 }
+            }
+        }
+    }
+    // Some apps (Plasticity, through HOOPS Exchange) attach the solid to the part through a further shape relationship
+    // the assembly reader doesn't follow, so it finds nothing. Then every solid in the file is meshed where it is.
+    if output.triangles == before {
+        for source in table.shell.values() {
+            let shell = table.to_compressed_shell(source).map_err(|e|format!("STEP shell: {e:?}"))?;
+            let tessellated = shell.robust_triangulation(0.02/scale);
+            if tessellated.faces.iter().any(|f|f.surface.is_none()) { return Err("STEP face tessellation failed.".into()); }
+            let mesh = tessellated.to_polygon();
+            for face in mesh.faces().triangle_iter() {
+                let mut points = [[0.0;3];3];
+                for (i, vertex) in face.iter().enumerate() {
+                    let p = mesh.positions()[vertex.pos];
+                    points[i] = [p.x*scale,p.y*scale,p.z*scale];
+                }
+                output.triangle(points)?;
             }
         }
     }

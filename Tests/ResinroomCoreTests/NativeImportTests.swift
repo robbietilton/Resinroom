@@ -23,6 +23,15 @@ final class NativeImportTests: XCTestCase {
         XCTAssertEqual(mesh.bounds.maximum.x,10,accuracy: 0.001)
         XCTAssertEqual(mesh.normals.first?.z ?? 0,original.normals.first?.z ?? 0,accuracy: 0.001)
     }
+    /// Plasticity (HOOPS Exchange) STEP: degree angle units, empty appearance lists, and the solid reached only through a
+    /// shape representation relationship.
+    func testPlasticitySTEPCubeImports() throws {
+        let mesh = try MeshImporter.load(url: fixture("plasticity-cube.step"),unit: .millimeters)
+        XCTAssertEqual(mesh.triangleCount,12)
+        XCTAssertEqual(mesh.bounds.minimum.x,0,accuracy: 0.001); XCTAssertEqual(mesh.bounds.maximum.x,30,accuracy: 0.001)
+        XCTAssertEqual(mesh.bounds.minimum.y,-30,accuracy: 0.001); XCTAssertEqual(mesh.bounds.maximum.y,0,accuracy: 0.001)
+        XCTAssertEqual(mesh.bounds.minimum.z,0,accuracy: 0.001); XCTAssertEqual(mesh.bounds.maximum.z,30.787,accuracy: 0.001)
+    }
     func testSTEPBoxUsesEmbeddedUnitsAndSTPAlias() throws {
         let data = try Data(contentsOf: fixture("cube.step"))
         let mesh = try MeshImporter.load(data: data,fileExtension: "STP")
