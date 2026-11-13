@@ -2210,9 +2210,11 @@ private struct SupportToolPanel: View {
     @ObservedObject var workspace: Workspace
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            tools.modifier(InsetSection())
+            tools
             confirmation
         }
+        // Cancel and OK belong to the section too, so they share its edges.
+        .modifier(InsetSection())
     }
     @ViewBuilder private var tools: some View {
         VStack(alignment:.leading,spacing:12) {
