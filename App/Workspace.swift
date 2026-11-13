@@ -473,8 +473,16 @@ final class Workspace: ObservableObject {
     // MARK: Folders
 
     /// Puts the selected parts in a new folder, where the first of them is in the list, and starts renaming it.
+    /// Folders don't hold folders, so a selection that takes in a whole folder can't become one.
+    var canMakeFolder: Bool {
+        guard !selection.isEmpty else { return false }
+        return !folders.contains { folder in
+            let members = objects.filter { $0.folder == folder.id }
+            return !members.isEmpty && members.allSatisfy { selection.contains($0.id) }
+        }
+    }
     func newFolder() {
-        guard busyMessage == nil, interactionStart == nil, !selection.isEmpty else { return }
+        guard busyMessage == nil, interactionStart == nil, canMakeFolder else { return }
         let folder = ObjectFolder(name: ObjectFolder.nextName(folders)), ids = selection
         changeWithFolders { objects, folders in
             folders.append(folder)

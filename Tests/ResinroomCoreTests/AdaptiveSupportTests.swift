@@ -112,6 +112,34 @@ final class AdaptiveSupportTests: XCTestCase {
         XCTAssertNil(cache.entry(for:heavier))
     }
 
+    /// Several parts turned about Z together keep their supports, turned with them; a tilt plans again.
+    func testGroupTurnedAboutZKeepsItsSupports() throws {
+        var a=try box([8,8,2]),b=try box([6,6,3])
+        a.transform.position=SIMD3(-5,0,0);b.transform.position=SIMD3(5,2,0)
+        let before=SupportPreviewCache.requests(objects:[a,b],settings:settings,thickness:0.1)
+        XCTAssertEqual(before.count,1)
+        XCTAssertEqual(before[0].objects.count,2)
+        let turn=simd_quatf(angle:.pi/6,axis:SIMD3(0,0,1)),center=SIMD3<Float>(0,1,0)
+        var turnedA=a,turnedB=b
+        turnedA.transform=a.transform.rotated(by:turn,about:center);turnedB.transform=b.transform.rotated(by:turn,about:center)
+        let after=SupportPreviewCache.requests(objects:[turnedA,turnedB],settings:settings,thickness:0.1)
+        let placement=try XCTUnwrap(after.first?.placement(from:before[0]))
+        XCTAssertEqual(placement.angle,.pi/6,accuracy:0.0001)
+        // Each part's own origin lands where the shared turn puts it.
+        for (old,new) in zip(before[0].objects,after[0].objects) {
+            let o=old.transform.matrix.columns.3,n=new.transform.matrix.columns.3
+            let moved=placement.apply(SIMD3(o.x,o.y,o.z))
+            XCTAssertEqual(simd_distance(moved,SIMD3(n.x,n.y,n.z)),0,accuracy:0.001)
+        }
+        // Turning only one of them changes how they sit together.
+        let one=SupportPreviewCache.requests(objects:[turnedA,b],settings:settings,thickness:0.1)
+        XCTAssertNil(one.first(where:{ $0.objects.count == 2 })?.placement(from:before[0]))
+        // A tilt changes the overhangs.
+        var tilted=turnedB;tilted.transform=b.transform.rotated(by:simd_quatf(angle:0.2,axis:SIMD3(1,0,0)),about:center)
+        let tilt=SupportPreviewCache.requests(objects:[turnedA,tilted],settings:settings,thickness:0.1)
+        XCTAssertNil(tilt.first(where:{ $0.objects.count == 2 })?.placement(from:before[0]))
+    }
+
     func testTinyFlatStartDoesNotReceiveAnOversizedAnchor() throws {
         let plan=try SLASupports.plan([box([0.2,0.2,1])],settings:settings,thickness:0.1)
         let anchor=try XCTUnwrap(plan.pillars.first { $0.role == .anchor })

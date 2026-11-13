@@ -52,33 +52,49 @@ public struct SupportPreviewCache {
             }
             return shift
         }
-        /// How to place `other`'s supports for this request: a plain XY move, or for a single part with nothing
-        /// nearby, a turn about Z (plus any move). Nil when the supports have to be planned again.
+        /// How to place `other`'s supports for this request: a plain XY move, or a turn about Z (plus any move) of
+        /// everything in it, its parts and any nearby parts it keeps clear of, together as one rigid piece (one part
+        /// turned, or several turned as a group). Nil when the supports have to be planned again.
         func placement(from other: Request, comparingEdits: Bool = true) -> SupportPlacement? {
             if let shift = xyTranslation(from: other, comparingEdits: comparingEdits) { return SupportPlacement(translation: shift) }
             guard settings == other.settings, thickness == other.thickness,
-                  objects.count == 1, other.objects.count == 1, obstacles.isEmpty, other.obstacles.isEmpty else { return nil }
-            let object = objects[0], old = other.objects[0]
-            guard object.id == old.id, object.mesh.id == old.mesh.id,
-                  object.adjustments == old.adjustments, object.innerShell?.id == old.innerShell?.id,
-                  !comparingEdits || object.supports?.edits == old.supports?.edits,
-                  abs(object.transform.position.z - old.transform.position.z) <= 0.001 else { return nil }
+                  objects.count == other.objects.count, obstacles.count == other.obstacles.count,
+                  let first = objects.first, let firstOld = other.objects.first else { return nil }
+            let pairs = Array(zip(objects + obstacles, other.objects + other.obstacles))
+            for (index, (object, old)) in pairs.enumerated() {
+                guard object.id == old.id, object.mesh.id == old.mesh.id,
+                      object.adjustments == old.adjustments, object.innerShell?.id == old.innerShell?.id,
+                      // Hand edits only matter on the parts being supported; nearby parts are just kept clear of.
+                      index >= objects.count || !comparingEdits || object.supports?.edits == old.supports?.edits,
+                      abs(object.transform.position.z - old.transform.position.z) <= 0.001 else { return nil }
+            }
             func linear(_ m: simd_float4x4) -> simd_float3x3 {
                 simd_float3x3(columns: (SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z),
                                         SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z),
                                         SIMD3(m.columns.2.x, m.columns.2.y, m.columns.2.z)))
             }
-            let before = linear(old.transform.matrix)
+            func origin(_ m: simd_float4x4) -> SIMD3<Float> { SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z) }
+            let before = linear(firstOld.transform.matrix)
             guard abs(simd_determinant(before)) > 1e-12 else { return nil }
-            let change = linear(object.transform.matrix) * before.inverse
+            let change = linear(first.transform.matrix) * before.inverse
             let angle = atan2(change.columns.0.y, change.columns.0.x)
-            let turn = simd_float3x3(simd_quatf(angle: angle, axis: SIMD3(0, 0, 1)))
-            // Only a turn about the vertical axis: anything that tilts or stretches the part changes its overhangs.
-            for (a, b) in [(change.columns.0, turn.columns.0), (change.columns.1, turn.columns.1), (change.columns.2, turn.columns.2)] {
-                guard simd_reduce_max(abs(a - b)) <= 0.0002 else { return nil }
+            let rotation = simd_quatf(angle: angle, axis: SIMD3(0, 0, 1)), turn = simd_float3x3(rotation)
+            let placement = SupportPlacement(translation: first.transform.position - firstOld.transform.position, angle: angle,
+                                             pivot: firstOld.transform.position)
+            for (index, (object, old)) in pairs.enumerated() {
+                // Only a turn about the vertical axis: anything that tilts or stretches a part changes its overhangs.
+                let previous = linear(old.transform.matrix)
+                guard abs(simd_determinant(previous)) > 1e-12 else { return nil }
+                let own = linear(object.transform.matrix) * previous.inverse
+                for (a, b) in [(own.columns.0, turn.columns.0), (own.columns.1, turn.columns.1), (own.columns.2, turn.columns.2)] {
+                    guard simd_reduce_max(abs(a - b)) <= 0.0002 else { return nil }
+                }
+                // The first part sets the turn and move; every other one has to have gone round with it.
+                guard index > 0 else { continue }
+                let expected = rotation.act(origin(old.transform.matrix) - placement.pivot) + placement.pivot + placement.translation
+                guard simd_reduce_max(abs(origin(object.transform.matrix) - expected)) <= 0.01 else { return nil }
             }
-            return SupportPlacement(translation: object.transform.position - old.transform.position, angle: angle,
-                                    pivot: old.transform.position)
+            return placement
         }
     }
     /// Immutable support mesh plus cheap placement; moves and turns about Z retain the GPU mesh identity.

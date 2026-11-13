@@ -1102,7 +1102,7 @@ struct WorkspaceView: View {
             HStack(spacing: 8) {
                 stripButton("folder.badge.plus", "Put the selected parts in a new folder (\(shortcuts.title(.newFolder)))",
                             action: workspace.newFolder)
-                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
+                    .disabled(!workspace.canMakeFolder || workspace.busyMessage != nil)
                 stripButton("plus.square.on.square", "Duplicate selected into nearby free space (\(shortcuts.title(.duplicate)))",
                             action: workspace.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
