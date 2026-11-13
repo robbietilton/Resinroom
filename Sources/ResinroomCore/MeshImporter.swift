@@ -126,8 +126,15 @@ public enum MeshImporter {
         guard simd_length(n) > 1e-8 else { throw ModelError.invalid("OBJ contains a degenerate polygon.") }
         let normal = simd_normalize(n), origin = positions[face[0]]
         let extent = max(Bounds(points: face.map { positions[$0] }).size.maxComponent,1)
-        guard face.allSatisfy({ abs(simd_dot(positions[$0]-origin,normal)) <= extent*1e-4 }) else {
-            throw ModelError.invalid("OBJ contains a non-planar polygon. Triangulate it in the source application.")
+        if !face.allSatisfy({ abs(simd_dot(positions[$0]-origin,normal)) <= extent*1e-4 }) {
+            // A bent face (common with quads from modelling apps). A quad splits along its shorter diagonal, as those apps
+            // do; a larger one is ear-clipped in its average plane, which is fine for the gentle bends exporters produce.
+            if face.count == 4 {
+                let d02 = simd_distance_squared(positions[face[0]], positions[face[2]])
+                let d13 = simd_distance_squared(positions[face[1]], positions[face[3]])
+                return d02 <= d13 ? [face[0],face[1],face[2], face[0],face[2],face[3]]
+                                  : [face[0],face[1],face[3], face[1],face[2],face[3]]
+            }
         }
         let axis = abs(n.x) > abs(n.y) ? (abs(n.x) > abs(n.z) ? 0 : 2) : (abs(n.y) > abs(n.z) ? 1 : 2)
         func project(_ p: SIMD3<Float>) -> SIMD2<Float> {

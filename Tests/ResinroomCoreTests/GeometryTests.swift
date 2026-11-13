@@ -57,6 +57,15 @@ final class GeometryTests: XCTestCase {
         }
         XCTAssertEqual(area,5,accuracy: 0.0001)
     }
+    /// Bent quads (as modelling apps export them) split along their shorter diagonal instead of being refused.
+    func testOBJBentQuadSplitsAlongShorterDiagonal() throws {
+        let obj = "v 0 0 0\nv 2 0 0\nv 2 1 0.5\nv 0 1 0\nf 1 2 3 4"
+        let mesh = try MeshImporter.load(data: Data(obj.utf8), fileExtension: "obj")
+        XCTAssertEqual(mesh.triangleCount, 2)
+        // 1–3 is longer than 2–4 here, so the split runs 2–4: both triangles use vertices 2 and 4 (indices 1 and 3).
+        let tris = stride(from: 0, to: mesh.indices.count, by: 3).map { Set(mesh.indices[$0..<$0+3]) }
+        XCTAssertTrue(tris.allSatisfy { $0.isSuperset(of: [1, 3]) })
+    }
     func testOBJInvalidReferencesAndDegenerateFacesRejected() {
         for face in ["f 0 2 3","f 1 2 9","f 1 1 2"] {
             let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\n"+face
