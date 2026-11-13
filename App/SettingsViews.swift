@@ -125,7 +125,7 @@ struct NavigationSettingsView: View {
     private static func logo(_ preset: NavigationPreset) -> String {
         switch preset {
         case .blender: "LogoBlender"; case .plasticity: "LogoPlasticity"; case .fusion: "LogoFusion"; case .solidworks: "LogoSolidWorks"
-        case .rhino: "LogoRhino"; case .alias: "LogoAlias"; case .cinema4D: "LogoCinema4D"; case .maya: "LogoMaya"; case .max: "Logo3dsMax"
+        case .rhino: "LogoRhino"; case .alias: "LogoAlias"; case .cinema4D: "LogoCinema4D"; case .maya: "LogoMaya"; case .max: "Logo3dsMax"; case .zbrush: "LogoZBrush"
         }
     }
 

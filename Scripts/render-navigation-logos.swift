@@ -86,26 +86,49 @@ try render("SolidWorks", space: CGRect(x: 0, y: 0, width: 24, height: 24)) { c i
     cut(c, "W", x: 0, y: 0, size: 8.4, bold: false, transform: CGAffineTransform(a: 1, b: -skew, c: 0, d: 1, tx: 16.9, ty: 17.2))
 }
 
-// Plasticity: the P as a box with its bowl, a cylinder end, and three blocks along the base.
-try render("Plasticity", space: CGRect(x: -6, y: -6, width: 194, height: 194)) { c in
-    c.setLineWidth(9); c.setLineJoin(.miter)
+// Plasticity: a solid P with a round bowl, and a row of blocks under the bowl.
+try render("Plasticity", space: CGRect(x: -16, y: -4, width: 186, height: 186)) { c in
     let p = CGMutablePath()
-    p.addLines(between: [CGPoint(x: 165, y: 3), CGPoint(x: 3, y: 3), CGPoint(x: 3, y: 176), CGPoint(x: 170, y: 176)])
-    p.move(to: CGPoint(x: 42, y: 128)); p.addLine(to: CGPoint(x: 165, y: 128))
-    for x in [42.0, 90, 135] { p.move(to: CGPoint(x: x, y: 128)); p.addLine(to: CGPoint(x: x, y: 176)) }
-    func halfEllipse(cx: CGFloat, rx: CGFloat, right: Bool) {
-        let t = CGAffineTransform(translationX: cx, y: 65.5).scaledBy(x: rx, y: 62.5)
-        p.move(to: CGPoint(x: cx, y: 3))
-        p.addArc(center: .zero, radius: 1, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: !right, transform: t)
+    p.move(to: .zero); p.addLine(to: CGPoint(x: 95, y: 0))
+    p.addArc(center: .zero, radius: 1, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false,
+             transform: CGAffineTransform(translationX: 95, y: 64).scaledBy(x: 57, y: 64))
+    for point in [CGPoint(x: 42, y: 128), CGPoint(x: 42, y: 178), CGPoint(x: 0, y: 178)] { p.addLine(to: point) }; p.closeSubpath()
+    for r in [CGRect(x: 53, y: 139, width: 34, height: 39), CGRect(x: 98, y: 139, width: 27, height: 39), CGRect(x: 136, y: 139, width: 16, height: 39)] { p.addRect(r) }
+    c.addPath(p); c.fillPath()
+}
+
+// ZBrush: the running figure, with the gaps in its hand and leg cut out.
+try render("ZBrush", space: CGRect(x: 410, y: 420, width: 1110, height: 1110)) { c in
+    func path(_ d: [Any]) -> CGMutablePath {
+        let p = CGMutablePath(); var i = 0
+        func pt(_ j: Int) -> CGPoint { CGPoint(x: (d[j] as! NSNumber).doubleValue, y: (d[j + 1] as! NSNumber).doubleValue) }
+        while i < d.count {
+            switch d[i] as! String {
+            case "M": p.move(to: pt(i + 1)); i += 3
+            case "L": p.addLine(to: pt(i + 1)); i += 3
+            case "C": p.addCurve(to: pt(i + 5), control1: pt(i + 1), control2: pt(i + 3)); i += 7
+            default: p.closeSubpath(); i += 1
+            }
+        }
+        return p
     }
-    halfEllipse(cx: 95, rx: 40, right: true)
-    halfEllipse(cx: 165, rx: 15, right: true)
-    c.addPath(p); c.strokePath()
-    let hidden = CGMutablePath()
-    hidden.move(to: CGPoint(x: 165, y: 3))
-    hidden.addArc(center: .zero, radius: 1, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: true,
-                  transform: CGAffineTransform(translationX: 165, y: 65.5).scaledBy(x: 15, y: 62.5))
-    c.setLineDash(phase: 0, lengths: [6, 6]); c.addPath(hidden); c.strokePath()
+    let shapes: [[Any]] = [
+        ["M",1030,510,"C",1080,485,1120,520,1140,545,"C",1160,575,1170,600,1170,630,"C",1170,660,1140,668,1110,672,"C",1080,676,1050,678,1020,672,"C",990,664,975,640,972,610,"C",970,570,1000,525,1030,510,"Z"],
+        ["M",550,950,"C",600,860,690,760,790,718,"C",870,690,960,690,1050,725,"C",1090,740,1120,752,1145,762,"C",1160,768,1172,764,1188,754,
+         "C",1240,718,1290,700,1325,722,"C",1352,740,1356,772,1338,798,"C",1290,870,1240,900,1185,912,"C",1140,920,1105,905,1083,887,"L",965,1015,
+         "C",1010,1015,1050,1020,1080,1028,"C",1260,1075,1400,1190,1470,1340,"C",1490,1380,1500,1410,1497,1425,"C",1492,1440,1478,1442,1465,1435,
+         "C",1400,1400,1350,1365,1325,1335,"C",1305,1312,1305,1290,1313,1270,"C",1322,1245,1315,1225,1295,1210,"C",1250,1170,1200,1158,1150,1145,
+         "C",1060,1123,970,1112,890,1113,"C",870,1113,860,1120,850,1132,"C",760,1240,660,1320,560,1365,"C",520,1382,490,1390,460,1390,
+         "C",435,1388,430,1375,432,1355,"C",434,1335,445,1318,455,1305,"C",520,1200,600,1140,700,1085,"C",770,1048,830,1030,880,1025,
+         "C",890,1022,893,1018,896,1014,"L",1033,862,"C",970,825,900,770,840,762,"C",800,758,770,768,740,785,"C",700,810,690,845,693,875,
+         "C",695,893,685,905,672,913,"C",640,932,600,945,568,952,"C",555,955,548,952,550,950,"Z"]]
+    for shape in shapes { c.addPath(path(shape)); c.fillPath() }
+    let holes: [[Any]] = [
+        ["M",1215,785,"C",1240,760,1300,755,1313,767,"C",1300,790,1255,798,1215,785,"Z"],
+        ["M",790,1143,"C",720,1220,650,1280,590,1315,"C",560,1332,525,1345,505,1335,"C",495,1315,505,1295,520,1270,"C",540,1240,570,1218,600,1200,"C",660,1165,720,1155,790,1143,"Z"]]
+    c.saveGState(); c.setBlendMode(.clear)
+    for hole in holes { c.addPath(path(hole)); c.fillPath() }
+    c.restoreGState()
 }
 
 // Cinema 4D: a disc with the seam cut out.

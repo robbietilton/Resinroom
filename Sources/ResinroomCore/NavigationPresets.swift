@@ -6,7 +6,7 @@ public enum NavigationButton: Sendable { case left, right, middle }
 /// How the 3D view is driven with a mouse, matching the apps people arrive from. Modifiers use the same
 /// numbers as keyboard shortcuts: Command=1, Control=2, Option=4, Shift=8. Command counts as Control.
 public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
-    case blender, plasticity, fusion, solidworks, rhino, alias, cinema4D, maya, max
+    case blender, plasticity, fusion, solidworks, rhino, alias, cinema4D, maya, max, zbrush
 
     public static let `default` = NavigationPreset.blender
     public var id: String { rawValue }
@@ -14,7 +14,7 @@ public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .blender: "Blender"; case .plasticity: "Plasticity"; case .fusion: "Fusion"; case .rhino: "Rhino"; case .alias: "Alias"
-        case .cinema4D: "Cinema 4D"; case .maya: "Maya"; case .max: "3ds Max"; case .solidworks: "SolidWorks"
+        case .cinema4D: "Cinema 4D"; case .maya: "Maya"; case .max: "3ds Max"; case .solidworks: "SolidWorks"; case .zbrush: "ZBrush"
         }
     }
 
@@ -28,6 +28,7 @@ public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
         case .cinema4D, .maya: "Option with left mouse to orbit, middle to pan, right to zoom."
         case .max: "Option-middle mouse to orbit, middle to pan."
         case .solidworks: "Middle mouse to orbit, Control-middle to pan, Shift-middle to zoom."
+        case .zbrush: "Right mouse to orbit, Option-right to pan, Control-right to zoom."
         }
     }
 
@@ -58,6 +59,10 @@ public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
         case (.solidworks, .middle, 0): return .orbit
         case (.solidworks, .middle, control): return .pan
         case (.solidworks, .middle, shift): return .zoom
+        // ZBrush also orbits with a left drag off the model; here a left drag selects, so that one is left out.
+        case (.zbrush, .right, 0): return .orbit
+        case (.zbrush, .right, option): return .pan
+        case (.zbrush, .right, control): return .zoom
         default: return nil
         }
     }
