@@ -232,6 +232,12 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public var worldBounds: Bounds {
         boundsCache.bounds(mesh:mesh,transform:transform)
     }
+    /// Its own size along the imported file's axes: scale and stretch count, rotation doesn't, so turning the part
+    /// leaves it unchanged. (Fit on the plate uses `worldBounds`, which does turn with it.)
+    public var unrotatedSize: SIMD3<Float> {
+        var still = transform; still.rotation = .zero; still.position = .zero
+        return boundsCache.bounds(mesh:mesh,transform:still).size
+    }
     /// Where the part is, as people see it: X and Y of its centre, and Z of its lowest point above the plate.
     /// The stored position is the imported mesh's origin, which can be anywhere relative to the part.
     public var placement: SIMD3<Float> {

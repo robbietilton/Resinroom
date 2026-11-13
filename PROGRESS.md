@@ -2563,3 +2563,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Importing several STL/OBJ files asks for units once (Workspace.batchUnit; the dialog says "and N more"). Object row right-click: Add/Remove Supports, Hollow and Holes toggle for the clicked part (and the rest of the selection when it is in it).
 
 - 2026-11-13 (Claude): Settings > Appearance > Interface units (Millimeters/Inches, AppStorage "interfaceUnit", default mm). Converts part position fields, typed/keyboard move amounts (KeyboardTransform.lengthScale), move readout, object row size, too-tall amount, estimate Height. Process settings (layer height, support sizes, wall, hole diameter, brush, grid spacing) stay in mm. Appearance/navigation settings already persist via UserDefaults.
+
+- 2026-11-13 (Claude): Objects list size is the part's own size (SceneObject.unrotatedSize: file axes, scale and stretch, not rotation); fit checks still use worldBounds.

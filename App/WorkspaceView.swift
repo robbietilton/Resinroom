@@ -1125,9 +1125,9 @@ struct WorkspaceView: View {
     /// How many issues a part has: red if any is an error, amber otherwise. Hover lists them; each click goes to the
     /// next one, starting from the first.
     /// Width × depth × height as placed, in mm, compact for the row's right edge: "42×38×90".
-    /// Its size in the interface's units, with the unit: "40×20×12 mm" or "1.575×0.787×0.472 in".
+    /// Its own size (not turned with it) in the interface's units, with the unit: "40×20×12 mm" or "1.575×0.787×0.472 in".
     static func sizeText(_ object: SceneObject, unit: InterfaceUnit) -> String {
-        let size = object.worldBounds.size * unit.perMillimeter
+        let size = object.unrotatedSize * unit.perMillimeter
         return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(unit == .inches ? 0...3 : 0...1))) }
             .joined(separator: "×") + " " + unit.rawValue
     }

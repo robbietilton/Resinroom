@@ -60,6 +60,15 @@ final class LowestPointTests: XCTestCase {
         }
         XCTAssertGreaterThan(hits, 100, "Most rays hit, so the comparison means something")
     }
+    func testUnrotatedSizeIgnoresTurnsButFollowsScale() throws {
+        var object = SceneObject(name: "Block", mesh: .calibrationBlock()); object.centerOnPlate()
+        let size = object.unrotatedSize
+        object.transform.rotation = SIMD3(30, 45, 60)
+        XCTAssertEqual(object.unrotatedSize, size)
+        XCTAssertNotEqual(object.worldBounds.size, size, "The fit on the plate does turn with it")
+        object.transform.scale = 2
+        XCTAssertEqual(simd_distance(object.unrotatedSize, size * 2), 0, accuracy: 1e-3)
+    }
     /// The clustered search gives exactly the lowest vertex, for any turn and size, on a mesh big enough to cluster.
     func testMatchesEveryVertex() throws {
         var object = try wavy(); let mesh = object.mesh
