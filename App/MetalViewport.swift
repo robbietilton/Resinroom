@@ -507,7 +507,7 @@ final class ViewportView: MTKView {
             update = { $0.rotated(by: rotation,about: drag.pivot) }
         case .select, .supports, .holes: return
         }
-        workspace.previewDisplayed(drag.starts.mapValues(update))
+        workspace.previewDisplayed(drag.starts.mapValues(update), restOnPlate: drag.tool != .move)
     }
     // MARK: Supports tool
     private struct SupportStroke {
@@ -882,7 +882,7 @@ final class ViewportView: MTKView {
     private func updateModal(modifiers: NSEvent.ModifierFlags) {
         guard let modal, let workspace else { return }
         let valid = modal.input.applying(to: modal.starts,snapping: modifiers.contains(.control))
-        if let valid { workspace.previewDisplayed(valid) }
+        if let valid { workspace.previewDisplayed(valid, restOnPlate: modal.input.operation != .move) }
         let names = ["X","Y","Z","YZ","XZ","XY","View"]
         workspace.transformReadout = valid == nil ? nil : modal.input.value(snapping:modifiers.contains(.control))
         workspace.transformConstraint = names[modal.input.constraint.rawValue]
@@ -895,7 +895,7 @@ final class ViewportView: MTKView {
         guard let modal else { return }
         if confirm {
             guard let transforms = modal.input.applying(to: modal.starts,snapping: NSEvent.modifierFlags.contains(.control)) else { NSSound.beep(); return }
-            workspace?.previewDisplayed(transforms)
+            workspace?.previewDisplayed(transforms, restOnPlate: modal.input.operation != .move)
         }
         self.modal = nil
         workspace?.instantTransformActive = false

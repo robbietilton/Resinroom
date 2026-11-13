@@ -334,12 +334,14 @@ final class Workspace: ObservableObject {
     }
     var showSupports: Bool { visibleObjects.contains { SupportScene.settings(for: $0, defaults: nil) != nil } }
     /// Transform gestures operate in displayed coordinates; persistence retains each object's own base plane.
-    func previewDisplayed(_ transforms: [UUID: Transform]) {
+    /// `restOnPlate`: for a turn or a resize, the parts rest on the plate as they will on release (lifted out of it, and
+    /// brought back down if they were standing on it), so they never dip red into the plate mid-gesture.
+    func previewDisplayed(_ transforms: [UUID: Transform], restOnPlate: Bool = false) {
         let lift = Double(supportPreviewLift)
         let offsets = Dictionary(uniqueKeysWithValues: visibleObjects.map { ($0.id, Float(SupportScene.lift(for: $0, defaults: nil) - lift)) })
         var converted = transforms
         for id in converted.keys { converted[id]!.position.z -= offsets[id] ?? 0 }
-        preview(converted)
+        preview(converted, restOnPlate: restOnPlate)
     }
 
     @Published private(set) var supportMeshes: [SupportPreviewCache.MeshInstance] = []
@@ -577,9 +579,17 @@ final class Workspace: ObservableObject {
     /// Live gizmo drags update the scene directly and record a single undo step when they end.
     func beginInteraction() { interactionStart = historyState }
     /// Applies live transforms by object ID; the whole batch is skipped if any value is invalid.
-    func preview(_ transforms: [UUID: Transform]) {
-        guard interactionStart != nil, transforms.values.allSatisfy(\.isValid) else { return }
-        for i in objects.indices { if let t = transforms[objects[i].id] { objects[i].transform = t } }
+    func preview(_ transforms: [UUID: Transform], restOnPlate: Bool = false) {
+        guard let start = interactionStart, transforms.values.allSatisfy(\.isValid) else { return }
+        var next = objects
+        for i in next.indices { if let t = transforms[next[i].id] { next[i].transform = t } }
+        if restOnPlate {
+            // The same settling release does (endInteraction), applied as it goes.
+            let ids = Set(transforms.keys)
+            BuildPlate.raiseToPlate(&next, ids: Set(selectedObjects.map(\.id)).union(ids))
+            BuildPlate.settleOnPlate(&next, before: start.objects, ids: ids)
+        }
+        objects = next
     }
     func endInteraction() {
         guard let start = interactionStart else { return }; interactionStart = nil
