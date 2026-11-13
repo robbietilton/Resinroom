@@ -65,7 +65,7 @@ struct MetalViewport: NSViewRepresentable {
         // While cut, supports show as sliced, except while editing them, when the editable ones show.
         let slicedSupports = clipHeight != nil && !editingSupports
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
-                              tool: hidesObjects ? .select : workspace.tool, command: workspace.cameraCommand,
+                              tool: hidesObjects || workspace.transformHidden ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: slicedSupports ? (previewSupports ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
                               plateDrop: slicedSupports ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
@@ -780,7 +780,7 @@ final class ViewportView: MTKView {
             return true
         }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool.isTransform,
+        if let axis = ["x","y","z"].firstIndex(of:key), workspace.tool.isTransform, !workspace.transformHidden,
            event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
             if event.isARepeat { return true }
             let operation: KeyboardTransform.Operation = workspace.tool == .move ? .move : (workspace.tool == .rotate ? .rotate : .scale)
@@ -790,7 +790,7 @@ final class ViewportView: MTKView {
         if event.isARepeat { return true }
         let tool: TransformTool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
         // The tool already in use starts straight away; another tool's key switches to it first.
-        if workspace.tool == tool || workspace.transformPanel == tool { return beginModal(operation) }
+        if !workspace.transformHidden, workspace.tool == tool || workspace.transformPanel == tool { return beginModal(operation) }
         picking?.cancel()
         workspace.tool = tool
         workspace.transformPanel = tool

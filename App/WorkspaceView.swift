@@ -71,7 +71,7 @@ struct WorkspaceView: View {
     }
 
     private var showsTransformGuide: Bool {
-        workspace.tool.isTransform && !workspace.selection.isEmpty && workspace.busyMessage == nil && !layerCut
+        workspace.tool.isTransform && !workspace.transformHidden && !workspace.selection.isEmpty && workspace.busyMessage == nil && !layerCut
     }
     /// While cut at a layer, the corner that shows a tool's keys shows the layer and its keys instead.
     private var showsLayerGuide: Bool { layerCut && preview.layerCount > 0 }
@@ -318,6 +318,9 @@ struct WorkspaceView: View {
         .onChange(of: workspace.importCount) { _, _ in if !viewingFile { preview.setCut(nil) } }
         .onChange(of: layerCut) { _, cut in
             if !cut { issueMarksHidden = false }
+            // The transform gizmo goes away in the slice view and comes back when it ends.
+            if cut, !viewingFile, workspace.tool.isTransform { workspace.transformHidden = true }
+            if !cut { workspace.transformHidden = false }
         }
         .onChange(of: currentEstimateValues, initial: true) { _, values in
             lastEstimateValues = estimateValues(retaining: values)
@@ -913,13 +916,13 @@ struct WorkspaceView: View {
                     } label: {
                         Image(systemName:tool.symbol).interfaceFont(13)
                             .frame(width: toolbarButtonWidth, height: toolbarButtonHeight)
-                    }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool))
+                    }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.tool == tool && !workspace.transformHidden))
                         .help("\(tool.rawValue) (\(shortcuts.title(tool.shortcutAction))) · \(shortcuts.title(.cycleTool)) cycles tools")
                         .accessibilityLabel(tool.rawValue)
-                        .accessibilityAddTraits(workspace.tool == tool ? .isSelected : [])
+                        .accessibilityAddTraits(workspace.tool == tool && !workspace.transformHidden ? .isSelected : [])
                 }
             }.padding(2).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:7))
-            if workspace.tool.isTransform && !workspace.selectedObjects.isEmpty {
+            if workspace.tool.isTransform && !workspace.transformHidden && !workspace.selectedObjects.isEmpty {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
                     .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
             }

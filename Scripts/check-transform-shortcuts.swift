@@ -35,6 +35,7 @@ enum KeyboardTransform { enum Operation { case move, rotate, scale } }
 final class Workspace {
     var busyMessage: String?
     var tool: TransformTool = .move, transformPanel: TransformTool?
+    var transformHidden = false
     var selection: Set<Int> = [1]
     var selectedObjects: [Int] { Array(selection) }
     var xrayEnabled = false

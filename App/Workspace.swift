@@ -101,8 +101,12 @@ final class Workspace: ObservableObject {
     @Published var supportBrushRadius: Float = 3
     /// A short message about the last click, for example why a support wasn't added.
     @Published var supportToolNote: String?
+    /// Entering the slice view puts the move/rotate/scale gizmo away so the issue dots and the cut stay clear.
+    /// Picking a transform tool again (toolbar or key) brings it back; leaving the slice view does too.
+    @Published var transformHidden = false
     @Published var tool: TransformTool = .move {
         didSet {
+            transformHidden = false
             if transformPanel != tool { transformPanel = nil }
             if !tool.editsPart { supportEditSession = nil }
             else if tool != oldValue {

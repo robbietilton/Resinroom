@@ -2547,3 +2547,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Selection look: saturated blue in Dark (#6997DE on #8C8C8C parts) and Light (#3D86FF on #C4C4C4), selected parts lit with a fixed 0.6 highlight and a side-face rim toward a deeper colour (palette selectionRim; AppTheme.selectionRim strength), selected supports matte (Dark #2449A1). NERV rim pale violet.
 
 - 2026-11-12 (Claude): Light keeps its own selected part (#3D86FF); its selected supports are a deeper saturated blue (#2954C2) so part/support contrast reads like Dark's.
+
+- 2026-11-13 (Claude): Entering the slice view (layer bar or an issue dot) puts the transform gizmo away (Workspace.transformHidden; tool unhighlighted, fields and keys off); picking a transform tool brings it back, and leaving the slice view restores it.
