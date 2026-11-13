@@ -177,8 +177,8 @@ enum AppTheme {
             return ["top": hex(0xEB), "bottom": hex(0xCB), "plate": hex(0xC0), "grid": hex(0xA9), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
                     // A selected part: a saturated blue (#3D86FF) that holds up under shading and at a distance.
                     "selectedPart": rgb(0x3D/255.0,0x86/255.0,1.0),
-                    // A selected part's supports: their grey (#3D3D3D) a third of the way to the selection blue (#3D5476).
-                    "selectedSupports": rgb(0x3D/255.0,0x54/255.0,0x76/255.0),
+                    // A selected part's supports: a deeper, saturated blue (#2954C2), set against the part as Dark's are.
+                    "selectedSupports": rgb(0x29/255.0,0x54/255.0,0xC2/255.0),
                     // Parts: a mid-light grey (#C4C4C4): light on the pale plate, but a step below white so the blue reads.
                     "part": rgb(0xC4/255.0,0xC4/255.0,0xC4/255.0)]
         case .nerv:
