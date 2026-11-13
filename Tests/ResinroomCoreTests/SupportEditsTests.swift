@@ -796,6 +796,18 @@ final class SupportEditsTests: XCTestCase {
         object.resolvedShell = .init(wall: wall,mesh: try HollowShell.build(mesh,wall: wall))
         return object
     }
+    func testNoSupportsInsideTheHollowUnlessAskedFor() throws {
+        var object = try hollowed()
+        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .medium))
+        let floor = Double(object.worldBounds.minimum.z)
+        func inside(_ plan: SLASupports.Plan) -> Int { tips(plan).filter { $0.z > floor+1 }.count }
+        let sealed = try plan(object)
+        XCTAssertEqual(inside(sealed),0,"No tips on the cavity's ceiling")
+        XCTAssertFalse(sealed.pillars.isEmpty,"The underside is still supported")
+        XCTAssertTrue((sealed.diagnostics?.unresolvedSurfacePoints ?? []).allSatisfy { $0.z < floor+1 },"The cavity isn't reported")
+        object.supports?.settings.insideHollow = true
+        XCTAssertGreaterThan(inside(try plan(object)),0,"Asked for: the ceiling gets tips")
+    }
     func testHollowLeavesAWallOfTheRightThickness() throws {
         let object = try hollowed()
         let shell = try XCTUnwrap(object.resolvedShell?.mesh)
@@ -856,6 +868,7 @@ final class SupportEditsTests: XCTestCase {
         var object = try hollowed()
         object.transform.position.z += 8
         object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports?.settings.insideHollow = true
         // Holes through the floor of the cavity, right where its ceiling supports would otherwise stand.
         let b = object.mesh.bounds
         object.adjustments.holes = .init(); object.adjustments.holes?.enabled = true
@@ -869,10 +882,11 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertTrue(plan.pillars.contains { $0.onPart },"The cavity ceiling is still held from the floor")
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
     }
-    func testHollowPartGetsSupportsInsideItsCavity() throws {
+    func testInsideHollowSupportsTheCavityFromItsFloor() throws {
         var object = try hollowed()
         object.transform.position.z += 8
         object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports?.settings.insideHollow = true
         let plan = try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
         let top = Double(object.worldBounds.maximum.z)
         let insideCeiling = tips(plan).filter { abs($0.z-(top-3)) < 0.6 }

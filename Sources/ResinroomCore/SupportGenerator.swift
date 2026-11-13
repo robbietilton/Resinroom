@@ -23,11 +23,12 @@ public enum SLASupports {
         public var braceRadius = 0.35   // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
         public var braceMinHeight = 12.0 // mm of shared straight pillar needed before bracing: short pillars stand on their own
+        public var insideHollow = false // supports inside a hollowed part's cavity; they can never be removed
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -42,6 +43,7 @@ public enum SLASupports {
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
+            insideHollow = try c.decodeIfPresent(Bool.self, forKey: .insideHollow) ?? insideHollow
         }
 
         public enum Preset: String, CaseIterable, Identifiable, Sendable {
@@ -60,7 +62,7 @@ public enum SLASupports {
         /// Short name for lists and menus: the preset, or Custom once edited.
         public var displayName: String { preset?.rawValue ?? "Custom" }
         public var preset: Preset? {
-            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; return candidate == self }
+            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; candidate.insideHollow = insideHollow; return candidate == self }
         }
         /// Ranges keep pillars printable and the tip narrower than the pillar.
         public var isValid: Bool {
@@ -445,6 +447,8 @@ extension SLASupports {
 /// World-space triangles of the plate with an XY bucket grid for downward ray casts.
 struct SupportGeometry {
     let triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]
+    /// Per triangle: whether it belongs to a hollowed part's inner shell (the cavity's surface).
+    private let cavity: [Bool]
     private let cell = 2.0
     private var buckets: [SIMD2<Int>: [Int]] = [:]
 
@@ -461,17 +465,18 @@ struct SupportGeometry {
         }
     }
     init(_ objects: [SceneObject]) {
-        var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = []
+        var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = [], cavity: [Bool] = []
         for object in objects {
             let m = object.transform.matrix
             for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
+                cavity += Array(repeating: mesh.id == object.innerShell?.id, count: mesh.indices.count / 3)
                 let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
                 for i in stride(from: 0, to: mesh.indices.count, by: 3) {
                     triangles.append((world[Int(mesh.indices[i])], world[Int(mesh.indices[i + 1])], world[Int(mesh.indices[i + 2])]))
                 }
             }
         }
-        self.triangles = triangles
+        self.triangles = triangles; self.cavity = cavity
         holes = objects.flatMap { $0.holeCylinders() }
         for (i, t) in triangles.enumerated() {
             let lo = simd_min(simd_min(t.0, t.1), t.2), hi = simd_max(simd_max(t.0, t.1), t.2)
@@ -484,17 +489,25 @@ struct SupportGeometry {
     /// Where a pillar from (x, y, z) straight down lands. `facesDown` is true when the first surface under the
     /// centre faces down, meaning the start point is inside a part. Rim samples (at `radius`) only look for
     /// upward-facing surfaces, so a sloped contact face doesn't count as an obstacle for its own pillar.
-    func highestSurface(belowX x: Double, y: Double, z: Double, radius: Double) -> (z: Double, facesDown: Bool)? {
+    func highestSurface(belowX x: Double, y: Double, z: Double, radius: Double, ignoringCavities: Bool = false) -> (z: Double, facesDown: Bool)? {
         var best: (z: Double, facesDown: Bool)?
         let probes=radius>0 ? [(x,y),(x+radius,y),(x-radius,y),(x,y+radius),(x,y-radius)]:[(x,y)]
         for (k, (sx, sy)) in probes.enumerated() {
             for i in buckets[SIMD2(Int((sx / cell).rounded(.down)), Int((sy / cell).rounded(.down)))] ?? [] {
+                if ignoringCavities && cavity[i] { continue }
                 let t = triangles[i], down = simd_cross(t.1 - t.0, t.2 - t.0).z < 0
                 guard k == 0 || !down, let hz = Self.height(of: t, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
                 best = (hz, down)
             }
         }
         return best
+    }
+
+    /// Whether a point on a part's underside is the ceiling of a hollowed part's cavity: with the cavities taken
+    /// away, it's inside solid part.
+    func inCavity(_ p: SIMD3<Double>) -> Bool {
+        guard cavity.contains(true) else { return false }
+        return highestSurface(belowX: p.x, y: p.y, z: p.z - 0.05, radius: 0, ignoringCavities: true)?.facesDown == true
     }
 
     /// Lowest triangle surface strictly above `z` at (x, y), and whether it faces up (meaning the point is inside a part).

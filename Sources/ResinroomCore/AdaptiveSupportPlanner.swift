@@ -319,6 +319,8 @@ enum AdaptiveSupportPlanner {
         }
         @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
+            // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
+            if !pinned && !s.insideHollow && world.inCavity(p) { return false }
             // Too close to a tip that's already there: checked first, because it rules out most spots and costs almost
             // nothing, where working out a pillar for the spot means testing it against the part all the way down.
             guard points.hasRoom(for:p,minimumDistance:distance) else { return false }
@@ -468,6 +470,8 @@ enum AdaptiveSupportPlanner {
             // Samples under a deleted support stay in: coverage paths run through them to the surface beyond.
             if candidate.downward<sin(selfSupportingFromVertical) && !painted {continue}
             if edits.holes.contains(p) {continue}
+            // Left out of coverage too, so a cavity's ceiling isn't reported as an unsupported underside.
+            if !s.insideHollow && world.inCavity(p) {continue}
             let blocked=edits.noSupports.contains(p)
             if blocked || edits.removedReach.contains(p) { exempted.append(candidate) }
             if !blocked { eligible.append(candidate) }

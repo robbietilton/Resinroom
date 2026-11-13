@@ -2601,6 +2601,10 @@ struct SupportSettingsView: View {
             supportToggle("Brace tall pillars", \.bracing)
             supportToggle("Scraper edge", \.padBevel)
                 .help("Tapers the edge of the base so a scraper can get under it.")
+            if workspace.selectedObjects.contains(where: { $0.adjustments.hollow?.enabled == true }) {
+                supportToggle("Inside hollow", \.insideHollow)
+                    .help("Supports the ceiling inside a hollowed part. They're sealed in and can't be removed.")
+            }
             if let report = workspace.selectedSupportReport {
                 Text(report.summary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if workspace.supportPlanning {
@@ -2640,6 +2644,7 @@ struct SupportSettingsView: View {
                 var settings = SLASupports.Settings(preset: preset)
                 settings.padBevel = workspace.editedSupportSettings.padBevel
                 settings.bundling = workspace.editedSupportSettings.bundling
+                settings.insideHollow = workspace.editedSupportSettings.insideHollow
                 workspace.editSupportSettings { $0 = settings }
             }), options: options, label: "Support preset", fontSize: 12, singleChevron: true)
             .frame(width: 88)
