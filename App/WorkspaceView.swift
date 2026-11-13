@@ -1699,10 +1699,15 @@ private struct PopoverFocusHolder: NSViewRepresentable {
 /// Cancel and OK for the tools that edit a part by clicking it, on Esc and Return.
 private struct EditToolConfirmation: View {
     @ObservedObject var workspace: Workspace
+    /// The tool's reset (clear the holes, or the custom support edits), beside Cancel: both undo, OK keeps.
+    let clearLabel: String
+    let canClear: Bool
+    let clear: () -> Void
     var body: some View {
         HStack(spacing:6) {
             DialogActionButton(title: "Cancel", kind: .plain, action: workspace.cancelSupportEdits)
                 .keyboardShortcut(.cancelAction).help("Undo the changes made since opening this tool (Esc)")
+            ClearButton(label: clearLabel, action: clear).disabled(!canClear)
             Spacer()
             DialogActionButton(title: "OK", kind: .primary, action: workspace.confirmSupportEdits)
                 .keyboardShortcut(.defaultAction).help("Keep these changes (Return)")
@@ -1850,51 +1855,32 @@ private struct PartStepsView: View {
                 DragNumberField(value: Binding(get: { Double(workspace.holeDiameter) }, set: { value in
                     if value > 0 { workspace.holeDiameter = Float(value) }
                 }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5, width: 78)
-                ClearButton(label: holes == 1 ? "Clear 1 hole" : "Clear \(holes) holes") {
-                    workspace.editSelectedAdjustments { $0.holes?.items.removeAll() }
-                }
-                .disabled(holes == 0 || (workspace.tool != .holes && parts.count == 1))
             }
             .opacity(enabled ? 1 : DimWhenDisabled.faded)
             .disabled(!enabled)
             if enabled, workspace.tool == .holes {
-                EditToolConfirmation(workspace: workspace)
+                EditToolConfirmation(workspace: workspace, clearLabel: holes == 1 ? "Clear 1 hole" : "Clear \(holes) holes",
+                                     canClear: holes > 0) {
+                    workspace.editSelectedAdjustments { $0.holes?.items.removeAll() }
+                }
             }
         }
     }
 }
 
-/// Clears a part's holes, or its support edits. Always in its place: faint when there's nothing to clear, red on hover
-/// when there is. Cancel brings back what was cleared.
+/// Clears a part's holes, or its support edits, beside Cancel in the tool's Cancel/OK row. Always in its place: faint
+/// when there's nothing to clear, red on hover when there is. Cancel brings back what was cleared.
 private struct ClearButton: View {
     let label: String
-    /// Beside a small label: just the glyph at the label's size, grey, red on hover.
-    var compact = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
     var body: some View {
         let hot = hovering && isEnabled
-        if compact {
-            Button(action: action) {
-                ResetGlyph().frame(width: 11, height: 11).frame(width: 18, height: 16)
-                    .foregroundStyle(hot ? AppTheme.destructiveHover : AppTheme.secondaryLabel)
-                    .opacity(isEnabled ? 1 : 0.35)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .help(label)
-            .accessibilityLabel(label)
-        } else {
-            full(hot: hot)
-        }
-    }
-    private func full(hot: Bool) -> some View {
         Button(action: action) {
             ResetGlyph()
                 .frame(width: 14, height: 14)
-                .frame(width: 26, height: 26)
+                .frame(width: 28, height: 28)
                 .foregroundStyle(hot ? Color.white : AppTheme.label)
                 .opacity(isEnabled ? 1 : 0.22)
                 .background(hot ? AppTheme.destructiveHover : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -2231,14 +2217,7 @@ private struct SupportToolPanel: View {
     @ViewBuilder private var tools: some View {
         VStack(alignment:.leading,spacing:12) {
             if let part = workspace.supportEditTarget {
-                HStack {
-                    SectionLabel("Tools")
-                    Spacer()
-                    if part.supports?.enabled != false {
-                        ClearButton(label: "Clear custom edits", compact: true, action: workspace.clearSupportEdits)
-                            .disabled(part.supports?.edits.isEmpty ?? true)
-                    }
-                }
+                SectionLabel("Tools")
                 if part.supports?.enabled == false {
                     Text("Supports are off for this part.").interfaceFont(11).foregroundStyle(.secondary)
                     Button("Turn on") { workspace.setEditedSupportsEnabled(true) }.buttonStyle(SurfaceButtonStyle())
@@ -2279,7 +2258,11 @@ private struct SupportToolPanel: View {
             }
         }.modifier(SegmentTrack())
     }
-    private var confirmation: some View { EditToolConfirmation(workspace:workspace) }
+    private var confirmation: some View {
+        EditToolConfirmation(workspace: workspace, clearLabel: "Clear custom edits",
+                             canClear: workspace.supportEditTarget?.supports.map { $0.enabled && !$0.edits.isEmpty } ?? false,
+                             clear: workspace.clearSupportEdits)
+    }
     private var brush: some View {
         HStack(spacing:8) {
             Text("Brush").interfaceFont(11).foregroundStyle(.secondary)
