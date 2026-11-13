@@ -126,6 +126,10 @@ final class ViewportView: MTKView {
     let orientationCube = OrientationCubeView(frame: .zero)
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
     let issueOverlay = IssueMarksOverlay(frame: .zero)
+    /// While moving, turning or resizing: the guide lines and the value beside the pointer.
+    private let transformGuide = TransformGuideOverlay(frame: .zero)
+    /// Where the pointer is during a keyboard transform (G/R/S), for its guide line.
+    private var modalPointer: NSPoint?
     private let selectionMarquee = SelectionMarqueeView(frame: .zero)
     private var navigationButtons: [CameraNavigationButton] = []
     private static let cameraToolbarTop: CGFloat = 92
@@ -145,6 +149,8 @@ final class ViewportView: MTKView {
         addSubview(transformOverlay)
         addSubview(issueOverlay)
         issueOverlay.clipsToBounds = true // Marks and lines stop at the 3D view instead of drawing over the panels.
+        addSubview(transformGuide)
+        transformGuide.clipsToBounds = true
         transformOverlay.clipsToBounds = true
         addSubview(selectionMarquee)
         orientationCube.viewport = self
@@ -172,6 +178,7 @@ final class ViewportView: MTKView {
         super.layout()
         transformOverlay.frame = bounds
         issueOverlay.frame = bounds
+        transformGuide.frame = bounds
         selectionMarquee.frame = bounds
         let content = interactionRect
         orientationCube.frame = NSRect(x: max(content.minX,content.maxX-90),y: max(content.minY,content.maxY-88),width: 72,height: 72)
@@ -461,9 +468,13 @@ final class ViewportView: MTKView {
             } catch { /* A newer click, cancelled box, or geometry edit superseded this selection. */ }
         }
     }
+    private func screenPoint(_ point: SIMD3<Float>) -> NSPoint? {
+        renderer?.screen(point, size: bounds.size).map { NSPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+    }
+    private func showGuide(_ guide: TransformGuideOverlay.Guide) { transformGuide.guide = guide }
     private func finishDrag() {
         guard drag != nil else { return }
-        drag = nil; renderer?.dragPivot = nil; renderer?.activeConstraint = nil
+        drag = nil; renderer?.dragPivot = nil; renderer?.activeConstraint = nil; transformGuide.guide = nil
         renderer?.highlightedAxis = nil; workspace?.endInteraction(); needsDisplay = true
     }
     /// Evaluate in a fixed world plane for the entire interaction (also in perspective).
@@ -492,6 +503,9 @@ final class ViewportView: MTKView {
             if handle != .view { delta *= handle.mask }
             if snap { delta = delta.rounded(.toNearestOrAwayFromZero) }
             update = { var t = $0; t.position += delta; return t }
+            // Along one axis the move has a direction; otherwise it's how far.
+            let distance = handle.axisIndex.map { simd_dot(delta, axisVector($0)) } ?? simd_length(delta)
+            showGuide(TransformGuideOverlay.Guide(label: InterfaceUnit.current.format(Double(distance)), pointer: point))
         case .scale:
             let denominator = simd_length_squared(reference)
             guard denominator > 1e-6 else { return }
@@ -503,6 +517,9 @@ final class ViewportView: MTKView {
                 let factors = SIMD3<Float>(repeating: 1)+handle.mask*(factor-1)
                 update = { $0.scaled(by: factors,about: drag.pivot) }
             }
+            // A dashed line from the centre of the resize to the pointer: further out grows, closer in shrinks.
+            showGuide(TransformGuideOverlay.Guide(label: TransformGuideOverlay.percent(factor), pointer: point,
+                                                  center: screenPoint(drag.pivot), dashedToPointer: true))
         case .rotate:
             let normal = handle.axisIndex.map(axisVector) ?? drag.viewNormal
             drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)
@@ -511,6 +528,13 @@ final class ViewportView: MTKView {
             if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
             let rotation = simd_quatf(angle: angle,axis: normal)
             update = { $0.rotated(by: rotation,about: drag.pivot) }
+            // A wedge in the ring's plane from where the turn started to where it is now, with a dashed line to each.
+            let sweep = max(-2 * .pi, min(2 * .pi, angle)), steps = max(8, Int(abs(sweep) / (.pi / 48)))
+            let wedge = (0...steps).compactMap { i in
+                screenPoint(drag.pivot + simd_quatf(angle: sweep * Float(i) / Float(steps), axis: normal).act(reference))
+            }
+            showGuide(TransformGuideOverlay.Guide(label: TransformGuideOverlay.degrees(angle), pointer: point,
+                                                  center: screenPoint(drag.pivot), wedge: wedge))
         case .select, .supports, .holes: return
         }
         workspace.previewDisplayed(drag.starts.mapValues(update), restOnPlate: drag.tool != .move)
@@ -819,6 +843,7 @@ final class ViewportView: MTKView {
         let pivot = Bounds(points: boxes.flatMap { [$0.minimum,$0.maximum] }).center
         guard let center = renderer.screen(pivot,size: bounds.size) else { return false }
         let point = convert(window.mouseLocationOutsideOfEventStream,from: nil)
+        modalPointer = point
         var input = KeyboardTransform(operation: operation,pivot: pivot,right: renderer.camera.right,up: renderer.camera.up,
                                       worldPerPoint: renderer.worldPerPoint(at: pivot,height: bounds.height),
                                       start: SIMD2(Float(point.x),Float(point.y)),center: center)
@@ -850,6 +875,7 @@ final class ViewportView: MTKView {
         switch event.type {
         case .mouseMoved, .leftMouseDragged:
             let point = convert(event.locationInWindow,from: nil)
+            modalPointer = point
             modal?.input.movePointer(to: SIMD2(Float(point.x),Float(point.y)),precision: event.modifierFlags.contains(.shift))
         case .leftMouseDown:
             let point = convert(event.locationInWindow,from: nil)
@@ -892,6 +918,18 @@ final class ViewportView: MTKView {
         if let valid { workspace.previewDisplayed(valid, restOnPlate: modal.input.operation != .move) }
         let names = ["X","Y","Z","YZ","XZ","XY","View"]
         workspace.transformReadout = valid == nil ? nil : modal.input.value(snapping:modifiers.contains(.control))
+        if let readout = workspace.transformReadout, let pointer = modalPointer {
+            let center = screenPoint(modal.input.pivot)
+            switch readout {
+            case .move(let delta):
+                let distance = modal.input.constraint.axisIndex.map { simd_dot(delta, axisVector($0)) } ?? simd_length(delta)
+                showGuide(.init(label: InterfaceUnit.current.format(Double(distance)), pointer: pointer))
+            case .rotate(let radians):
+                showGuide(.init(label: TransformGuideOverlay.degrees(radians), pointer: pointer, center: center, dashedToPointer: true))
+            case .scale(let factor):
+                showGuide(.init(label: TransformGuideOverlay.percent(factor), pointer: pointer, center: center, dashedToPointer: true))
+            }
+        } else { transformGuide.guide = nil }
         workspace.transformConstraint = names[modal.input.constraint.rawValue]
         workspace.transformMask = modal.input.constraint.mask
         renderer?.highlightedAxis = modal.input.constraint.rawValue
@@ -904,7 +942,7 @@ final class ViewportView: MTKView {
             guard let transforms = modal.input.applying(to: modal.starts,snapping: NSEvent.modifierFlags.contains(.control)) else { NSSound.beep(); return }
             workspace?.previewDisplayed(transforms, restOnPlate: modal.input.operation != .move)
         }
-        self.modal = nil
+        self.modal = nil; modalPointer = nil; transformGuide.guide = nil
         workspace?.instantTransformActive = false
         workspace?.transformReadout = nil
         modalWindow?.acceptsMouseMovedEvents = modal.previousMouseMoved; modalWindow = nil
@@ -1283,6 +1321,63 @@ private struct GizmoDrag {
 }
 
 private func axisVector(_ axis: Int) -> SIMD3<Float> { GizmoConstraint.axis(axis) }
+
+/// What a move, turn or resize looks like while it happens: for a resize, a dashed line from its centre to the pointer;
+/// for a turn with the gizmo, a wedge from where it started to where it is now; and (Viewport › Show Transform Values)
+/// the amount beside the pointer, white on a dark tab. Draws only; clicks go through.
+final class TransformGuideOverlay: NSView {
+    struct Guide {
+        var label: String
+        var pointer: NSPoint
+        var center: NSPoint? = nil
+        var dashedToPointer = false
+        /// Screen points along the arc, from the start of the turn to now.
+        var wedge: [NSPoint] = []
+    }
+    var guide: Guide? { didSet { needsDisplay = true } }
+    static func degrees(_ radians: Float) -> String {
+        (Double(radians) * 180 / .pi).formatted(.number.precision(.fractionLength(1))) + "°"
+    }
+    static func percent(_ factor: Float) -> String {
+        (Double(factor) * 100).formatted(.number.precision(.fractionLength(0...1))) + "%"
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let guide, let context = NSGraphicsContext.current?.cgContext else { return }
+        let ink = AppTheme.textColor
+        func dashed(_ from: NSPoint, _ to: NSPoint) {
+            let path = NSBezierPath(); path.move(to: from); path.line(to: to)
+            path.lineWidth = 1.2; path.setLineDash([5, 4], count: 2, phase: 0)
+            ink.withAlphaComponent(0.85).setStroke(); path.stroke()
+        }
+        if let center = guide.center {
+            if guide.wedge.count > 1 {
+                let wedge = NSBezierPath(); wedge.move(to: center)
+                guide.wedge.forEach { wedge.line(to: $0) }; wedge.close()
+                ink.withAlphaComponent(0.12).setFill(); wedge.fill()
+                let arc = NSBezierPath(); arc.move(to: guide.wedge[0]); guide.wedge.dropFirst().forEach { arc.line(to: $0) }
+                arc.lineWidth = 1; ink.withAlphaComponent(0.5).setStroke(); arc.stroke()
+                dashed(center, guide.wedge[0]); dashed(center, guide.wedge[guide.wedge.count - 1])
+            }
+            if guide.dashedToPointer { dashed(center, guide.pointer) }
+            let dot = NSBezierPath(ovalIn: NSRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5))
+            ink.withAlphaComponent(0.85).setFill(); dot.fill()
+        }
+        guard UserDefaults.standard.object(forKey: ViewportPreferences.transformValuesKey) as? Bool ?? true else { return }
+        let text = NSAttributedString(string: guide.label, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
+        let size = text.size(), box = NSSize(width: ceil(size.width) + 12, height: ceil(size.height) + 6)
+        // Below and to the right of the pointer, kept inside the view.
+        var origin = NSPoint(x: guide.pointer.x + 16, y: guide.pointer.y - 16 - box.height)
+        origin.x = min(max(origin.x, 4), bounds.maxX - box.width - 4); origin.y = min(max(origin.y, 4), bounds.maxY - box.height - 4)
+        let rect = NSRect(origin: origin, size: box)
+        context.saveGState()
+        NSColor.black.withAlphaComponent(0.6).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+        text.draw(at: NSPoint(x: rect.minX + 6, y: rect.minY + 3))
+        context.restoreGState()
+    }
+}
 
 struct IssueMark: Equatable {
     let id: String
@@ -3194,6 +3289,8 @@ enum ViewportPreferences {
     static let buildVolumeKey = "viewport.showBuildVolume"
     static let orthographicKey = "viewport.orthographic"
     static let gridKey = "viewport.showGrid"
+    /// The amount beside the pointer while moving, turning or resizing (on by default).
+    static let transformValuesKey = "viewport.showTransformValues"
     /// The plate's grid (on by default) and its spacing in mm (10 by default).
     static var showGrid: Bool { UserDefaults.standard.object(forKey: gridKey) as? Bool ?? true }
     static let gridSpacingKey = "viewport.gridSpacing"
