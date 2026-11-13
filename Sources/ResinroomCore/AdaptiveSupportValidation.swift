@@ -11,7 +11,10 @@ enum AdaptiveSupportValidation {
     /// Nil looks at every layer.
     static func inspect(objects:[SceneObject],plan:SLASupports.Plan,thickness:Double,pitch:Double,starts heights:[Double]?=nil,
                         isCancelled:@Sendable () -> Bool) throws -> [Issue] {
-        let slicer=try MeshSlicer(objects:objects)
+        // Only the layers around `heights` are cut (each with the one below it), so the slicer keeps only what's near them.
+        let slicer=try MeshSlicer(objects:objects,sourceLift:0,keeping:heights.map { heights in { _ in
+            heights.map { z in z-0.5-2*thickness-0.01...z+0.5+2*thickness+0.01 }
+        } })
         let grid=try SupportAnalysisGrid(objects:objects,pitch:pitch,padding:plan.settings.padRadius+pitch)
         guard (slicer.height+plan.lift)/thickness<=20_000 else { throw ModelError.invalid("Adaptive validation exceeds its layer budget.") }
         let count=Int(ceil((slicer.height+plan.lift)/thickness))

@@ -352,6 +352,7 @@ enum AdaptiveSupportPlanner {
 
         var deleted:[SIMD3<Double>]=[]
         var lowestRows:[(points:[SIMD3<Double>],along:SIMD3<Double>)]=[]
+        let welded=world.weldedCorners()
         if let base {
             // Keep everything the edits don't touch. Coverage below fills only what's newly uncovered.
             for pillar in base {
@@ -367,8 +368,8 @@ enum AdaptiveSupportPlanner {
         } else {
         // Collapse flat minimum patches before placing their first anchor. Triangle
         // tessellation vertices on one plateau must not become independent anchors.
-        let minima=world.localMinima()
-        for cluster in minimumClusters(world,minima:minima) {
+        let minima=world.localMinima(welded)
+        for cluster in minimumClusters(world,minima:minima,welded:welded) {
             try check()
             let lo=cluster.reduce(cluster[0],simd_min),hi=cluster.reduce(cluster[0],simd_max)
             let center=(lo+hi)/2
@@ -423,7 +424,7 @@ enum AdaptiveSupportPlanner {
         // Physical surface sampling, not one seed per triangle.
         // Same planar surface with a different triangulation gets the same samples.
         let samplePitch=min(0.75,cover/2),normalThreshold=cos(s.overhangAngle * .pi/180)
-        let patches=try downwardPatches(world,isCancelled:isCancelled)
+        let patches=try downwardPatches(world,welded:welded,isCancelled:isCancelled)
         struct SampleKey:Hashable {var point:SIMD3<Int64>;var patch:Int}
         var samples:[SampleKey:Candidate]=[:],sampleWork=0
         let paintsMore=edits.paintsMore
@@ -682,28 +683,26 @@ enum AdaptiveSupportPlanner {
 
     /// Topology identity prevents contacts on adjacent disconnected sheets being
     /// treated as interchangeable. Quantized vertices also support unwelded STL/OBJ and split edges.
-    private static func downwardPatches(_ world:SupportGeometry,isCancelled:() -> Bool) throws -> [Int] {
-        func key(_ p:SIMD3<Double>) -> SIMD3<Int64> {SIMD3(Int64((p.x*1e4).rounded()),Int64((p.y*1e4).rounded()),Int64((p.z*1e4).rounded()))}
-        var parent=Array(world.triangles.indices),vertices:[SIMD3<Int64>:Int]=[:]
+    private static func downwardPatches(_ world:SupportGeometry,welded:SupportGeometry.WeldedCorners,isCancelled:() -> Bool) throws -> [Int] {
+        var parent=Array(world.triangles.indices),first=[Int](repeating:-1,count:welded.keys.count)
         func root(_ i:Int) -> Int {var i=i;while parent[i] != i {i=parent[i]};return i}
         for (i,t) in world.triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
             if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
-            for p in [t.0,t.1,t.2] {
-                let vertex=key(p)
-                if let j=vertices[vertex] {let x=root(i),y=root(j);parent[max(x,y)]=min(x,y)} else {vertices[vertex]=i}
+            for corner in 3*i..<3*i+3 {
+                let vertex=Int(welded.ids[corner])
+                if first[vertex] >= 0 {let x=root(i),y=root(first[vertex]);parent[max(x,y)]=min(x,y)} else {first[vertex]=i}
             }
         }
         return parent.indices.map {root($0)}
     }
 
-    private static func minimumClusters(_ world:SupportGeometry,minima:(points:[SIMD3<Double>],edges:[(SIMD3<Double>,SIMD3<Double>)])) -> [[SIMD3<Double>]] {
-        func key(_ p:SIMD3<Double>) -> SIMD3<Int64> { SIMD3(Int64((p.x*1e4).rounded()),Int64((p.y*1e4).rounded()),Int64((p.z*1e4).rounded())) }
-        let indices=Dictionary(uniqueKeysWithValues:minima.points.enumerated().map { (key($0.element),$0.offset) })
+    private static func minimumClusters(_ world:SupportGeometry,minima:SupportGeometry.LocalMinima,welded:SupportGeometry.WeldedCorners) -> [[SIMD3<Double>]] {
         var parent=Array(minima.points.indices)
         func root(_ x:Int) -> Int { var x=x;while parent[x] != x { x=parent[x] };return x }
-        for triangle in world.triangles {
-            for (a,b) in [(triangle.0,triangle.1),(triangle.1,triangle.2),(triangle.2,triangle.0)] {
-                if let a=indices[key(a)],let b=indices[key(b)] { let x=root(a),y=root(b);parent[max(x,y)]=min(x,y) }
+        for n in world.triangles.indices {
+            for (i,j) in [(0,1),(1,2),(2,0)] {
+                let a=Int(minima.index[Int(welded.ids[3*n+i])]),b=Int(minima.index[Int(welded.ids[3*n+j])])
+                if a >= 0 && b >= 0 { let x=root(a),y=root(b);parent[max(x,y)]=min(x,y) }
             }
         }
         var groups:[Int:[SIMD3<Double>]]=[:]

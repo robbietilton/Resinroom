@@ -25,7 +25,9 @@ public struct MeshSlicer: Sendable {
     public init(objects: [SceneObject]) throws { try self.init(objects: objects, sourceLift: 0) }
 
     /// Internal offset for independently lifted objects; physical geometry must still be above the plate.
-    init(objects: [SceneObject], sourceLift: Double) throws {
+    /// `keeping`, given the full height, names the only heights that will be cut. Triangles nowhere near them are left
+    /// out, so a pass that looks at a few layers doesn't set up all of them. Cuts at those heights come out the same.
+    init(objects: [SceneObject], sourceLift: Double, keeping: ((Double) -> [ClosedRange<Double>])? = nil) throws {
         guard sourceLift.isFinite, sourceLift >= 0 else { throw ModelError.invalid("Invalid slicing origin.") }
         let objects = objects.filter(\.isVisible)
         var triangles: [Triangle] = []
@@ -49,9 +51,28 @@ public struct MeshSlicer: Sendable {
         guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
         guard triangles.allSatisfy({ $0.zMin + sourceLift >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
         height = triangles.map(\.zMax).max() ?? 0
-        let sorted = (triangles+cutters).sorted { $0.zMin < $1.zMin }
+        // Sorting small (height, index) pairs and moving each triangle once is much quicker than sorting the triangles
+        // themselves. Ties keep their original order, as the stable sort of the triangles did.
+        triangles += cutters; cutters = []
+        if let keeping {
+            var ranges: [ClosedRange<Double>] = []
+            for r in keeping(height).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if let last = ranges.last, r.lowerBound <= last.upperBound { ranges[ranges.count - 1] = last.lowerBound...max(last.upperBound, r.upperBound) }
+                else { ranges.append(r) }
+            }
+            triangles.removeAll { t in
+                var lo = 0, hi = ranges.count
+                while lo < hi { let mid = (lo + hi) / 2; if ranges[mid].upperBound < t.zMin { lo = mid + 1 } else { hi = mid } }
+                return lo == ranges.count || ranges[lo].lowerBound > t.zMax
+            }
+        }
+        struct Key { var z: Double; var i: Int32 }
+        var order: [Key] = triangles.indices.map { Key(z: triangles[$0].zMin, i: Int32($0)) }
+        order.sort { (a: Key, b: Key) -> Bool in a.z < b.z || (a.z == b.z && a.i < b.i) }
+        let sorted: [Triangle] = order.map { triangles[Int($0.i)] }
+        triangles = []
         self.triangles = sorted
-        let low = sorted.first!.zMin, high = sorted.map(\.zMax).max()!
+        let low = sorted.first?.zMin ?? 0, high = sorted.map(\.zMax).max() ?? 0
         let slabs = max(1, min(4096, sorted.count / 64))
         let slabHeight = max((high - low) / Double(slabs), 1e-9)
         func slab(_ z: Double) -> Int { min(slabs - 1, max(0, Int((z - low) / slabHeight))) }

@@ -705,28 +705,82 @@ struct SupportGeometry {
         return u * a.z + v * b.z + (1 - u - v) * c.z
     }
 
-    /// Vertices with no lower neighbour, and edges joining two of them (matched by position, since importers
-    /// don't share vertices between triangles).
-    func localMinima() -> (points: [SIMD3<Double>], edges: [(SIMD3<Double>, SIMD3<Double>)]) {
-        func key(_ p: SIMD3<Double>) -> SIMD3<Int64> { SIMD3(Int64((p.x * 1e4).rounded()), Int64((p.y * 1e4).rounded()), Int64((p.z * 1e4).rounded())) }
-        var lowest: [SIMD3<Int64>: (point: SIMD3<Double>, isMinimum: Bool)] = [:]
-        for t in triangles {
-            for (p, others) in [(t.0, [t.1, t.2]), (t.1, [t.0, t.2]), (t.2, [t.0, t.1])] {
-                let entry = lowest[key(p)] ?? (p, true)
-                lowest[key(p)] = (p, entry.isMinimum && others.allSatisfy { $0.z >= p.z - 1e-6 })
+    /// Every triangle corner numbered by position (to 0.1 µm), so corners that meet share a number: importers don't
+    /// share vertices between triangles. `ids` has three entries per triangle; `keys` holds each number's position.
+    /// Its own table, because a dictionary over tens of millions of corners spends seconds hashing.
+    struct WeldedCorners {
+        var ids: [Int32] = [], keys: [SIMD3<Int64>] = []
+    }
+    static func weldKey(_ p: SIMD3<Double>) -> SIMD3<Int64> {
+        SIMD3(Int64((p.x * 1e4).rounded()), Int64((p.y * 1e4).rounded()), Int64((p.z * 1e4).rounded()))
+    }
+    func weldedCorners() -> WeldedCorners {
+        var welded = WeldedCorners()
+        welded.ids = [Int32](repeating: 0, count: triangles.count * 3)
+        var mask = 1023
+        while mask < triangles.count { mask = mask * 2 + 1 }
+        var slots = [Int32](repeating: -1, count: mask + 1)
+        func slot(_ k: SIMD3<Int64>) -> Int {
+            var h = (UInt64(bitPattern: k.x) &* 0x9E37_79B9_7F4A_7C15) ^ (UInt64(bitPattern: k.y) &* 0xC2B2_AE3D_27D4_EB4F)
+            h ^= UInt64(bitPattern: k.z) &* 0x1656_67B1_9E37_79F9
+            return Int(truncatingIfNeeded: h ^ (h >> 31)) & mask
+        }
+        for corner in 0..<triangles.count * 3 {
+            let t = triangles[corner / 3]
+            let key = Self.weldKey(corner % 3 == 0 ? t.0 : corner % 3 == 1 ? t.1 : t.2)
+            var i = slot(key)
+            while slots[i] >= 0 && welded.keys[Int(slots[i])] != key { i = (i + 1) & mask }
+            if slots[i] < 0 {
+                slots[i] = Int32(welded.keys.count); welded.keys.append(key)
+                if welded.keys.count * 2 > mask {
+                    mask = mask * 2 + 1
+                    slots = [Int32](repeating: -1, count: mask + 1)
+                    for (n, k) in welded.keys.enumerated() {
+                        var j = slot(k)
+                        while slots[j] >= 0 { j = (j + 1) & mask }
+                        slots[j] = Int32(n)
+                    }
+                    welded.ids[corner] = Int32(welded.keys.count - 1)
+                    continue
+                }
             }
+            welded.ids[corner] = slots[i]
+        }
+        return welded
+    }
+
+    struct LocalMinima {
+        var points: [SIMD3<Double>], edges: [(SIMD3<Double>, SIMD3<Double>)]
+        /// For each welded vertex, its place in `points`, or -1 when it isn't a minimum.
+        var index: [Int32]
+    }
+    /// Vertices with no lower neighbour, and edges joining two of them (matched by position, since importers
+    /// don't share vertices between triangles). A vertex met more than once keeps the position it was last met at.
+    func localMinima(_ welded: WeldedCorners) -> LocalMinima {
+        let ids = welded.ids, count = welded.keys.count
+        var point = [SIMD3<Double>](repeating: .zero, count: count), isMinimum = [Bool](repeating: true, count: count)
+        for (n, t) in triangles.enumerated() {
+            let a = Int(ids[3 * n]), b = Int(ids[3 * n + 1]), c = Int(ids[3 * n + 2])
+            point[a] = t.0; isMinimum[a] = isMinimum[a] && t.1.z >= t.0.z - 1e-6 && t.2.z >= t.0.z - 1e-6
+            point[b] = t.1; isMinimum[b] = isMinimum[b] && t.0.z >= t.1.z - 1e-6 && t.2.z >= t.1.z - 1e-6
+            point[c] = t.2; isMinimum[c] = isMinimum[c] && t.0.z >= t.2.z - 1e-6 && t.1.z >= t.2.z - 1e-6
         }
         var edges: [SIMD3<Int64>: (SIMD3<Double>, SIMD3<Double>)] = [:]
-        for t in triangles {
-            for (a, b) in [(t.0, t.1), (t.1, t.2), (t.2, t.0)] where lowest[key(a)]?.isMinimum == true && lowest[key(b)]?.isMinimum == true {
-                let (ka, kb) = (key(a), key(b))
+        for (n, t) in triangles.enumerated() {
+            for (i, j, a, b) in [(0, 1, t.0, t.1), (1, 2, t.1, t.2), (2, 0, t.2, t.0)] {
+                let va = Int(ids[3 * n + i]), vb = Int(ids[3 * n + j])
+                guard isMinimum[va], isMinimum[vb] else { continue }
+                let (ka, kb) = (welded.keys[va], welded.keys[vb])
                 edges[(ka.x, ka.y, ka.z) < (kb.x, kb.y, kb.z) ? ka &+ kb &* 3 : kb &+ ka &* 3] = (a, b)
             }
         }
-        // Sorted so the same plate always gets the same supports (dictionary order varies between runs).
+        // Sorted so the same plate always gets the same supports.
         func before(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { (a.z, a.x, a.y) < (b.z, b.x, b.y) }
-        return (lowest.values.filter(\.isMinimum).map(\.point).sorted(by: before),
-                edges.values.sorted { before($0.0, $1.0) || ($0.0 == $1.0 && before($0.1, $1.1)) })
+        let minima = isMinimum.indices.filter { isMinimum[$0] }.sorted { before(point[$0], point[$1]) }
+        var index = [Int32](repeating: -1, count: count)
+        for (place, vertex) in minima.enumerated() { index[vertex] = Int32(place) }
+        return LocalMinima(points: minima.map { point[$0] },
+                           edges: edges.values.sorted { before($0.0, $1.0) || ($0.0 == $1.0 && before($0.1, $1.1)) }, index: index)
     }
 }
 
