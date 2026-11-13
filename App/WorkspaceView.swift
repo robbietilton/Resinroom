@@ -1467,6 +1467,22 @@ private struct ObjectRowFrames: PreferenceKey {
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
 }
 
+/// An open section's content on its own inset card, so it reads as inside the section heading above it.
+private struct InsetSection: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppTheme.insetBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+/// A small grey label for a group inside a section ("TOOLS", "VIEW").
+private struct SectionLabel: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View {
+        Text(title.uppercased()).interfaceFont(10, weight: .medium).tracking(0.6).foregroundStyle(AppTheme.secondaryLabel)
+    }
+}
+
 private struct ImportTrayIcon: View {
     var body: some View {
         Path { path in
@@ -2171,9 +2187,15 @@ private struct SupportToolPanel: View {
     @ObservedObject var workspace: Workspace
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
+            tools.modifier(InsetSection())
+            confirmation
+        }
+    }
+    @ViewBuilder private var tools: some View {
+        VStack(alignment:.leading,spacing:12) {
             if let part = workspace.supportEditTarget {
                 HStack {
-                    Text("Tools").interfaceFont(12, weight: .semibold)
+                    SectionLabel("Tools")
                     Spacer()
                     if part.supports?.enabled != false {
                         ClearButton(label: "Clear custom edits", action: workspace.clearSupportEdits)
@@ -2187,14 +2209,13 @@ private struct SupportToolPanel: View {
                     actions
                     if workspace.supportAction.paint != nil { brush }
                     note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
-                    Text("View").interfaceFont(12, weight: .semibold).padding(.top,4)
+                    SectionLabel("View").padding(.top,4)
                     views
                 }
             } else {
                 Text("Edit supports").interfaceFont(12, weight: .semibold)
                 note(workspace.selection.isEmpty ? "Click a part to edit its supports." : "Select just one part to edit its supports.",warn:false)
             }
-            confirmation
         }
     }
     private var actions: some View {
@@ -2924,7 +2945,7 @@ struct SupportSettingsView: View {
                     advancedExpanded.toggle()
                 }
                 if available && advancedExpanded {
-                    advancedSettings
+                    advancedSettings.modifier(InsetSection())
                 }
                 groupDivider
                 disclosure("Edit Supports", expanded: workspace.tool == .supports,
