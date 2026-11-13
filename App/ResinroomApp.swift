@@ -586,8 +586,9 @@ struct ResinroomApp: App {
         .commands {
             CommandGroup(replacing: .systemServices) {}
             CommandGroup(replacing: .newItem) {
-                Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
+                Button("New Project", action: workspace.newProject).configuredShortcut(.newProject)
                 Button("Open Project…", action: workspace.openProject).configuredShortcut(.openProject)
+                Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save Project") { workspace.save() }.configuredShortcut(.saveProject)

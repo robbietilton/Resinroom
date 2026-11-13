@@ -13,7 +13,7 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
 public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiable {
     case move, rotate, scale, cycleTool, frame, cameraFront, cameraRight, cameraTop, projection, xray
     case duplicate, deleteSelection, previousLayer, nextLayer, previousIssue, nextIssue, toggleIssueMarks
-    case importModel, openProject, saveProject, saveAs, exportPrint, openPrint, undo, redo
+    case newProject, importModel, openProject, saveProject, saveAs, exportPrint, openPrint, undo, redo
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -23,7 +23,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .xray: "Toggle X-Ray"
         case .duplicate: "Duplicate selected"; case .deleteSelection: "Delete selected"; case .previousLayer: "Layer down"; case .nextLayer: "Layer up"
         case .previousIssue: "Issue below"; case .nextIssue: "Issue above"; case .toggleIssueMarks: "Show / hide issue marks"
-        case .importModel: "Import model"; case .openProject: "Open project"; case .saveProject: "Save project"; case .saveAs: "Save project as"
+        case .newProject: "New project"; case .importModel: "Import model"; case .openProject: "Open project"; case .saveProject: "Save project"; case .saveAs: "Save project as"
         case .exportPrint: "Export print file"; case .openPrint: "Open print file"; case .undo: "Undo"; case .redo: "Redo"
         }
     }
@@ -42,7 +42,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .xray: .init("z",4)
         case .duplicate: .init("d",1); case .deleteSelection: .init("delete"); case .previousLayer: .init("down"); case .nextLayer: .init("up")
         case .previousIssue: .init("down",8); case .nextIssue: .init("up",8); case .toggleIssueMarks: .init("h")
-        case .importModel: .init("i",1); case .openProject: .init("o",1); case .saveProject: .init("s",1); case .saveAs: .init("s",9)
+        case .newProject: .init("n",1); case .importModel: .init("i",1); case .openProject: .init("o",1); case .saveProject: .init("s",1); case .saveAs: .init("s",9)
         case .exportPrint: .init("e",1); case .openPrint: .init("o",9); case .undo: .init("z",1); case .redo: .init("z",9)
         }
     }

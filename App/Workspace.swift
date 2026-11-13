@@ -1142,6 +1142,16 @@ final class Workspace: ObservableObject {
         guard isDirty else { return .discard }
         return SaveChangesDialog.run(name: documentName)
     }
+    /// An empty, untitled plate (asking to save first when there are unsaved changes). The material stays as chosen.
+    func newProject() {
+        guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty,interactionStart == nil else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        let revision = UUID(); generation = revision
+        job = Task {
+            guard await confirmDiscardForOpening(),!Task.isCancelled,generation == revision else { return }
+            installProject(Project(objects: [], material: material), url: nil); busyMessage = nil
+        }
+    }
     func openProject() {
         guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty else { return }
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
@@ -1195,7 +1205,7 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    private func installProject(_ project: Project,url: URL) {
+    private func installProject(_ project: Project,url: URL?) {
         // Publish a coherent document, then launch each derived job once with its saved settings.
         supportWork?.cancel(); supportTask?.cancel(); supportGeneration = UUID()
         inspectionTask?.cancel()
