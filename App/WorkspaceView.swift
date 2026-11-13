@@ -3225,8 +3225,9 @@ private final class VisibilityEyeControl: NSControl {
     }
     override func mouseDown(with event:NSEvent) {
         guard isEnabled,let workspace,let objectID,let window else { return }
-        // Commit an existing field editor without focusing the eye or selecting its row.
-        window.makeFirstResponder(nil)
+        // Commit a name being typed without focusing the eye or selecting its row. Only then: taking focus away from
+        // the list every time made the next click in the list go to getting focus back, so it selected nothing.
+        if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
         VisibilityEyeDrag.begin(workspace:workspace,id:objectID,window:window,point:event.locationInWindow)
     }
 }
