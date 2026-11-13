@@ -2249,6 +2249,13 @@ private struct CommitTransformField: NSViewRepresentable {
             return accepted
         }
 
+        /// A press would otherwise focus the field (and start typing) before mouseDown runs, so a drag could never
+        /// begin. On a press it waits for mouseDown to tell a drag from a click; Tab and clicks still focus it.
+        override var acceptsFirstResponder: Bool {
+            if scrubbing != nil, currentEditor() == nil, NSApp.currentEvent?.type == .leftMouseDown { return false }
+            return super.acceptsFirstResponder
+        }
+
         override func resetCursorRects() {
             if scrubbing != nil, currentEditor() == nil { addCursorRect(bounds, cursor: .resizeLeftRight) }
             else { super.resetCursorRects() }
