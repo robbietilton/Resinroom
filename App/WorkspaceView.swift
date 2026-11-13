@@ -114,13 +114,15 @@ struct WorkspaceView: View {
             prepareWorkspace
         }
 
-        // Prepare slices in the background too, after a short pause, so the layer bar and checks stay current.
-        .task(id: workspace.showExternalPrint ? "" : workspace.plateRevision.uuidString) {
+        // Prepare slices in the background too, after a short pause, so the layer bar and checks stay current. It uses
+        // Prepare's supports once they're ready, so a part that only slid or spun keeps its supports here as well.
+        .task(id: workspace.showExternalPrint ? "" : workspace.plateRevision.uuidString + "\(workspace.supportsCurrent)") {
             guard !workspace.showExternalPrint else { return }
-            try? await Task.sleep(for: .milliseconds(400))
+            // Runs again as soon as they're ready; if they never are (a planning error), slice anyway after a while.
+            try? await Task.sleep(for: workspace.showSupports && !workspace.supportsCurrent ? .seconds(5) : .milliseconds(400))
             if !Task.isCancelled {
                 preview.slicePlate(objects: workspace.onPlateObjects, material: workspace.material,
-                                   settings: nil,
+                                   settings: nil, supports: workspace.currentSupportPlan,
                                    revision: workspace.plateRevision)
             }
         }

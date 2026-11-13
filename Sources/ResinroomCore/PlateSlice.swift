@@ -10,8 +10,9 @@ public struct PlateSlice: Sendable {
     public let count: Int
     public let lift: Double
 
+    /// `planned`: supports already worked out for these parts (Prepare's, moved with them), used instead of planning again.
     public init(objects: [SceneObject], thickness: Double, supports settings: SLASupports.Settings?,
-                width: Int = 1664, height: Int = 640,
+                planned: SLASupports.Plan? = nil, width: Int = 1664, height: Int = 640,
                 isCancelled: @escaping @Sendable () -> Bool = { false }) throws {
         let objects = objects.filter(\.isVisible)
         guard thickness.isFinite, (0.01...0.2).contains(thickness), width > 0, height > 0,
@@ -24,7 +25,7 @@ public struct PlateSlice: Sendable {
         }
         lift = SupportScene.lift(objects: objects, defaults: settings)
         slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
-        let supports = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
+        let supports = try planned ?? SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         self.supports = supports
         guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {
             throw ModelError.invalid("Parts and supports exceed the build height.")

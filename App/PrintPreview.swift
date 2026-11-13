@@ -84,7 +84,8 @@ final class PrintPreview: ObservableObject {
         return (estimatedSeconds, estimatedVolume)
     }
 
-    func slicePlate(objects: [SceneObject], material: MaterialProfile?, settings: SLASupports.Settings?, revision: UUID) {
+    /// `supports`: Prepare's plan for these parts, so a part that only slid or spun keeps its supports here too.
+    func slicePlate(objects: [SceneObject], material: MaterialProfile?, settings: SLASupports.Settings?, supports planned: SLASupports.Plan? = nil, revision: UUID) {
         guard plateRevision != revision || (plate == nil && !isOpening) else { return }
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
@@ -98,7 +99,7 @@ final class PrintPreview: ObservableObject {
         let thickness = material?.layerHeight ?? 0.05
         plateTask = Task {
             let worker = Task.detached(priority: .userInitiated) {
-                try PlateSlice(objects: objects, thickness: thickness, supports: settings,
+                try PlateSlice(objects: objects, thickness: thickness, supports: settings, planned: planned,
                                isCancelled: { Task.isCancelled })
             }
             do {

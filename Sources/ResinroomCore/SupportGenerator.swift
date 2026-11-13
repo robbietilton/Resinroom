@@ -285,6 +285,36 @@ public enum SLASupports {
                                                                  footprints: pad?.footprints ?? [],isCancelled: { false })
         }
 
+        /// The same supports where `placement` puts them: slid and turned about Z, as for a part that only moved on the
+        /// plate or spun about Z. Heights don't change.
+        public func placed(by placement: SupportPlacement) -> Plan {
+            guard placement != SupportPlacement() else { return self }
+            let turn = Double(placement.angle), c = cos(turn), s = sin(turn)
+            let pivot = SIMD2(Double(placement.pivot.x), Double(placement.pivot.y))
+            let shift = SIMD2(Double(placement.translation.x), Double(placement.translation.y))
+            func move(_ p: SIMD2<Double>) -> SIMD2<Double> {
+                let d = p-pivot
+                return SIMD2(d.x*c-d.y*s, d.x*s+d.y*c)+pivot+shift
+            }
+            func move(_ p: SIMD3<Double>) -> SIMD3<Double> { let q = move(SIMD2(p.x,p.y)); return SIMD3(q.x,q.y,p.z) }
+            func move(_ pillar: Pillar) -> Pillar {
+                var p = pillar; let q = move(SIMD2(p.x,p.y)); p.x = q.x; p.y = q.y
+                if let h = p.head { p.head = .init(knee: move(h.knee), contact: move(h.contact), tip: move(h.tip)) }
+                return p
+            }
+            var plan = self
+            plan.pillars = pillars.map(move); plan.trunks = trunks.map(move); plan.unbundled = unbundled.map(move)
+            plan.braces = braces.map { Brace(low: move($0.low), high: move($0.high)) }
+            plan.pad = pad?.placed(move, shift: turn == 0 ? shift : nil)
+            plan.components = components.map { $0.placed(by: placement) }
+            if var d = diagnostics {
+                d.unresolvedPoints = d.unresolvedPoints.map(move); d.unresolvedSurfacePoints = d.unresolvedSurfacePoints.map(move)
+                d.largestFlatPoint = d.largestFlatPoint.map(move); d.largeFlatPoints = d.largeFlatPoints.map(move)
+                plan.diagnostics = d
+            }
+            return plan
+        }
+
         /// Pad, pillar and tip cross-sections at print height `z`.
         public func discs(at z: Double) -> [MeshSlicer.Disc] {
             if usesComponentGeometry { return components.flatMap { $0.discs(at: z) } }

@@ -50,6 +50,15 @@ enum SupportRaft {
         return Footprint(low: low,pitch: pitch,width: width,rows: rows,cells: cells)
     }
     struct Layout: Sendable {
+        /// The same pad slid and turned about Z. Footprints keep a slide; a turn drops them (they only guide redraws).
+        func placed(_ move: (SIMD2<Double>) -> SIMD2<Double>, shift: SIMD2<Double>?) -> Layout {
+            let moved = pieces.map { piece in
+                Piece(centers: piece.centers.map(move), edges: piece.edges.map { Edge(a: move($0.a), b: move($0.b)) },
+                      pivot: move(piece.pivot), bottomScale: piece.bottomScale, area: piece.area)
+            }
+            let prints = shift.map { s in footprints.map { Footprint(low: $0.low+s, pitch: $0.pitch, width: $0.width, rows: $0.rows, cells: $0.cells) } } ?? []
+            return Layout(pieces: moved, radius: radius, height: height, footprints: prints)
+        }
         let pieces: [Piece]
         let radius: Double
         let height: Double

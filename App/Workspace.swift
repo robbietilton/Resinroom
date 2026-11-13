@@ -348,6 +348,15 @@ final class Workspace: ObservableObject {
     @Published private(set) var supportEstimateRevision: UUID?
     /// What's on screen now, which can be slightly ahead of or behind the finished plans.
     private(set) var supportEntries: [SupportPreviewCache.Entry] = []
+    /// Whether the supports shown are worked out for the plate as it is now.
+    var supportsCurrent: Bool { supportEstimateRevision == plateRevision }
+    /// The supports shown in Prepare, where they stand now, as one plan for slicing. Nil when they aren't current or
+    /// aren't shown, and the slice plans its own.
+    var currentSupportPlan: SLASupports.Plan? {
+        guard showSupports, supportsCurrent, !supportEntries.isEmpty, onPlateObjects.count == visibleObjects.count else { return nil }
+        let plans = supportEntries.map { $0.plan.placed(by: $0.placement) }
+        return try? SLASupports.combined(plans, lift: SupportScene.lift(objects: visibleObjects, defaults: nil))
+    }
     private var instantEdit: Task<Void,Never>?
     private var supportCache = SupportPreviewCache()
     private var supportTask: Task<Void,Never>?
