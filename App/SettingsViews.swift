@@ -192,7 +192,7 @@ struct AppearanceSettingsView: View {
     }
 }
 
-/// A selected cube on the plate in a colour mode's own colours, whichever mode is on now, with its name underneath.
+/// A part (not selected) on the plate in a colour mode's own colours, whichever mode is on now, with its name underneath.
 private struct ColorModeChoice: View {
     /// nil: Automatic, drawn half Dark and half Light.
     let mode: AppAppearance?
@@ -207,11 +207,11 @@ private struct ColorModeChoice: View {
     private func palette(_ mode: AppAppearance) -> Palette {
         switch mode {
         case .dark: .init(top: color(0x000000), bottom: color(0x1D1D1D), plate: color(0x0F0F0F), grid: color(0x333333), edge: color(0x4D4D4D), front: color(0xB8B8B8),
-                          cubeTop: color(0xA9C8F5), cubeLeft: color(0x8AA4C9), cubeRight: color(0x6C80A0))
+                          cubeTop: color(0xABABAD), cubeLeft: color(0x6F6F72), cubeRight: color(0x555558))
         case .light: .init(top: color(0xEBEBEB), bottom: color(0xCBCBCB), plate: color(0xC0C0C0), grid: color(0xA9A9A9), edge: color(0x6B6B6B), front: color(0x0D0D0D),
-                           cubeTop: color(0xDDE9FF), cubeLeft: color(0xB7C9E6), cubeRight: color(0x91A3BF))
+                           cubeTop: color(0xD9D9D9), cubeLeft: color(0xB4B4B4), cubeRight: color(0x8F8F8F))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
-                          cubeTop: color(0x8632EC), cubeLeft: color(0x6E29C2), cubeRight: color(0x562097))
+                          cubeTop: color(0xDD9824), cubeLeft: color(0xC76A13), cubeRight: color(0xAB4A0D))
         }
     }
 
