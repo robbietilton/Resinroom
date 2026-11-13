@@ -1887,7 +1887,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let vp = viewProjection(size: view.bounds.size)
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
         func uniforms(_ model: simd_float4x4 = matrix_identity_float4x4, _ color: SIMD4<Float>, mode: Float = 0, painted: Bool = false, holes: [HoleCylinder] = [], warm: Bool = false,
-                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false, fresnel: Float = 0, lightLighting: Bool = false, rim: Float = 0, matte: Bool = false, shine: Float = 0) {
+                      sliceArea: SIMD4<Float>? = nil, sliceColor: Bool = false, fresnel: Float = 0, lightLighting: Bool = false, darkLighting: Bool = false, rim: Float = 0, matte: Bool = false, shine: Float = 0) {
             var u = Uniforms(viewProjection: vp,model: model,color: color,options: SIMD4(mode,clipHeight == nil ? 0 : 1,clipHeight ?? 0,Float(view.drawableSize.height)))
             if let sliceArea { u.brush = sliceArea; u.paint.x = sliceColor ? 1 : 0 } // Cut face: where the sharp slice sits.
             u.plate.w = fresnel
@@ -1927,6 +1927,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                     let l = AppTheme.lightLighting
                     u.plate.z = l.exposure; u.gridColor.w = l.shine; u.edgeColor.w = l.width - 1
                 }
+                if darkLighting { u.plate.z = 0; u.edgeColor.w = StudioMaterial.highlightWidth - 1 } // Dark's: no exposure lift, its width.
                 // Selected: a set white highlight (supports: none), so the selection colour stays clear.
                 if matte { u.gridColor.w = shine }
             }
@@ -2035,6 +2036,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             // NERV's warm light would turn a selection's colour orange; selected parts keep theirs.
             let selected = !offPlate && selection.contains(object.id)
             uniforms(object.transform.matrix,color,painted: object.id == paintObject,holes: holes,warm: warmLight && !offPlate && !selected,
+                     darkLighting: selected && AppTheme.selectionLitLikeDark,
                      rim: selected ? AppTheme.selectionRim : 0, matte: selected, shine: AppTheme.selectionShine)
             encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
             encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
