@@ -193,6 +193,7 @@ struct AppearanceSettingsView: View {
                         .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
                 }
+                .padding(.bottom, -8)
             }
             SettingsSection(title: "Viewport") {
                 VStack(spacing: 0) {
@@ -208,6 +209,8 @@ struct AppearanceSettingsView: View {
                     }
                     .disabled(!showGrid).modifier(DimWhenDisabled())
                 }
+                // The last row's own padding would add to the card's.
+                .padding(.bottom, -8)
             }
         }
         .interfaceFont(12)
