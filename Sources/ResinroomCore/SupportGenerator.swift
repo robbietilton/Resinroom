@@ -702,7 +702,8 @@ struct PointGrid {
 extension PlateExport {
     /// Plans Resinroom's own supports and writes a P1 file: pad, pillars and tips unioned with the lifted part.
     public static func exportWithSupports(_ objects: [SceneObject], printer: PrinterProfile, material: MaterialProfile? = nil,
-                                          settings: SLASupports.Settings? = .init(), antialias: Bool = true, picture: Data? = nil,
+                                          settings: SLASupports.Settings? = .init(), planned: SLASupports.Plan? = nil,
+                                          antialias: Bool = true, picture: Data? = nil,
                                           progress: @escaping @Sendable (Double) -> Void = { _ in },
                                           isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         let objects = objects.filter(\.isVisible)
@@ -721,7 +722,8 @@ extension PlateExport {
         }
         guard let defaultThickness = printer.layers.last?.thickness else { throw ModelError.invalid("The printer profile has no layers.") }
         let thickness = try material.map { try PP1Writer.LayerSettings(preset: $0).thickness } ?? defaultThickness
-        let plan = try SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
+        // `planned`: the supports Prepare shows (moved with their parts), so the print has exactly those.
+        let plan = try planned ?? SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         progress(0.1)
         let raster = PlateRaster(machine: printer.machine), slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
         let count = Int(((slicer.height + lift) / thickness).rounded(.up))

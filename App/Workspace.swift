@@ -880,6 +880,9 @@ final class Workspace: ObservableObject {
             destination = url
         }
         let snapshot = visibleObjects, cancel = CancelFlag(), revision = UUID(), file = profile
+        // The supports on screen, where they stand now, so the print has exactly those. Planned at the material's layer
+        // height, so only reused when there is a material (otherwise the printer's own height applies).
+        let planned = chosen != nil ? currentSupportPlan : nil
         // Pictures of just the parts, framed like Focus: one for the printer's screen (in the file), and when sending,
         // one for the printer popover's Plate view (16:9).
         let picture = (objects: SupportScene.displayObjects(snapshot, defaults: nil), supports: supportMeshes, lift: supportPreviewLift)
@@ -897,7 +900,7 @@ final class Workspace: ObservableObject {
                     let screen = try? ProjectThumbnailRenderer.render(objects: picture.objects, supports: picture.supports, lift: picture.lift,
                                                                       width: 800, height: 600, maximumBytes: nil, focused: true, plate: false)
                     let data = supported
-                        ? try PlateExport.exportWithSupports(snapshot, printer: file, material: chosen, settings: nil, picture: screen,
+                        ? try PlateExport.exportWithSupports(snapshot, printer: file, material: chosen, settings: nil, planned: planned, picture: screen,
                                                              progress: report, isCancelled: cancel.isSet)
                         : try PlateExport.export(snapshot, printer: file, material: chosen, antialias: true, picture: screen,
                                                  progress: report, isCancelled: cancel.isSet)
