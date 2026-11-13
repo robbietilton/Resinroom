@@ -2533,3 +2533,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): Mouse controls: ZBrush preset (right orbit, Option-right pan, Control-right zoom; its left-drag orbit is left out since left drag selects) with a traced logo; Plasticity logo is now the solid P with blocks under the bowl. Both drawn by Scripts/render-navigation-logos.swift.
 
 - 2026-11-12 (Claude): Mouse controls order: ... Alias, 3ds Max, Cinema 4D, Maya, ZBrush. Alias (A only) and 3ds Max (3ds + MAX band) are drawn on Maya's exact tile.
+
+- 2026-11-12 (Claude): Dark selection is now option B: selected part soft blue #A9C8F5, cut face #4C8DF6, no selection outline in Dark (AppTheme.outlinesSelection). Selected parts' supports get a light tint (palette selectedSupports: Dark #42597E, Light #3D5476, NERV #816F28) via MeshInstance.objectIDs. Settings > Appearance > Debug has per-mode pickers for Selected part, Cut face, Selected supports (viewport.debug.<mode>.<name>).

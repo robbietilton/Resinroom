@@ -13,6 +13,7 @@ struct MetalViewport: NSViewRepresentable {
     @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false // Redraws when it's toggled.
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
     @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
+    @AppStorage(AppTheme.debugRevisionKey) private var debugColors = 0 // Redraws when a debug colour changes.
     var clipHeight: Float? = nil
     var sectionImage: CGImage? = nil
     /// The same layer, sharp, for part of the plate (`sectionDetailRect`, fractions of the plate). Drawn over the cut face.
@@ -59,7 +60,7 @@ struct MetalViewport: NSViewRepresentable {
         view.contentInsets = contentInsets
         view.updateAccent(accent)
         if view.buildVolumeShown != showBuildVolume { view.buildVolumeShown = showBuildVolume; view.needsDisplay = true }
-        if view.gridShown != "\(showGrid)\(gridSpacing)" { view.gridShown = "\(showGrid)\(gridSpacing)"; view.needsDisplay = true }
+        if view.gridShown != "\(showGrid)\(gridSpacing)\(debugColors)" { view.gridShown = "\(showGrid)\(gridSpacing)\(debugColors)"; view.needsDisplay = true }
         view.interfaceSize = interfaceSize
         view.renderer?.setSlice(height: clipHeight,image: sectionImage,detail: sectionDetail,detailRect: sectionDetailRect)
         // While cut, supports show as sliced, except while editing them, when the editable ones show.
@@ -1603,12 +1604,9 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// The cut face: in NERV a red-orange (#FF460E) apart from its yellow, in Dark an orange (#FF651E) apart from its white
-    /// selection, in Light the selection outline's blue.
+    /// The cut face: the mode's own (NERV red-orange, Dark blue), else the selection outline's colour (Light's blue).
     private var sliceFaceColor: SIMD4<Float> {
-        if AppTheme.isNerv { return AppTheme.linearAccent(SIMD4(0xFF, 0x46, 0x0E, 0xFF) / 255) }
-        if AppTheme.mode == .dark { return AppTheme.linearAccent(SIMD4(0xFF, 0x65, 0x1E, 0xFF) / 255) } // Dark: orange #FF651E.
-        return AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
+        AppTheme.viewportPalette["cut"] ?? AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
     }
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
     let supportFresnel: Float = 0.3
@@ -1880,7 +1878,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let showOutline = !reviewedObjects.isEmpty || !selection.isEmpty
+        let showOutline = !reviewedObjects.isEmpty || (!selection.isEmpty && AppTheme.outlinesSelection)
         pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder
@@ -2056,10 +2054,11 @@ final class Renderer: NSObject, MTKViewDelegate {
                 }
             }
         }
-        func drawSupports(color: SIMD4<Float>) {
+        func drawSupports(color: SIMD4<Float>, selectedColor: SIMD4<Float>? = nil) {
             for supports in supports {
                 guard let mesh = cache[supports.mesh.id] else { continue }
-                uniforms(supports.placement.matrix,color,warm: warmLight,fresnel: supportFresnel)
+                let held = selectedColor != nil && !supports.objectIDs.isDisjoint(with: selection)
+                uniforms(supports.placement.matrix,held ? selectedColor! : color,warm: warmLight,fresnel: supportFresnel)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
@@ -2068,7 +2067,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         let ghostSupports = tool.editsPart
         // Supports: a dark grey (sRGB #3D3D3D), darker than the part so they read as their own material.
         let supportColor = AppTheme.linearAccent(SIMD4(0x3D,0x3D,0x3D,0xFF) / 255)
-        if !ghostSupports { drawSupports(color: supportColor) }
+        // A selected part's supports take on a light tint of the selection: they move, copy and delete with it.
+        if !ghostSupports { drawSupports(color: supportColor, selectedColor: AppTheme.viewportPalette["selectedSupports"]) }
         // The support a click would delete, slightly proud of the real one so it reads as a highlight.
         if let hovered = hoveredSupport {
             let sides = 16, radius = hovered.radius+0.04

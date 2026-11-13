@@ -85,8 +85,12 @@ public struct SupportPreviewCache {
     public struct MeshInstance: Sendable {
         public let mesh: Mesh
         public let placement: SupportPlacement
+        /// The parts these supports hold, so they can show as selected with them.
+        public var objectIDs: Set<UUID> = []
         public var translation: SIMD3<Float> { placement.translation }
-        public init(mesh: Mesh, placement: SupportPlacement = SupportPlacement()) { self.mesh = mesh; self.placement = placement }
+        public init(mesh: Mesh, placement: SupportPlacement = SupportPlacement(), objectIDs: Set<UUID> = []) {
+            self.mesh = mesh; self.placement = placement; self.objectIDs = objectIDs
+        }
         public init(mesh: Mesh, translation: SIMD3<Float>) { self.init(mesh: mesh, placement: SupportPlacement(translation: translation)) }
     }
     public struct Entry: Sendable {
@@ -96,7 +100,7 @@ public struct SupportPreviewCache {
         public private(set) var mesh: Mesh?
         public let placement: SupportPlacement
         public var translation: SIMD3<Float> { placement.translation }
-        public var instance: MeshInstance? { mesh.map { MeshInstance(mesh: $0, placement: placement) } }
+        public var instance: MeshInstance? { mesh.map { MeshInstance(mesh: $0, placement: placement, objectIDs: plan.objectIDs) } }
         /// The same placement with new supports, for showing a result before the full plan arrives.
         public func replacing(plan: SLASupports.Plan) throws -> Entry {
             var copy = Entry(original: self, placement: placement)
