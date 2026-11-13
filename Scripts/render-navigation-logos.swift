@@ -52,25 +52,7 @@ func cutStroke(_ c: CGContext, _ path: CGPath, width: CGFloat) {
     c.addPath(path); c.strokePath(); c.restoreGState()
 }
 
-// Autodesk-style tile: a fold on the left, the main face, a layer behind with an optional band of letters.
-func tile(_ c: CGContext, letter: String, letterSize: CGFloat, letterY: CGFloat, band: String?) {
-    let fold = CGMutablePath(); fold.addLines(between: [CGPoint(x: 62, y: 85), CGPoint(x: 125, y: 50), CGPoint(x: 125, y: 340), CGPoint(x: 62, y: 378)]); fold.closeSubpath()
-    c.addPath(fold); c.fillPath()
-    c.addPath(CGPath(roundedRect: CGRect(x: 95, y: 112, width: 355, height: 336), cornerWidth: 14, cornerHeight: 14, transform: nil)); c.fillPath()
-    let face = CGMutablePath()
-    let bottom: CGFloat = band == nil ? 400 : 340
-    face.move(to: CGPoint(x: 125, y: 50)); face.addLine(to: CGPoint(x: 404, y: 50))
-    face.addQuadCurve(to: CGPoint(x: 420, y: 66), control: CGPoint(x: 420, y: 50))
-    face.addLine(to: CGPoint(x: 420, y: bottom)); face.addLine(to: CGPoint(x: 125, y: bottom)); face.closeSubpath()
-    cutStroke(c, face, width: 44)
-    c.addPath(face); c.fillPath()
-    cut(c, letter, x: 272, y: letterY, size: letterSize)
-    if let band { cut(c, band, x: 272, y: 428, size: 92) }
-}
-
-let tileSpace = CGRect(x: 0, y: 0, width: 512, height: 512)
-try render("Fusion", space: tileSpace) { tile($0, letter: "F", letterSize: 220, letterY: 275, band: "FUS") }
-// Alias and 3ds Max: Maya's tile (Simple Icons, CC0) with their own letters cut in.
+// Fusion, Alias and 3ds Max: Maya's tile (Simple Icons, CC0) with their own letters cut in.
 func mayaTile(_ c: CGContext) {
     let front = CGMutablePath()
     front.move(to: CGPoint(x: 4.348, y: 0)); front.addLine(to: CGPoint(x: 0.69, y: 2.203)); front.addLine(to: CGPoint(x: 0.69, y: 19.078))
@@ -84,6 +66,7 @@ func mayaTile(_ c: CGContext) {
     c.addPath(front); c.fillPath(); c.addPath(back); c.fillPath()
 }
 let mayaSpace = CGRect(x: 0, y: 0, width: 24, height: 24)
+try render("Fusion", space: mayaSpace) { c in mayaTile(c); cut(c, "F", x: 12, y: 13.13, size: 13); cut(c, "360", x: 12.85, y: 22.71, size: 4.9) }
 try render("Alias", space: mayaSpace) { c in mayaTile(c); cut(c, "A", x: 12, y: 13.13, size: 13) }
 try render("3dsMax", space: mayaSpace) { c in
     mayaTile(c); cut(c, "3ds", x: 12, y: 11.9, size: 7.6); cut(c, "MAX", x: 12.85, y: 22.71, size: 4.9) // Centred in the band (17.875 to 24), like Maya's AYA
