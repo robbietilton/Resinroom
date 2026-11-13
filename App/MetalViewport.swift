@@ -1877,7 +1877,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        let showOutline = !reviewedObjects.isEmpty || !selection.isEmpty
+        // While cut, a selected part shows by its colour alone: an outline would trace the walls and break up along the cut face.
+        let showOutline = !reviewedObjects.isEmpty || (!selection.isEmpty && clipHeight == nil)
         pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder

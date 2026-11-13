@@ -2521,3 +2521,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-12 (Claude): No uncut flash when editing supports/holes while cut: PrintPreview keeps the last cut (height, section, sliced supports, lift) as heldCut while the plate re-slices, and the viewport draws shownCut until the new slice draws a layer. Cleared on setCut, open, error, empty plate, or when the cut lands at the top.
 
 - 2026-11-12 (Claude): Supports > Advanced settings: "Inside hollow" toggle (SLASupports.Settings.insideHollow, default off, shown only when a selected part is hollow). Off: the planner places no automatic tips on a cavity ceiling (SupportGeometry.inCavity: inside solid part once inner shells are ignored) and leaves those samples out of coverage, so no "Underside not supported" for the cavity. Hand-placed supports still go where put; presets keep the toggle.
+
+- 2026-11-12 (Claude): No selection outline while cut at a layer (it traced the walls and broke into dots along the cut face); the selected colour shows the selection. Review outlines unchanged.
