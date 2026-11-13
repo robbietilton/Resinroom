@@ -6,7 +6,7 @@ public enum NavigationButton: Sendable { case left, right, middle }
 /// How the 3D view is driven with a mouse, matching the apps people arrive from. Modifiers use the same
 /// numbers as keyboard shortcuts: Command=1, Control=2, Option=4, Shift=8. Command counts as Control.
 public enum NavigationPreset: String, CaseIterable, Identifiable, Sendable {
-    case blender, plasticity, fusion, solidworks, rhino, alias, max, cinema4D, maya, zbrush
+    case blender, plasticity, fusion, solidworks, rhino, alias, max, maya, cinema4D, zbrush
 
     public static let `default` = NavigationPreset.blender
     public var id: String { rawValue }
