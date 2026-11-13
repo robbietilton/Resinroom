@@ -1093,7 +1093,7 @@ struct WorkspaceView: View {
             PrinterStateDebugSwitcher(model: printers.status, clearResin: workspace.clearResinForDebug)
             AppTheme.propertySeparator.frame(height: 1)
             HStack(spacing: 8) {
-                stripButton("folder.badge.plus", "Put the selected parts in a new folder (\(shortcuts.title(.newFolder)))",
+                stripButton("folder.badge.plus", "New folder, holding the selected parts (\(shortcuts.title(.newFolder)))",
                             action: workspace.newFolder)
                     .disabled(!workspace.canMakeFolder || workspace.busyMessage != nil)
                 stripButton("plus.square.on.square", "Duplicate selected into nearby free space (\(shortcuts.title(.duplicate)))",
@@ -1106,7 +1106,7 @@ struct WorkspaceView: View {
                 .disabled(workspace.busyMessage != nil)
                 Spacer()
                 stripButton("trash", "Delete selected (Delete / Backspace)", action: workspace.deleteSelection)
-                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
+                    .disabled((workspace.selection.isEmpty && workspace.selectedFolders.isEmpty) || workspace.busyMessage != nil)
             }.padding(12)
         }
     }
@@ -1253,66 +1253,68 @@ struct WorkspaceView: View {
         .accessibilityAction(named: "Select") { selectObjectRow(object.id) }
     }
 
-    /// The list as shown: each folder's line, then its parts unless it's collapsed, in list order.
+    /// The list as shown: the top-level items in order, each folder's line followed by its parts unless it's collapsed.
     private var listRows: [ObjectListRow] {
         let folders = Dictionary(uniqueKeysWithValues: workspace.folders.map { ($0.id, $0) })
         let members = Dictionary(grouping: workspace.objects.filter { $0.folder != nil }) { $0.folder! }
-        var rows: [ObjectListRow] = [], shown = Set<UUID>()
-        for object in workspace.objects {
-            guard let id = object.folder, let folder = folders[id] else { rows.append(.part(object, folder: nil)); continue }
-            guard shown.insert(id).inserted else { continue }
-            rows.append(.folder(folder, members[id] ?? []))
-            if !folder.isCollapsed { rows += (members[id] ?? []).map { .part($0, folder: id) } }
+        let parts = Dictionary(workspace.objects.map { ($0.id, $0) }) { first, _ in first }
+        var rows: [ObjectListRow] = []
+        for id in workspace.listOrder {
+            if let folder = folders[id] {
+                rows.append(.folder(folder, members[id] ?? []))
+                if !folder.isCollapsed { rows += (members[id] ?? []).map { .part($0, folder: id) } }
+            } else if let part = parts[id] {
+                rows.append(.part(part, folder: nil))
+            }
         }
         return rows
     }
     private func dragMoved(to location: CGPoint) {
         guard let drag = objectListDrag else { return }
         let target = dropTarget(at: location, wholeFolder: drag.wholeFolder)
-        objectListDrag?.index = target.index; objectListDrag?.folder = target.folder
-        objectListDrag?.lineY = target.lineY; objectListDrag?.indented = target.folder != nil
+        objectListDrag?.place = target.place; objectListDrag?.lineY = target.lineY
+        if case .inFolder = target.place { objectListDrag?.indented = true } else { objectListDrag?.indented = false }
         objectListDrag?.copying = NSEvent.modifierFlags.contains(.option)
         updateCopyCursor()
     }
     private func dragEnded() {
         guard let drag = objectListDrag else { return }
         objectListDrag = nil
-        workspace.moveInList(drag.ids, to: drag.index, folder: drag.folder,
-                             copying: NSEvent.modifierFlags.contains(.option), wholeFolder: drag.wholeFolder)
+        workspace.moveInList(drag.ids, to: drag.place, copying: NSEvent.modifierFlags.contains(.option), wholeFolder: drag.wholeFolder)
         updateCopyCursor()
     }
-    /// Where a drag at `location` would land: a place in the parts list (0 to the count), the folder it would join, and
-    /// where to draw the line. Just under a folder's line or between its parts joins the folder; just under its last part,
-    /// it joins when the pointer is over the indented parts and stays out otherwise. A whole folder never goes into
-    /// another, so a drop inside one lands just above it.
-    private func dropTarget(at location: CGPoint, wholeFolder: UUID?) -> (index: Int, folder: UUID?, lineY: CGFloat) {
-        let rows = listRows, objects = workspace.objects
-        func place(_ id: UUID) -> Int { objects.firstIndex { $0.id == id } ?? objects.count }
-        func first(_ folder: UUID) -> Int { objects.firstIndex { $0.folder == folder } ?? objects.count }
+    /// Where a drag at `location` would land, and where to draw the line. Just under an open folder's line or between its
+    /// parts goes into the folder; just under its last part (or under an empty open folder), it goes in when the pointer
+    /// is over the indented parts and stays out otherwise. A whole folder never goes into another, so a drop inside one
+    /// lands just above it.
+    private func dropTarget(at location: CGPoint, wholeFolder: UUID?) -> (place: ObjectList.Place, lineY: CGFloat) {
+        let rows = listRows
         func top(_ row: ObjectListRow) -> CGFloat { (objectRowFrames[row.id]?.minY ?? 0) - 1.5 }
         let k = rows.firstIndex { objectRowFrames[$0.id].map { location.y < $0.midY } ?? false } ?? rows.count
         let above = k > 0 ? rows[k - 1] : nil, below = k < rows.count ? rows[k] : nil
         let end = (above.flatMap { objectRowFrames[$0.id]?.maxY } ?? 0) + 1.5
-        // Before `below`, outside any folder.
-        func outsideBefore(_ row: ObjectListRow?) -> (Int, UUID?, CGFloat) {
+        let indented = location.x > 30
+        // At the top level, just before `row`: a folder's own line stands for the folder; a part in a folder can't
+        // be reached here (that's inside), so it means before its folder.
+        func outsideBefore(_ row: ObjectListRow?) -> (ObjectList.Place, CGFloat) {
             switch row {
-            case .folder(let folder, _): return (first(folder.id), nil, top(row!))
-            case .part(let object, _): return (place(object.id), nil, top(row!))
-            case nil: return (objects.count, nil, end)
+            case .folder(let folder, _): return (.top(before: folder.id), top(row!))
+            case .part(let object, nil): return (.top(before: object.id), top(row!))
+            case .part(_, let folder?):
+                let header = rows.first { $0.id == folder }
+                return (.top(before: folder), header.map(top) ?? top(row!))
+            case nil: return (.top(before: nil), end)
             }
         }
-        if wholeFolder != nil {
-            if case .part(_, let folder?) = below, let header = rows.first(where: { $0.id == folder }) {
-                return (first(folder), nil, top(header))
-            }
-            return outsideBefore(below)
-        }
+        if wholeFolder != nil { return outsideBefore(below) }
         switch above {
-        case .folder(let folder, _) where !folder.isCollapsed:
-            return (first(folder.id), folder.id, top(below ?? above!))
-        case .part(let object, let folder?):
-            if case .part(let next, let same) = below, same == folder { return (place(next.id), folder, top(below!)) }
-            return (place(object.id) + 1, location.x > 30 ? folder : nil, end)
+        case .folder(let folder, let members) where !folder.isCollapsed:
+            if !members.isEmpty, case .part(let next, _) = below { return (.inFolder(folder.id, before: next.id), top(below!)) }
+            // An empty folder: in it when over the indent.
+            return indented ? (.inFolder(folder.id, before: nil), end) : outsideBefore(below)
+        case .part(_, let folder?):
+            if case .part(let next, let same) = below, same == folder { return (.inFolder(folder, before: next.id), top(below!)) }
+            return indented ? (.inFolder(folder, before: nil), end) : outsideBefore(below)
         default:
             return outsideBefore(below)
         }
@@ -1339,8 +1341,8 @@ struct WorkspaceView: View {
     /// A click selects its parts; a double-click renames it; it drags (and Option-drags to copy) as a whole.
     private func folderRow(_ folder: ObjectFolder, members: [SceneObject]) -> some View {
         let ids = members.map(\.id)
-        let selected = !ids.isEmpty && ids.allSatisfy { workspace.selection.contains($0) }
-        let visible = members.contains(where: \.isVisible)
+        let selected = workspace.selectedFolders.contains(folder.id)
+        let visible = members.isEmpty || members.contains(where: \.isVisible)
         return HStack(spacing: 6) {
             Button { workspace.toggleFolderVisible(folder.id) } label: {
                 Image(systemName: visible ? "eye" : "eye.slash").interfaceFont(12)
@@ -1367,7 +1369,6 @@ struct WorkspaceView: View {
                 Text(folder.name).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Text("\(members.count)").font(.caption2).foregroundStyle(.tertiary)
         }
         .opacity(visible ? 1 : 0.4)
         .padding(.vertical, 8)
@@ -1380,12 +1381,10 @@ struct WorkspaceView: View {
             if (event?.clickCount ?? 1) >= 2 { renameDraft = folder.name; renamingObject = folder.id; return }
             let modifiers = event?.modifierFlags ?? []
             objectListFocused = true
-            if modifiers.contains(.command) {
-                if selected { workspace.selection.subtract(ids) } else { workspace.selection.formUnion(ids) }
-            } else if modifiers.contains(.shift) {
-                workspace.selection.formUnion(ids)
+            if modifiers.contains(.command) && selected {
+                workspace.deselectFolder(folder.id)
             } else {
-                workspace.selection = Set(ids)
+                workspace.selectFolders([folder.id], adding: modifiers.contains(.command) || modifiers.contains(.shift))
             }
             objectSelectionAnchor = ids.first; objectSelectionCursor = ids.last
         }
@@ -1393,7 +1392,7 @@ struct WorkspaceView: View {
             .onChanged { drag in
                 guard renamingObject == nil, workspace.busyMessage == nil else { return }
                 if objectListDrag == nil {
-                    workspace.selection = Set(ids)
+                    workspace.selectFolders([folder.id])
                     objectListDrag = ObjectListDrag(ids: ids, wholeFolder: folder.id)
                 }
                 dragMoved(to: drag.location)
@@ -1407,10 +1406,10 @@ struct WorkspaceView: View {
             Button("Rename") { renameDraft = folder.name; renamingObject = folder.id }
             Button("Remove Folder") { workspace.removeFolder(folder.id) }
             Divider()
-            Button("Delete") { workspace.selection = Set(ids); workspace.deleteSelection() }
+            Button("Delete Folder and Its Parts") { workspace.deleteFolders([folder.id]) }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Folder \(folder.name), \(members.count) parts")
+        .accessibilityLabel("Folder \(folder.name)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1449,8 +1448,7 @@ private struct ObjectListDrag {
     var ids: [UUID]
     /// Set when a folder's line is dragged: the folder moves (or is copied) as a whole.
     var wholeFolder: UUID? = nil
-    var index = 0
-    var folder: UUID? = nil
+    var place = ObjectList.Place.top(before: nil)
     var copying = false
     var lineY: CGFloat = 0
     var indented = false

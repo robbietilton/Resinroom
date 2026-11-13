@@ -321,13 +321,16 @@ public struct Project: Codable, Sendable {
     public var material: MaterialProfile?
     /// The objects list's folders. Which parts are in each is saved on the parts (`SceneObject.folder`).
     public var folders: [ObjectFolder]
+    /// The list's top-level order: folders and parts in no folder (see `ObjectList`).
+    public var order: [UUID]
     public var thumbnailPNG: Data?
     enum CodingKeys: String, CodingKey {
-        case formatVersion, objects, material, folders
+        case formatVersion, objects, material, folders, order
         case thumbnailPNG = "_thumbnailPNG"
     }
-    public init(objects: [SceneObject], material: MaterialProfile? = nil, folders: [ObjectFolder] = [], thumbnailPNG: Data? = nil) {
-        formatVersion = 4; self.objects = objects; self.material = material; self.folders = folders
+    public init(objects: [SceneObject], material: MaterialProfile? = nil, folders: [ObjectFolder] = [], order: [UUID] = [],
+                thumbnailPNG: Data? = nil) {
+        formatVersion = 4; self.objects = objects; self.material = material; self.folders = folders; self.order = order
         self.thumbnailPNG = thumbnailPNG
     }
     public init(from decoder: Decoder) throws {
@@ -336,6 +339,7 @@ public struct Project: Codable, Sendable {
         objects = try values.decode([SceneObject].self, forKey: .objects)
         material = try values.decodeIfPresent(MaterialProfile.self, forKey: .material)
         folders = try values.decodeIfPresent([ObjectFolder].self, forKey: .folders) ?? []
+        order = try values.decodeIfPresent([UUID].self, forKey: .order) ?? []
         thumbnailPNG = try values.decodeIfPresent(Data.self, forKey: .thumbnailPNG)
     }
     public static func read(_ data: Data) throws -> Project {
@@ -345,7 +349,6 @@ public struct Project: Codable, Sendable {
         }
         var result = try JSONDecoder().decode(Project.self, from: data)
         guard Set(result.folders.map(\.id)).count == result.folders.count else { throw ModelError.invalid("The project contains duplicate folder IDs.") }
-        ObjectFolder.tidy(&result.objects, &result.folders)
         guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
               result.objects.allSatisfy({ $0.transform.isValid && $0.supports?.settings.isValid != false }) else {
@@ -358,6 +361,7 @@ public struct Project: Codable, Sendable {
             }
             meshes[object.mesh.id] = object.mesh
         }
+        ObjectList.tidy(&result.objects, &result.folders, &result.order)
         return result
     }
     /// Always writes the current format, even for a project that was read from an older one.
@@ -365,7 +369,7 @@ public struct Project: Codable, Sendable {
         let encoder = JSONEncoder()
         // A bounded reader in Finder can read the image without decoding large model arrays.
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(Project(objects: objects, material: material, folders: folders, thumbnailPNG: thumbnailPNG))
+        return try encoder.encode(Project(objects: objects, material: material, folders: folders, order: order, thumbnailPNG: thumbnailPNG))
     }
 }
 

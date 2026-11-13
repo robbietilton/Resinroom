@@ -19,8 +19,14 @@ final class Workspace: ObservableObject {
         willSet {
             if newValue != selection, NSApp?.keyWindow?.firstResponder is NSTextView { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
-        didSet { if selection != oldValue { transformPanel = nil; selectedStep = nil } }
+        didSet {
+            if selection != oldValue { transformPanel = nil; selectedStep = nil }
+            if !selectingFolders { selectedFolders = [] }
+        }
     }
+    /// Folders picked in the objects list (their parts are selected with them). Deleting takes the folder too.
+    @Published private(set) var selectedFolders: Set<UUID> = []
+    private var selectingFolders = false
     // View-only settings; never change printable geometry or resin exposure.
     @Published var xrayEnabled = false
     var xrayDensity: Double { AppTheme.isLight ? 10.5 : 3.5 }
@@ -379,12 +385,15 @@ final class Workspace: ObservableObject {
         let objects: [SceneObject]
         let material: MaterialProfile?
         let folders: [ObjectFolder]
+        let order: [UUID]
     }
     private var historyState: HistoryState {
-        HistoryState(objects: objects,material: material,folders: folders)
+        HistoryState(objects: objects,material: material,folders: folders,order: listOrder)
     }
     /// The objects list's folders (see `ObjectFolder`). Which parts are in each is on the parts.
     @Published private(set) var folders: [ObjectFolder] = []
+    /// The list's top-level order: folders, and parts in no folder (see `ObjectList`).
+    @Published private(set) var listOrder: [UUID] = []
 
     private var interactionStart: HistoryState?
     private var undoStates: [HistoryState] = []
@@ -459,39 +468,61 @@ final class Workspace: ObservableObject {
         endVisibilityPaint()
         undoStates.append(historyState)
         if undoStates.count > 40 { undoStates.removeFirst() }
-        redoStates.removeAll(); edit(&objects); ObjectFolder.tidy(&objects, &folders); isDirty = true; refreshUndo()
+        redoStates.removeAll(); edit(&objects); ObjectList.tidy(&objects, &folders, &listOrder); isDirty = true; refreshUndo()
     }
-    /// A change to the parts and the folders together, as one undo step.
-    private func changeWithFolders(_ edit: (inout [SceneObject], inout [ObjectFolder]) -> Void) {
+    /// A change to the list (parts, folders and their order) as one undo step; nothing is recorded if nothing changed.
+    private func changeList(_ edit: (inout [SceneObject], inout [ObjectFolder], inout [UUID]) -> Void) {
+        var nextObjects = objects, nextFolders = folders, nextOrder = listOrder
+        edit(&nextObjects, &nextFolders, &nextOrder)
+        ObjectList.tidy(&nextObjects, &nextFolders, &nextOrder)
+        guard nextFolders != folders || nextOrder != listOrder || nextObjects.map(\.id) != objects.map(\.id)
+                || zip(nextObjects, objects).contains(where: { $0.folder != $1.folder || $0.isVisible != $1.isVisible }) else { return }
         endVisibilityPaint()
         undoStates.append(historyState)
         if undoStates.count > 40 { undoStates.removeFirst() }
-        redoStates.removeAll(); edit(&objects, &folders); ObjectFolder.tidy(&objects, &folders); isDirty = true; refreshUndo()
+        redoStates.removeAll(); objects = nextObjects; folders = nextFolders; listOrder = nextOrder; isDirty = true; refreshUndo()
     }
 
     // MARK: Folders
 
-    /// Puts the selected parts in a new folder ("Folder 1"…), where the first of them is in the list.
-    /// Folders don't hold folders, so a selection that takes in a whole folder can't become one.
-    var canMakeFolder: Bool {
-        guard !selection.isEmpty else { return false }
-        return !folders.contains { folder in
-            let members = objects.filter { $0.folder == folder.id }
-            return !members.isEmpty && members.allSatisfy { selection.contains($0.id) }
-        }
-    }
+    /// Folders don't hold folders, so with a folder picked there's no new folder to make. With nothing selected, a new
+    /// folder is empty and goes at the top of the list.
+    var canMakeFolder: Bool { selectedFolders.isEmpty }
+    /// Puts the selected parts in a new folder ("Folder 1"…) where the first of them is in the list.
     func newFolder() {
         guard busyMessage == nil, interactionStart == nil, canMakeFolder else { return }
         let folder = ObjectFolder(name: ObjectFolder.nextName(folders)), ids = selection
-        changeWithFolders { objects, folders in
-            folders.append(folder)
-            for i in objects.indices where ids.contains(objects[i].id) { objects[i].folder = folder.id }
+        let first = objects.first { ids.contains($0.id) }
+        let place = first.map { $0.folder ?? $0.id }
+        changeList { objects, folders, order in
+            ObjectList.placeFolder(folder, before: place ?? order.first, &objects, &folders, &order)
+            ObjectList.move(objects.filter { ids.contains($0.id) }.map(\.id), to: .inFolder(folder.id, before: nil),
+                            &objects, &folders, &order)
         }
+    }
+    /// Picks folders in the list: their parts are selected with them.
+    func selectFolders(_ ids: Set<UUID>, adding: Bool = false) {
+        selectingFolders = true; defer { selectingFolders = false }
+        let parts = Set(objects.filter { $0.folder.map(ids.contains) == true }.map(\.id))
+        if adding { selection.formUnion(parts); selectedFolders.formUnion(ids) } else { selection = parts; selectedFolders = ids }
+    }
+    func deselectFolder(_ id: UUID) {
+        selectingFolders = true; defer { selectingFolders = false }
+        selection.subtract(objects.filter { $0.folder == id }.map(\.id)); selectedFolders.remove(id)
+    }
+    /// Deletes folders with everything in them.
+    func deleteFolders(_ ids: Set<UUID>) {
+        guard busyMessage == nil, interactionStart == nil, !ids.isEmpty else { return }
+        changeList { objects, folders, _ in
+            objects.removeAll { $0.folder.map(ids.contains) == true }
+            folders.removeAll { ids.contains($0.id) }
+        }
+        pruneSelection()
     }
     func renameFolder(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, busyMessage == nil, let i = folders.firstIndex(where: { $0.id == id }), folders[i].name != name else { return }
-        changeWithFolders { _, folders in folders[i].name = name }
+        changeList { _, folders, _ in folders[i].name = name }
     }
     /// Collapsing only changes the view, so it's saved but isn't an undo step.
     func toggleFolderCollapsed(_ id: UUID) {
@@ -508,20 +539,26 @@ final class Workspace: ObservableObject {
     /// Takes the folder away; its parts stay where they are in the list.
     func removeFolder(_ id: UUID) {
         guard busyMessage == nil, interactionStart == nil else { return }
-        changeWithFolders { _, folders in folders.removeAll { $0.id == id } }
+        changeList { objects, folders, order in
+            let parts = objects.filter { $0.folder == id }.map(\.id)
+            let index = order.firstIndex(of: id) ?? order.count
+            folders.removeAll { $0.id == id }
+            for i in objects.indices where objects[i].folder == id { objects[i].folder = nil }
+            order.removeAll { $0 == id }; order.insert(contentsOf: parts, at: min(index, order.count))
+        }
     }
     private func refreshUndo() { canUndo = !undoStates.isEmpty; canRedo = !redoStates.isEmpty }
     func undo() {
         endVisibilityPaint()
         guard busyMessage == nil, let previous = undoStates.popLast() else { return }
-        redoStates.append(historyState); objects = previous.objects; material = previous.material; folders = previous.folders
+        redoStates.append(historyState); objects = previous.objects; material = previous.material; folders = previous.folders; listOrder = previous.order
         isDirty = true; refreshUndo()
         pruneSelection()
     }
     func redo() {
         endVisibilityPaint()
         guard busyMessage == nil, let next = redoStates.popLast() else { return }
-        undoStates.append(historyState); objects = next.objects; material = next.material; folders = next.folders
+        undoStates.append(historyState); objects = next.objects; material = next.material; folders = next.folders; listOrder = next.order
         isDirty = true; refreshUndo()
         pruneSelection()
     }
@@ -803,42 +840,47 @@ final class Workspace: ObservableObject {
             return copies.isEmpty ? nil : copies
         } catch { errorMessage = error.localizedDescription; return nil }
     }
-    /// Objects list drag: puts the parts at `index` (a place in the list as it is now, 0 to the count), in their list
-    /// order and in `folder` (nil: in no folder), or with `copying` (Option held) puts copies there instead, placed like
-    /// Duplicate. Dragging a whole folder (`wholeFolder`) keeps it a folder; copying one makes a new folder. One undo step.
-    func moveInList(_ ids: [UUID], to index: Int, folder: UUID?, copying: Bool, wholeFolder: UUID? = nil) {
-        guard busyMessage == nil, interactionStart == nil, !ids.isEmpty else { return }
-        let moving = Set(ids), index = min(max(index, 0), objects.count)
+    /// Objects list drag: puts the parts at `place`, in their list order, or with `copying` (Option held) puts copies
+    /// there instead, placed like Duplicate. Dragging a whole folder (`wholeFolder`) moves it; copying one makes a new
+    /// folder. One undo step.
+    func moveInList(_ ids: [UUID], to place: ObjectList.Place, copying: Bool, wholeFolder: UUID? = nil) {
+        guard busyMessage == nil, interactionStart == nil, !ids.isEmpty || wholeFolder != nil else { return }
+        let before: UUID? = { if case .top(let item) = place { return item }; return nil }()
+        if let wholeFolder, let folder = folders.first(where: { $0.id == wholeFolder }) {
+            if copying {
+                let copies = ids.isEmpty ? [] : self.copies(of: Set(ids))
+                guard let copies else { return }
+                var copy = ObjectFolder(name: folder.name + " copy"); copy.isCollapsed = folder.isCollapsed
+                changeList { objects, folders, order in
+                    ObjectList.placeFolder(copy, contents: copies, before: before, &objects, &folders, &order)
+                }
+                selectFolders([copy.id])
+            } else {
+                changeList { objects, folders, order in ObjectList.placeFolder(folder, before: before, &objects, &folders, &order) }
+            }
+            return
+        }
         if copying {
-            guard var copies = copies(of: moving) else { return }
-            var newFolder: ObjectFolder?
-            if let wholeFolder, let original = folders.first(where: { $0.id == wholeFolder }) {
-                newFolder = ObjectFolder(name: original.name + " copy")
-            }
-            for i in copies.indices { copies[i].folder = newFolder?.id ?? folder }
-            changeWithFolders { objects, folders in
-                if let newFolder { folders.append(newFolder) }
-                objects.insert(contentsOf: copies, at: index)
-            }
+            guard let copies = copies(of: Set(ids)) else { return }
+            changeList { objects, folders, order in ObjectList.insert(copies, at: place, &objects, &folders, &order) }
             selection = Set(copies.map(\.id))
         } else {
-            let before = objects.prefix(index).filter { moving.contains($0.id) }.count
-            var next = objects.filter { !moving.contains($0.id) }
-            var block = objects.filter { moving.contains($0.id) }
-            for i in block.indices { block[i].folder = wholeFolder ?? folder }
-            next.insert(contentsOf: block, at: index - before)
-            guard next.map(\.id) != objects.map(\.id) || zip(next, objects).contains(where: { $0.folder != $1.folder }) else { return }
-            change { $0 = next }
+            changeList { objects, folders, order in ObjectList.move(ids, to: place, &objects, &folders, &order) }
         }
     }
     func deleteFromKeyboard() {
         guard !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
         deleteSelection()
     }
+    /// Deletes the selected parts, and any picked folders along with them. A folder whose parts are deleted stays.
     func deleteSelection() {
-        guard busyMessage == nil, !selection.isEmpty, interactionStart == nil else { return }
-        let ids = selection
-        change { $0.removeAll { ids.contains($0.id) } }; selection = objects.last.map { [$0.id] } ?? []
+        guard busyMessage == nil, !selection.isEmpty || !selectedFolders.isEmpty, interactionStart == nil else { return }
+        let ids = selection, pickedFolders = selectedFolders
+        changeList { objects, folders, _ in
+            objects.removeAll { ids.contains($0.id) || $0.folder.map(pickedFolders.contains) == true }
+            folders.removeAll { pickedFolders.contains($0.id) }
+        }
+        selection = objects.last.map { [$0.id] } ?? []
     }
     func frameSelection() {
         if let bounds = selectionBounds { cameraCommand = .init(action: .frame(bounds)) }
@@ -1069,7 +1111,7 @@ final class Workspace: ObservableObject {
             guard panel.runModal() == .OK else { return }; destination = panel.url
         }
         guard let destination else { return }
-        let snapshot = Project(objects: objects, material: material, folders: folders)
+        let snapshot = Project(objects: objects, material: material, folders: folders, order: listOrder)
         let thumbnailSupports = supportMeshes, thumbnailLift = supportPreviewLift, thumbnailObjects = SupportScene.displayObjects(snapshot.objects, defaults: nil)
         busyMessage = "Saving project…"
         job = Task {
@@ -1177,7 +1219,7 @@ final class Workspace: ObservableObject {
         guard isDirty, !objects.isEmpty, objects.allSatisfy({ $0.supports?.settings.isValid != false }) else { return }
         guard !recoveryWriting else { recoveryPending = true; return }
         recoveryWriting = true
-        let snapshot = Project(objects: objects, material: material, folders: folders), url = Self.recoveryURL
+        let snapshot = Project(objects: objects, material: material, folders: folders, order: listOrder), url = Self.recoveryURL
         Task {
             try? await Task.detached(priority: .utility) {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1208,7 +1250,7 @@ final class Workspace: ObservableObject {
         job = Task {
             do {
                 let project = try await Task.detached(priority: .userInitiated) { try Project.read(Data(contentsOf: url)) }.value
-                objects = project.objects; material = project.material; folders = project.folders
+                objects = project.objects; material = project.material; folders = project.folders; listOrder = project.order
                 selection = objects.first.map { [$0.id] } ?? []; projectURL = nil
                 undoStates.removeAll(); redoStates.removeAll(); refreshUndo(); busyMessage = nil; isDirty = true
                 cameraCommand = .init(action: .home)
@@ -1298,7 +1340,7 @@ final class Workspace: ObservableObject {
         installingProject = true
         supportCache = SupportPreviewCache(); supportMeshes = []; supportMessage = nil
         inspections = [:]; inspectionMessages = [:]; inspectedIDs = []
-        objects = project.objects; material = project.material; folders = project.folders
+        objects = project.objects; material = project.material; folders = project.folders; listOrder = project.order
         showExternalPrint = false; transformPanel = nil
         selection = objects.first(where: \.isVisible).map { [$0.id] } ?? []
         projectURL = url; isDirty = false

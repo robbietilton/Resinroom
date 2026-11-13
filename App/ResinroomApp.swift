@@ -603,10 +603,10 @@ struct ResinroomApp: App {
             }
             CommandGroup(after: .pasteboard) {
                 Button("Delete Selected",action:workspace.deleteFromKeyboard).configuredShortcut(.deleteSelection)
-                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
+                    .disabled((workspace.selection.isEmpty && workspace.selectedFolders.isEmpty) || workspace.busyMessage != nil)
                 Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).configuredShortcut(.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
-                Button("New Folder from Selection",action: workspace.newFolder).configuredShortcut(.newFolder)
+                Button("New Folder",action: workspace.newFolder).configuredShortcut(.newFolder)
                     .disabled(!workspace.canMakeFolder || workspace.busyMessage != nil)
             }
             CommandMenu("Viewport") {

@@ -21,7 +21,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .cycleTool: "Cycle transform tools"; case .frame: "Focus selected objects"
         case .cameraFront: "Front view"; case .cameraRight: "Right view"; case .cameraTop: "Top view"; case .projection: "Perspective / orthographic"
         case .xray: "Toggle X-Ray"
-        case .duplicate: "Duplicate selected"; case .newFolder: "New folder from selection"; case .deleteSelection: "Delete selected"; case .previousLayer: "Layer down"; case .nextLayer: "Layer up"
+        case .duplicate: "Duplicate selected"; case .newFolder: "New folder"; case .deleteSelection: "Delete selected"; case .previousLayer: "Layer down"; case .nextLayer: "Layer up"
         case .previousIssue: "Issue below"; case .nextIssue: "Issue above"; case .toggleIssueMarks: "Show / hide issue marks"
         case .newProject: "New project"; case .importModel: "Import model"; case .openProject: "Open project"; case .saveProject: "Save project"; case .saveAs: "Save project as"
         case .exportPrint: "Export print file"; case .openPrint: "Open print file"; case .undo: "Undo"; case .redo: "Redo"

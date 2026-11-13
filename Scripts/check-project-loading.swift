@@ -38,7 +38,7 @@ struct CameraCommand { enum Action { case home }; let action:Action }
     var objects:[SceneObject] = [] { didSet { scheduleSupportPlan(); scheduleInspections() } }
     var material:MaterialProfile? { didSet { scheduleSupportPlan() } }
     var selection:Set<UUID> = []
-    var folders:[ObjectFolder] = []
+    var folders:[ObjectFolder] = [],listOrder:[UUID] = []
     var busyMessage:String?,pendingImport:URL?,errorMessage:String?,transformPanel:Int? = 1
     var importUnitDialogActive = false,importQueue:[URL] = [],interactionStart:Int?
     var isDirty = true,projectURL:URL?,showExternalPrint = true
