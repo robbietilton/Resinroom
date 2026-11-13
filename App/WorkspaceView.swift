@@ -2071,7 +2071,11 @@ private struct TransformToolbarInputs: View {
             }
             .accessibilityLabel("Live \(tool.rawValue) transform")
         } else if let object = workspace.selected {
-            TransformBar(object: object, tool: tool, apply: workspace.apply, insetAxisMarkers: true)
+            TransformBar(object: object, tool: tool, apply: workspace.apply,
+                         drag: TransformBar.Drag(begin: workspace.beginInteraction,
+                                                 preview: { workspace.preview($0, restOnPlate: $1) },
+                                                 end: workspace.endInteraction),
+                         insetAxisMarkers: true)
                 .id(object.id)
         } else {
             Text("\(workspace.selectedObjects.count) parts selected")
@@ -2110,6 +2114,14 @@ struct TransformBar: View {
     let object: SceneObject
     let tool: TransformTool
     let apply: (Transform) -> Void
+    /// Dragging a field: a live change recorded as one undo step, like dragging the gizmo.
+    struct Drag {
+        var begin: () -> Void
+        /// The part's new transform, and whether it should rest on the plate as it goes (turning and resizing).
+        var preview: ([UUID: Transform], Bool) -> Void
+        var end: () -> Void
+    }
+    var drag: Drag?
     var insetAxisMarkers = false
     var body: some View {
         HStack(spacing: 8) {
@@ -2117,23 +2129,24 @@ struct TransformBar: View {
             case .select, .move, .supports, .holes:
                 // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
                 let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters, shown = object.placement * unit.perMillimeter
-                vector(shown,unit:unit.rawValue) { next in
+                vector(shown,unit:unit.rawValue,perPoint:unit == .inches ? 0.005 : 0.1) { next in
                     var placement = object.placement
                     for axis in 0..<3 where next[axis] != shown[axis] { placement[axis] = next[axis] / unit.perMillimeter }
-                    apply(object.transform(placedAt:placement))
+                    return object.transform(placedAt:placement)
                 }
             case .rotate:
-                vector(object.transform.rotation,unit:"°") { apply(object.transform(rotatedTo:$0)) }
+                vector(object.transform.rotation,unit:"°",perPoint:0.5) { object.transform(rotatedTo:$0) }
             case .scale:
                 HStack(spacing:8) {
                     ForEach(0..<3) { axis in
                         HStack(spacing:6) {
                             if !insetAxisMarkers { axisLabel(axis) }
-                            field(object.transform.worldAxisScale[axis]*100,axis:axis,unit:insetAxisMarkers ? "%" : nil) { value in
+                            field(object.transform.worldAxisScale[axis]*100,axis:axis,unit:insetAxisMarkers ? "%" : nil,
+                                  perPoint:0.5,smallest:0.01) { value in
                                 let current = object.transform.worldAxisScale[axis]
                                 var factors = SIMD3<Float>(repeating:1)
                                 factors[axis] = value/100/current
-                                apply(object.transform.scaled(by:factors,about:object.worldBounds.center))
+                                return object.transform.scaled(by:factors,about:object.worldBounds.center)
                             }
                         }
                     }
@@ -2142,13 +2155,14 @@ struct TransformBar: View {
             }
         }
     }
-    private func vector(_ current: SIMD3<Float>, unit: String, commit: @escaping (SIMD3<Float>) -> Void) -> some View {
+    private func vector(_ current: SIMD3<Float>, unit: String, perPoint: Float,
+                        transform: @escaping (SIMD3<Float>) -> Transform) -> some View {
         HStack(spacing: 8) {
             ForEach(0..<3) { axis in
                 HStack(spacing: 6) {
                     if !insetAxisMarkers { axisLabel(axis) }
-                    field(current[axis],axis:axis,unit:insetAxisMarkers ? unit : nil) { value in
-                        var next = current; next[axis] = value; commit(next)
+                    field(current[axis],axis:axis,unit:insetAxisMarkers ? unit : nil,perPoint:perPoint) { value in
+                        var next = current; next[axis] = value; return transform(next)
                     }
                 }
             }
@@ -2160,11 +2174,17 @@ struct TransformBar: View {
             .foregroundStyle([Color.red,.green,.blue][axis])
             .fixedSize().frame(width: 12 + interfaceSize.extra).layoutPriority(1)
     }
-    private func field(_ value: Float,axis: Int,unit: String?,commit: @escaping (Float) -> Void) -> some View {
-        HStack(spacing:3) {
-            CommitTransformField(value: value, commit: commit, focusChanged: { focused in
+    /// `perPoint`: how much a one-point drag changes the value (a tenth of that with Shift held).
+    private func field(_ value: Float,axis: Int,unit: String?,perPoint: Float,smallest: Float = -.infinity,
+                       transform: @escaping (Float) -> Transform) -> some View {
+        let id = object.id, rests = tool == .rotate || tool == .scale
+        return HStack(spacing:3) {
+            CommitTransformField(value: value, commit: { apply(transform($0)) }, focusChanged: { focused in
                 if focused { focusedAxis = axis }
                 else if focusedAxis == axis { focusedAxis = nil }
+            }, scrub: drag.map { drag in
+                CommitTransformField.Scrub(perPoint: perPoint, smallest: smallest, begin: drag.begin,
+                                           change: { drag.preview([id: transform($0)], rests) }, end: drag.end)
             })
             if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
         }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
@@ -2183,10 +2203,17 @@ private struct CommitTransformField: NSViewRepresentable {
     var value: Float
     let commit: (Float) -> Void
     var focusChanged: (Bool) -> Void = { _ in }
+    /// Dragging left or right changes the value, like the other number fields; a click without dragging types.
+    struct Scrub {
+        var perPoint: Float, smallest: Float
+        var begin: () -> Void, change: (Float) -> Void, end: () -> Void
+    }
+    var scrub: Scrub?
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
         let field = Editor()
         field.didFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focusChanged(true) }
+        field.scrubbing = { [weak coordinator = context.coordinator] phase, distance, fine in coordinator?.scrubbed(phase, distance, fine) }
         field.isBezeled = false; field.drawsBackground = false
         field.font = .systemFont(ofSize: fontSize)
         field.textColor = AppTheme.fieldTextColor; field.focusRingType = .none
@@ -2210,8 +2237,11 @@ private struct CommitTransformField: NSViewRepresentable {
         }
     }
     /// Report focus even when the user has clicked or tabbed in without typing yet.
+    enum ScrubPhase { case begin, change, end }
     private final class Editor: NSTextField {
         var didFocus: (() -> Void)?
+        /// Set while the field can be dragged: the phase, points moved since the press, and whether Shift is held.
+        var scrubbing: ((ScrubPhase, CGFloat, Bool) -> Void)?
 
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
@@ -2219,9 +2249,31 @@ private struct CommitTransformField: NSViewRepresentable {
             return accepted
         }
 
+        override func resetCursorRects() {
+            if scrubbing != nil, currentEditor() == nil { addCursorRect(bounds, cursor: .resizeLeftRight) }
+            else { super.resetCursorRects() }
+        }
+
         override func mouseDown(with event: NSEvent) {
-            super.mouseDown(with: event)
-            reportFocus()
+            // Not typing yet: a drag of 3 points or more changes the value; a plain click starts typing.
+            guard let scrubbing, currentEditor() == nil, let window else {
+                super.mouseDown(with: event); reportFocus(); return
+            }
+            let start = event.locationInWindow
+            var dragging = false
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                if next.type == .leftMouseUp { break }
+                let distance = next.locationInWindow.x - start.x
+                if !dragging, abs(distance) >= 3 { dragging = true; scrubbing(.begin, 0, false) }
+                if dragging { scrubbing(.change, distance, next.modifierFlags.contains(.shift)) }
+            }
+            if dragging { scrubbing(.end, 0, false) }
+            else { window.makeFirstResponder(self) }
+        }
+
+        override func textDidEndEditing(_ notification: Notification) {
+            super.textDidEndEditing(notification)
+            window?.invalidateCursorRects(for: self)
         }
 
         private func reportFocus() {
@@ -2236,7 +2288,22 @@ private struct CommitTransformField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: CommitTransformField
         var dirty = false
+        /// The value when a drag began; each step is worked out from it, so rounding doesn't add up.
+        private var scrubStart: Float?
         init(_ parent: CommitTransformField) { self.parent = parent }
+        func scrubbed(_ phase: ScrubPhase, _ distance: CGFloat, _ fine: Bool) {
+            guard let scrub = parent.scrub else { return }
+            switch phase {
+            case .begin: scrubStart = parent.value; scrub.begin()
+            case .change:
+                guard let start = scrubStart else { return }
+                let step = scrub.perPoint * (fine ? 0.1 : 1)
+                // Lands on whole steps, so the field shows tidy numbers.
+                let next = max(scrub.smallest, ((start + Float(distance) * step) / step).rounded() * step)
+                scrub.change(next)
+            case .end: scrubStart = nil; scrub.end()
+            }
+        }
         func controlTextDidChange(_ notification: Notification) { dirty = true }
         func finish(_ field: NSTextField) {
             guard dirty else { return }
