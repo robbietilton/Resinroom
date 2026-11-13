@@ -4,14 +4,19 @@ import simd
 import ResinroomCore
 import UniformTypeIdentifiers
 
-/// How supports show while editing them: as they are, faint so the part shows through, or just a dot where each
-/// touches the part, so nothing stands between you and the surface.
+/// How supports show while editing them: as they are, faint so the part shows through, faint with a dot where each
+/// touches the part, or just the dots, so nothing stands between you and the surface.
 enum SupportEditView: String, CaseIterable, Identifiable {
-    case solid, seeThrough, dots
+    case solid, seeThrough, seeThroughDots, dots
     static let key = "supportEditView"
     var id: String { rawValue }
-    var title: String { switch self { case .solid: "Solid"; case .seeThrough: "See-through"; case .dots: "Dots" } }
-    var symbol: String { switch self { case .solid: "cylinder.fill"; case .seeThrough: "cylinder"; case .dots: "circle.grid.2x2.fill" } }
+    var title: String {
+        switch self { case .solid: "Solid"; case .seeThrough: "See-through"; case .seeThroughDots: "See-through with dots"; case .dots: "Dots" }
+    }
+    var symbol: String {
+        switch self { case .solid: "cylinder.fill"; case .seeThrough, .seeThroughDots: "cylinder"; case .dots: "circle.grid.2x2.fill" }
+    }
+    var showsDots: Bool { self == .dots || self == .seeThroughDots }
 }
 
 @MainActor

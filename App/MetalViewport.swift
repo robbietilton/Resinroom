@@ -71,7 +71,7 @@ struct MetalViewport: NSViewRepresentable {
         // Editing supports: how they show, and for Dots, where each touches the part.
         let supportView = workspace.tool == .supports ? workspace.supportEditView : .seeThrough
         view.renderer?.supportView = supportView
-        view.renderer?.supportDots = supportView == .dots && workspace.showSupports ? workspace.supportPlacements.flatMap { placed in
+        view.renderer?.supportDots = supportView.showsDots && workspace.showSupports ? workspace.supportPlacements.flatMap { placed in
             placed.plan.pillars.map { placed.display.apply(SIMD3<Float>($0.contactPoint - SIMD3(0, 0, placed.plan.lift))) }
         } : []
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
@@ -2196,13 +2196,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: points.count)
             }
         }
-        if ghostSupports && supportView == .dots {
-            drawSupportDots()
-        } else if ghostSupports {
+        if ghostSupports && supportView != .dots {
             encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(selectionDepth)
             encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
             drawSupports(color: SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
         }
+        if ghostSupports && supportView.showsDots { drawSupportDots() }
         if plateOpacity<1 { drawPlate(opacity:plateOpacity) }
         if showOutline {
             encoder.endEncoding()

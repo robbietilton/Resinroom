@@ -2250,7 +2250,11 @@ private struct SupportToolPanel: View {
         HStack(spacing:2) {
             ForEach(SupportEditView.allCases) { view in
                 Button { workspace.supportEditView = view } label: {
+                    // See-through with dots: the see-through cylinder with a dot at its top.
                     Image(systemName:view.symbol).interfaceFont(13)
+                        .overlay(alignment: .top) {
+                            if view == .seeThroughDots { Circle().frame(width: 5, height: 5).offset(y: -3) }
+                        }
                 }.buttonStyle(TrackSegmentStyle(selected:workspace.supportEditView == view))
                     .help(view.title)
                     .accessibilityLabel(view.title)
