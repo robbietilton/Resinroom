@@ -1868,11 +1868,29 @@ private struct PartStepsView: View {
 /// when there is. Cancel brings back what was cleared.
 private struct ClearButton: View {
     let label: String
+    /// Beside a small label: just the glyph at the label's size, grey, red on hover.
+    var compact = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
     var body: some View {
         let hot = hovering && isEnabled
+        if compact {
+            Button(action: action) {
+                ResetGlyph().frame(width: 11, height: 11).frame(width: 18, height: 16)
+                    .foregroundStyle(hot ? AppTheme.destructiveHover : AppTheme.secondaryLabel)
+                    .opacity(isEnabled ? 1 : 0.35)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help(label)
+            .accessibilityLabel(label)
+        } else {
+            full(hot: hot)
+        }
+    }
+    private func full(hot: Bool) -> some View {
         Button(action: action) {
             ResetGlyph()
                 .frame(width: 14, height: 14)
@@ -1890,6 +1908,25 @@ private struct ClearButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
+    }
+}
+/// A row of choices on one track, the chosen one raised (like the Interface size control in Settings).
+private struct SegmentTrack: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(2).background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}
+private struct TrackSegmentStyle: ButtonStyle {
+    let selected: Bool
+    @State private var hovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(selected ? AppTheme.label : AppTheme.secondaryLabel)
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .background(selected ? AppTheme.controlSelection : hovering || configuration.isPressed ? AppTheme.controlPressed : .clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
     }
 }
 
@@ -2198,7 +2235,7 @@ private struct SupportToolPanel: View {
                     SectionLabel("Tools")
                     Spacer()
                     if part.supports?.enabled != false {
-                        ClearButton(label: "Clear custom edits", action: workspace.clearSupportEdits)
+                        ClearButton(label: "Clear custom edits", compact: true, action: workspace.clearSupportEdits)
                             .disabled(part.supports?.edits.isEmpty ?? true)
                     }
                 }
@@ -2219,29 +2256,28 @@ private struct SupportToolPanel: View {
         }
     }
     private var actions: some View {
-        HStack(spacing:6) {
+        HStack(spacing:2) {
             ForEach(SupportAction.allCases) { action in
                 Button { workspace.supportAction = action } label: {
-                    SupportActionIcon(action:action).frame(maxWidth:.infinity,minHeight:30).contentShape(Rectangle())
-                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.supportAction == action))
+                    SupportActionIcon(action:action)
+                }.buttonStyle(TrackSegmentStyle(selected:workspace.supportAction == action))
                     .help(action.rawValue)
                     .accessibilityLabel(action.rawValue)
                     .accessibilityAddTraits(workspace.supportAction == action ? .isSelected : [])
             }
-        }
+        }.modifier(SegmentTrack())
     }
     private var views: some View {
-        HStack(spacing:6) {
+        HStack(spacing:2) {
             ForEach(SupportEditView.allCases) { view in
                 Button { workspace.supportEditView = view } label: {
                     Image(systemName:view.symbol).interfaceFont(13)
-                        .frame(maxWidth:.infinity,minHeight:30).contentShape(Rectangle())
-                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.supportEditView == view))
+                }.buttonStyle(TrackSegmentStyle(selected:workspace.supportEditView == view))
                     .help(view.title)
                     .accessibilityLabel(view.title)
                     .accessibilityAddTraits(workspace.supportEditView == view ? .isSelected : [])
             }
-        }
+        }.modifier(SegmentTrack())
     }
     private var confirmation: some View { EditToolConfirmation(workspace:workspace) }
     private var brush: some View {
