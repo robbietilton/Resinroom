@@ -66,7 +66,7 @@ func mayaTile(_ c: CGContext) {
     c.addPath(front); c.fillPath(); c.addPath(back); c.fillPath()
 }
 let mayaSpace = CGRect(x: 0, y: 0, width: 24, height: 24)
-try render("Fusion", space: mayaSpace) { c in mayaTile(c); cut(c, "F", x: 12, y: 13.13, size: 13); cut(c, "360", x: 12.85, y: 22.71, size: 4.9) }
+try render("Fusion", space: mayaSpace) { c in mayaTile(c); cut(c, "F", x: 12, y: 13.13, size: 13) }
 try render("Alias", space: mayaSpace) { c in mayaTile(c); cut(c, "A", x: 12, y: 13.13, size: 13) }
 try render("3dsMax", space: mayaSpace) { c in
     mayaTile(c); cut(c, "3ds", x: 12, y: 11.9, size: 7.6); cut(c, "MAX", x: 12.85, y: 22.71, size: 4.9) // Centred in the band (17.875 to 24), like Maya's AYA
