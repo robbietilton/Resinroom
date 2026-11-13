@@ -195,9 +195,10 @@ final class Workspace: ObservableObject {
         guard !name.isEmpty, busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].name != name else { return }
         change { objects in objects[i].name = name }
     }
+    /// A part's own eye. In a hidden folder it stays hidden until the folder shows again.
     func setVisible(_ visible: Bool, _ id: UUID) {
-        guard busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].isVisible != visible else { return }
-        change { objects in objects[i].isVisible = visible }
+        guard busyMessage == nil, let i = objects.firstIndex(where: { $0.id == id }), objects[i].ownVisible != visible else { return }
+        change { objects in objects[i].ownVisible = visible }
     }
     func setEditedSupportsEnabled(_ enabled: Bool) {
         guard busyMessage == nil, interactionStart == nil, !selection.isEmpty else { return }
@@ -439,20 +440,20 @@ final class Workspace: ObservableObject {
     func beginVisibilityPaint(_ id: UUID) -> Bool {
         guard busyMessage == nil,interactionStart == nil,visibilityStart == nil,
               let object = objects.first(where:{ $0.id == id }) else { return false }
-        visibilityStart = historyState; visibilityStroke = VisibilityStroke(startingVisible:object.isVisible)
+        visibilityStart = historyState; visibilityStroke = VisibilityStroke(startingVisible:object.ownVisible)
         paintVisibility(id)
         return true
     }
     func paintVisibility(_ id: UUID) {
         guard visibilityStroke?.visit(id) == true,let visible = visibilityStroke?.visible,
-              let index = objects.firstIndex(where:{ $0.id == id }),objects[index].isVisible != visible else { return }
-        objects[index].isVisible = visible
-        if !visible { selection.remove(id) }
+              let index = objects.firstIndex(where:{ $0.id == id }),objects[index].ownVisible != visible else { return }
+        objects[index].ownVisible = visible
+        if !objects[index].isVisible { selection.remove(id) }
     }
     func endVisibilityPaint() {
         guard let start = visibilityStart else { return }
         visibilityStart = nil; visibilityStroke = nil
-        guard zip(start.objects,objects).contains(where:{ $0.isVisible != $1.isVisible }) else { return }
+        guard zip(start.objects,objects).contains(where:{ $0.ownVisible != $1.ownVisible }) else { return }
         undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
         redoStates.removeAll(); isDirty = true; refreshUndo()
     }
@@ -529,11 +530,11 @@ final class Workspace: ObservableObject {
         guard let i = folders.firstIndex(where: { $0.id == id }) else { return }
         folders[i].isCollapsed.toggle(); isDirty = true
     }
-    /// The folder's eye: hides all its parts when any shows, otherwise shows them all.
+    /// The folder's eye. Its parts keep their own eyes: showing the folder again shows just the ones that were showing.
     func toggleFolderVisible(_ id: UUID) {
-        guard busyMessage == nil, interactionStart == nil else { return }
-        let show = !objects.contains { $0.folder == id && $0.isVisible }
-        change { objects in for i in objects.indices where objects[i].folder == id { objects[i].isVisible = show } }
+        guard busyMessage == nil, interactionStart == nil, let i = folders.firstIndex(where: { $0.id == id }) else { return }
+        let show = !folders[i].isVisible
+        changeList { _, folders, _ in folders[i].isVisible = show }
         if !show { selection.subtract(objects.filter { $0.folder == id }.map(\.id)) }
     }
     /// Takes the folder away; its parts stay where they are in the list.

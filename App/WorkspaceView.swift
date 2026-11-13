@@ -1342,7 +1342,7 @@ struct WorkspaceView: View {
     private func folderRow(_ folder: ObjectFolder, members: [SceneObject]) -> some View {
         let ids = members.map(\.id)
         let selected = workspace.selectedFolders.contains(folder.id)
-        let visible = members.isEmpty || members.contains(where: \.isVisible)
+        let visible = folder.isVisible
         return HStack(spacing: 6) {
             Button { workspace.toggleFolderVisible(folder.id) } label: {
                 Image(systemName: visible ? "eye" : "eye.slash").interfaceFont(12)
@@ -3186,9 +3186,9 @@ private struct ObjectVisibilityEye: NSViewRepresentable {
     let object: SceneObject
     func makeNSView(context: Context) -> VisibilityEyeControl { VisibilityEyeControl(frame:.zero) }
     func updateNSView(_ control: VisibilityEyeControl,context: Context) {
-        control.workspace = workspace; control.objectID = object.id; control.objectVisible = object.isVisible
+        control.workspace = workspace; control.objectID = object.id; control.objectVisible = object.ownVisible
         control.isEnabled = workspace.busyMessage == nil && !workspace.instantTransformActive
-        control.setAccessibilityLabel("\(object.isVisible ? "Hide" : "Show") \(object.name)")
+        control.setAccessibilityLabel("\(object.ownVisible ? "Hide" : "Show") \(object.name)")
         control.needsDisplay = true
     }
 }

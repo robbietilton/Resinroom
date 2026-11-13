@@ -8,7 +8,17 @@ public struct ObjectFolder: Codable, Sendable, Identifiable, Equatable {
     public var name: String
     /// Shown as a single line, its parts tucked away.
     public var isCollapsed = false
+    /// The folder's own eye. Hidden, it hides all its parts; shown, each part shows or not by its own eye.
+    public var isVisible = true
     public init(name: String) { self.name = name }
+    enum CodingKeys: String, CodingKey { case id, name, isCollapsed, isVisible }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        isCollapsed = try values.decodeIfPresent(Bool.self, forKey: .isCollapsed) ?? false
+        isVisible = try values.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
+    }
 
     /// "Folder 1", "Folder 2"…: the lowest number not already used.
     public static func nextName(_ folders: [ObjectFolder]) -> String {
@@ -33,8 +43,11 @@ public enum ObjectList {
     public static func tidy(_ objects: inout [SceneObject], _ folders: inout [ObjectFolder], _ order: inout [UUID]) {
         var seenFolders = Set<UUID>()
         folders.removeAll { !seenFolders.insert($0.id).inserted }
-        let folderIDs = seenFolders
-        for i in objects.indices where objects[i].folder.map({ !folderIDs.contains($0) }) == true { objects[i].folder = nil }
+        let folderIDs = seenFolders, hidden = Set(folders.filter { !$0.isVisible }.map(\.id))
+        for i in objects.indices {
+            if objects[i].folder.map({ !folderIDs.contains($0) }) == true { objects[i].folder = nil }
+            objects[i].hiddenByFolder = objects[i].folder.map(hidden.contains) ?? false
+        }
         let topLevel = folderIDs.union(objects.filter { $0.folder == nil }.map(\.id))
         var seen = Set<UUID>()
         order = order.filter { topLevel.contains($0) && seen.insert($0).inserted }

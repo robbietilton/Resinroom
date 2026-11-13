@@ -59,6 +59,28 @@ final class ObjectFolderTests: XCTestCase {
         XCTAssertEqual(loaded.order, [empty.id, objects[1].id, folder.id])
         XCTAssertEqual(names(loaded.objects), ["2", "1"])
     }
+    /// Like a layer group: hiding the folder hides its parts without touching their own eyes, so showing it again
+    /// shows only the ones that were showing; hiding every part leaves the folder's own eye alone.
+    func testFolderEyeKeepsEachPartsOwnVisibility() {
+        var folder = ObjectFolder(name: "A")
+        var objects = [part("1", folder.id), part("2", folder.id), part("3", folder.id), part("4", folder.id)]
+        for i in 1...3 { objects[i].ownVisible = false }
+        var folders = [folder], order: [UUID] = []
+        ObjectList.tidy(&objects, &folders, &order)
+        XCTAssertEqual(objects.map(\.isVisible), [true, false, false, false])
+        folders[0].isVisible = false
+        ObjectList.tidy(&objects, &folders, &order)
+        XCTAssertEqual(objects.map(\.isVisible), [false, false, false, false])
+        XCTAssertEqual(objects.map(\.ownVisible), [true, false, false, false])
+        folders[0].isVisible = true
+        ObjectList.tidy(&objects, &folders, &order)
+        XCTAssertEqual(objects.map(\.isVisible), [true, false, false, false])
+        objects[0].ownVisible = false
+        ObjectList.tidy(&objects, &folders, &order)
+        XCTAssertTrue(folders[0].isVisible)
+        folder = folders[0]
+        XCTAssertTrue(folder.isVisible)
+    }
     func testNextNameSkipsUsedNumbers() {
         XCTAssertEqual(ObjectFolder.nextName([]), "Folder 1")
         XCTAssertEqual(ObjectFolder.nextName([ObjectFolder(name: "Folder 1"), ObjectFolder(name: "Folder 3")]), "Folder 2")

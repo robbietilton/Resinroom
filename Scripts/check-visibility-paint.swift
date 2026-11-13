@@ -5,7 +5,7 @@ let start = source.range(of:"    private var visibilityStart:")!.lowerBound
 let end = source.range(of:"    private func mergeVisible",range:start..<source.endIndex)!.lowerBound
 let stroke = try String(contentsOfFile:"Sources/ResinroomCore/VisibilityStroke.swift",encoding:.utf8)
 let adapters = #"""
-struct Object { var id = UUID(); var isVisible:Bool }
+struct Object { var id = UUID(); var isVisible:Bool; var ownVisible:Bool { get { isVisible } set { isVisible = newValue } } }
 struct HistoryState { var objects:[Object] }
 class Work { func cancel() {} }
 class Harness {

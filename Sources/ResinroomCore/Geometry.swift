@@ -203,7 +203,17 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public var name: String
     public let mesh: Mesh
     public var transform: Transform
-    public var isVisible = true
+    /// Whether it's shown, printed and supported: its own eye and its folder's eye both on. Setting it sets the part's
+    /// own eye; a hidden folder hides the part without changing that, so showing the folder again brings back exactly
+    /// the parts that were showing.
+    public var isVisible: Bool {
+        get { ownVisible && !hiddenByFolder }
+        set { ownVisible = newValue }
+    }
+    /// The part's own eye (saved as "isVisible").
+    public var ownVisible = true
+    /// Its folder is hidden. Kept up to date by `ObjectList.tidy`; never saved.
+    public var hiddenByFolder = false
     /// This object's own support settings. The app gives every object a value; nil is for core callers
     /// that pass shared settings instead.
     public var supports: ObjectSupports?
@@ -221,13 +231,20 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         self.name = name; self.mesh = mesh; self.transform = transform
     }
     enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supports,adjustments,folder }
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id); try values.encode(name, forKey: .name); try values.encode(mesh, forKey: .mesh)
+        try values.encode(transform, forKey: .transform); try values.encode(ownVisible, forKey: .isVisible)
+        try values.encodeIfPresent(supports, forKey: .supports); try values.encode(adjustments, forKey: .adjustments)
+        try values.encodeIfPresent(folder, forKey: .folder)
+    }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy:CodingKeys.self)
         id = try values.decode(UUID.self,forKey:.id)
         name = try values.decode(String.self,forKey:.name)
         mesh = try values.decode(Mesh.self,forKey:.mesh)
         transform = try values.decode(Transform.self,forKey:.transform)
-        isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
+        ownVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
         supports = try values.decodeIfPresent(ObjectSupports.self,forKey:.supports)
         adjustments = try values.decodeIfPresent(PartAdjustments.self,forKey:.adjustments) ?? .init()
         folder = try values.decodeIfPresent(UUID.self,forKey:.folder)
