@@ -3,6 +3,7 @@ import ResinroomCore
 import UniformTypeIdentifiers
 
 struct WorkspaceView: View {
+    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue // Redraws lengths when it changes.
     @ObservedObject var workspace: Workspace
     @ObservedObject var printers: PrinterStore
     @ObservedObject var preview: PrintPreview
@@ -667,7 +668,7 @@ struct WorkspaceView: View {
                 row("Supports", workspace.showSupports ? quick.supports.map(millilitres) ?? "Calculating…" : "Off")
                 Divider().gridCellUnsizedAxes(.horizontal)
                 row("Layers", quick.layers.formatted())
-                row("Height", "\(quick.height.formatted(.number.precision(.fractionLength(1)))) mm")
+                row("Height", InterfaceUnit.current.format(Double(quick.height)))
                 row("Layer", "\(quick.thickness.formatted(.number.precision(.fractionLength(2...3)))) mm")
             } else {
                 Text("Calculating…").foregroundStyle(.secondary)
@@ -1120,9 +1121,11 @@ struct WorkspaceView: View {
     /// How many issues a part has: red if any is an error, amber otherwise. Hover lists them; each click goes to the
     /// next one, starting from the first.
     /// Width × depth × height as placed, in mm, compact for the row's right edge: "42×38×90".
+    /// Its size in the interface's units, with the unit: "40×20×12 mm" or "1.575×0.787×0.472 in".
     static func sizeText(_ object: SceneObject) -> String {
-        let size = object.worldBounds.size
-        return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(0...1))) }.joined(separator: "×")
+        let unit = InterfaceUnit.current, size = object.worldBounds.size * unit.perMillimeter
+        return [size.x, size.y, size.z].map { Double($0).formatted(.number.precision(.fractionLength(unit == .inches ? 0...3 : 0...1))) }
+            .joined(separator: "×") + " " + unit.rawValue
     }
     /// "Supports", or a dimmed "No supports" so an unsupported part stands out when scanning. Off the plate says so.
     static func supportsText(_ object: SceneObject) -> Text {
@@ -1150,7 +1153,7 @@ struct WorkspaceView: View {
                     }
                 }
                 // "Supports · 64×22×18 mm", the size dimmed; it's cut short at the end if the panel is narrow.
-                (Self.supportsText(object) + Text(" · " + Self.sizeText(object) + " mm").foregroundStyle(.tertiary))
+                (Self.supportsText(object) + Text(" · " + Self.sizeText(object)).foregroundStyle(.tertiary))
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading) // So the pill reaches the row's right edge.
@@ -2028,6 +2031,7 @@ private struct ResetGlyphPoint: Shape {
 
 private struct TransformToolbarInputs: View {
     @Environment(\.interfaceSize) private var interfaceSize
+    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue // Redraws when it changes.
     @ObservedObject var workspace: Workspace
     let tool: TransformTool
 
@@ -2037,7 +2041,7 @@ private struct TransformToolbarInputs: View {
                 if let value = workspace.transformReadout {
                     switch value {
                     case .move(let delta):
-                        ForEach(0..<3) { axis in readout(delta[axis], unit: "mm", axis: axis) }
+                        ForEach(0..<3) { axis in readout(delta[axis] * InterfaceUnit.current.perMillimeter, unit: InterfaceUnit.current.rawValue, axis: axis) }
                     case .rotate(let radians):
                         Text(workspace.transformConstraint).interfaceFont(11).foregroundStyle(.secondary)
                         readout(radians * 180 / .pi, unit: "°")
@@ -2085,6 +2089,7 @@ private struct AxisInputMarker: ViewModifier {
 }
 struct TransformBar: View {
     @Environment(\.interfaceSize) private var interfaceSize
+    @AppStorage(InterfaceUnit.key) private var unitRaw = InterfaceUnit.millimeters.rawValue
     @State private var focusedAxis: Int?
     let object: SceneObject
     let tool: TransformTool
@@ -2094,7 +2099,13 @@ struct TransformBar: View {
         HStack(spacing: 8) {
             switch tool {
             case .select, .move, .supports, .holes:
-                vector(object.placement,unit:"mm") { apply(object.transform(placedAt:$0)) }
+                // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
+                let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters, shown = object.placement * unit.perMillimeter
+                vector(shown,unit:unit.rawValue) { next in
+                    var placement = object.placement
+                    for axis in 0..<3 where next[axis] != shown[axis] { placement[axis] = next[axis] / unit.perMillimeter }
+                    apply(object.transform(placedAt:placement))
+                }
             case .rotate:
                 vector(object.transform.rotation,unit:"°") { apply(object.transform(rotatedTo:$0)) }
             case .scale:

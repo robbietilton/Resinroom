@@ -46,7 +46,7 @@ enum PlateChecks {
                 // Its top, supports included, is above what the printer can build.
                 let over = box.maximum.z - plate.z
                 let (title, advice): (String, String) = tooBig ? ("Too big for the plate", "Won't be sliced or printed. Scale it down to fit.")
-                    : over > 0.01 ? ("Too tall", "Exceeds build height by \(Double(over).formatted(.number.precision(.fractionLength(0...1)))) mm")
+                    : over > 0.01 ? ("Too tall", "Exceeds build height by \(InterfaceUnit.current.format(Double(over)))")
                     : ("Off the plate", "Won't be sliced or printed. Drag it back on.")
                 result.append(.init(id: "part-outside-\(object.id)", kind: .offPlate, title: title, advice: advice, isError: true, part: object.id))
             } else if let report = workspace.inspections[object.mesh.id], report.hasEdgeIssues {

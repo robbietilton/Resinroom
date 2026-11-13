@@ -156,6 +156,7 @@ struct AppearanceSettingsView: View {
     @ObservedObject var settings: AppearanceSettings
     @AppStorage(ViewportPreferences.gridKey) private var showGrid = true
     @AppStorage(ViewportPreferences.gridSpacingKey) private var gridSpacing = 10.0
+    @AppStorage(InterfaceUnit.key) private var interfaceUnit = InterfaceUnit.millimeters.rawValue
 
 
     var body: some View {
@@ -171,6 +172,15 @@ struct AppearanceSettingsView: View {
             }
             SettingsSection(title: "Interface size") {
                 InterfaceSizeControl(selection: $settings.interfaceSize)
+            }
+            SettingsSection(title: "Interface units") {
+                HStack(spacing: 10) {
+                    Text("Lengths")
+                    Picker("", selection: $interfaceUnit) {
+                        ForEach(InterfaceUnit.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
             }
             SettingsSection(title: "Viewport") {
                 Toggle("Show plate grid", isOn: $showGrid)

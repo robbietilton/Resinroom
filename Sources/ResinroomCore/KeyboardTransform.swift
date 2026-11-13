@@ -9,6 +9,8 @@ public struct KeyboardTransform: Sendable {
     public let pivot: SIMD3<Float>
     public private(set) var constraint: GizmoConstraint = .view
     public var numericText = ""
+    /// Millimetres per typed unit for a move (25.4 when the interface shows inches).
+    public var lengthScale: Float = 1
     private let right, up: SIMD3<Float>
     private let worldPerPoint: Float
     private let start, center: SIMD2<Float>
@@ -46,7 +48,7 @@ public struct KeyboardTransform: Sendable {
         if numericText.isEmpty { numeric = nil }
         else {
             guard let value = Float(numericText), value.isFinite else { return nil }
-            numeric = value
+            numeric = operation == .move ? value * lengthScale : value
         }
         switch operation {
         case .move:

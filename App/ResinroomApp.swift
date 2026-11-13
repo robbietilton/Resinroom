@@ -1,6 +1,23 @@
 import SwiftUI
 import AppKit
 
+/// Lengths shown in the interface: millimetres or inches (Settings > Appearance). Everything is stored in millimetres;
+/// only what's shown and typed changes. Fine process settings (layer height, support sizes) stay in millimetres.
+enum InterfaceUnit: String, CaseIterable, Identifiable {
+    case millimeters = "mm", inches = "in"
+    var id: String { rawValue }
+    static let key = "interfaceUnit"
+    static var current: InterfaceUnit { InterfaceUnit(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .millimeters }
+    var title: String { self == .inches ? "Inches" : "Millimeters" }
+    /// Shown units per millimetre.
+    var perMillimeter: Float { self == .inches ? 1 / 25.4 : 1 }
+    /// A length in millimetres, shown with its unit: one decimal in millimetres, three in inches.
+    func format(_ millimeters: Double) -> String {
+        let shown = millimeters * Double(perMillimeter)
+        return shown.formatted(.number.precision(.fractionLength(self == .inches ? 0...3 : 0...1))) + " " + rawValue
+    }
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     case dark
     case light

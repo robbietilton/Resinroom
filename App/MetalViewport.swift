@@ -816,6 +816,7 @@ final class ViewportView: MTKView {
         var input = KeyboardTransform(operation: operation,pivot: pivot,right: renderer.camera.right,up: renderer.camera.up,
                                       worldPerPoint: renderer.worldPerPoint(at: pivot,height: bounds.height),
                                       start: SIMD2(Float(point.x),Float(point.y)),center: center)
+        input.lengthScale = 1 / InterfaceUnit.current.perMillimeter // A typed move is in the units shown.
         if let axis { input.lock(axis:axis,excluding:excluding) }
         modal = ModalSession(input: input,starts: Dictionary(uniqueKeysWithValues: workspace.displaySelectedObjects.map { ($0.id,$0.transform) }),previousTool: workspace.tool,previousMouseMoved: window.acceptsMouseMovedEvents)
         modalWindow = window; window.acceptsMouseMovedEvents = true
