@@ -149,9 +149,12 @@ enum AppTheme {
     /// Light mode lights its parts and supports brighter (1.6×) so they read like their colours on the pale backdrop,
     /// with a faint, tight highlight (shine 0.46, width 1) so the bright faces don't glare.
     /// NERV (chosen live): exposure 1.25, shine 1.15, highlight width 2.
-    static var viewportExposure: Float { switch mode { case .light: 1.6; case .nerv: 1.25; case .dark: 0 } }
-    static var viewportShine: Float? { switch mode { case .light: 0.46; case .nerv: 1.15; case .dark: nil } }
-    static var viewportHighlightWidth: Float? { switch mode { case .light: 1; case .nerv: 2; case .dark: nil } }
+    static var viewportExposure: Float { switch mode { case .light: lightLighting.exposure; case .nerv: 1.25; case .dark: 0 } }
+    static var viewportShine: Float? { switch mode { case .light: lightLighting.shine; case .nerv: 1.15; case .dark: nil } }
+    static var viewportHighlightWidth: Float? { switch mode { case .light: lightLighting.width; case .nerv: 2; case .dark: nil } }
+    static let lightLighting = (exposure: Float(1.6), shine: Float(0.46), width: Float(1))
+    /// Dark draws a selected part's supports exactly as Light does: Light's colour under Light's lighting.
+    static var selectedSupportsLitLikeLight: Bool { mode == .dark }
     static var selectedPartLinear: SIMD4<Float>? { viewportPalette["selectedPart"] }
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
@@ -196,8 +199,8 @@ enum AppTheme {
                     // Selected: a soft blue (#A9C8F5) with no outline; the cut face a stronger blue (#4C8DF6).
                     // The drag-select box stays at 95 % white.
                     "selectedPart": rgb(0xA9/255.0,0xC8/255.0,0xF5/255.0), "cut": rgb(0x4C/255.0,0x8D/255.0,0xF6/255.0),
-                    // A selected part's supports: their grey (#3D3D3D) a third of the way to the cut blue (#42597E).
-                    "selectedSupports": rgb(0x42/255.0,0x59/255.0,0x7E/255.0),
+                    // A selected part's supports: Light's colour (#3D5476), drawn with Light's lighting.
+                    "selectedSupports": rgb(0x3D/255.0,0x54/255.0,0x76/255.0),
                     "marquee": rgb(0.95,0.95,0.95)]
         }
     }
