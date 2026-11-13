@@ -498,12 +498,13 @@ struct SupportGeometry {
     private struct FineGrid {
         var origin = SIMD2<Double>.zero, cell = 2.0, width = 0, height = 0
         var starts: [Int32] = [0], items: [Int32] = []
-        /// The triangles whose XY box covers the cell holding (x, y).
-        func candidates(_ x: Double, _ y: Double) -> ArraySlice<Int32> {
+        /// Where in `items` the triangles whose XY box covers the cell holding (x, y) are. A plain range, so a lookup
+        /// copies nothing (a slice would retain the array on every call).
+        func range(_ x: Double, _ y: Double) -> Range<Int> {
             let cx = Int(((x - origin.x) / cell).rounded(.down)), cy = Int(((y - origin.y) / cell).rounded(.down))
-            guard cx >= 0, cy >= 0, cx < width, cy < height else { return [] }
+            guard cx >= 0, cy >= 0, cx < width, cy < height else { return 0..<0 }
             let c = cy * width + cx
-            return items[Int(starts[c])..<Int(starts[c + 1])]
+            return Int(starts[c])..<Int(starts[c + 1])
         }
     }
 
@@ -581,7 +582,8 @@ struct SupportGeometry {
         var best: (z: Double, facesDown: Bool)?
         let probes=radius>0 ? [(x,y),(x+radius,y),(x-radius,y),(x,y+radius),(x,y-radius)]:[(x,y)]
         for (k, (sx, sy)) in probes.enumerated() {
-            for i in fine.candidates(sx, sy).lazy.map(Int.init) {
+            for j in fine.range(sx, sy) {
+                let i = Int(fine.items[j])
                 if ignoringCavities && cavity[i] { continue }
                 let t = triangles[i], down = simd_cross(t.1 - t.0, t.2 - t.0).z < 0
                 guard k == 0 || !down, let hz = Self.height(of: t, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
@@ -601,8 +603,8 @@ struct SupportGeometry {
     /// Lowest triangle surface strictly above `z` at (x, y), and whether it faces up (meaning the point is inside a part).
     func lowestSurface(aboveX x: Double, y: Double, z: Double) -> (z: Double, facesUp: Bool)? {
         var best: (z: Double, facesUp: Bool)?
-        for i in fine.candidates(x, y).lazy.map(Int.init) {
-            let t = triangles[i]
+        for j in fine.range(x, y) {
+            let t = triangles[Int(fine.items[j])]
             guard let hz = Self.height(of: t, x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
             best = (hz, simd_cross(t.1 - t.0, t.2 - t.0).z > 0)
         }
@@ -630,8 +632,8 @@ struct SupportGeometry {
     func contains(_ point: SIMD3<Double>) -> Bool {
         let x=point.x+1.234e-7,y=point.y+2.345e-7
         var winding=0
-        for i in fine.candidates(x, y).lazy.map(Int.init) {
-            let t=triangles[i]
+        for j in fine.range(x, y) {
+            let t=triangles[Int(fine.items[j])]
             if let z=Self.height(of:t,x:x,y:y),z<point.z-1e-6 {
                 winding += simd_cross(t.1-t.0,t.2-t.0).z<0 ? 1:-1
             }

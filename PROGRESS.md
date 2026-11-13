@@ -2567,3 +2567,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Objects list size is the part's own size (SceneObject.unrotatedSize: file axes, scale and stretch, not rotation); fit checks still use worldBounds.
 
 - 2026-11-13 (Claude): Big-mesh speed-ups, results bit-identical (checked by fingerprint on a 2.76M-triangle OBJ): OBJ parsed from bytes (6.9 -> 0.9 s); SupportGeometry up/down/inside tests use a density-sized CSR grid (coarse 2 mm grid kept for surfaceNormal) and a cached hasCavity (inCavity was scanning every triangle); MeshSlicer.segments uses height slabs instead of scanning every lower triangle. Support plan 20.8 -> 4.0 s on that model at 5%.
+
+- 2026-11-13 (Claude): Import limit 5M -> 12M triangles (a 7.1M-triangle OBJ: import 2.2 s, supports 14 s, slice 3 s, peak ~3.4 GB), with a message saying how to reduce a model over it. SupportGeometry fine-grid lookups return index ranges (no per-call retain): 18.4 -> 14.3 s on that model.

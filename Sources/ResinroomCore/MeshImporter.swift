@@ -12,7 +12,9 @@ public enum ImportUnit: String, CaseIterable, Identifiable, Sendable {
 public enum MeshImporter {
     public static let supportedExtensions = ["stl", "obj", "fbx", "step", "stp"]
     public static let maximumFileBytes = 256 * 1024 * 1024
-    public static let maximumTriangles = 5_000_000
+    /// About 3.5 GB in use at 7 million (import, view, supports and slicing); 12 million keeps clear of what a Mac has.
+    public static let maximumTriangles = 12_000_000
+    static let tooManyTriangles = "This model has more than 12 million triangles. Reduce it in your modeling app (decimate or remesh), then import it again."
     public static func load(url: URL, unit: ImportUnit) throws -> Mesh {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= maximumFileBytes else { throw ModelError.invalid("This prototype imports files up to 256 MB.") }
@@ -36,7 +38,7 @@ public enum MeshImporter {
         if data.count >= 84 {
             let count = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 80, as: UInt32.self)) }
             if 84 + UInt64(count) * 50 == UInt64(data.count) {
-                guard count > 0, count <= maximumTriangles else { throw ModelError.invalid("Invalid or oversized STL triangle count.") }
+                guard count > 0, count <= maximumTriangles else { throw ModelError.invalid(count > maximumTriangles ? tooManyTriangles : "Invalid STL triangle count.") }
                 var points: [SIMD3<Float>] = []; points.reserveCapacity(Int(count)*3)
                 try data.withUnsafeBytes { bytes in
                     for i in 0..<Int(count) {
@@ -69,7 +71,7 @@ public enum MeshImporter {
             case "vertex":
                 guard inFacet, loop, count < 3, t.count == 4, let x = Float(t[1]), let y = Float(t[2]), let z = Float(t[3]) else { throw malformedSTL() }
                 points.append(SIMD3(x,y,z)*scale); count += 1
-                guard points.count <= maximumTriangles*3 else { throw ModelError.invalid("Too many STL triangles.") }
+                guard points.count <= maximumTriangles*3 else { throw ModelError.invalid(tooManyTriangles) }
             case "endloop": guard loop, count == 3 else { throw malformedSTL() }; loop = false
             case "endfacet": guard inFacet, !loop, count == 3 else { throw malformedSTL() }; inFacet = false
             case "endsolid": guard !inFacet else { throw malformedSTL() }; sawEnd = true
@@ -128,7 +130,7 @@ public enum MeshImporter {
                         w = value
                     }
                     points.append(SIMD3(x,y,z)*(scale/w))
-                    guard points.count <= maximumTriangles*3 else { throw ModelError.invalid("Too many OBJ vertices.") }
+                    guard points.count <= maximumTriangles*3 else { throw ModelError.invalid(tooManyTriangles) }
                 } else if keyIs("f") {
                     guard tokens.count >= 4, tokens.count <= 257 else { throw ModelError.invalid("OBJ faces need 3–256 vertices.") }
                     var polygon: [Int] = []; polygon.reserveCapacity(tokens.count - 1)
@@ -148,7 +150,7 @@ public enum MeshImporter {
                         polygon.append(resolved)
                     }
                     indices += try triangulate(polygon, points).map(UInt32.init)
-                    guard indices.count/3 <= maximumTriangles else { throw ModelError.invalid("Too many OBJ triangles.") }
+                    guard indices.count/3 <= maximumTriangles else { throw ModelError.invalid(tooManyTriangles) }
                 } else if keyIs("l") || keyIs("p") || keyIs("curv") || keyIs("surf") {
                     throw ModelError.invalid("OBJ curves, points, and surfaces are not printable meshes. Export polygon geometry.")
                 }
