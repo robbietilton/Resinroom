@@ -2559,3 +2559,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Plate settling is ~9x faster on big meshes (1M points: 3.6 -> 0.4 ms a step): BuildPlate.lowestPoint uses LowestPointIndex (points bucketed into clusters with bounding spheres; clusters that cannot go lower are skipped; same answer as every vertex, tested). Index prebuilt off the main thread with the mesh inspection.
 
 - 2026-11-13 (Claude): Exact speed-ups, tested against brute force: SceneObject.worldBounds via LowestPointIndex extremes with a 4-entry cache (1.0 -> 0.27 ms on 1M points; no more per-frame re-measuring from the renderer's lifted copy evicting the cache); MeshRayIndex (box tree) for SupportEditing.surface (hover/click picking: 4.4 -> 0.003 ms on 2M triangles) and drain-hole depths (holeCylinders). Indexes prebuilt with the mesh inspection.
+
+- 2026-11-13 (Claude): Importing several STL/OBJ files asks for units once (Workspace.batchUnit; the dialog says "and N more"). Object row right-click: Add/Remove Supports, Hollow and Holes toggle for the clicked part (and the rest of the selection when it is in it).

@@ -145,8 +145,11 @@ struct WorkspaceView: View {
         .sheet(isPresented: Binding(get: { workspace.pendingImport != nil }, set: { if !$0 { workspace.skipPendingImport() } }), onDismiss: workspace.importUnitDialogDismissed) {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Choose model units").font(.title2.bold())
-                Text(workspace.pendingImport?.lastPathComponent ?? "").foregroundStyle(.secondary)
-                Text("STL and OBJ don’t reliably specify units. Choose the units used when this file was exported.").fixedSize(horizontal: false, vertical: true)
+                Text((workspace.pendingImport?.lastPathComponent ?? "") + (workspace.pendingImportOthers > 0 ? " and \(workspace.pendingImportOthers) more" : ""))
+                    .foregroundStyle(.secondary)
+                Text(workspace.pendingImportOthers > 0
+                     ? "STL and OBJ don’t reliably specify units. Choose the units used when these files were exported."
+                     : "STL and OBJ don’t reliably specify units. Choose the units used when this file was exported.").fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
                     Text("Source units")
                     NeutralDropdown(selection: Binding(get: { importUnit.rawValue },
@@ -156,7 +159,7 @@ struct WorkspaceView: View {
                 HStack {
                     DialogActionButton(title: "Cancel", kind: .plain, action: workspace.skipPendingImport).keyboardShortcut(.cancelAction)
                     Spacer()
-                    DialogActionButton(title: "Import", kind: .primary) { if let url = workspace.pendingImport { workspace.importModel(url: url, unit: importUnit) } }
+                    DialogActionButton(title: "Import", kind: .primary) { workspace.confirmPendingImport(unit: importUnit) }
                         .keyboardShortcut(.defaultAction)
                 }
             }.padding(28).frame(width: 400)
@@ -1028,8 +1031,28 @@ struct WorkspaceView: View {
         Button("Center on Plate") { selecting(object) { workspace.center() } }
         Button("Drop to Plate") { selecting(object) { workspace.drop() } }
         Divider()
-        Button("Add Hollow") { workspace.selection = [object.id]; workspace.addHollow() }.disabled(object.adjustments.hollow?.enabled == true || !object.isVisible)
-        Button("Add Holes") { workspace.selection = [object.id]; workspace.addHoles() }.disabled(object.adjustments.holes?.enabled == true || !object.isVisible)
+        // Each turns on or off for the part right-clicked, and for the rest of the selection when it's part of one.
+        let supported = object.supports?.enabled == true, hollow = object.adjustments.hollow?.enabled == true
+        let holes = object.adjustments.holes?.enabled == true
+        Button(supported ? "Remove Supports" : "Add Supports") {
+            selecting(object) {
+                if supported && workspace.tool == .supports { workspace.cancelSupportEdits() }
+                workspace.setEditedSupportsEnabled(!supported)
+            }
+        }.disabled(!object.isVisible)
+        Button(hollow ? "Remove Hollow" : "Add Hollow") {
+            selecting(object) {
+                if hollow { workspace.editSelectedAdjustments { $0.hollow?.enabled = false } } else { workspace.addHollow() }
+            }
+        }.disabled(!object.isVisible)
+        Button(holes ? "Remove Holes" : "Add Holes") {
+            selecting(object) {
+                if holes {
+                    workspace.editSelectedAdjustments { $0.holes?.enabled = false }
+                    if workspace.tool == .holes { workspace.confirmSupportEdits() }
+                } else { workspace.addHoles() }
+            }
+        }.disabled(!object.isVisible)
         Divider()
         Button("Delete") { selecting(object) { workspace.deleteSelection() } }
     }

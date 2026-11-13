@@ -778,8 +778,17 @@ final class Workspace: ObservableObject {
         guard files.count == urls.count, !files.isEmpty else {
             errorMessage = "Import local STL, OBJ, FBX, STEP, or STP files."; return
         }
-        importedIDs = []; importQueue = files
+        importedIDs = []; importQueue = files; batchUnit = nil
         advanceImportQueue()
+    }
+    /// The units chosen for the first STL or OBJ of an import; the rest of the same import use them without asking.
+    private var batchUnit: ImportUnit?
+    /// STL and OBJ files still waiting in this import after the one being asked about, which take the same units.
+    var pendingImportOthers: Int { importQueue.filter { ["stl","obj"].contains($0.pathExtension.lowercased()) }.count }
+    /// The units dialog's Import: these units for this file and the rest of the import.
+    func confirmPendingImport(unit: ImportUnit) {
+        guard let url = pendingImport else { return }
+        batchUnit = unit; importModel(url: url, unit: unit)
     }
     func skipPendingImport() {
         guard pendingImport != nil else { return }
@@ -792,8 +801,9 @@ final class Workspace: ObservableObject {
     private func advanceImportQueue() {
         guard busyMessage == nil, pendingImport == nil, !importUnitDialogActive, errorMessage == nil, !importQueue.isEmpty else { return }
         let next = importQueue.removeFirst()
-        if ["stl","obj"].contains(next.pathExtension.lowercased()) { importUnitDialogActive = true; pendingImport = next }
-        else { importModel(url: next,unit: .millimeters) }
+        if ["stl","obj"].contains(next.pathExtension.lowercased()) {
+            if let batchUnit { importModel(url: next, unit: batchUnit) } else { importUnitDialogActive = true; pendingImport = next }
+        } else { importModel(url: next,unit: .millimeters) }
     }
     func importModel(url: URL, unit: ImportUnit) {
         pendingImport = nil; busyMessage = "Importing \(url.lastPathComponent)…"
