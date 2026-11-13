@@ -1192,6 +1192,8 @@ struct WorkspaceView: View {
         return HStack(spacing: 10) {
             ObjectVisibilityEye(workspace: workspace, object: object)
                 .frame(width: 22, height: 24)
+                // A press on the eye is the eye's alone: without this the row's click and drag (reorder) saw it too.
+                .highPriorityGesture(DragGesture(minimumDistance: 0))
             VStack(alignment: .leading, spacing: 4) {
                 if renamingObject == object.id {
                     TextField("Name", text: $renameDraft).textFieldStyle(.plain).focused($renameFocused)
@@ -3254,9 +3256,10 @@ private final class VisibilityEyeDrag {
             let handled = MainActor.assumeIsolated {
                 guard let session,!session.finished else { return false }
                 if event.window === session.window { session.paint(to:event.locationInWindow,event:event) }
-                if event.type == .leftMouseUp { session.finish() }
+                if event.type == .leftMouseUp { session.finish(); return false }
                 return true
             }
+            // The release still goes on, so nothing else in the window is left waiting for the press to end.
             return handled ? nil : event
         }
         for (name,object) in [(NSApplication.willResignActiveNotification,nil as AnyObject?),
