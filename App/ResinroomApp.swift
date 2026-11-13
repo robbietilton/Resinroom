@@ -155,9 +155,7 @@ enum AppTheme {
     static let lightLighting = (exposure: Float(1.6), shine: Float(0.46), width: Float(1))
     /// A selected part's rim: faces turned away from the view lean toward the mode's rim colour, so its shape stands out
     /// without an outline. The colour is the palette's "selectionRim", else a deeper shade of the selection colour.
-    static var selectionRim: Float { switch mode { case .dark, .light: 1.6; case .nerv: 1.0 } }
-    /// Light draws a selected part with Dark's lighting (its own is brighter), so the selection matches Dark's.
-    static var selectionLitLikeDark: Bool { mode == .light }
+    static var selectionRim: Float { switch mode { case .dark: 1.6; case .light: 1.1; case .nerv: 1.0 } }
     /// The white highlight on a selected part, in every mode: a little gloss without greying the colour.
     static let selectionShine: Float = 0.6
     /// Dark draws a selected part's supports exactly as Light does: Light's colour under Light's lighting.
@@ -177,10 +175,10 @@ enum AppTheme {
         case .light:
             func hex(_ n: Float) -> SIMD4<Float> { rgb(n/255, n/255, n/255) }
             return ["top": hex(0xEB), "bottom": hex(0xCB), "plate": hex(0xC0), "grid": hex(0xA9), "outline": rgb(0.42,0.42,0.42), "front": rgb(0.05,0.05,0.05),
-                    // A selected part and its supports: Dark's, drawn with Dark's lighting (selectionLitLikeDark), so the
-                    // selection looks the same in both: a blue (#6997DE) deepening to #1E46A8 at the sides; supports #2449A1.
-                    "selectedPart": rgb(0x69/255.0,0x97/255.0,0xDE/255.0), "selectionRim": rgb(0x1E/255.0,0x46/255.0,0xA8/255.0),
-                    "selectedSupports": rgb(0x24/255.0,0x49/255.0,0xA1/255.0),
+                    // A selected part: a saturated blue (#3D86FF) that holds up under shading and at a distance.
+                    "selectedPart": rgb(0x3D/255.0,0x86/255.0,1.0),
+                    // A selected part's supports: their grey (#3D3D3D) a third of the way to the selection blue (#3D5476).
+                    "selectedSupports": rgb(0x3D/255.0,0x54/255.0,0x76/255.0),
                     // Parts: a mid-light grey (#C4C4C4): light on the pale plate, but a step below white so the blue reads.
                     "part": rgb(0xC4/255.0,0xC4/255.0,0xC4/255.0)]
         case .nerv:
