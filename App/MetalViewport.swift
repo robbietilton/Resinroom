@@ -1628,6 +1628,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var xray: XRayGPU?
     private let pipeline: MTLRenderPipelineState
     private let selectionPipeline: MTLRenderPipelineState
+    private let selectionCutPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
     private let cavityPipeline: MTLRenderPipelineState
     private let antialiasPipeline: MTLRenderPipelineState
@@ -1701,6 +1702,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         mask.colorAttachments[0].pixelFormat = .r8Unorm
         mask.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         selectionPipeline = try device.makeRenderPipelineState(descriptor: mask)
+        mask.fragmentFunction = library.makeFunction(name: "selectionCutFragment")
+        selectionCutPipeline = try device.makeRenderPipelineState(descriptor: mask)
         let outline = MTLRenderPipelineDescriptor()
         outline.vertexFunction = library.makeFunction(name: "outlineVertex")
         outline.fragmentFunction = library.makeFunction(name: "outlineFragment")
@@ -1877,8 +1880,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        // While cut, a selected part shows by its colour alone: an outline would trace the walls and break up along the cut face.
-        let showOutline = !reviewedObjects.isEmpty || (!selection.isEmpty && clipHeight == nil)
+        let showOutline = !reviewedObjects.isEmpty || !selection.isEmpty
         pass.depthAttachment.storeAction = .store
         guard let firstEncoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
         var encoder = firstEncoder
@@ -2257,15 +2259,23 @@ final class Renderer: NSObject, MTKViewDelegate {
             mask.depthAttachment.loadAction = self.view?.workspace?.xrayEnabled == true ? .clear : .load
             mask.depthAttachment.clearDepth = 1; mask.depthAttachment.storeAction = .store
             if let encoder = command.makeRenderCommandEncoder(descriptor: mask) {
-                encoder.setRenderPipelineState(selectionPipeline); encoder.setDepthStencilState(selectionDepth)
-                encoder.setCullMode(.none)
-                for object in objects where outlined.contains(object.id) {
-                    guard let mesh = cache[object.mesh.id] else { continue }
-                    var u = Uniforms(viewProjection: vp, model: object.transform.matrix, color: color, options: SIMD4(0, clipHeight == nil ? 0 : 1, clipHeight ?? 0, 0))
-                    encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
-                    encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
-                    encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
-                    encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+                encoder.setDepthStencilState(selectionDepth); encoder.setFrontFacing(.counterClockwise)
+                var inverseVP = vp.inverse
+                encoder.setFragmentBytes(&inverseVP,length: MemoryLayout<simd_float4x4>.stride,index: 2)
+                encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
+                // Uncut: every face as drawn. Cut: the outside as drawn, then the inside seen through the cut as its cut face.
+                let passes: [(MTLRenderPipelineState, MTLCullMode)] = clipHeight == nil ? [(selectionPipeline, .none)]
+                    : [(selectionPipeline, .back), (selectionCutPipeline, .front)]
+                for (state, cull) in passes {
+                    encoder.setRenderPipelineState(state); encoder.setCullMode(cull)
+                    for object in objects where outlined.contains(object.id) {
+                        guard let mesh = cache[object.mesh.id] else { continue }
+                        var u = Uniforms(viewProjection: vp, model: object.transform.matrix, color: color, options: SIMD4(0, clipHeight == nil ? 0 : 1, clipHeight ?? 0, 0))
+                        encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                        encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                        encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+                        encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+                    }
                 }
                 encoder.endEncoding(); maskReady = true
             }
@@ -2497,8 +2507,26 @@ final class Renderer: NSObject, MTKViewDelegate {
         return { float4(p*2.0-1.0,0,1) };
     }
     fragment float selectionFragment(Out in [[stage_in]],constant Uniforms &u [[buffer(1)]]) {
-        if(u.options.y>0.5 && in.worldZ>u.options.z) discard_fragment();
+        if(u.options.y>0.5 && in.worldZ>u.options.z-0.001) discard_fragment();
         return 1.0;
+    }
+    // While cut: looking into the open part (a back face) means seeing its cut face, which is drawn separately at the
+    // cut height. Such pixels count as the part at the cut face's depth, so the outline goes round the cut face too
+    // instead of fighting it pixel by pixel along the far edge.
+    struct MaskOut { float mask [[color(0)]]; float depth [[depth(any)]]; };
+    // Back faces only; the outside of the part goes through selectionFragment with its own depth untouched.
+    fragment MaskOut selectionCutFragment(Out in [[stage_in]],constant Uniforms &u [[buffer(1)]],constant float4x4 &inverseVP [[buffer(2)]],
+                                          texture2d<float> section [[texture(0)]]) {
+        if (in.worldZ > u.options.z-0.001) discard_fragment();
+        float4 c = u.vp*float4(in.worldPosition,1);
+        float4 a = inverseVP*float4(c.xy/c.w,0,1), b = inverseVP[2];
+        float denominator = b.z-u.options.z*b.w;
+        if (abs(denominator) < 1e-12) discard_fragment();
+        float depth = (u.options.z*a.w-a.z)/denominator;
+        float4 w = a+depth*b;
+        constexpr sampler s(coord::normalized,address::clamp_to_zero,filter::nearest);
+        if (section.sample(s,(w.xy/w.w)/u.plate.xy+0.5).a < 0.01) discard_fragment(); // Not over the cut face.
+        return { 1.0, saturate(depth-1e-5) };
     }
     float3 cavityPosition(float2 pixel,float depth,constant Uniforms &u) {
         float2 ndc=float2(pixel.x/u.options.x*2-1,1-pixel.y/u.options.y*2);
@@ -2608,7 +2636,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         // Geometric face normal in world space: source normals cannot smooth print geometry.
         // Evaluate derivatives before divergent/discard branches; Metal pixel Y points down.
         float3 faceNormal = cross(dfdy(in.worldPosition),dfdx(in.worldPosition));
-        if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z) discard_fragment();
+        // A face lying on the cut (a part starting at the next layer) belongs above it.
+        if (u.options.x < 0.5 && u.options.y > 0.5 && in.worldZ > u.options.z-0.001) discard_fragment();
         if (u.options.x > 4.5) {
             // The sharp slice for part of the plate (u.brush: x, y, width, height as plate fractions).
             constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
