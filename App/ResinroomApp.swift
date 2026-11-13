@@ -606,6 +606,8 @@ struct ResinroomApp: App {
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
                 Button("Duplicate Selected",action: workspace.duplicateFromKeyboard).configuredShortcut(.duplicate)
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
+                Button("New Folder from Selection",action: workspace.newFolder).configuredShortcut(.newFolder)
+                    .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
             }
             CommandMenu("Viewport") {
                 // Camera angles, then how the view is shown.

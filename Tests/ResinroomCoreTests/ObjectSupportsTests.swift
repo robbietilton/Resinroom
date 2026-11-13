@@ -13,7 +13,7 @@ final class ObjectSupportsTests: XCTestCase {
         object.supports = ObjectSupports(enabled: false, settings: .init(preset: .heavy))
         let data = try Project(objects: [object]).data()
         let loaded = try Project.read(data)
-        XCTAssertEqual(loaded.formatVersion, 3)
+        XCTAssertEqual(loaded.formatVersion, 4)
         XCTAssertEqual(loaded.objects[0].supports, object.supports)
         let copies = try SceneDuplicator.copies(of: [object.id], in: [object])
         XCTAssertEqual(copies.first?.supports, object.supports)

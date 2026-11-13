@@ -103,7 +103,7 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(project.objects[0].mesh.positions, [SIMD3(0,0,0), SIMD3(1,0,0), SIMD3(0,1,0)])
         XCTAssertEqual(project.objects[0].transform.position, SIMD3(1,2,3))
         XCTAssertEqual(try Project.read(project.data()).objects[0].mesh.indices, [0,1,2]) // Re-saved as format 2.
-        XCTAssertTrue(String(decoding: try project.data(), as: UTF8.self).contains("\"formatVersion\":2"))
+        XCTAssertTrue(String(decoding: try project.data(), as: UTF8.self).contains("\"formatVersion\":4"))
     }
     func testTruncatedBinaryMeshRejected() throws {
         let json = #"{"formatVersion":2,"objects":[{"id":"\#(UUID())","name":"T","transform":{"position":[0,0,0],"rotation":[0,0,0],"scale":1},"mesh":{"id":"\#(UUID())","positionData":"AAAA","indexData":""}}]}"#

@@ -208,6 +208,8 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     /// that pass shared settings instead.
     public var supports: ObjectSupports?
     public var adjustments = PartAdjustments()
+    /// The objects-list folder it's in (see `ObjectFolder`), if any.
+    public var folder: UUID?
     /// The calculated inner shell and the wall it was made for. Worked out again as needed, never saved.
     public var resolvedShell: ResolvedShell?
     public struct ResolvedShell: Sendable {
@@ -218,7 +220,7 @@ public struct SceneObject: Codable, Sendable, Identifiable {
     public init(name: String, mesh: Mesh, transform: Transform = Transform()) {
         self.name = name; self.mesh = mesh; self.transform = transform
     }
-    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supports,adjustments }
+    enum CodingKeys: String, CodingKey { case id,name,mesh,transform,isVisible,supports,adjustments,folder }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy:CodingKeys.self)
         id = try values.decode(UUID.self,forKey:.id)
@@ -228,6 +230,7 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         isVisible = try values.decodeIfPresent(Bool.self,forKey:.isVisible) ?? true
         supports = try values.decodeIfPresent(ObjectSupports.self,forKey:.supports)
         adjustments = try values.decodeIfPresent(PartAdjustments.self,forKey:.adjustments) ?? .init()
+        folder = try values.decodeIfPresent(UUID.self,forKey:.folder)
     }
     public var worldBounds: Bounds {
         boundsCache.bounds(mesh:mesh,transform:transform)
@@ -316,21 +319,33 @@ public struct Project: Codable, Sendable {
     public let formatVersion: Int
     public var objects: [SceneObject]
     public var material: MaterialProfile?
+    /// The objects list's folders. Which parts are in each is saved on the parts (`SceneObject.folder`).
+    public var folders: [ObjectFolder]
     public var thumbnailPNG: Data?
     enum CodingKeys: String, CodingKey {
-        case formatVersion, objects, material
+        case formatVersion, objects, material, folders
         case thumbnailPNG = "_thumbnailPNG"
     }
-    public init(objects: [SceneObject], material: MaterialProfile? = nil, thumbnailPNG: Data? = nil) {
-        formatVersion = objects.contains { $0.supports != nil } ? 3 : 2; self.objects = objects; self.material = material
+    public init(objects: [SceneObject], material: MaterialProfile? = nil, folders: [ObjectFolder] = [], thumbnailPNG: Data? = nil) {
+        formatVersion = 4; self.objects = objects; self.material = material; self.folders = folders
         self.thumbnailPNG = thumbnailPNG
+    }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try values.decode(Int.self, forKey: .formatVersion)
+        objects = try values.decode([SceneObject].self, forKey: .objects)
+        material = try values.decodeIfPresent(MaterialProfile.self, forKey: .material)
+        folders = try values.decodeIfPresent([ObjectFolder].self, forKey: .folders) ?? []
+        thumbnailPNG = try values.decodeIfPresent(Data.self, forKey: .thumbnailPNG)
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
-        guard [1, 2, 3].contains(try JSONDecoder().decode(Header.self, from: data).formatVersion) else {
+        guard [1, 2, 3, 4].contains(try JSONDecoder().decode(Header.self, from: data).formatVersion) else {
             throw ModelError.invalid("This project uses an unsupported format version.")
         }
-        let result = try JSONDecoder().decode(Project.self, from: data)
+        var result = try JSONDecoder().decode(Project.self, from: data)
+        guard Set(result.folders.map(\.id)).count == result.folders.count else { throw ModelError.invalid("The project contains duplicate folder IDs.") }
+        ObjectFolder.tidy(&result.objects, &result.folders)
         guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
               result.objects.allSatisfy({ $0.transform.isValid && $0.supports?.settings.isValid != false }) else {
@@ -350,7 +365,7 @@ public struct Project: Codable, Sendable {
         let encoder = JSONEncoder()
         // A bounded reader in Finder can read the image without decoding large model arrays.
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(Project(objects: objects, material: material, thumbnailPNG: thumbnailPNG))
+        return try encoder.encode(Project(objects: objects, material: material, folders: folders, thumbnailPNG: thumbnailPNG))
     }
 }
 
