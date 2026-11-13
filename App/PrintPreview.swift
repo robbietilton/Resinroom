@@ -23,6 +23,16 @@ final class PrintPreview: ObservableObject {
         if let plate { return Float(Double(layer+1)*plate.thickness - plate.lift) }
         return fileLayerTops.indices.contains(layer) ? Float(fileLayerTops[layer]) : nil
     }
+    /// What the viewport draws while cut: the cut height, its section, and the supports sliced with it.
+    struct Cut { var height: Float; var image: CGImage?; var detail: CGImage?; var detailRect: CGRect?; var supports: Mesh?; var lift: Float }
+    /// The last cut, kept on screen while the plate re-slices (an edit made while cut) so the view doesn't flash uncut.
+    @Published private(set) var heldCut: Cut?
+    /// The cut to draw: the held one until the new slice has drawn its first layer.
+    var shownCut: Cut? {
+        if let heldCut { return heldCut }
+        guard let height = cutHeight else { return nil }
+        return Cut(height: height, image: image, detail: detailImage, detailRect: detailRect, supports: sliceSupportMesh, lift: Float(plate?.lift ?? 0))
+    }
     /// For an opened file: the top of each layer above the plate, in mm.
     private var fileLayerTops: [Double] = []
 
@@ -77,12 +87,13 @@ final class PrintPreview: ObservableObject {
         guard plateRevision != revision || (plate == nil && !isOpening) else { return }
         plateTask?.cancel(); checkTask?.cancel(); plateRevision = revision
         generation = UUID(); let token = generation
+        if cutActive, plate != nil { heldCut = shownCut } else if !cutActive { heldCut = nil }
         plate = nil; file = nil; image = nil; plateError = nil; contentRect = nil
         detailImage = nil; detailRect = nil; settledIndex = nil
         estimatedVolume = nil; estimatedSeconds = nil; sliceSupportMesh = nil
         renderedIndex = nil; currentIssues = []; issues = []; warningLayers = [:]; currentIslandLocations = []; checkedLayers = 0; isChecking = false
         name = "Current plate"; isOpening = !objects.isEmpty
-        guard !objects.isEmpty else { plateError = "Add models in Prepare to preview their layers."; return }
+        guard !objects.isEmpty else { heldCut = nil; plateError = "Add models in Prepare to preview their layers."; return }
         let thickness = material?.layerHeight ?? 0.05
         plateTask = Task {
             let worker = Task.detached(priority: .userInitiated) {
@@ -106,11 +117,11 @@ final class PrintPreview: ObservableObject {
                 // A cut stays where it was across a re-slice; otherwise the whole plate shows.
                 let top = max(result.count-1,0)
                 layerIndex = cutActive ? min(layerIndex, top) : top
-                if layerIndex >= top { cutActive = false }
+                if layerIndex >= top { cutActive = false; heldCut = nil }
                 requestRender(); scheduleSettle()
             } catch {
                 guard generation == token else { return }
-                isOpening = false; plateError = error.localizedDescription
+                isOpening = false; heldCut = nil; plateError = error.localizedDescription
             }
         }
     }
@@ -133,7 +144,7 @@ final class PrintPreview: ObservableObject {
     }
 
     func open(_ url: URL) {
-        plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil; contentRect = nil
+        plateTask?.cancel(); plate = nil; plateRevision = nil; plateError = nil; contentRect = nil; heldCut = nil
         detailImage = nil; detailRect = nil; settledIndex = nil
         sliceSupportMesh = nil; estimatedVolume = nil; estimatedSeconds = nil
         checkTask?.cancel(); issues = []; warningLayers = [:]; currentIslandLocations = []; checkedLayers = 0; isChecking = false
@@ -169,6 +180,7 @@ final class PrintPreview: ObservableObject {
     }
     /// Cuts at a layer; the top layer or nil means no cut.
     func setCut(_ layer: Int?) {
+        heldCut = nil
         let top = max(layerCount - 1, 0)
         guard let layer, layerCount > 0, layer < top else {
             cutActive = false
@@ -317,6 +329,7 @@ final class PrintPreview: ObservableObject {
                 currentIssues = ["Layer cannot be analyzed: "+error.localizedDescription]
                 errorMessage = error.localizedDescription
             }
+            heldCut = nil
             if layerIndex != index { requestRender() } // Catch up with the latest scrub position.
         }
     }

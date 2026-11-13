@@ -78,7 +78,7 @@ struct WorkspaceView: View {
     /// The model is cut at a layer from the layer bar. Editing waits until the cut is lifted.
     /// An opened print file always shows its current layer, since it has no parts to show.
     private var layerCut: Bool {
-        (viewingFile || (preview.cutActive && preview.plate != nil && !workspace.showExternalPrint))
+        (viewingFile || (preview.cutActive && (preview.plate != nil || preview.heldCut != nil) && !workspace.showExternalPrint))
     }
     private var viewingFile: Bool { workspace.showExternalPrint && preview.file != nil }
     private var showsPlateTools: Bool { !workspace.visibleObjects.isEmpty || viewingFile }
@@ -188,12 +188,12 @@ struct WorkspaceView: View {
                 HStack(spacing: 0) {
                 ZStack {
                     MetalViewport(workspace: workspace,
-                                  clipHeight: layerCut ? preview.cutHeight : nil,
-                                  sectionImage: layerCut ? preview.image : nil,
-                                  sectionDetail: layerCut ? preview.detailImage : nil,
-                                  sectionDetailRect: preview.detailRect,
-                                  previewSupports: layerCut ? preview.sliceSupportMesh : nil,
-                                  previewLift: Float(preview.plate?.lift ?? 0),
+                                  clipHeight: layerCut ? preview.shownCut?.height : nil,
+                                  sectionImage: layerCut ? preview.shownCut?.image : nil,
+                                  sectionDetail: layerCut ? preview.shownCut?.detail : nil,
+                                  sectionDetailRect: preview.shownCut?.detailRect,
+                                  previewSupports: layerCut ? preview.shownCut?.supports : nil,
+                                  previewLift: preview.shownCut?.lift ?? Float(preview.plate?.lift ?? 0),
                                   cutLayer: preview.layerIndex,
                                   hidesObjects: workspace.showExternalPrint,
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
