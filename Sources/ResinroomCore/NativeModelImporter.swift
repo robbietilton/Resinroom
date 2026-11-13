@@ -3,7 +3,8 @@ import Darwin
 
 /// A small bundled arm64 worker reads FBX/STEP. It returns millimetre geometry; no installed CAD app is needed.
 enum NativeModelImporter {
-    static func load(url: URL, helperURL: URL? = nil, timeout: TimeInterval = 65) throws -> Mesh {
+    /// `progress` gets what the helper reports on stdout ("progress 0.42" lines). Only FBX reports; STEP can't say.
+    static func load(url: URL, helperURL: URL? = nil, timeout: TimeInterval = 65, progress: MeshImporter.Progress? = nil) throws -> Mesh {
         try Task.checkCancellation()
         let override = ProcessInfo.processInfo.environment["RESINROOM_IMPORT_HELPER"].map { URL(fileURLWithPath: $0) }
         let helper = helperURL ?? override ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/resinroom-import")
@@ -19,7 +20,15 @@ enum NativeModelImporter {
         defer { try? errors.close() }
         let process = Process()
         process.executableURL = helper; process.arguments = [url.path,output.path]
-        process.standardOutput = FileHandle.nullDevice; process.standardError = errors
+        let reports = Pipe()
+        process.standardOutput = reports; process.standardError = errors
+        let pending = PendingLines()
+        reports.fileHandleForReading.readabilityHandler = { handle in
+            for line in pending.add(handle.availableData) {
+                if line.hasPrefix("progress "), let fraction = Double(line.dropFirst(9)) { progress?(fraction) }
+            }
+        }
+        defer { reports.fileHandleForReading.readabilityHandler = nil }
         try process.run()
         let deadline = ProcessInfo.processInfo.systemUptime+timeout
         while process.isRunning {
@@ -40,5 +49,17 @@ enum NativeModelImporter {
         }
         // Reuse the validated STL reader and its triangle/coordinate checks for worker output.
         return try MeshImporter.load(url: output,unit: .millimeters)
+    }
+}
+
+/// Collects the helper's output into whole lines (a read can end mid-line).
+private final class PendingLines: @unchecked Sendable {
+    private var buffer = Data(), lock = NSLock()
+    func add(_ data: Data) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        buffer.append(data)
+        guard let end = buffer.lastIndex(of: 10) else { return [] }
+        let complete = buffer[..<end]; buffer = Data(buffer[(end + 1)...])
+        return String(decoding: complete, as: UTF8.self).split(separator: "\n").map(String.init)
     }
 }

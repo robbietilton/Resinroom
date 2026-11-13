@@ -15,17 +15,29 @@ public enum MeshImporter {
     /// About 3.5 GB in use at 7 million (import, view, supports and slicing); 12 million keeps clear of what a Mac has.
     public static let maximumTriangles = 12_000_000
     static let tooManyTriangles = "This model has more than 12 million triangles. Reduce it in your modeling app (decimate or remesh), then import it again."
-    public static func load(url: URL, unit: ImportUnit) throws -> Mesh {
+    /// Reports how far reading has got, 0 to 1, at most about a hundred times. STL, OBJ and FBX; STEP can't say.
+    public typealias Progress = @Sendable (Double) -> Void
+    /// Passes a fraction on only when it has moved by at least 1%, so a caller can show it without being flooded.
+    struct ProgressStep {
+        let report: Progress?
+        var last = -1.0
+        mutating func callAsFunction(_ fraction: Double) {
+            guard let report, fraction - last >= 0.01 else { return }
+            last = fraction; report(min(max(fraction, 0), 1))
+        }
+    }
+    public static func load(url: URL, unit: ImportUnit, progress: Progress? = nil) throws -> Mesh {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= maximumFileBytes else { throw ModelError.invalid("This prototype imports files up to 256 MB.") }
-        if ["fbx","step","stp"].contains(url.pathExtension.lowercased()) { return try NativeModelImporter.load(url: url) }
-        return try load(data: Data(contentsOf: url), fileExtension: url.pathExtension, unit: unit)
+        if ["fbx","step","stp"].contains(url.pathExtension.lowercased()) { return try NativeModelImporter.load(url: url, progress: progress) }
+        return try load(data: Data(contentsOf: url), fileExtension: url.pathExtension, unit: unit, progress: progress)
     }
-    public static func load(data: Data, fileExtension: String, unit: ImportUnit = .millimeters) throws -> Mesh {
+    public static func load(data: Data, fileExtension: String, unit: ImportUnit = .millimeters, progress: Progress? = nil) throws -> Mesh {
         guard data.count <= maximumFileBytes else { throw ModelError.invalid("This prototype imports files up to 256 MB.") }
         switch fileExtension.lowercased() {
-        case "stl": return try stl(data, unit.millimetersPerUnit)
-        case "obj": return try obj(data, unit.millimetersPerUnit)
+        // Reading is nearly all the time; building the mesh after it takes the last tenth.
+        case "stl": return try stl(data, unit.millimetersPerUnit, ProgressStep(report: progress))
+        case "obj": return try obj(data, unit.millimetersPerUnit, ProgressStep(report: progress))
         case "fbx", "step", "stp":
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(fileExtension)
             try data.write(to: url, options: .atomic)
@@ -34,7 +46,8 @@ public enum MeshImporter {
         default: throw ModelError.invalid("Import an STL, OBJ, FBX, STEP, or STP model.")
         }
     }
-    private static func stl(_ data: Data, _ scale: Float) throws -> Mesh {
+    private static func stl(_ data: Data, _ scale: Float, _ progress: ProgressStep) throws -> Mesh {
+        var progress = progress
         if data.count >= 84 {
             let count = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 80, as: UInt32.self)) }
             if 84 + UInt64(count) * 50 == UInt64(data.count) {
@@ -42,7 +55,7 @@ public enum MeshImporter {
                 var points: [SIMD3<Float>] = []; points.reserveCapacity(Int(count)*3)
                 try data.withUnsafeBytes { bytes in
                     for i in 0..<Int(count) {
-                        if i.isMultiple(of: 4096) { try Task.checkCancellation() }
+                        if i.isMultiple(of: 4096) { try Task.checkCancellation(); progress(Double(i)/Double(count)*0.9) }
                         for v in 0..<3 {
                             let offset = 84+i*50+12+v*12
                             func value(_ n: Int) -> Float {
@@ -60,8 +73,9 @@ public enum MeshImporter {
         }
         var points: [SIMD3<Float>] = []
         var inFacet = false; var loop = false; var count = 0; var sawEnd = false
-        for (lineNumber,line) in source.split(whereSeparator: \.isNewline).enumerated() {
-            if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation() }
+        let lines = source.split(whereSeparator: \.isNewline)
+        for (lineNumber,line) in lines.enumerated() {
+            if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation(); progress(Double(lineNumber)/Double(lines.count)*0.9) }
             let t = line.split(whereSeparator: \.isWhitespace)
             guard let key = t.first else { continue }
             switch key {
@@ -85,7 +99,8 @@ public enum MeshImporter {
 
     /// Reads OBJ bytes directly (no String or per-line splitting), which on a multi-million-triangle file is several
     /// times faster. Numbers parse exactly as before, with the same parser, whole tokens only.
-    private static func obj(_ data: Data, _ scale: Float) throws -> Mesh {
+    private static func obj(_ data: Data, _ scale: Float, _ progress: ProgressStep) throws -> Mesh {
+        var progress = progress
         guard String(data: data, encoding: .utf8) != nil else { throw ModelError.invalid("OBJ must contain UTF-8 text.") }
         var points: [SIMD3<Float>] = []; var indices: [UInt32] = []
         let bytes = [UInt8](data)
@@ -96,7 +111,7 @@ public enum MeshImporter {
             func isSpace(_ b: UInt8) -> Bool { b == 32 || b == 9 || b == 11 || b == 12 || b == 13 }
             func isBreak(_ b: UInt8) -> Bool { b == 10 || b == 13 }
             while i < count {
-                if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation() }
+                if lineNumber.isMultiple(of: 4096) { try Task.checkCancellation(); progress(Double(i)/Double(count)*0.9) }
                 // One line: [lineStart, lineEnd), with a comment cut off.
                 let lineStart = i
                 while i < count && !isBreak(base[i]) { i += 1 }

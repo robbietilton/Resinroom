@@ -194,10 +194,13 @@ private struct StatusGlyph: View {
     }
 }
 
-private struct MiniProgress: View {
+/// A thin progress bar. Also used while importing models.
+struct MiniProgress: View {
     let value: Double
     var dimmed = false
     var height: CGFloat = 4
+    /// The filled part. The printer button is always dark; elsewhere the text colour shows on any background.
+    var fill = Color(white: 0.85)
     /// Busy with no number to show (the printer accepting the file and checking itself): a segment slides along.
     var working = false
     var body: some View {
@@ -210,11 +213,11 @@ private struct MiniProgress: View {
                         let width = max(geometry.size.width * 0.4, height * 4)
                         let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
                         let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
-                        Capsule().fill(Color(white: 0.85)).frame(width: width)
+                        Capsule().fill(fill).frame(width: width)
                             .offset(x: -width + (geometry.size.width + width) * eased)
                     }
                 } else {
-                    Capsule().fill(dimmed ? AppTheme.controlTint : Color(white: 0.85))
+                    Capsule().fill(dimmed ? AppTheme.controlTint : fill)
                         .frame(width: geometry.size.width * min(max(value, 0), 1))
                 }
             }

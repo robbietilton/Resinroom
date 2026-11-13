@@ -21,11 +21,21 @@ impl Output {
     }
 }
 fn fbx(input: &str, output: &mut Output) -> Result<()> {
+    // The app shows "progress <fraction>" lines on stdout as its import bar; reading the file is nearly all the work.
+    let mut shown = -1.0f64;
+    let mut report = |p: &ufbx::Progress| {
+        if p.bytes_total > 0 {
+            let fraction = p.bytes_read as f64 / p.bytes_total as f64 * 0.9;
+            if fraction - shown >= 0.01 { shown = fraction; let _ = writeln!(std::io::stdout(), "progress {fraction:.3}"); }
+        }
+        ufbx::ProgressResult::Continue
+    };
     let opts = ufbx::LoadOpts {
         target_axes: ufbx::CoordinateAxes::right_handed_z_up(), target_unit_meters: 0.001,
         ignore_animation: true, ignore_embedded: true, load_external_files: false,
         temp_allocator: ufbx::AllocatorOpts { memory_limit: 768*1024*1024, ..Default::default() },
         result_allocator: ufbx::AllocatorOpts { memory_limit: 768*1024*1024, ..Default::default() },
+        progress_cb: ufbx::ProgressCb::Mut(&mut report), progress_interval_hint: 1 << 20,
         ..Default::default()
     };
     let scene = ufbx::load_file(input, opts).map_err(|e|format!("FBX: {e:?}"))?;

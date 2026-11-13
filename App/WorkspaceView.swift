@@ -300,8 +300,18 @@ struct WorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     if let message = workspace.busyMessage {
                         HStack(spacing: 12) {
-                            ProgressView().controlSize(.small)
-                            Text(message)
+                            if message.hasPrefix("Importing") {
+                                // A bar that fills as the file is read, or slides when the importer can't say how far it is.
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(message)
+                                    MiniProgress(value: workspace.importProgress ?? 0, fill: AppTheme.label, working: workspace.importProgress == nil)
+                                        .animation(.linear(duration: 0.15), value: workspace.importProgress)
+                                }
+                                .frame(minWidth: 200)
+                            } else {
+                                ProgressView().controlSize(.small)
+                                Text(message)
+                            }
                             if message.hasPrefix("Importing") || message.hasPrefix("Slicing") || message.hasPrefix("Auto-preparing") { Button("Cancel", action: workspace.cancelJob) }
                         }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                             .padding(.bottom, prepareMessageBottomInset)

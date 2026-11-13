@@ -60,6 +60,8 @@ final class Workspace: ObservableObject {
     private var importUnitDialogActive = false
     private var importedIDs = Set<UUID>()
     @Published var busyMessage: String?
+    /// How far the current model import has got, 0 to 1; nil while it can't tell (STEP).
+    @Published private(set) var importProgress: Double?
     @Published var isDirty = false { didSet { scheduleRecovery() } }
     @Published var projectURL: URL?
     var cameraState: Camera?
@@ -809,12 +811,18 @@ final class Workspace: ObservableObject {
     }
     func importModel(url: URL, unit: ImportUnit) {
         pendingImport = nil; busyMessage = "Importing \(url.lastPathComponent)…"
+        importProgress = ["stl","obj","fbx"].contains(url.pathExtension.lowercased()) ? 0 : nil
         let revision = UUID(); generation = revision
         job = Task {
             let worker = Task.detached(priority: .userInitiated) {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
-                return try MeshImporter.load(url: url, unit: unit)
+                return try MeshImporter.load(url: url, unit: unit) { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, self.generation == revision, let shown = self.importProgress, fraction > shown else { return }
+                        self.importProgress = fraction
+                    }
+                }
             }
             do {
                 let mesh = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
