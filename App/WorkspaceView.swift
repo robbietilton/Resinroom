@@ -2171,7 +2171,7 @@ private struct SupportToolPanel: View {
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             if let part = workspace.supportEditTarget {
-                Text("Edit supports · \(part.name)").interfaceFont(12, weight: .semibold).lineLimit(1).truncationMode(.middle)
+                Text("Tools").interfaceFont(12, weight: .semibold)
                 if part.supports?.enabled == false {
                     Text("Supports are off for this part.").interfaceFont(11).foregroundStyle(.secondary)
                     Button("Turn on") { workspace.setEditedSupportsEnabled(true) }.buttonStyle(SurfaceButtonStyle())
@@ -2179,6 +2179,8 @@ private struct SupportToolPanel: View {
                     actions
                     if workspace.supportAction.paint != nil { brush }
                     note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
+                    Text("View").interfaceFont(12, weight: .semibold).padding(.top,4)
+                    views
                     footer(part.supports?.edits ?? .init())
                 }
             } else {
@@ -2197,6 +2199,19 @@ private struct SupportToolPanel: View {
                     .help(action.rawValue)
                     .accessibilityLabel(action.rawValue)
                     .accessibilityAddTraits(workspace.supportAction == action ? .isSelected : [])
+            }
+        }
+    }
+    private var views: some View {
+        HStack(spacing:6) {
+            ForEach(SupportEditView.allCases) { view in
+                Button { workspace.supportEditView = view } label: {
+                    Image(systemName:view.symbol).interfaceFont(13)
+                        .frame(maxWidth:.infinity,minHeight:30).contentShape(Rectangle())
+                }.buttonStyle(SurfaceButtonStyle(cornerRadius:6,selected:workspace.supportEditView == view))
+                    .help(view.title)
+                    .accessibilityLabel(view.title)
+                    .accessibilityAddTraits(workspace.supportEditView == view ? .isSelected : [])
             }
         }
     }

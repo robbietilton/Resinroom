@@ -68,6 +68,12 @@ struct MetalViewport: NSViewRepresentable {
         // supports that follow the parts show.
         let slicedSupports = clipHeight != nil && !editingSupports && !liveCut
         view.renderer?.liveCut = liveCut && clipHeight != nil
+        // Editing supports: how they show, and for Dots, where each touches the part.
+        let supportView = workspace.tool == .supports ? workspace.supportEditView : .seeThrough
+        view.renderer?.supportView = supportView
+        view.renderer?.supportDots = supportView == .dots && workspace.showSupports ? workspace.supportPlacements.flatMap { placed in
+            placed.plan.pillars.map { placed.display.apply(SIMD3<Float>($0.contactPoint - SIMD3(0, 0, placed.plan.lift))) }
+        } : []
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
                               tool: hidesObjects || workspace.transformHidden ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: slicedSupports ? (previewSupports ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
@@ -1641,6 +1647,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var frameScene: MTLTexture?
     private let backgroundPipeline: MTLRenderPipelineState
     private let selectionDepth: MTLDepthStencilState
+    private let dotPipeline: MTLRenderPipelineState
     private var selectionTexture: MTLTexture?
     private let depth: MTLDepthStencilState
     private var cache: [UUID: GPUMesh] = [:]
@@ -1703,6 +1710,9 @@ final class Renderer: NSObject, MTKViewDelegate {
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         descriptor.fragmentFunction = library.makeFunction(name: "cutCapFragment")
         cutCapPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "dotVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "dotFragment")
+        dotPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         let mask = MTLRenderPipelineDescriptor()
         mask.vertexFunction = library.makeFunction(name: "vertexMain")
         mask.fragmentFunction = library.makeFunction(name: "selectionFragment")
@@ -1790,6 +1800,9 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     /// Support preview geometry (plate space) and how far the plate is drawn below the parts while it shows.
     private var supports: [SupportPreviewCache.MeshInstance] = []
+    /// Editing supports: how they show, and where each touches a part (for Dots).
+    var supportView: SupportEditView = .seeThrough
+    var supportDots: [SIMD3<Float>] = []
     private var plateDrop: Float = 0
     private(set) var clipHeight: Float?
     private var sectionImage: CGImage?
@@ -2086,8 +2099,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
             }
         }
-        // While editing supports, they're drawn later as a see-through layer so the part's surface stays in view.
-        let ghostSupports = tool.editsPart
+        // While editing supports, they're drawn later as a see-through layer (or as dots) so the part's surface stays in
+        // view, unless Solid is chosen.
+        let ghostSupports = tool.editsPart && supportView != .solid
         // Supports: a dark grey (sRGB #3D3D3D), darker than the part so they read as their own material.
         let supportColor = AppTheme.linearAccent(SIMD4(0x3D,0x3D,0x3D,0xFF) / 255)
         // A selected part's supports take on a light tint of the selection: they move, copy and delete with it.
@@ -2162,7 +2176,29 @@ final class Renderer: NSObject, MTKViewDelegate {
         pass.depthAttachment.loadAction = .load
         guard let afterCavity = command.makeRenderCommandEncoder(descriptor:pass) else { return }
         encoder = afterCavity
-        if ghostSupports {
+        /// A dot where each support touches the part, the same size at any zoom: dim where the part hides it, full
+        /// where it faces you. Dark with a light rim, so it reads on any part colour.
+        func drawSupportDots() {
+            guard !supportDots.isEmpty else { return }
+            var points = supportDots.map { SIMD4($0, 1) }
+            guard let buffer = device.makeBuffer(bytes: &points, length: points.count * MemoryLayout<SIMD4<Float>>.stride) else { return }
+            encoder.setRenderPipelineState(dotPipeline); encoder.setCullMode(.none)
+            encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+            let radius = 4 * Float(view.window?.backingScaleFactor ?? 2)
+            let fill = AppTheme.linearAccent(SIMD4(0x3D,0x3D,0x3D,0xFF) / 255), rim = AppTheme.linearAccent(SIMD4(0xE6,0xE6,0xE6,0xFF) / 255)
+            for (state, alpha) in [(overlay, Float(0.35)), (selectionDepth, Float(1))] {
+                var u = Uniforms(viewProjection: vp, model: matrix_identity_float4x4, color: SIMD4(fill.x, fill.y, fill.z, alpha),
+                                 options: SIMD4(radius, Float(view.drawableSize.width), Float(view.drawableSize.height), 0))
+                u.accent = SIMD4(rim.x, rim.y, rim.z, 1)
+                encoder.setDepthStencilState(state)
+                encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: points.count)
+            }
+        }
+        if ghostSupports && supportView == .dots {
+            drawSupportDots()
+        } else if ghostSupports {
             encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(selectionDepth)
             encoder.setCullMode(.none); encoder.setFrontFacing(.counterClockwise)
             drawSupports(color: SIMD4(objectColor.x,objectColor.y,objectColor.z,0.22))
@@ -2670,6 +2706,24 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         discard_fragment();
         return float4(0);
+    }
+    // Support contact dots: a square around each point, sized in pixels (options.x radius, options.yz drawable size),
+    // nudged toward the eye so a dot on a surface passes the depth test against it.
+    struct DotOut { float4 position [[position]]; float2 corner; };
+    vertex DotOut dotVertex(uint id [[vertex_id]], uint instance [[instance_id]], const device float4 *dots [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+        const float2 corners[6] = {float2(-1,-1),float2(1,-1),float2(1,1),float2(-1,-1),float2(1,1),float2(-1,1)};
+        float2 c = corners[id];
+        float4 p = u.vp * float4(dots[instance].xyz,1);
+        p.xy += c * u.options.x * 2.0 / max(u.options.yz,float2(1)) * p.w;
+        p.z -= 0.0005 * p.w;
+        DotOut o; o.position = p; o.corner = c; return o;
+    }
+    fragment float4 dotFragment(DotOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
+        float r = length(in.corner), edge = max(fwidth(r), 0.001);
+        float alpha = 1.0 - smoothstep(1.0 - edge, 1.0, r);
+        if (alpha <= 0.0) discard_fragment();
+        float rim = smoothstep(0.62 - edge, 0.62 + edge, r);
+        return float4(mix(u.color.rgb, u.accent.rgb, rim), alpha * u.color.a);
     }
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
         float4 world = u.model * float4(v[id].position,1);

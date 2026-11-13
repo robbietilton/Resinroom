@@ -4,6 +4,16 @@ import simd
 import ResinroomCore
 import UniformTypeIdentifiers
 
+/// How supports show while editing them: as they are, faint so the part shows through, or just a dot where each
+/// touches the part, so nothing stands between you and the surface.
+enum SupportEditView: String, CaseIterable, Identifiable {
+    case solid, seeThrough, dots
+    static let key = "supportEditView"
+    var id: String { rawValue }
+    var title: String { switch self { case .solid: "Solid"; case .seeThrough: "See-through"; case .dots: "Dots" } }
+    var symbol: String { switch self { case .solid: "cylinder.fill"; case .seeThrough: "cylinder"; case .dots: "circle.grid.2x2.fill" } }
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] {
@@ -108,6 +118,9 @@ final class Workspace: ObservableObject {
     @Published private(set) var hollowCalculating = false
     private var shellCache: [ShellKey:Mesh?] = [:], shellTasks: [ShellKey:Task<Void,Never>] = [:]
     @Published var supportAction: SupportAction = .add { didSet { supportToolNote = nil } }
+    /// How supports show while editing them (Supports tool › View). Remembered between launches.
+    @Published var supportEditView: SupportEditView = SupportEditView(rawValue: UserDefaults.standard.string(forKey: SupportEditView.key) ?? "")
+        ?? .seeThrough { didSet { UserDefaults.standard.set(supportEditView.rawValue, forKey: SupportEditView.key) } }
     /// Brush radius on the plate, in mm.
     @Published var supportBrushRadius: Float = 3
     /// A short message about the last click, for example why a support wasn't added.
