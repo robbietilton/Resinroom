@@ -193,7 +193,7 @@ final class PrintPreview: ObservableObject {
                 let count = plate?.count ?? file?.layers.count ?? 0
                 var issues: [Issue] = [], total = 0, volume = 0.0
                 var warningLayers: [Int: Bool] = [:]
-                var previous: LayerRaster?
+                var previous: LayerRaster?, floating: [UInt8]?
                 // An opened file has no parts to measure, so frame its slice on the pixels it lights.
                 var lit: (x0: Int, y0: Int, x1: Int, y1: Int)?, litSize = (1, 1)
                 for i in 0..<count {
@@ -216,7 +216,8 @@ final class PrintPreview: ObservableObject {
                                 lit = lit.map { (min($0.x0, a), min($0.y0, row), max($0.x1, b), max($0.y1, row)) } ?? (a, row, b, row)
                             }
                         }
-                        let islands = try IslandAnalysis.inspect(raster, previous: previous)
+                        let islands = try IslandAnalysis.inspect(raster, previous: previous, previousFloating: floating)
+                        floating = islands.floating
                         if islands.count > 0 {
                             messages.append("\(islands.count) unsupported island region(s)")
                             if let region = islands.regions.max(by: { $0.pixels < $1.pixels }) {
@@ -229,7 +230,7 @@ final class PrintPreview: ObservableObject {
                             volume += PrintEstimate.millilitres(raster,pitchX: plate.raster.pitchX,pitchY: plate.raster.pitchY,thickness: plate.thickness)
                         }
                     } catch is CancellationError { throw CancellationError() }
-                    catch { previous = nil; messages = ["Layer cannot be analyzed: " + error.localizedDescription] }
+                    catch { previous = nil; floating = nil; messages = ["Layer cannot be analyzed: " + error.localizedDescription] }
                     for message in messages {
                         total += 1
                         let issue = Issue(layer: i, message: message,

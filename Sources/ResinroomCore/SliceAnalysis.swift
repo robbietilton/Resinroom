@@ -4,21 +4,27 @@ import simd
 public struct IslandAnalysis: Sendable {
     public let count: Int
     public let mask: [UInt8]
+    /// Unattached specks too faint to count (less than one pixel's worth of coverage: a surface grazing pixel edges
+    /// for a layer). They aren't reported, but the next layer resting only on them is, so a real tip isn't missed.
+    public private(set) var floating: [UInt8] = []
     public struct Region: Sendable {
         public let minX:Int, minY:Int, maxX:Int, maxY:Int, pixels:Int
         public let sampleX:Int, sampleY:Int
     }
     public private(set) var regions:[Region] = []
-    /// An island is an 8-connected exposed region with no overlap on the preceding layer.
+    /// An island is an 8-connected exposed region with no overlap on the preceding layer (floating specks don't count
+    /// as support), holding at least one full pixel's worth of coverage.
     /// This is a raster connectivity check, not a mechanical strength test.
-    public static func inspect(_ layer: LayerRaster, previous: LayerRaster?) throws -> IslandAnalysis {
+    public static func inspect(_ layer: LayerRaster, previous: LayerRaster?, previousFloating: [UInt8]? = nil,
+                               minimumCoverage: Int = 255) throws -> IslandAnalysis {
         let w = layer.width, h = layer.height
         guard w > 0, h > 0, w <= 16384, h <= 16384, layer.pixels.count == w*h,
               previous == nil || (previous!.width == w && previous!.height == h && previous!.pixels.count == w*h) else {
             throw ModelError.invalid("Island analysis requires matching valid layer dimensions.")
         }
-        var visited = [UInt8](repeating: 0,count: w*h), mask = visited
+        var visited = [UInt8](repeating: 0,count: w*h), mask = visited, floating = visited
         guard let previous else { return IslandAnalysis(count: 0,mask: mask) } // First exposure attaches to the plate.
+        let carried = previousFloating?.count == w*h ? previousFloating : nil
         var islands = 0
         var regions:[Region] = []
         for seed in layer.pixels.indices where layer.pixels[seed] > 0 && visited[seed] == 0 {
@@ -28,7 +34,7 @@ public struct IslandAnalysis: Sendable {
             while head < queue.count {
                 if head.isMultiple(of: 4096) { try Task.checkCancellation() }
                 let i = queue[head]; head += 1
-                if previous.pixels[i] > 0 { attached = true }
+                if previous.pixels[i] > 0 && (carried?[i] ?? 0) == 0 { attached = true }
                 let x = i%w, y = i/w
                 for yy in max(0,y-1)...min(h-1,y+1) {
                     for xx in max(0,x-1)...min(w-1,x+1) {
@@ -37,7 +43,9 @@ public struct IslandAnalysis: Sendable {
                     }
                 }
             }
-            if !attached {
+            if !attached, queue.reduce(0, { $0 + Int(layer.pixels[$1]) }) < minimumCoverage {
+                for i in queue { floating[i] = 255 }
+            } else if !attached {
                 islands += 1
                 var x0=w,y0=h,x1=0,y1=0
                 for i in queue {
@@ -56,7 +64,7 @@ public struct IslandAnalysis: Sendable {
             }
         }
         var result = IslandAnalysis(count:islands,mask:mask)
-        result.regions = regions
+        result.regions = regions; result.floating = floating
         return result
     }
 }

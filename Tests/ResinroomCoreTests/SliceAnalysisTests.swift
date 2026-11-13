@@ -73,4 +73,15 @@ final class SliceAnalysisTests: XCTestCase {
         let resins = Set(try WorkshopProfiles.read(Data(contentsOf: url), version: "test").map(\.resin))
         XCTAssertEqual(resins.subtracting(ResinPrices.perKilogram.keys), [], "Every P1 resin needs a price")
     }
+
+    /// A faint speck (a surface grazing pixel edges for one layer) isn't reported, but a layer resting only on it is.
+    func testFaintSpecksAreSkippedButNotTrustedAsSupport() throws {
+        var faint = [UInt8](repeating: 0, count: 25); faint[12] = 40; faint[13] = 60 // Under one pixel's worth.
+        let speck = try IslandAnalysis.inspect(LayerRaster(width: 5, height: 5, pixels: faint), previous: raster([]))
+        XCTAssertEqual(speck.count, 0); XCTAssertEqual(speck.floating[12], 255)
+        let next = try IslandAnalysis.inspect(raster([12, 13]), previous: LayerRaster(width: 5, height: 5, pixels: faint),
+                                              previousFloating: speck.floating)
+        XCTAssertEqual(next.count, 1, "Resting only on a skipped speck is still unsupported")
+        XCTAssertEqual(try IslandAnalysis.inspect(raster([12, 13]), previous: raster([12])).count, 0)
+    }
 }
