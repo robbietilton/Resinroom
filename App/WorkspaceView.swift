@@ -1834,7 +1834,7 @@ private struct PartStepsView: View {
                 DragNumberField(value: Binding(get: { Double(workspace.holeDiameter) }, set: { value in
                     if value > 0 { workspace.holeDiameter = Float(value) }
                 }), label: "Hole diameter", unit: "mm", range: 1...10, step: 0.5, width: 78)
-                ClearHolesButton(count: holes) {
+                ClearButton(label: holes == 1 ? "Clear 1 hole" : "Clear \(holes) holes") {
                     workspace.editSelectedAdjustments { $0.holes?.items.removeAll() }
                 }
                 .disabled(holes == 0 || (workspace.tool != .holes && parts.count == 1))
@@ -1848,10 +1848,10 @@ private struct PartStepsView: View {
     }
 }
 
-/// Clears every hole on the part. Always in its place: faint when there's nothing to clear, red on hover when there is.
-/// Cancel brings the holes back.
-private struct ClearHolesButton: View {
-    let count: Int
+/// Clears a part's holes, or its support edits. Always in its place: faint when there's nothing to clear, red on hover
+/// when there is. Cancel brings back what was cleared.
+private struct ClearButton: View {
+    let label: String
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
@@ -1872,7 +1872,8 @@ private struct ClearHolesButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(count == 1 ? "Clear 1 hole" : "Clear \(count) holes")
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -2171,7 +2172,14 @@ private struct SupportToolPanel: View {
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
             if let part = workspace.supportEditTarget {
-                Text("Tools").interfaceFont(12, weight: .semibold)
+                HStack {
+                    Text("Tools").interfaceFont(12, weight: .semibold)
+                    Spacer()
+                    if part.supports?.enabled != false {
+                        ClearButton(label: "Clear custom edits", action: workspace.clearSupportEdits)
+                            .disabled(part.supports?.edits.isEmpty ?? true)
+                    }
+                }
                 if part.supports?.enabled == false {
                     Text("Supports are off for this part.").interfaceFont(11).foregroundStyle(.secondary)
                     Button("Turn on") { workspace.setEditedSupportsEnabled(true) }.buttonStyle(SurfaceButtonStyle())
@@ -2181,7 +2189,6 @@ private struct SupportToolPanel: View {
                     note(workspace.supportToolNote ?? workspace.supportAction.hint,warn:workspace.supportToolNote != nil)
                     Text("View").interfaceFont(12, weight: .semibold).padding(.top,4)
                     views
-                    footer(part.supports?.edits ?? .init())
                 }
             } else {
                 Text("Edit supports").interfaceFont(12, weight: .semibold)
@@ -2227,18 +2234,6 @@ private struct SupportToolPanel: View {
     private func note(_ text: String,warn: Bool) -> some View {
         Text(text).interfaceFont(11).foregroundStyle(warn ? AppTheme.warning : AppTheme.secondaryLabel)
             .fixedSize(horizontal:false,vertical:true)
-    }
-    @ViewBuilder private func footer(_ edits: SupportEdits) -> some View {
-        if !edits.isEmpty {
-            Text(summary(edits)).interfaceFont(11).foregroundStyle(.secondary).lineLimit(2)
-        }
-    }
-    private func summary(_ edits: SupportEdits) -> String {
-        var parts: [String] = []
-        if !edits.pins.isEmpty { parts.append("\(edits.pins.count) added") }
-        if !edits.removed.isEmpty { parts.append("\(edits.removed.count) removed") }
-        if !edits.stamps.isEmpty { parts.append("Painted") }
-        return parts.joined(separator:" · ")
     }
 }
 
@@ -2930,10 +2925,6 @@ struct SupportSettingsView: View {
                 }
                 if available && advancedExpanded {
                     advancedSettings
-                    if workspace.selectionHasSupportEdits {
-                        Button("Clear Custom Edits", action: workspace.clearSupportEdits)
-                            .buttonStyle(NeutralButtonStyle())
-                    }
                 }
                 groupDivider
                 disclosure("Edit Supports", expanded: workspace.tool == .supports,
