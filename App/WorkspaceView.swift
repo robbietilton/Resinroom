@@ -1467,11 +1467,11 @@ private struct ObjectRowFrames: PreferenceKey {
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
 }
 
-/// An open section's content on its own inset card, so it reads as inside the section heading above it.
+/// An open section's content, lined up with its heading's text (Advanced settings, Edit Supports) so it reads as
+/// inside it.
 private struct InsetSection: ViewModifier {
     func body(content: Content) -> some View {
-        content.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppTheme.insetBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        content.padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 /// A small grey label for a group inside a section ("TOOLS", "VIEW").

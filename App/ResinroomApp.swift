@@ -234,8 +234,6 @@ enum AppTheme {
     static let panelHeader = surface(light: 231, dark: 26)
     static let panelBackground = surface(light: 255, dark: 21)
     static let controlBackground = surface(light: 226, dark: 38)
-    /// An open panel section's content (Advanced settings, Edit Supports): a step up from the panel, below its inputs.
-    static let insetBackground = surface(light: 246, dark: 27)
     static let panelInputBackground = surface(light: 237, dark: 32)
     static let panelInputHover = surface(light: 223, dark: 42)
     static let controlPressed = surface(light: 210, dark: 51)
