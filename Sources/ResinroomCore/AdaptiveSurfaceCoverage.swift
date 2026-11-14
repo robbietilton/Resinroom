@@ -112,10 +112,12 @@ struct AdaptiveSurfaceCoverage {
     }
     /// Visits samples in `order` and offers each one that nothing reaches yet. Given print order, that puts a tip where
     /// the part first needs one and the next a full reach along, so tips line up in rows that follow the part as it grows.
-    mutating func fill(inOrder order:[Int],isCancelled:@Sendable () -> Bool,add:(Int) throws -> Bool) throws {
+    /// `add` places a tip for sample `i` and says where it went (it may have moved a little, toward or away from an
+    /// edge), or nil. Coverage counts from where it actually is.
+    mutating func fill(inOrder order:[Int],isCancelled:@Sendable () -> Bool,add:(Int) throws -> SIMD3<Double>?) throws {
         for (step,i) in order.enumerated() where counts[i]==0 {
             if step.isMultiple(of:256) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
-            if try add(i) {try register(samples[i].point,sample:i,isCancelled:isCancelled)}
+            if let point=try add(i) {try register(point,sample:point==samples[i].point ? i:nil,isCancelled:isCancelled)}
         }
     }
     /// Lazy greedy set cover favors contacts that cover the most remaining

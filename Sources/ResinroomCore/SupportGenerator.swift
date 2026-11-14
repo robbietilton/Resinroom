@@ -27,11 +27,13 @@ public enum SLASupports {
         /// Supports may stand on the part, only where nothing else can reach: a start, or an underside no support from the
         /// base or leaning around the part can get to. They mark the surface they stand on, so it's off by default.
         public var onPart = false
+        /// mm a tip keeps in from the edge of the surface it touches, so taking it off doesn't chip the edge.
+        public var edgeOffset = 0.4
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -42,7 +44,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.tipDepth, &tipDepth)
+            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -74,7 +76,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (0...1).contains(tipDepth)
+                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset)
         }
     }
 

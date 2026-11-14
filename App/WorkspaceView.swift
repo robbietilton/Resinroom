@@ -3054,6 +3054,8 @@ struct SupportSettingsView: View {
                 .help("A thicker base comes off the plate in one piece. A thinner one uses less resin.")
             field("Overhang angle", \.overhangAngle, unit: "°", range: 30...70, step: 1)
                 .help("Downward faces up to this angle use full support density.")
+            field("Edge offset", \.edgeOffset, unit: "mm", range: 0...1.5, step: 0.05)
+                .help("How far tips stay in from an edge, so taking them off doesn't chip it.")
             supportToggle("Share pillars", \.bundling)
                 .help("Lets nearby tall supports branch from one pillar.")
             supportToggle("Brace tall pillars", \.bracing)

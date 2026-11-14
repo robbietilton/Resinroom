@@ -94,6 +94,19 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertFalse(with.pillars.contains(where: \.onPart))
         XCTAssertEqual(with.pillars.count, without.pillars.count)
     }
+    func testTipsKeepInFromEdges() throws {
+        // A flat underside 20 × 12 mm, 3 mm up: every tip but the starts keeps the edge offset in from its rim.
+        func closest(_ offset: Double) throws -> Double {
+            var settings = s; settings.edgeOffset = offset
+            let plan = try SLASupports.plan([try box([20, 12, 4], at: [0, 0, 3])], settings: settings, thickness: 0.1)
+            return plan.pillars.filter { $0.role != .anchor }.map { p in
+                let c = p.contactPoint; return min(10 - abs(c.x), 6 - abs(c.y))
+            }.min() ?? 0
+        }
+        XCTAssertGreaterThanOrEqual(try closest(0.4), 0.4 - 0.06)
+        XCTAssertGreaterThanOrEqual(try closest(1.0), 1.0 - 0.06)
+        XCTAssertLessThan(try closest(0), try closest(1.0) - 0.15, "Without an offset the row along the rim sits closer")
+    }
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)

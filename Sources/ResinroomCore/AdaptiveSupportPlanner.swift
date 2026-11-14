@@ -328,25 +328,89 @@ enum AdaptiveSupportPlanner {
             } } }
             return true
         }
-        /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
-        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false) -> Bool {
-            if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-            // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
-            if !pinned && !s.insideHollow && world.inCavity(p) { return false }
-            // Too close to a tip that's already there: checked first, because it rules out most spots and costs almost
-            // nothing, where working out a pillar for the spot means testing it against the part all the way down.
-            guard points.hasRoom(for:p,minimumDistance:distance) else { return false }
-            // A tip has to meet the underside of the part right here. A point worked out along an edge or between samples can
-            // land over an opening or on a face that looks up, and a pillar there would hold nothing.
-            if !pinned && !edits.moreSupports.contains(p) {
-                guard let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z-0.05),!above.facesUp,above.z-p.z<0.1 else { return false }
+        /// How far `p` is from the edge of the surface it's on, and which way that edge is, looking out to `reach` mm.
+        /// The surface ends where, carrying on along its own slope, the part isn't there: an opening, a step up or down,
+        /// or a turn up the wall.
+        func nearestEdge(_ p:SIMD3<Double>,within reach:Double) -> (direction:SIMD2<Double>,distance:Double)? {
+            guard reach>0,let normal=world.surfaceNormal(near:p),normal.z < -0.2 else { return nil }
+            func ends(_ direction:SIMD2<Double>,_ d:Double) -> Bool {
+                let q=SIMD2(p.x,p.y)+direction*d
+                let expected=p.z-(normal.x*(q.x-p.x)+normal.y*(q.y-p.y))/normal.z
+                return world.lowestSurface(aboveX:q.x,y:q.y,z:expected-0.15).map({ $0.facesUp || abs($0.z-expected)>0.1 }) ?? true
             }
-            func build(_ onPart:Bool) -> SLASupports.Pillar? {
-                pinned ? placedPillar(at:p,settings:s,world:world,onPart:onPart)
+            var best:(direction:SIMD2<Double>,distance:Double)?
+            for k in 0..<8 {
+                let angle=Double(k) * .pi/4,direction=SIMD2(cos(angle),sin(angle))
+                // Most spots are nowhere near an edge: a look at the far end settles it, before stepping in.
+                guard ends(direction,reach) else { continue }
+                var d=0.1
+                while d<=reach+1e-9 && d<(best?.distance ?? .infinity) {
+                    if ends(direction,d) { best=(direction,d);break }
+                    d += 0.1
+                }
+            }
+            return best
+        }
+        /// The same spot moved along its surface by `offset` (x, y), put back on the surface. Nil if it isn't there.
+        func shifted(_ p:SIMD3<Double>,by offset:SIMD2<Double>) -> SIMD3<Double>? {
+            let q=SIMD2(p.x,p.y)+offset
+            guard let hit=world.lowestSurface(aboveX:q.x,y:q.y,z:p.z-1),!hit.facesUp,abs(hit.z-p.z)<1 else { return nil }
+            return SIMD3(q.x,q.y,hit.z)
+        }
+        /// Kept `s.edgeOffset` in from the edge of its surface, so taking the support off doesn't chip the edge.
+        func inFromEdge(_ p:SIMD3<Double>) -> SIMD3<Double> {
+            guard s.edgeOffset>0,let first=nearestEdge(p,within:s.edgeOffset) else { return p }
+            // In a corner, in from one edge can still be too close to the other: a few steps, each away from the nearest.
+            var point=p,edge=first
+            for _ in 0..<3 {
+                guard let moved=shifted(point,by:-edge.direction*(s.edgeOffset-edge.distance+0.05)) else { break }
+                point=moved
+                guard let next=nearestEdge(point,within:s.edgeOffset) else { return point }
+                edge=next
+            }
+            // Still too close somewhere: only worth it if it ended up further from an edge than it started.
+            return (nearestEdge(point,within:s.edgeOffset)?.distance ?? .infinity)>first.distance ? point:p
+        }
+        /// On a flat face, a tip with an edge or step close by goes to it (keeping the edge offset): marks there are hard
+        /// to see, and the middle of the face stays clean.
+        func towardEdge(_ p:SIMD3<Double>) -> SIMD3<Double> {
+            let pull=1.0
+            guard let edge=nearestEdge(p,within:pull+s.edgeOffset),edge.distance>s.edgeOffset+0.1,
+                  let moved=shifted(p,by:edge.direction*(edge.distance-s.edgeOffset-0.05)) else { return p }
+            return moved
+        }
+        /// Where the last support `add` placed actually touches (it can move a little toward or away from an edge).
+        var lastPlaced=SIMD3<Double>.zero
+        /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
+        @discardableResult func add(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false,preferEdge:Bool=false) -> Bool {
+            func allowed(_ p:SIMD3<Double>) -> Bool {
+                if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
+                // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
+                if !pinned && !s.insideHollow && world.inCavity(p) { return false }
+                // Too close to a tip that's already there: checked first, because it rules out most spots and costs almost
+                // nothing, where working out a pillar for the spot means testing it against the part all the way down.
+                return points.hasRoom(for:p,minimumDistance:distance)
+            }
+            guard allowed(spot) else { return false }
+            func build(at p:SIMD3<Double>,_ onPart:Bool) -> SLASupports.Pillar? {
+                // A tip has to meet the underside of the part right here. A point worked out along an edge or between
+                // samples can land over an opening or on a face that looks up, and a pillar there would hold nothing.
+                if !pinned && !edits.moreSupports.contains(p) {
+                    guard let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z-0.05),!above.facesUp,above.z-p.z<0.1 else { return nil }
+                }
+                return pinned ? placedPillar(at:p,settings:s,world:world,onPart:onPart)
                     : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart):nil)
                         ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
             }
-            guard var pillar=build(false) ?? ((lastResort || pinned) && s.onPart ? build(true):nil) else { return false }
+            var p=spot
+            guard var pillar=build(at:spot,false) ?? ((lastResort || pinned) && s.onPart ? build(at:spot,true):nil) else { return false }
+            // A start stays exactly at its lowest point, a row along a lowest edge right on it (`straight`), and a placed
+            // support where the user put it. Others keep in from edges, and on a flat face go to a nearby one. Looked for
+            // only once a support fits here, and kept only if one fits there too.
+            if !pinned && !straight && role != .anchor {
+                let moved=inFromEdge(preferEdge ? towardEdge(spot):spot)
+                if moved != spot,allowed(moved),let other=build(at:moved,pillar.onPart) { p=moved;pillar=other }
+            }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
             if !pinned && role != .anchor && !edits.moreSupports.contains(p) {
                 if flat && !hasRoom(pillar) { return false }
@@ -357,6 +421,7 @@ enum AdaptiveSupportPlanner {
                 }
             }
             guard points.insert(p,minimumDistance:distance) else { return false }
+            lastPlaced=p
             pillars.append(pillar)
             return true
         }
@@ -567,7 +632,7 @@ enum AdaptiveSupportPlanner {
             }
             if !free { continue }
             if add(point,role:.stabilization,distance:level ? 0.02:row.spacing*0.6,flat:level,clear:!level) {
-                try coverage.register(point,isCancelled:isCancelled)
+                try coverage.register(lastPlaced,isCancelled:isCancelled)
                 if level {pillars[pillars.count-1].ownPillar=true}
             }
         }
@@ -586,7 +651,7 @@ enum AdaptiveSupportPlanner {
                     guard let hit=world.lowestSurface(aboveX:target.x,y:target.y,z:point.z-0.001),!hit.facesUp else { continue }
                     let contact=SIMD3(target.x,target.y,hit.z)
                     guard let normal=world.surfaceNormal(near:contact),-normal.z>=sin(selfSupportingFromVertical) else { continue }
-                    if add(contact,role:.stabilization,distance:ring*0.9,clear:true) { try coverage.register(contact,isCancelled:isCancelled) }
+                    if add(contact,role:.stabilization,distance:ring*0.9,clear:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
                 } }
             }
             for (anchor,face) in zip(anchorPoints,faces) where face.flatMap({ lowest[$0] }).map({ anchor.z<=$0+0.5 }) ?? true {
@@ -596,7 +661,7 @@ enum AdaptiveSupportPlanner {
                     guard let hit=world.lowestSurface(aboveX:x,y:y,z:anchor.z-0.001),!hit.facesUp,hit.z-anchor.z<=ring,
                           let normal=world.surfaceNormal(near:SIMD3(x,y,hit.z)) else { continue }
                     let point=SIMD3(x,y,hit.z)
-                    if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98,clear:true) { try coverage.register(point,isCancelled:isCancelled) }
+                    if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98,clear:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
                 }
             }
         }
@@ -605,7 +670,7 @@ enum AdaptiveSupportPlanner {
             for i in ordered.indices where isStart(ordered[i]) {
                 if i.isMultiple(of:256) { try check() }
                 let c=ordered[i]
-                if add(c.point,role:.stabilization,distance:startSpacing,clear:true) { try coverage.register(c.point,sample:i,isCancelled:isCancelled) }
+                if add(c.point,role:.stabilization,distance:startSpacing,clear:true) { try coverage.register(lastPlaced,sample:lastPlaced==c.point ? i:nil,isCancelled:isCancelled) }
             }
         }
         // In print order: lowest first, and along each height from one side to the other.
@@ -626,9 +691,9 @@ enum AdaptiveSupportPlanner {
             let downward=ordered[index].downward,flat=downward>=0.98
             let painted=edits.moreSupports.contains(p)
             // A shaft that would overlap a neighbour waits: the fallback below still reaches anything left uncovered.
-            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? flatDistance:faceCover(downward)/faceRise(downward)*0.85,flat:flat,clear:true)
+            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? flatDistance:faceCover(downward)/faceRise(downward)*0.85,flat:flat,clear:true,preferEdge:flat && !painted)
             if placed && role == .reinforcement {reinforced.append(p)}
-            return placed
+            return placed ? lastPlaced:nil
         }
         // A witness beside a wall may reject a vertical shaft although a nearby
         // point on the same surface can carry it. Try bounded alternative landings.
@@ -645,7 +710,7 @@ enum AdaptiveSupportPlanner {
                     let p=ordered[j].point,level=strict && ordered[j].downward>=0.98
                     // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
                     if add(p,role:.overhang,distance:level ? flatDistance:1,flat:level,clear:attempt==1) {
-                        try coverage.register(p,sample:j,isCancelled:isCancelled)
+                        try coverage.register(lastPlaced,sample:lastPlaced==p ? j:nil,isCancelled:isCancelled)
                         if coverage.counts[i]>0 {break}
                     }
                     if routeAttempts>=20_000 {break}
@@ -657,7 +722,7 @@ enum AdaptiveSupportPlanner {
         if s.onPart {
             for gap in try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:smallestGap,isCancelled:isCancelled) {
                 try check()
-                if add(gap,role:.overhang,distance:1,lastResort:true) { try coverage.register(gap,isCancelled:isCancelled) }
+                if add(gap,role:.overhang,distance:1,lastResort:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
             }
         }
         for start in unreachedStarts {
