@@ -192,6 +192,13 @@ final class SupportGeneratorTests: XCTestCase {
             XCTAssertTrue(reachesPillar(knee) || plan.branches.contains { simd_distance($0.high, knee) < 1e-6 && reachesPillar($0.low) })
         }
         XCTAssertGreaterThan(plan.pillars.filter(\.joined).count, plan.pillars.count / 2, "Most tips are on a tree")
+        // Tree pillars stand on an even grid, braced to their grid neighbours with crossed braces at the same heights.
+        let gridded = plan.trunks.filter { t in plan.trunks.contains { u in
+            let dx = abs(u.x - t.x), dy = abs(u.y - t.y)
+            return abs(max(dx, dy) - SupportBranches.gridPitch) < 1e-6 && min(dx, dy) < 1e-6 } }
+        XCTAssertGreaterThan(gridded.count, plan.trunks.count / 2)
+        let starts = Set(plan.braces.map { ($0.low.z * 1000).rounded() })
+        XCTAssertLessThan(starts.count, plan.braces.count / 2, "Braces start at a few shared heights")
         // Clear of the part, except the last bit of a rod where it meets a tip (the tip itself was checked by planning).
         let knees = plan.pillars.compactMap { $0.joined ? $0.head?.knee : nil }
         for b in plan.branches {

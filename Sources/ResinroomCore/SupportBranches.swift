@@ -26,7 +26,14 @@ enum SupportBranches {
         s.pillarRadius * (1 + (fullTreeScale - 1) * min(1, Double(max(0, tips - 1)) / 9))
     }
 
+    /// Tree pillars stand on an even square grid this far apart (mm), anchored to the parts, so the bracing between
+    /// them lines up into a regular frame of diamonds. Where a grid spot can't take a pillar, its tips get a tree
+    /// placed freely under them.
+    static let gridPitch = 10.0
+
     struct Tree {
+        /// On the grid (bracing lines up with it), or placed freely.
+        var onGrid = false
         var members: [Int]
         var trunk: SLASupports.Pillar
         var tips: [Int: SLASupports.Pillar]
@@ -43,25 +50,44 @@ enum SupportBranches {
                 && !pinned.contains { simd_distance($0, contact - down) < 0.01 }
         }
         guard eligible.count >= 2 else { return (pillars, [], []) }
-        // Grouped by squares anchored to the parts, not the plate, so moving them doesn't change the result.
+        // Each tip goes to its nearest grid spot. The grid is anchored to the parts, not the plate, so moving them
+        // doesn't change the result.
         let bounds = Bounds(points: objects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] })
         let origin = SIMD2(Double(bounds.minimum.x), Double(bounds.minimum.y))
         var cells: [SIMD2<Int>: [Int]] = [:]
         for i in eligible {
             let c = foot(pillars[i], settings: s)
-            cells[SIMD2(Int(floor((c.x - origin.x) / pitch)), Int(floor((c.y - origin.y) / pitch))), default: []].append(i)
+            cells[SIMD2(Int(((c.x - origin.x) / gridPitch).rounded()), Int(((c.y - origin.y) / gridPitch).rounded())), default: []].append(i)
         }
         // Pillars that stay where they are whatever happens (starts, placed ones, low ones): trees go around them.
         let candidates = Set(eligible)
         let fixed = pillars.indices.filter { !candidates.contains($0) && !pillars[$0].onPart && !pillars[$0].joined }.map { pillars[$0] }
-        // A group that can't make a tree (too low under the part for its branches to spread, or its pillar has no
-        // room) is halved, down to pairs.
+        // A grid spot's tips get a tree there. Where that can't be (too low under the part for branches to spread,
+        // or no room for the pillar), they get one placed freely under them, halved down to pairs until it fits.
         var trees: [Tree] = []
-        var pending = cells.keys.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }).flatMap { split(cells[$0]!, pillars, settings: s, limit: tipsPerPillar) }
-        pending.reverse()
+        var pending: [[Int]] = []
+        for key in cells.keys.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }) {
+            let group = cells[key]!, spot = origin + SIMD2(Double(key.x), Double(key.y)) * gridPitch
+            if group.count >= 2, let tree = tree(group, pillars, axis: spot, fixed: fixed, settings: s, world: world) {
+                trees.append(tree)
+            } else { pending.append(group) }
+        }
+        // First they lean onto a neighbouring grid pillar if they can, so the grid stays even; only the rest get
+        // trees of their own.
+        let waiting = pending.flatMap { $0 }
+        var leanedOn = Set<Int>()
+        for i in waiting {
+            let around = fixed + waiting.filter { $0 != i && !leanedOn.contains($0) }.map { pillars[$0] }
+            guard let rods = lean(pillars[i], onto: trees.map(\.trunk), avoiding: around, settings: s, world: world) else { continue }
+            let t = trees.indices.first { abs(trees[$0].trunk.x - rods[0].low.x) < 1e-9 && abs(trees[$0].trunk.y - rods[0].low.y) < 1e-9 }!
+            trees[t].members.append(i); trees[t].tips[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s)
+            trees[t].branches += rods; leanedOn.insert(i)
+        }
+        pending = pending.map { $0.filter { !leanedOn.contains($0) } }
+        pending = pending.flatMap { split($0, pillars, settings: s, limit: tipsPerPillar) }.reversed()
         while let group = pending.popLast() {
             guard group.count >= 2 else { continue }
-            if let tree = tree(group, pillars, fixed: fixed, settings: s, world: world) {
+            if let tree = tree(group, pillars, fixed: fixed + trees.map(\.trunk), settings: s, world: world) {
                 trees.append(tree)
                 let left = group.filter { tree.tips[$0] == nil }
                 if left.count >= 2 { pending.append(left) }
@@ -111,7 +137,8 @@ enum SupportBranches {
                 let held = Set(kept.flatMap { Array($0.tips.keys) })
                 let around = fixed + kept.map(\.trunk)
                     + eligible.filter { !held.contains($0) && !group.contains($0) }.map { pillars[$0] }
-                guard let tree = tree(Array(group), pillars, fixed: around, settings: s, world: world),
+                guard let tree = tree(Array(group), pillars, axis: trees[t].onGrid ? SIMD2(trees[t].trunk.x, trees[t].trunk.y) : nil,
+                                      fixed: around, settings: s, world: world),
                       !kept.contains(where: { $0.branches.contains { rodMeetsShaft($0, tree.trunk, settings: s) } }) else { continue }
                 kept.append(tree)
             }
@@ -121,7 +148,7 @@ enum SupportBranches {
         var kept = trees.indices.filter { accepted[$0] }.map { trees[$0] }
         // A small tree beside a bigger one is folded into it: its tips lean onto the neighbours' pillars, if every one
         // of them can, so fewer pillars with a single fork stand all the way from the base.
-        for small in kept.indices.sorted(by: { kept[$0].tips.count < kept[$1].tips.count }) where kept[small].tips.count <= 3 {
+        for small in kept.indices.sorted(by: { kept[$0].tips.count < kept[$1].tips.count }) where kept[small].tips.count <= 3 && !kept[small].onGrid {
             let tree = kept[small], others = kept.indices.filter { $0 != small && !kept[$0].members.isEmpty }
             guard others.contains(where: { o in hypot(kept[o].trunk.x - tree.trunk.x, kept[o].trunk.y - tree.trunk.y) <= pitch }) else { continue }
             let held = Set(kept.flatMap { Array($0.tips.keys) })
@@ -227,7 +254,7 @@ enum SupportBranches {
     /// One pillar for `group`: its tips split by direction into branches; each branch ends below its tips, and a twig
     /// runs up from there to each tip's foot. Tips whose twig or branch would meet the part are left out (the result
     /// doesn't hold them); nil if fewer than two can be held, or the pillar can't stand.
-    static func tree(_ group: [Int], _ pillars: [SLASupports.Pillar], fixed: [SLASupports.Pillar] = [],
+    static func tree(_ group: [Int], _ pillars: [SLASupports.Pillar], axis spot: SIMD2<Double>? = nil, fixed: [SLASupports.Pillar] = [],
                      settings s: SLASupports.Settings, world: SupportGeometry) -> Tree? {
         let lift = s.padThickness + s.elevation
         var members = group, fixed = fixed
@@ -236,9 +263,9 @@ enum SupportBranches {
             let feet = Dictionary(uniqueKeysWithValues: members.map { ($0, foot(pillars[$0], settings: s)) })
             let middle = members.reduce(SIMD2<Double>.zero) { $0 + SIMD2(feet[$1]!.x, feet[$1]!.y) } / Double(members.count)
             let radius = trunkRadius(tips: members.count, settings: s), branchRadius = s.pillarRadius
-            // Stepped aside from any pillar that stays where it is.
-            var axis = middle
-            for _ in 0..<4 {
+            // On its grid spot, or under the middle of its tips stepped aside from any pillar that stays where it is.
+            var axis = spot ?? middle
+            for _ in 0..<(spot == nil ? 4 : 0) {
                 guard let p = fixed.first(where: { hypot($0.x - axis.x, $0.y - axis.y) < radius + ($0.shaftRadius ?? s.pillarRadius) + 0.3 }) else { break }
                 let away = SIMD2(axis.x - p.x, axis.y - p.y), length = simd_length(away)
                 axis = SIMD2(p.x, p.y) + (length > 1e-6 ? away / length : SIMD2(1, 0)) * (radius + (p.shaftRadius ?? s.pillarRadius) + 0.35)
@@ -300,7 +327,7 @@ enum SupportBranches {
                 twigs.removeAll { t in fork.contains { failed.contains($0) && stubRod(pillars[$0], settings: s) == t } }
                 if fork.contains(where: { tips[$0] != nil }) { branches.append(rod); branches += twigs }
             }
-            if failed.isEmpty { return Tree(members: members, trunk: trunk, tips: tips, branches: branches) }
+            if failed.isEmpty { return Tree(onGrid: spot != nil, members: members, trunk: trunk, tips: tips, branches: branches) }
             // Again without the tips that couldn't be reached, which keep their own pillar: the tree goes around those.
             members.removeAll { failed.contains($0) }
             fixed += failed.map { pillars[$0] }
@@ -324,8 +351,8 @@ enum SupportBranches {
 
     // MARK: Bracing
 
-    /// The tree pillars are braced to their two or three nearest tree pillars, each in a clearly different direction
-    /// (the nearest few can all lie one way), with crossed braces: two zig-zags, one starting from each pillar, make a
+    /// Tree pillars on the grid are braced to their grid neighbours; others to their two or three nearest tree pillars,
+    /// each in a clearly different direction (the nearest few can all lie one way). Braces are crossed: two zig-zags, one starting from each pillar, make a
     /// column of X's, and neighbouring pairs line up into a braced frame. A pillar of its own is tied by one zig-zag to
     /// the nearest tree pillar, or where there is none, to its neighbour on each side. Braces rise as far as they run.
     static let braceReach = pitch * 1.6
@@ -340,7 +367,15 @@ enum SupportBranches {
         }
         func direction(_ i: Int, _ j: Int) -> Double { atan2(standing[j].y - standing[i].y, standing[j].x - standing[i].x) }
         var crossed = Set<SIMD2<Int>>(), single = Set<SIMD2<Int>>()
-        for i in trunks {
+        // Grid neighbours, a grid step apart along a row or column: the same spacing and the same starting height for
+        // every pair, so their X's line up into one even frame of diamonds.
+        func gridStep(_ i: Int, _ j: Int) -> Bool {
+            let dx = abs(standing[i].x - standing[j].x), dy = abs(standing[i].y - standing[j].y)
+            return abs(max(dx, dy) - gridPitch) < 1e-6 && min(dx, dy) < 1e-6
+        }
+        var onGrid = Set<Int>()
+        for i in trunks { for j in trunks where j > i && gridStep(i, j) { crossed.insert(SIMD2(i, j)); onGrid.insert(i); onGrid.insert(j) } }
+        for i in trunks where !onGrid.contains(i) {
             var chosen: [Int] = []
             for j in trunks.filter({ $0 != i && apart(i, $0) && distance(i, $0) <= braceReach }).sorted(by: { distance(i, $0) < distance(i, $1) })
             where chosen.count < bracedNeighbours {
