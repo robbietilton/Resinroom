@@ -98,7 +98,10 @@ public struct MeshSlicer: Sendable {
             guard t.zMin <= z, t.zMax > z else { continue }
             var points: [SIMD3<Double>] = []
             for (u, v) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] where (u.z <= z) != (v.z <= z) {
-                points.append(u + (v - u) * ((z - u.z) / (v.z - u.z)))
+                // Always from the lower end, so the two triangles sharing an edge get exactly the same point. (Worked
+                // from opposite ends they differed in the last bits, and a row landing there counted the wall twice.)
+                let (low, high) = u.z < v.z ? (u, v) : (v, u)
+                points.append(low + (high - low) * ((z - low.z) / (high.z - low.z)))
             }
             guard points.count == 2 else { continue }
             let normal = simd_cross(t.b - t.a, t.c - t.a)

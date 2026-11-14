@@ -50,8 +50,10 @@ struct AdaptiveSupportAnalysis {
         // Looking for trapped resin and tracing how the part grows are separate passes over the same slices, so they run
         // side by side.
         let pitch = pitch
+        // Trapped resin is measured finer where the footprint allows (a very large one stays at the analysis pitch).
+        let cupGrid = (try? SupportAnalysisGrid(objects:objects,pitch:SuctionCups.pitch)) ?? grid
         let found = try Parallel.map(count:2) { step -> Pass in
-            step == 0 ? .cups(try SuctionCups.find(slicer:slicer,grid:grid,thickness:thickness,count:count,isCancelled:isCancelled))
+            step == 0 ? .cups(try SuctionCups.find(slicer:slicer,grid:cupGrid,thickness:thickness,count:count,isCancelled:isCancelled))
                       : .growth(try Self.trace(slicer:slicer,grid:grid,pitch:pitch,thickness:thickness,count:count,isCancelled:isCancelled))
         }
         for pass in found {

@@ -6,15 +6,19 @@ import simd
 /// A void with any path to the outside through the layers already printed is vented.
 /// A geometric check at the analysis pitch: vents narrower than a sample can be missed.
 enum SuctionCups {
-    struct Cup { var point: SIMD3<Double>, peakArea: Double, height: Double }
-    /// Smaller pockets rarely matter. Provisional until test prints.
-    static let minimumArea = 10.0, minimumHeight = 0.5
+    struct Cup { var point: SIMD3<Double>, peakArea: Double, height: Double, volume: Double }
+    /// Smaller pockets rarely matter: a shallow dish in a surface seals against the film for a few layers, then opens,
+    /// and barely pulls. A pocket must stay sealed this deep (mm) and hold this much resin (mm³). Provisional until
+    /// test prints.
+    static let minimumArea = 10.0, minimumHeight = 2.0, minimumVolume = 100.0
+    /// Measured on a grid this fine (mm) where the footprint allows, so thin rims don't swell a pocket's area.
+    static let pitch = 0.25
     /// A void persists over many layers, so sampling every quarter millimetre finds it at much lower cost.
     static let sampleStep = 0.25
 
     static func find(slicer: MeshSlicer, grid: SupportAnalysisGrid, thickness: Double, count: Int,
                      isCancelled: @Sendable () -> Bool) throws -> [Cup] {
-        struct Pocket { var start, end, peak: Double; var point: SIMD3<Double>; var merged = false }
+        struct Pocket { var start, end, peak: Double; var point: SIMD3<Double>; var volume = 0.0; var merged = false }
         let stride = max(1,Int((sampleStep/thickness).rounded())), layers = Array(Swift.stride(from: 0,to: count,by: stride))
         var pockets: [Pocket] = []
         var previous = [Int32](repeating: 0,count: grid.width*grid.height), previousOpen: [Bool] = [], previousPocket: [Int?] = []
@@ -52,6 +56,7 @@ enum SuctionCups {
                         for other in inherited.dropFirst() where other != keep {
                             pockets[keep].start = min(pockets[keep].start,pockets[other].start)
                             pockets[keep].peak = max(pockets[keep].peak,pockets[other].peak)
+                            pockets[keep].volume += pockets[other].volume
                             pockets[other].merged = true
                         }
                     } else {
@@ -59,13 +64,15 @@ enum SuctionCups {
                         pockets.append(Pocket(start: z,end: z,peak: 0,point: SIMD3(p.x,p.y,z)))
                     }
                     pockets[index].end = z
+                    pockets[index].volume += area*Double(stride)*thickness
                     if area > pockets[index].peak { pockets[index].peak = area; pockets[index].point = SIMD3(p.x,p.y,z) }
                     owner[i] = index
                 }
                 previous = frame.labels; previousOpen = open; previousPocket = owner; first = false
             }
         }
-        return pockets.filter { !$0.merged && $0.peak >= minimumArea && $0.end-$0.start+Double(stride)*thickness >= minimumHeight }
-            .map { Cup(point: $0.point,peakArea: $0.peak,height: $0.end-$0.start) }
+        return pockets.filter { !$0.merged && $0.peak >= minimumArea && $0.volume >= minimumVolume
+                                && $0.end-$0.start+Double(stride)*thickness >= minimumHeight }
+            .map { Cup(point: $0.point,peakArea: $0.peak,height: $0.end-$0.start,volume: $0.volume) }
     }
 }

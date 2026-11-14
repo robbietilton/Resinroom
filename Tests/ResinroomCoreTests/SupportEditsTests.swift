@@ -556,6 +556,23 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertTrue(diagnostics.cupPoints.isEmpty,"Auto-prepare turns it so it drains")
         XCTAssertEqual(diagnostics.unresolvedStarts,0)
     }
+    func testShallowDishIsNotACup() throws {
+        // A 20 mm square recess 1 mm deep in a surface facing away from the plate: sealed for a few layers, then open.
+        XCTAssertEqual(try cups(try cupMesh(size: 30,height: 4,wall: 5,floor: 3)).count,0,"A 1 mm dish barely pulls")
+        // Deeper recesses hold enough to matter. (7 mm once lost its walls to a slicing rounding error; see
+        // `testSharedEdgeCrossesTheLayerAtOnePoint`.)
+        for height: Float in [6,7,8,9] { XCTAssertEqual(try cups(try cupMesh(size: 30,height: height,wall: 5,floor: 3)).count,1,"\(height) mm") }
+    }
+    func testSharedEdgeCrossesTheLayerAtOnePoint() throws {
+        // The cup's 7 mm walls, sliced at a height where the two triangles of a wall used to disagree in the last bits:
+        // the wall must be counted once on every row, leaving the inside closed off from the outside.
+        var object = SceneObject(name: "Cup",mesh: try cupMesh(size: 30,height: 7,wall: 5,floor: 3)); object.centerOnPlate()
+        let slicer = try MeshSlicer(objects: [object]), grid = try SupportAnalysisGrid(objects: [object],pitch: 0.25)
+        for z in [60.5*0.05, 65.5*0.05, 70.5*0.05, 75.5*0.05] {
+            let voids = grid.mask(segments: slicer.segments(at: z)).map { UInt8($0 == 0 ? 1:0) }
+            XCTAssertEqual(try grid.components(voids,isCancelled: { false }).regions.count,2,"z \(z)")
+        }
+    }
     func testCupIsReportedWithItsLocation() throws {
         var object = SceneObject(name: "Cup",mesh: try cupMesh())
         object.centerOnPlate()

@@ -79,7 +79,7 @@ enum PlateChecks {
             }
             for (index, point) in diagnostics.cupPoints.enumerated() {
                 result.append(.init(id: "support-cup-\(index)", kind: .suctionCup, title: "Can trap resin",
-                                    advice: "This hollow can pull like a suction cup. Turn its opening toward the plate, or add a hole near its lowest point.",
+                                    advice: "This pocket seals against the film as it prints and can pull like a suction cup. Turn its opening toward the plate, or add a hole near its lowest point.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
             // One per part: copies of a part each get their own mark.
