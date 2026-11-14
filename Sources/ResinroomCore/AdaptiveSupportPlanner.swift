@@ -12,12 +12,14 @@ enum AdaptiveSupportPlanner {
         // The checks below use slices no finer than `checkStep`, so the layer height asked for is vetted here.
         let tallest = objects.map { Double($0.worldBounds.maximum.z) }.max() ?? 0
         guard tallest/thickness <= 20_000 else { throw ModelError.invalid("Adaptive analysis exceeds its layer budget. Check layer height and model size.") }
+        // A memoized unedited plan needs no geometry rebuild or analysis lookup.
+        let edited = objects.contains { $0.supports?.edits.isEmpty == false }
+        if !edited, let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) { return known }
         let world = SupportGeometry(objects)
         // Editing supports doesn't change the part, so its slices carry over from the last plan.
         let analysis = try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
             try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),isCancelled:isCancelled)
         }
-        let edited = objects.contains { $0.supports?.edits.isEmpty == false }
         let unedited = !edited ? objects : objects.map { object in
             var copy = object; copy.supports?.edits = .init(); return copy
         }
@@ -64,8 +66,7 @@ enum AdaptiveSupportPlanner {
     static let thinFeature=1.5
     /// How far from a lowest point its ring of six extra tips sits, which is also how far apart they are.
     static let lowestPointRing=2.1
-    /// How far above a face's lowest point its tips stay close together, and how close, in mm.
-    static let startHeight=3.0
+    /// Initial spacing near a sloped local start, easing toward ordinary coverage above it.
     static let startSpacing=2.0
     /// A face this much higher or less, right beside an edge, counts as the same underside carrying on, in mm.
     static let stepHeight=3.0
@@ -591,7 +592,38 @@ enum AdaptiveSupportPlanner {
         for (anchor,face) in zip(anchorPoints,faces) { if let face { lowest[face]=min(lowest[face] ?? .infinity,anchor.z) } }
         // The first few millimetres of a face hold everything above them while there's the least to hold with, so tips
         // there sit closer together, whatever the slope.
-        func isStart(_ c:Candidate) -> Bool { c.downward<0.98 && lowest[c.patch].map { c.point.z <= $0+startHeight } ?? false }
+        // Higher local starts on the same patch also get their own transition. Spatial buckets
+        // bound the search; disconnected sheets never inherit another sheet's minimum.
+        let transition = SupportNeighborhood.transitionHeight
+        var starts: [SIMD3<Int>: [SIMD3<Double>]] = [:]
+        for (anchor, patch) in zip(anchorPoints, faces) {
+            if let patch { starts[SIMD3(Int(floor(anchor.x/transition)),Int(floor(anchor.y/transition)),patch),default:[]].append(anchor) }
+        }
+        func startRise(_ c: Candidate) -> Double? {
+            var bottom = lowest[c.patch]
+            let cell = SIMD2(Int(floor(c.point.x/transition)),Int(floor(c.point.y/transition)))
+            for dx in -1...1 { for dy in -1...1 {
+                for a in starts[SIMD3(cell.x+dx,cell.y+dy,c.patch)] ?? [] where a.z <= c.point.z+0.01 {
+                    if simd_length_squared(SIMD2(a.x-c.point.x,a.y-c.point.y)) <= transition*transition {
+                        bottom = max(bottom ?? a.z,a.z)
+                    }
+                }
+            } }
+            return bottom.map { max(0,c.point.z-$0) }
+        }
+        var neighborhood = SupportNeighborhood(world: world, origin: SIMD2(origin.x,origin.y))
+        var localReach: [Double] = []
+        localReach.reserveCapacity(ordered.count)
+        for (i,c) in ordered.enumerated() {
+            if i.isMultiple(of:256) { try check() }
+            let slope = 1+1.5*max(0,1-c.downward/normalThreshold)
+            let ordinary = faceCover(c.downward)*slope
+            // Keep flat-bottom coverage and its protected edge rows. Sloped starts ease out
+            // continuously instead of a dense extra pass ending abruptly at 3 mm.
+            let rise = c.downward < 0.98 ? startRise(c) : nil
+            let reach = SupportNeighborhood.transitionReach(ordinary: ordinary, start: startSpacing*faceRise(c.downward), rise: rise)
+            localReach.append(reach*neighborhood.multiplier(at: c.point))
+        }
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
         // would crowd the row give way to it: its tips hold those places. A hand edit keeps what's there.
         // Two thirds of the spacing the user chose, so the row tightens and loosens with it: 2 mm at the usual 3 mm.
@@ -612,10 +644,9 @@ enum AdaptiveSupportPlanner {
             }
             shafts=[:];gridded=0
         }
-        var coverage=try AdaptiveSurfaceCoverage(samples:ordered.map { c in
-            let slope=1+1.5*max(0,1-c.downward/normalThreshold)
+        var coverage=try AdaptiveSurfaceCoverage(samples:ordered.enumerated().map { i,c in
             let density=edits.moreSupports.contains(c.point) ? 0.5:1
-            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:faceCover(c.downward)*slope*density,rise:faceRise(c.downward))
+            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:localReach[i]*density,rise:faceRise(c.downward))
         },pitch:samplePitch,isCancelled:isCancelled)
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
@@ -674,14 +705,6 @@ enum AdaptiveSupportPlanner {
                 }
             }
         }
-        // Lowest first. These are extra, so one whose pillar has no room to stand is simply left out.
-        if base == nil && !lowest.isEmpty {
-            for i in ordered.indices where isStart(ordered[i]) {
-                if i.isMultiple(of:256) { try check() }
-                let c=ordered[i]
-                if add(c.point,role:.stabilization,distance:startSpacing,clear:true) { try coverage.register(lastPlaced,sample:lastPlaced==c.point ? i:nil,isCancelled:isCancelled) }
-            }
-        }
         // In print order: lowest first, and along each height from one side to the other.
         let printOrder=ordered.indices.sorted {a,b in
             let p=ordered[a].point,q=ordered[b].point,pz=(p.z/0.2).rounded(.down),qz=(q.z/0.2).rounded(.down)
@@ -694,13 +717,13 @@ enum AdaptiveSupportPlanner {
             // Fast growth is reinforced everywhere. A large part that starts at full size doesn't grow, so
             // it gets an evenly spaced set of stronger contacts across its first layers instead.
             let spaced=demand.growth>2 || !reinforced.contains {simd_distance_squared($0,p)<pow(s.spacing*2,2)}
-            if nearStart {role = .stabilization}
+            if nearStart || (ordered[index].downward < 0.98 && (startRise(ordered[index]).map { $0 < transition } ?? false)) {role = .stabilization}
             else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
             else {role = .overhang}
             let downward=ordered[index].downward,flat=downward>=0.98
             let painted=edits.moreSupports.contains(p)
             // A shaft that would overlap a neighbour waits: the fallback below still reaches anything left uncovered.
-            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? flatDistance:faceCover(downward)/faceRise(downward)*0.85,flat:flat,clear:true,preferEdge:flat && !painted)
+            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? min(flatDistance,localReach[index]*0.85):max(1,localReach[index]/(faceRise(downward)*(1+1.5*max(0,1-downward/normalThreshold)))*0.85),flat:flat,clear:true,preferEdge:flat && !painted)
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed ? lastPlaced:nil
         }

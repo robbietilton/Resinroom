@@ -82,7 +82,11 @@ enum SupportLattice {
         return (result,trunks)
     }
 
-    /// Every pair of neighbouring grid pillars braced to each other all the way up, each brace one lattice cell high.
+    /// Internal target vertical brace-cell height, independent of horizontal lattice pitch.
+    /// This is conservative initial calibration, not a Formlabs material profile.
+    static let verticalCellHeight = 4.0
+
+    /// Neighboring grid pillars are braced at the independent height target, subject to a minimum brace angle.
     static func braces(_ trunks: [SLASupports.Pillar], settings s: SLASupports.Settings, lift: Double, world: SupportGeometry) -> [SLASupports.Brace] {
         guard let first = trunks.first else { return [] }
         // Subtract a grid node before rounding. World-space half-cell ties on opposite sides of
@@ -95,6 +99,6 @@ enum SupportLattice {
         for (cell,i) in at.sorted(by: { ($0.key.x,$0.key.y) < ($1.key.x,$1.key.y) }) {
             for step in [SIMD2(1,0),SIMD2(0,1)] { if let j = at[cell &+ step] { pairs.append((i,j)) } }
         }
-        return pairs.flatMap { SLASupports.braces(between: trunks[$0.0],trunks[$0.1],settings: s,lift: lift,world: world,minimumHeight: s.latticeSize) }
+        return pairs.flatMap { SLASupports.braces(between: trunks[$0.0],trunks[$0.1],settings: s,lift: lift,world: world,minimumHeight: min(s.latticeSize, verticalCellHeight), maximumCellHeight: verticalCellHeight) }
     }
 }

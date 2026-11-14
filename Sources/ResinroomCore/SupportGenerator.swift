@@ -478,7 +478,7 @@ extension SLASupports {
     /// Zig-zag braces between two pillars, from just above the pad up to below their tips and the bracing gap below the
     /// part, each clear of the part. None if they share less than `minimumHeight` of straight pillar.
     static func braces(between a: Pillar, _ b: Pillar, settings s: Settings, lift: Double, world: SupportGeometry,
-                       minimumHeight: Double) -> [Brace] {
+                       minimumHeight: Double, maximumCellHeight: Double? = nil) -> [Brace] {
         let clearance = 1.0
         var braces: [Brace] = []
         let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
@@ -497,12 +497,16 @@ extension SLASupports {
         // get in to the supports right under the part.
         let high = min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
         guard high - low >= minimumHeight else { return [] }
+        // Classic keeps 45-degree braces. Lattice may independently cap their vertical span.
+        // A wide grid must not flatten a brace indefinitely to hit that target.
+        // Keep at least 30 degrees above horizontal; this is provisional calibration.
+        let rise = max(0.1, min(run, max(run/sqrt(3), maximumCellHeight ?? run)))
         var z = low, fromA = true
-        while z + run <= high {
+        while z + rise <= high {
             let (p, q) = fromA ? (a, b) : (b, a)
-            let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + run))
-            if z + run - lift + margin + 0.05 < underside || world.isClear(brace, radius: margin, lift: lift) { braces.append(brace) }
-            z += run; fromA.toggle()
+            let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + rise))
+            if z + rise - lift + margin + 0.05 < underside || world.isClear(brace, radius: margin, lift: lift) { braces.append(brace) }
+            z += rise; fromA.toggle()
         }
         return braces
     }
@@ -650,6 +654,29 @@ struct SupportGeometry {
             }
         }
         return true
+    }
+
+    /// Solid union intervals for one column, used by the bounded neighborhood sampler.
+    /// Nonzero winding handles overlapping shells just like contains().
+    func solidIntervals(x: Double, y: Double) -> [(Double, Double)] {
+        let x = x+1.234e-7, y = y+2.345e-7
+        var events: [(Double, Int)] = []
+        for j in fine.range(x, y) {
+            let t = triangles[Int(fine.items[j])]
+            if let z = Self.height(of: t, x: x, y: y) {
+                events.append((z, simd_cross(t.1-t.0,t.2-t.0).z < 0 ? 1 : -1))
+            }
+        }
+        events.sort { $0.0 < $1.0 }
+        var result: [(Double, Double)] = [], winding = 0, start = 0.0, i = 0
+        while i < events.count {
+            let z = events[i].0, before = winding
+            repeat { winding += events[i].1; i += 1 } while i < events.count && abs(events[i].0-z) < 1e-7
+            if before == 0 && winding != 0 { start = z }
+            if before != 0 && winding == 0 && z > start { result.append((start,z)) }
+        }
+        // Open columns do not provide a trustworthy volume estimate.
+        return winding == 0 ? result : []
     }
 
     /// Nonzero vertical winding, matching the slicer's overlapping-solid rule.

@@ -113,8 +113,9 @@ enum SupportBundler {
         struct Shaft { var pillar: Int?, trunk: Int?, at: SIMD2<Double>, radius: Double }
         for _ in 0..<4 {
             var shafts: [Shaft] = []
-            // A support the user placed keeps the pillar they gave it.
-            for (i,p) in pillars.enumerated() where !p.joined && !p.onPart && !pinned.contains(where: { simd_distance($0,p.contactPoint-SIMD3(0,0,lift)) < 0.01 }) { shafts.append(Shaft(pillar: i,trunk: nil,at: SIMD2(p.x,p.y),radius: p.shaftRadius ?? s.pillarRadius)) }
+            // Manual contacts and load-bearing starts keep their original load path.
+            // Crowded sharing must not tilt an anchor away from its first printed layer.
+            for (i,p) in pillars.enumerated() where !p.joined && !p.onPart && p.role != .anchor && p.role != .reinforcement && !pinned.contains(where: { simd_distance($0,p.contactPoint-SIMD3(0,0,lift)) < 0.01 }) { shafts.append(Shaft(pillar: i,trunk: nil,at: SIMD2(p.x,p.y),radius: p.shaftRadius ?? s.pillarRadius)) }
             for (i,t) in trunks.enumerated() { shafts.append(Shaft(pillar: nil,trunk: i,at: SIMD2(t.x,t.y),radius: t.shaftRadius ?? s.pillarRadius)) }
             var parent = Array(shafts.indices), cells: [SIMD2<Int>: [Int]] = [:]
             func root(_ index: Int) -> Int { var i = index; while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }; return i }
