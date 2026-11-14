@@ -2597,3 +2597,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): File > Open Recent: projects opened or saved, kept by macOS (NSDocumentController, also the Dock menu); missing files left out; Clear Menu.
 - 2026-11-13 (Claude): Empty plate: the centred "Start with a model" card is replaced by a bottom bar in the toast style (panel background, 12 pt corners, hairline, no shadow): "Drop models on the plate", Import Model… (primary), Open Project…. Try a sample removed (Workspace.sample deleted).
 - 2026-11-13 (Claude): Viewport navigation (Option/middle/right drags in the 3D view) no longer captures or hides the pointer; it stays visible and moves. Camera buttons and the view cube still capture and hide it (RelativeMouseDrag).
+- 2026-11-13 (Claude): Import and Open dialogs (OpenPanels) are made once, a second after launch, and reused: the first NSOpenPanel in a run costs ~1.1 s, later ones ~0.2 s.

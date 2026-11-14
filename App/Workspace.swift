@@ -19,6 +19,23 @@ enum SupportEditView: String, CaseIterable, Identifiable {
     var showsDots: Bool { self == .dots || self == .seeThroughDots }
 }
 
+/// The Import and Open dialogs, made once and reused. Making the first one takes about a second (later ones a fifth of
+/// that), so both are made shortly after launch (`warmUp`) and a click opens them straight away.
+@MainActor
+enum OpenPanels {
+    static let models: NSOpenPanel = {
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = MeshImporter.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.message = "Import STL, OBJ, FBX, or STEP models. FBX and STEP use their file's units."
+        return panel
+    }()
+    static let project: NSOpenPanel = {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
+        return panel
+    }()
+    static func warmUp() { _ = models; _ = project }
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] {
@@ -905,9 +922,7 @@ final class Workspace: ObservableObject {
     }
     func chooseImport() {
         guard busyMessage == nil else { return }
-        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = MeshImporter.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
-        panel.message = "Import STL, OBJ, FBX, or STEP models. FBX and STEP use their file's units."
+        let panel = OpenPanels.models
         if panel.runModal() == .OK { requestImports(panel.urls) }
     }
     /// All model-entry routes share the same sequential queue and validation.
@@ -1309,7 +1324,7 @@ final class Workspace: ObservableObject {
     }
     func openProject() {
         guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty else { return }
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
+        let panel = OpenPanels.project
         guard panel.runModal() == .OK,let url = panel.url else { return }
         openProject(url:url)
     }

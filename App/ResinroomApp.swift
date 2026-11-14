@@ -778,6 +778,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let icon = NSImage(contentsOf: url) {
             NSApp.applicationIconImage = icon
         }
+        // Make the Import and Open dialogs once the window is up, so the first click opens them straight away.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            if NSApp.modalWindow == nil { OpenPanels.warmUp() }
+        }
         DistributedNotificationCenter.default().addObserver(forName: Self.discardAndQuit, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 self.discarding = true
