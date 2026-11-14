@@ -3249,12 +3249,20 @@ struct DragNumberField: View {
                 DispatchQueue.main.async { focused = true }
             })
             .onChange(of: focused) { _, isFocused in if !isFocused, editing { commitTyped(); editing = false } }
-            .onHover { inside in
-                guard inside != hovering else { return }
-                hovering = inside
-                if inside && !editing { NSCursor.resizeLeftRight.push() } else if !inside { NSCursor.pop() }
+            // Set on every move, not pushed once on entering: typing swaps in the text cursor, and when typing ends
+            // (Enter, Escape, clicking away) the next move inside brings the drag cursor straight back.
+            .onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    hovering = true
+                    if !editing { NSCursor.resizeLeftRight.set() }
+                case .ended:
+                    hovering = false
+                    NSCursor.arrow.set()
+                }
             }
-            .onDisappear { if hovering { NSCursor.pop(); hovering = false } }
+            .onChange(of: editing) { _, isEditing in if !isEditing && hovering { NSCursor.resizeLeftRight.set() } }
+            .onDisappear { if hovering { NSCursor.arrow.set(); hovering = false } }
             .accessibilityElement(children: editing ? .contain : .ignore)
             .accessibilityLabel(label)
             .accessibilityValue(mixed ? "Mixed" : "\(shown.formatted(.number.precision(.fractionLength(0...2)))) \(unit)")
