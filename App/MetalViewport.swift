@@ -234,13 +234,8 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
-    private var plateObserver: NSObjectProtocol?, colorObserver: NSObjectProtocol?
+    private var plateObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
-        if colorObserver == nil {
-            colorObserver = NotificationCenter.default.addObserver(forName: AppTheme.colorsChanged, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.requestFrame() }
-            }
-        }
         // A different printer means a different plate: redraw it, and let plate checks run again.
         if plateObserver == nil {
             plateObserver = NotificationCenter.default.addObserver(forName: .plateChanged, object: nil, queue: .main) { [weak self] _ in
@@ -1733,10 +1728,8 @@ private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var co
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
-    /// The cut face: the mode's own (NERV green, Dark blue), else the selection outline's colour (Light's blue).
-    private var sliceFaceColor: SIMD4<Float> {
-        AppTheme.viewportPalette["cut"] ?? AppTheme.selectionOutlineLinear ?? AppTheme.linearAccent(accent)
-    }
+    /// The cut face, in each mode's own colour (cyan in Dark and Light, green in NERV).
+    private var sliceFaceColor: SIMD4<Float> { AppTheme.viewportPalette["cut"] ?? AppTheme.linearAccent(accent) }
     /// Supports' and pad's grazing-angle lift, so the pad reads against the plate at low angles.
     let supportFresnel: Float = 0.3
     var camera = Camera() {
@@ -2400,7 +2393,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         layer.depthAttachment.texture = pass.depthAttachment.texture
         layer.depthAttachment.loadAction = .clear; layer.depthAttachment.storeAction = .dontCare
         guard let e = command.makeRenderCommandEncoder(descriptor:layer) else { return }
-        // The X-ray cut face: the mode's own (NERV yellow-green), else the accent; half see-through either way.
+        // The X-ray cut face, in each mode's own colour (a deeper cyan in Dark and Light, yellow-green in NERV), half see-through.
         var color = AppTheme.viewportPalette["xrayCut"] ?? accent; color.w = 0.5
         var u = Uniforms(viewProjection:vp,model:matrix_identity_float4x4,color:color,options:SIMD4(3,0,0,0))
         e.setRenderPipelineState(pipeline); e.setDepthStencilState(overlay); e.setCullMode(.none)

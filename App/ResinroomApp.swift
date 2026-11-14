@@ -185,36 +185,7 @@ enum AppTheme {
         mode = newMode
         viewportPalette = makeViewportPalette(newMode)
     }
-    /// Debug (Settings › Appearance): colours being tried out, per mode, over the built-in ones. sRGB hex.
-    static let debugColorKeys = ["cut", "xrayCut"]
-    /// Posted when one changes, so the 3D view redraws.
-    static let colorsChanged = Notification.Name("Resinroom.viewportColorsChanged")
-    static func debugColorKey(_ key: String, _ mode: AppAppearance) -> String { "debugColor.\(mode.rawValue).\(key)" }
-    static func debugColor(_ key: String, _ mode: AppAppearance) -> UInt32? {
-        UserDefaults.standard.string(forKey: debugColorKey(key, mode)).flatMap { UInt32($0, radix: 16) }
-    }
-    static func setDebugColor(_ key: String, _ mode: AppAppearance, _ hex: UInt32?) {
-        if let hex { UserDefaults.standard.set(String(format: "%06X", hex), forKey: debugColorKey(key, mode)) }
-        else { UserDefaults.standard.removeObject(forKey: debugColorKey(key, mode)) }
-        viewportPalette = makeViewportPalette(self.mode)
-        NotificationCenter.default.post(name: colorsChanged, object: nil)
-    }
-    /// What a colour is with no debug choice, as sRGB: the mode's own, else the selection accent the view falls back to.
-    static func builtInColor(_ key: String, _ mode: AppAppearance) -> SIMD3<Float> {
-        func srgb(_ x: Float) -> Float { x <= 0.0031308 ? x*12.92 : 1.055*pow(x,1/2.4)-0.055 }
-        guard let c = basePalette(mode)[key] else { return SIMD3(defaultAccent.x, defaultAccent.y, defaultAccent.z) }
-        return SIMD3(srgb(c.x), srgb(c.y), srgb(c.z))
-    }
     private static func makeViewportPalette(_ mode: AppAppearance) -> [String: SIMD4<Float>] {
-        var palette = basePalette(mode)
-        func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
-        for key in debugColorKeys {
-            guard let n = debugColor(key, mode) else { continue }
-            palette[key] = SIMD4(linear(Float((n>>16)&255)/255), linear(Float((n>>8)&255)/255), linear(Float(n&255)/255), 1)
-        }
-        return palette
-    }
-    private static func basePalette(_ mode: AppAppearance) -> [String: SIMD4<Float>] {
         func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
         func rgb(_ r: Float, _ g: Float, _ b: Float) -> SIMD4<Float> { SIMD4(linear(r), linear(g), linear(b), 1) }
         switch mode {
@@ -225,6 +196,8 @@ enum AppTheme {
                     "selectedPart": rgb(0x3D/255.0,0x86/255.0,1.0),
                     // A selected part's supports: a deeper, saturated blue (#2954C2), set against the part as Dark's are.
                     "selectedSupports": rgb(0x29/255.0,0x54/255.0,0xC2/255.0),
+                    // Cut faces: a bright cyan (#00DEFF) where the view is cut at a layer, a deeper one (#009DDD) in X-ray.
+                    "cut": rgb(0x00/255.0,0xDE/255.0,1.0), "xrayCut": rgb(0x00/255.0,0x9D/255.0,0xDD/255.0),
                     // Parts: a mid-light grey (#C4C4C4): light on the pale plate, but a step below white so the blue reads.
                     "part": rgb(0xC4/255.0,0xC4/255.0,0xC4/255.0)]
         case .nerv:
@@ -250,8 +223,10 @@ enum AppTheme {
             return ["top": hex("top","000000"), "bottom": hex("bottom","1D1D1D"), "plate": rgb(0.06,0.06,0.06),
                     "grid": rgb(0.2,0.2,0.2), "outline": rgb(0.3,0.3,0.3), "front": rgb(0.72,0.72,0.72),
                     // Selected: a matte blue (#6997DE) whose turned-away faces deepen to a saturated blue (#1E46A8), on darker
-                    // grey parts (#8C8C8C); the cut face a stronger blue (#4C8DF6). The drag-select box stays at 95 % white.
-                    "selectedPart": rgb(0x69/255.0,0x97/255.0,0xDE/255.0), "cut": rgb(0x4C/255.0,0x8D/255.0,0xF6/255.0),
+                    // grey parts (#8C8C8C). The drag-select box stays at 95 % white.
+                    "selectedPart": rgb(0x69/255.0,0x97/255.0,0xDE/255.0),
+                    // Cut faces: a light cyan (#53C5F3) where the view is cut at a layer, a deeper one (#009DDD) in X-ray.
+                    "cut": rgb(0x53/255.0,0xC5/255.0,0xF3/255.0), "xrayCut": rgb(0x00/255.0,0x9D/255.0,0xDD/255.0),
                     "selectionRim": rgb(0x1E/255.0,0x46/255.0,0xA8/255.0),
                     "part": rgb(0x8C/255.0,0x8C/255.0,0x8C/255.0),
                     // A selected part's supports: a saturated blue (#2449A1), drawn with Light's lighting, matte.
