@@ -1930,6 +1930,28 @@ private struct TrackSegmentStyle: ButtonStyle {
     }
 }
 
+/// Classic or Lattice, the same size as the number fields beside it: two halves on an input surface, the chosen one filled.
+private struct StructureChoice: View {
+    @Binding var selection: SLASupports.Settings.Structure
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(SLASupports.Settings.Structure.allCases, id: \.self) { option in
+                let chosen = selection == option
+                Button { NSApp.keyWindow?.focusViewport(); selection = option } label: {
+                    Text(option == .classic ? "Classic" : "Lattice").interfaceFont(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(chosen ? AppTheme.label : AppTheme.secondaryLabel)
+                .background(chosen ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .padding(2).frame(width: 104, height: 26)
+        .modifier(PanelInputSurface(focused: false))
+    }
+}
+
 /// Resin applies to the whole plate, so it sits beside the printer rather than with a part's settings.
 struct HeaderMaterialControl: View {
     @ObservedObject var workspace: Workspace
@@ -3065,11 +3087,7 @@ struct SupportSettingsView: View {
             HStack {
                 Text("Structure")
                 Spacer()
-                Picker("Structure", selection: supportBinding(\.structure)) {
-                    Text("Classic").tag(SLASupports.Settings.Structure.classic)
-                    Text("Lattice").tag(SLASupports.Settings.Structure.lattice)
-                }
-                .labelsHidden().pickerStyle(.segmented).fixedSize()
+                StructureChoice(selection: supportBinding(\.structure))
             }
             .help("Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
             if workspace.editedSupportSettings.structure == .lattice {
@@ -3079,10 +3097,6 @@ struct SupportSettingsView: View {
                 supportToggle("Share pillars", \.bundling)
                     .help("Lets nearby tall supports branch from one pillar.")
             }
-            supportToggle("Brace tall pillars", \.bracing)
-            field("Bracing gap", \.braceGap, unit: "mm", range: 1...10, step: 0.5)
-                .help("Bracing stops this far below the part, so cutters can reach the supports right under it.")
-                .disabled(!workspace.editedSupportSettings.bracing)
             supportToggle("Scraper edge", \.padBevel)
                 .help("Tapers the edge of the base so a scraper can get under it.")
             supportToggle("Supports on the part", \.onPart)
