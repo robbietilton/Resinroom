@@ -89,4 +89,19 @@ final class KeyboardTransformTests: XCTestCase {
         move.movePointer(to: [10,20],precision: false)
         XCTAssertEqual(try XCTUnwrap(apply(move)).position,[0,0,10])
     }
+
+    func testRotationStartLiesInTheTurnsPlaneAndPointsAtTheStart() throws {
+        // A tilted view: looking down at the plate from the front.
+        let up = simd_normalize(SIMD3<Float>(0, 1, 1)), right = SIMD3<Float>(1, 0, 0)
+        var turn = input(.rotate, start: [30, 40], right: right, up: up)
+        turn.lock(axis: 2, excluding: false)
+        let start = try XCTUnwrap(turn.rotationStart)
+        XCTAssertEqual(simd_dot(start, [0, 0, 1]), 0, accuracy: 1e-4)
+        // Seen along the view, it still lands where the pointer started.
+        XCTAssertEqual(simd_dot(start, right), 30, accuracy: 1e-3)
+        XCTAssertEqual(simd_dot(start, up), 40, accuracy: 1e-3)
+        // Seen edge-on (Z turn from the front), there's no wedge to draw.
+        var edgeOn = input(.rotate, right: [1, 0, 0], up: [0, 0, 1]); edgeOn.lock(axis: 2, excluding: false)
+        XCTAssertNil(edgeOn.rotationStart)
+    }
 }

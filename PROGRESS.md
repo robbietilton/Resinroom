@@ -2601,3 +2601,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Home view (new project, open, Home) frames the selected printer plate: same angle, centred on the plate, filling 86% of the view (Camera.frame fill 0.86). Was a fixed distance 330 looking at z 20, so the plate sat small and low.
 - 2026-11-13 (Claude): Undo history starts with the first part on a new plate: Workspace.record skips the empty starting plate (no parts, no folders, no history), so Cmd-Z never returns to the start screen.
 - 2026-11-13 (Claude): Home view zoomed out a touch (plate fill 0.86 -> 0.78).
+- 2026-11-13 (Claude): Keyboard rotate (R, with or without X/Y/Z) draws the same wedge as the gizmo: KeyboardTransform.rotationStart lays the start pointer into the turn plane along the view; no wedge when the plane is edge-on. Test added.

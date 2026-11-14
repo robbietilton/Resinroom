@@ -25,6 +25,22 @@ public struct KeyboardTransform: Sendable {
         raw = start; effective = start
         lastAngle = atan2(start.y-center.y,start.x-center.x)
     }
+    /// The axis a rotation turns about: the locked axis, or the view direction.
+    public var rotationNormal: SIMD3<Float> {
+        constraint.axisIndex.map(GizmoConstraint.axis) ?? simd_normalize(simd_cross(right,up))
+    }
+    /// For drawing a turn: from the pivot to where the pointer was when it began, laid into the plane of the turn
+    /// (along the view direction, so on screen it still points at where the pointer started). Nil when the plane is
+    /// seen edge-on, or the pointer started on the pivot.
+    public var rotationStart: SIMD3<Float>? {
+        let normal = rotationNormal, back = simd_normalize(simd_cross(right,up))
+        let offset = (start-center)*worldPerPoint
+        var vector = right*offset.x+up*offset.y
+        let facing = simd_dot(back,normal)
+        guard abs(facing) > 0.08 else { return nil }
+        vector -= back*(simd_dot(vector,normal)/facing)
+        return simd_length(vector) > 1e-4 ? vector : nil
+    }
     public mutating func lock(axis: Int,excluding: Bool) {
         guard (0..<3).contains(axis) else { return }
         let next = GizmoConstraint(rawValue: axis+(excluding && operation != .rotate ? 3 : 0))!

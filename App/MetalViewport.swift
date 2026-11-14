@@ -931,7 +931,17 @@ final class ViewportView: MTKView {
                     showGuide(.init(label: InterfaceUnit.current.format(Double(simd_dot(delta, axisVector(axis)))), pointer: pointer))
                 } else { transformGuide.guide = nil }
             case .rotate(let radians):
-                showGuide(.init(label: TransformGuideOverlay.degrees(radians), pointer: pointer, center: center, dashedToPointer: true))
+                // The same wedge as turning with the gizmo: from where the pointer started to where the turn is now.
+                var wedge: [NSPoint] = []
+                if let reference = modal.input.rotationStart {
+                    let normal = modal.input.rotationNormal, pivot = modal.input.pivot
+                    let sweep = max(-2 * .pi, min(2 * .pi, radians)), steps = max(8, Int(abs(sweep) / (.pi / 48)))
+                    wedge = (0...steps).compactMap { i in
+                        screenPoint(pivot + simd_quatf(angle: sweep * Float(i) / Float(steps), axis: normal).act(reference))
+                    }
+                }
+                showGuide(.init(label: TransformGuideOverlay.degrees(radians), pointer: pointer, center: center,
+                                dashedToPointer: true, wedge: wedge))
             case .scale(let factor):
                 showGuide(.init(label: TransformGuideOverlay.percent(factor), pointer: pointer, center: center, dashedToPointer: true))
             }
