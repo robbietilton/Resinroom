@@ -2593,3 +2593,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Transform fields: dragging lands on whole numbers (mm, degrees, %; tenths of an inch), Shift for tenths. No flicker through decimals.
 - 2026-11-13 (Claude): Transform fields: Move drag steps 0.25 mm (0.05 with Shift; 0.01 in for inches); rotate and scale stay whole numbers.
 - 2026-11-13 (Claude): Turning or resizing (gizmo or R/S keys): gizmo and guides stay where the drag started while the part settles on the plate; the gizmo moves to the part when the drag ends. Move still follows live.
+- 2026-11-13 (Claude): Transform fields: Move drag back to 0.1 mm steps (0.01 with Shift; 0.01/0.001 in), shown with a fixed number of decimals while dragging and fixed-width digits, so the number keeps its length. Rotate and scale stay whole.

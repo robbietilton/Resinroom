@@ -2430,7 +2430,7 @@ struct TransformBar: View {
             case .select, .move, .supports, .holes:
                 // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
                 let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters, shown = object.placement * unit.perMillimeter
-                vector(shown,unit:unit.rawValue,perPoint:unit == .inches ? 0.005 : 0.1,grain:unit == .inches ? 0.01 : 0.25,fineGrain:unit == .inches ? 0.01 : 0.05) { next in
+                vector(shown,unit:unit.rawValue,perPoint:unit == .inches ? 0.005 : 0.1,grain:unit == .inches ? 0.01 : 0.1,fineGrain:unit == .inches ? 0.001 : 0.01) { next in
                     var placement = object.placement
                     for axis in 0..<3 where next[axis] != shown[axis] { placement[axis] = next[axis] / unit.perMillimeter }
                     return object.transform(placedAt:placement)
@@ -2517,9 +2517,9 @@ private struct CommitTransformField: NSViewRepresentable {
         field.didFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focusChanged(true) }
         field.scrubbing = { [weak coordinator = context.coordinator] phase, distance, fine in coordinator?.scrubbed(phase, distance, fine) }
         field.isBezeled = false; field.drawsBackground = false
-        field.font = .systemFont(ofSize: fontSize)
+        field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
         field.textColor = AppTheme.fieldTextColor; field.focusRingType = .none
-        field.delegate = context.coordinator
+        field.delegate = context.coordinator; context.coordinator.field = field
         field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
         field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
         field.setContentCompressionResistancePriority(.defaultLow,for: .horizontal)
@@ -2532,11 +2532,9 @@ private struct CommitTransformField: NSViewRepresentable {
     }
     func updateNSView(_ field: NSTextField,context: Context) {
         context.coordinator.parent = self
-        if field.font?.pointSize != fontSize { field.font = .systemFont(ofSize: fontSize) }
+        if field.font?.pointSize != fontSize { field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular) }
         // Keep incomplete numbers (minus sign, decimal point, etc.) intact while typing.
-        if field.currentEditor() == nil {
-            field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
-        }
+        if field.currentEditor() == nil { field.stringValue = context.coordinator.shown(value) }
     }
     /// Report focus even when the user has clicked or tabbed in without typing yet.
     enum ScrubPhase { case begin, change, end }
@@ -2599,7 +2597,14 @@ private struct CommitTransformField: NSViewRepresentable {
         var dirty = false
         /// The value when a drag began; each step is worked out from it, so rounding doesn't add up.
         private var scrubStart: Float?
+        /// While dragging: the decimals the step needs, always shown (12.0, 12.1…) so the number keeps its length.
+        private var scrubDecimals: Int?
+        weak var field: NSTextField?
         init(_ parent: CommitTransformField) { self.parent = parent }
+        func shown(_ value: Float) -> String {
+            if let scrubDecimals { return value.formatted(.number.precision(.fractionLength(scrubDecimals))) }
+            return value.formatted(.number.precision(.fractionLength(0...2)))
+        }
         func scrubbed(_ phase: ScrubPhase, _ distance: CGFloat, _ fine: Bool) {
             guard let scrub = parent.scrub else { return }
             switch phase {
@@ -2612,8 +2617,11 @@ private struct CommitTransformField: NSViewRepresentable {
                 let raw = start + Float(distance) * scrub.perPoint * (fine ? 0.1 : 1)
                 var next = (raw / grain).rounded() * grain
                 if next < scrub.smallest { next = (scrub.smallest / grain).rounded(.up) * grain }
+                scrubDecimals = max(0, Int((-log10(grain) - 0.001).rounded(.up))) // 1 → 0, 0.1 → 1, 0.01 → 2
                 scrub.change(next)
-            case .end: scrubStart = nil; scrub.end()
+            case .end:
+                scrubStart = nil; scrubDecimals = nil; scrub.end()
+                if let field, field.currentEditor() == nil { field.stringValue = shown(parent.value) }
             }
         }
         func controlTextDidChange(_ notification: Notification) { dirty = true }
