@@ -1,31 +1,29 @@
 import Foundation
 import simd
 
-/// The Branched structure (Supports › Advanced › Structure): straight pillars whose tops fork, two levels, out to the
-/// tips. A pillar stands under the middle of a group of nearby tips; its top splits into a few branches, one for each
-/// direction its tips lie in; each branch ends at a junction, and the tips run from there to the part. Tips stay exactly
-/// where planning put them, so the part is held where it was, by far fewer pillars: less resin, a smaller base, and
-/// supports that come away together. Starts keep a straight pillar of their own.
+/// The Branched structure (Supports › Advanced › Structure): a few thick pillars whose tops fork out, two levels, to
+/// the tips, much as a tree. A pillar stands under the middle of a group of nearby tips; branches spread from its top,
+/// one for each direction its tips lie in; at the end of each branch short twigs run up to the tips. Each tip is exactly
+/// the tip planning made (same spot, same lean), so the part is held just as it was, by far fewer pillars: less resin,
+/// and supports that come away together. A tip that can't fit on a tree leans onto the nearest pillar instead; only
+/// starts, placed supports and tips too low to fork keep a straight pillar of their own.
 ///
 /// Every number here is a starting guess, to be tuned by test prints, not a target: pillar spacing, tips per pillar and
-/// per branch, how far branches and tips lean, how thick a pillar gets for what it carries.
+/// per branch, how far branches lean, how thick a pillar gets for what it carries.
 enum SupportBranches {
     /// Pillars stand about this far apart (mm): tips are grouped by squares of this size.
-    static let pitch = 11.0
-    static let tipsPerPillar = 10
-    static let tipsPerBranch = 3
-    /// Branches and tips lean at most this far from vertical.
+    static let pitch = 15.0
+    static let tipsPerPillar = 16
+    static let tipsPerBranch = 4
+    /// Branches and twigs lean at most this far from vertical.
     static let branchLean = 45.0 * .pi / 180
-    static let tipLean = AdaptiveSupportPlanner.maximumTipLean
-    /// How far off square to the surface a tip may arrive.
-    static let maximumOffSquare = 60.0 * .pi / 180
-    /// A tip needs this much height above the pad (mm) to branch; lower ones keep their own pillar.
+    /// A tip needs this much height above the pad (mm) to fork; lower ones keep their own pillar.
     static let minimumHeight = 6.0
     /// A pillar's radius grows with the tips it carries, up to this many times the settings' pillar radius.
     static let fullTreeScale = 1.5
 
     static func trunkRadius(tips: Int, settings s: SLASupports.Settings) -> Double {
-        s.pillarRadius * (1 + (fullTreeScale - 1) * min(1, Double(max(0, tips - 1)) / Double(tipsPerPillar - 1)))
+        s.pillarRadius * (1 + (fullTreeScale - 1) * min(1, Double(max(0, tips - 1)) / Double(tipsPerPillar / 2 - 1)))
     }
 
     struct Tree {
@@ -50,80 +48,163 @@ enum SupportBranches {
         let origin = SIMD2(Double(bounds.minimum.x), Double(bounds.minimum.y))
         var cells: [SIMD2<Int>: [Int]] = [:]
         for i in eligible {
-            let c = foot(pillars[i])
+            let c = foot(pillars[i], settings: s)
             cells[SIMD2(Int(floor((c.x - origin.x) / pitch)), Int(floor((c.y - origin.y) / pitch))), default: []].append(i)
         }
-        var groups: [[Int]] = []
-        for key in cells.keys.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }) { groups += split(cells[key]!, pillars) }
-
         // Pillars that stay where they are whatever happens (starts, placed ones, low ones): trees go around them.
         let candidates = Set(eligible)
         let fixed = pillars.indices.filter { !candidates.contains($0) && !pillars[$0].onPart && !pillars[$0].joined }.map { pillars[$0] }
+        // A group that can't make a tree (too low under the part for its branches to spread, or its pillar has no
+        // room) is halved, down to pairs.
         var trees: [Tree] = []
-        for group in groups where group.count >= 2 {
-            if let tree = tree(group, pillars, fixed: fixed, settings: s, world: world) { trees.append(tree) }
+        var pending = cells.keys.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }).flatMap { split(cells[$0]!, pillars, settings: s, limit: tipsPerPillar) }
+        pending.reverse()
+        while let group = pending.popLast() {
+            guard group.count >= 2 else { continue }
+            if let tree = tree(group, pillars, fixed: fixed, settings: s, world: world) {
+                trees.append(tree)
+                let left = group.filter { tree.tips[$0] == nil }
+                if left.count >= 2 { pending.append(left) }
+            } else if group.count >= 4 {
+                pending += split(group, pillars, settings: s, limit: group.count / 2).reversed()
+            }
         }
         // A pillar never stands through another, and no branch runs through a pillar. Turning a tree down puts its
         // tips' own pillars back, which can block another tree: settle until nothing changes.
-        var accepted = Array(repeating: true, count: trees.count)
-        var changed = true
-        while changed {
-            changed = false
-            let held = Set(trees.indices.filter { accepted[$0] }.flatMap { trees[$0].members })
-            let standing = pillars.indices.filter { !held.contains($0) && !pillars[$0].onPart && !pillars[$0].joined }
-            for t in trees.indices where accepted[t] {
-                let tree = trees[t], r = tree.trunk.shaftRadius ?? s.pillarRadius
-                var blocked = standing.contains { i in
-                    let p = pillars[i], pr = p.shaftRadius ?? s.pillarRadius
-                    if hypot(p.x - tree.trunk.x, p.y - tree.trunk.y) < r + pr + 0.3 { return true }
-                    return tree.branches.contains { b in rodMeetsShaft(b, p, settings: s) }
-                }
-                if !blocked {
-                    // Against trees settled before it: neither pillar too close, and no branch through the other's pillar.
-                    blocked = trees.indices.contains { o in
-                        guard o < t, accepted[o] else { return false }
-                        let other = trees[o]
-                        return hypot(other.trunk.x - tree.trunk.x, other.trunk.y - tree.trunk.y) < r + (other.trunk.shaftRadius ?? s.pillarRadius) + 0.3
-                            || tree.branches.contains { rodMeetsShaft($0, other.trunk, settings: s) }
-                            || other.branches.contains { rodMeetsShaft($0, tree.trunk, settings: s) }
+        var accepted: [Bool] = []
+        func settle() {
+            accepted = Array(repeating: true, count: trees.count)
+            var changed = true
+            while changed {
+                changed = false
+                let held = Set(trees.indices.filter { accepted[$0] }.flatMap { Array(trees[$0].tips.keys) })
+                let standing = pillars.indices.filter { !held.contains($0) && !pillars[$0].onPart && !pillars[$0].joined }
+                for t in trees.indices where accepted[t] {
+                    let tree = trees[t], r = tree.trunk.shaftRadius ?? s.pillarRadius
+                    var blocked = standing.contains { i in
+                        let p = pillars[i], pr = p.shaftRadius ?? s.pillarRadius
+                        if hypot(p.x - tree.trunk.x, p.y - tree.trunk.y) < r + pr + 0.3 { return true }
+                        return tree.branches.contains { b in rodMeetsShaft(b, p, settings: s) }
                     }
+                    if !blocked {
+                        // Against trees settled before it: neither pillar too close, and no branch through the other's pillar.
+                        blocked = trees.indices.contains { o in
+                            guard o < t, accepted[o] else { return false }
+                            let other = trees[o]
+                            return hypot(other.trunk.x - tree.trunk.x, other.trunk.y - tree.trunk.y) < r + (other.trunk.shaftRadius ?? s.pillarRadius) + 0.3
+                                || tree.branches.contains { rodMeetsShaft($0, other.trunk, settings: s) }
+                                || other.branches.contains { rodMeetsShaft($0, tree.trunk, settings: s) }
+                        }
+                    }
+                    if blocked { accepted[t] = false; changed = true }
                 }
-                if blocked { accepted[t] = false; changed = true }
             }
+        }
+        settle()
+        // Trees turned down are planned again around everything now standing, then everything is settled again.
+        for _ in 0..<2 {
+            let rejected = trees.indices.filter { !accepted[$0] }
+            guard !rejected.isEmpty else { break }
+            var kept = trees.indices.filter { accepted[$0] }.map { trees[$0] }
+            for t in rejected {
+                let group = Set(trees[t].members)
+                let held = Set(kept.flatMap { Array($0.tips.keys) })
+                let around = fixed + kept.map(\.trunk)
+                    + eligible.filter { !held.contains($0) && !group.contains($0) }.map { pillars[$0] }
+                guard let tree = tree(Array(group), pillars, fixed: around, settings: s, world: world),
+                      !kept.contains(where: { $0.branches.contains { rodMeetsShaft($0, tree.trunk, settings: s) } }) else { continue }
+                kept.append(tree)
+            }
+            trees = kept
+            settle()
         }
         var result = pillars, trunks: [SLASupports.Pillar] = [], branches: [SLASupports.Brace] = []
         for t in trees.indices where accepted[t] {
             trunks.append(trees[t].trunk); branches += trees[t].branches
             for (i, tip) in trees[t].tips { result[i] = tip }
         }
+        // Tips still on a pillar of their own lean onto the nearest tree's pillar, if a straight rod reaches it.
+        let left = eligible.filter { !result[$0].joined }
+        for i in left {
+            let p = pillars[i], f = foot(p, settings: s), stem = p.shaftRadius ?? s.pillarRadius
+            let others = left.filter { $0 != i && !result[$0].joined }.map { pillars[$0] } + fixed
+            let near = trunks.indices.filter { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) <= pitch }
+                .sorted { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) < hypot(trunks[$1].x - f.x, trunks[$1].y - f.y) }
+            for t in near {
+                let trunk = trunks[t], run = hypot(trunk.x - f.x, trunk.y - f.y)
+                let z = min(trunk.top, f.z - max(1, run / tan(branchLean)))
+                guard z - s.padThickness >= 2 else { continue }
+                let rod = SLASupports.Brace(low: SIMD3(trunk.x, trunk.y, z), high: f, radius: stem)
+                let stub = stubRod(p, settings: s)
+                guard world.isClear(rod, radius: stem + 0.3, lift: lift),
+                      stub.map({ b in
+                          let l = simd_distance(b.low, b.high); var c = b; c.high -= (b.high - b.low) / l * min(0.6, l / 2)
+                          return world.isClear(c, radius: stem + 0.3, lift: lift)
+                      }) ?? true,
+                      !others.contains(where: { rodMeetsShaft(rod, $0, settings: s) }),
+                      !trunks.indices.contains(where: { $0 != t && rodMeetsShaft(rod, trunks[$0], settings: s) }) else { continue }
+                result[i] = joined(p, at: f, settings: s); branches.append(rod); if let stub { branches.append(stub) }
+                break
+            }
+        }
         return (result, trunks, branches)
     }
 
-    /// Where a tip meets its pillar now: planning already leaned it the best way for its surface, so branches are
-    /// routed to near there, and each tip keeps close to the direction it had.
-    static func foot(_ p: SLASupports.Pillar) -> SIMD3<Double> { p.head?.knee ?? SIMD3(p.x, p.y, p.top) }
-
-    /// More tips than one pillar carries: halved across the longer side until each group fits.
-    static func split(_ group: [Int], _ pillars: [SLASupports.Pillar]) -> [[Int]] {
-        guard group.count > tipsPerPillar else { return [group] }
-        let points = group.map { SIMD2(foot(pillars[$0]).x, foot(pillars[$0]).y) }
-        let lo = points.reduce(points[0], simd_min), hi = points.reduce(points[0], simd_max)
-        let axis = hi.x - lo.x >= hi.y - lo.y ? 0 : 1
-        let sorted = group.sorted { foot(pillars[$0])[axis] < foot(pillars[$1])[axis] }
-        let half = sorted.count / 2
-        return split(Array(sorted[..<half]), pillars) + split(Array(sorted[half...]), pillars)
+    /// Where a tip meets its pillar: the bottom of its taper. Planning already leaned it the best way for its surface,
+    /// and it stays exactly so; the tree is built to reach here.
+    /// A leaning tip carries on along its own line a little past its foot (a stub), so a twig from below meets it
+    /// away from the part, coming from the side the tip leans to.
+    static let stub = 0.8
+    static func foot(_ p: SLASupports.Pillar, settings s: SLASupports.Settings) -> SIMD3<Double> {
+        if let head = p.head {
+            let along = head.knee - head.contact, length = simd_length(along)
+            return length > 1e-6 ? head.knee + along / length * stub : head.knee
+        }
+        let surface = min(p.top, p.contactZ ?? p.top)
+        return SIMD3(p.x, p.y, surface - min(s.tipLength, max(0, surface - p.bottom)))
     }
 
-    /// One pillar for `group`: its tips split by direction into branches, each checked against the part. Tips that
-    /// can't reach are left out (they keep their own pillar); nil if fewer than two can.
+    /// The rod from a leaning tip's foot back to its knee (nil for a straight tip, whose foot is its knee).
+    static func stubRod(_ p: SLASupports.Pillar, settings s: SLASupports.Settings) -> SLASupports.Brace? {
+        guard let head = p.head else { return nil }
+        let f = foot(p, settings: s)
+        return simd_distance(f, head.knee) > 1e-6 ? SLASupports.Brace(low: f, high: head.knee, radius: p.shaftRadius ?? s.pillarRadius) : nil
+    }
+
+    /// `p`'s tip as it was, held at its knee by a twig or branch instead of its own pillar.
+    static func joined(_ p: SLASupports.Pillar, at foot: SIMD3<Double>, settings s: SLASupports.Settings) -> SLASupports.Pillar {
+        var q = p
+        if q.head == nil { q.head = .init(knee: foot, contact: p.contactPoint, tip: SIMD3(p.x, p.y, max(p.top, p.contactPoint.z))) }
+        let knee = q.head!.knee
+        q.contactZ = p.contactPoint.z
+        q.x = knee.x; q.y = knee.y; q.top = knee.z; q.bottom = knee.z
+        q.joined = true; q.ownPillar = false
+        return q
+    }
+
+    /// Halved across the longer side until each group has at most `limit` tips.
+    static func split(_ group: [Int], _ pillars: [SLASupports.Pillar], settings s: SLASupports.Settings, limit: Int) -> [[Int]] {
+        guard group.count > max(1, limit) else { return [group] }
+        let feet = group.map { foot(pillars[$0], settings: s) }
+        let points = feet.map { SIMD2($0.x, $0.y) }
+        let lo = points.reduce(points[0], simd_min), hi = points.reduce(points[0], simd_max)
+        let axis = hi.x - lo.x >= hi.y - lo.y ? 0 : 1
+        let sorted = group.indices.sorted { feet[$0][axis] < feet[$1][axis] }.map { group[$0] }
+        let half = sorted.count / 2
+        return split(Array(sorted[..<half]), pillars, settings: s, limit: limit) + split(Array(sorted[half...]), pillars, settings: s, limit: limit)
+    }
+
+    /// One pillar for `group`: its tips split by direction into branches; each branch ends below its tips, and a twig
+    /// runs up from there to each tip's foot. Tips whose twig or branch would meet the part are left out (the result
+    /// doesn't hold them); nil if fewer than two can be held, or the pillar can't stand.
     static func tree(_ group: [Int], _ pillars: [SLASupports.Pillar], fixed: [SLASupports.Pillar] = [],
                      settings s: SLASupports.Settings, world: SupportGeometry) -> Tree? {
-        let lift = s.padThickness + s.elevation, down = SIMD3<Double>(0, 0, lift)
-        var members = group
+        let lift = s.padThickness + s.elevation
+        var members = group, fixed = fixed
         for _ in 0..<3 {
             guard members.count >= 2 else { return nil }
-            let feet = members.map { foot(pillars[$0]) }
-            let middle = feet.reduce(SIMD2<Double>.zero) { $0 + SIMD2($1.x, $1.y) } / Double(feet.count)
+            let feet = Dictionary(uniqueKeysWithValues: members.map { ($0, foot(pillars[$0], settings: s)) })
+            let middle = members.reduce(SIMD2<Double>.zero) { $0 + SIMD2(feet[$1]!.x, feet[$1]!.y) } / Double(members.count)
             let radius = trunkRadius(tips: members.count, settings: s), branchRadius = s.pillarRadius
             // Stepped aside from any pillar that stays where it is.
             var axis = middle
@@ -133,58 +214,62 @@ enum SupportBranches {
                 axis = SIMD2(p.x, p.y) + (length > 1e-6 ? away / length : SIMD2(1, 0)) * (radius + (p.shaftRadius ?? s.pillarRadius) + 0.35)
             }
             // Tips grouped by the direction they lie in from the pillar, a branch for each few.
-            func direction(_ i: Int) -> Double { let f = foot(pillars[i]); return atan2(f.y - axis.y, f.x - axis.x) }
+            func direction(_ i: Int) -> Double { atan2(feet[i]!.y - axis.y, feet[i]!.x - axis.x) }
             let order = members.sorted { direction($0) < direction($1) }
             let count = max(1, Int((Double(order.count) / Double(tipsPerBranch)).rounded(.up)))
             let forks = (0..<count).map { k in Array(order[(k * order.count / count)..<((k + 1) * order.count / count)]) }
-            var junctions: [SIMD3<Double>] = []
-            for fork in forks {
-                let c = fork.map { pillars[$0].contactPoint }
-                let xy = fork.reduce(SIMD2<Double>.zero) { $0 + SIMD2(foot(pillars[$1]).x, foot(pillars[$1]).y) } / Double(fork.count)
-                // Low enough below every tip of the branch for each to reach it within the tip lean, and a whole tip long.
-                let z = zip(fork, c).map { i, contact -> Double in
-                    let p = pillars[i], stem = p.shaftRadius ?? s.pillarRadius
-                    let reach = simd_distance(xy, SIMD2(contact.x, contact.y))
-                    return contact.z - max(max(s.tipLength, stem * 3), reach / tan(tipLean))
-                }.min()!
-                junctions.append(SIMD3(xy.x, xy.y, z))
+            // Each branch ends below its tips, low enough for a twig to each within the lean; a branch of one runs
+            // straight to its tip.
+            let junctions = forks.map { fork -> SIMD3<Double> in
+                if fork.count == 1 { return feet[fork[0]]! }
+                let xy = fork.reduce(SIMD2<Double>.zero) { $0 + SIMD2(feet[$1]!.x, feet[$1]!.y) } / Double(fork.count)
+                let z = fork.map { feet[$0]!.z - max(1, simd_distance(xy, SIMD2(feet[$0]!.x, feet[$0]!.y)) / tan(branchLean)) }.min()!
+                return SIMD3(xy.x, xy.y, z)
             }
-            // The pillar's top: low enough for every branch to reach its junction within the branch lean.
-            let top = zip(junctions, forks).map { j, _ in j.z - max(0.5, simd_distance(SIMD2(j.x, j.y), axis) / tan(branchLean)) }.min()!
+            // The pillar's top: low enough for every branch to reach its end within the lean.
+            let top = junctions.map { $0.z - max(1, simd_distance(SIMD2($0.x, $0.y), axis) / tan(branchLean)) }.min()!
             guard top - s.padThickness >= 2 else { return nil }
             let halfX = Double(BuildPlate.size.x / 2), halfY = Double(BuildPlate.size.y / 2)
             guard abs(axis.x) + s.padRadius <= halfX, abs(axis.y) + s.padRadius <= halfY,
                   world.highestSurface(belowX: axis.x, y: axis.y, z: top - lift, radius: 0) == nil else { return nil }
             var trunk = SLASupports.Pillar(x: axis.x, y: axis.y, top: top + radius * 0.5, bottom: s.padThickness, onPart: false)
             trunk.shaftRadius = radius; trunk.tipRadius = radius; trunk.isTrunk = true
-            guard world.isClear(trunk, settings: s, lift: lift, lowerContact: s.padThickness - lift, upperContact: top - lift + s.tipLength) else { return nil }
+            guard world.isClear(trunk, settings: s, lift: lift, lowerContact: s.padThickness - lift, upperContact: top - lift + s.tipLength),
+                  !fixed.contains(where: { hypot($0.x - axis.x, $0.y - axis.y) < radius + ($0.shaftRadius ?? s.pillarRadius) + 0.3 }) else { return nil }
 
             var tips: [Int: SLASupports.Pillar] = [:], branches: [SLASupports.Brace] = [], failed: [Int] = []
+            // The last bit of a twig, where it meets the tip, is next to the part by design (planning checked the tip).
+            func clear(_ rod: SLASupports.Brace, twig: Bool = false) -> Bool {
+                let r = rod.radius ?? s.braceRadius, length = simd_distance(rod.low, rod.high)
+                var checked = rod
+                if twig, length > 1e-6 { checked.high -= (rod.high - rod.low) / length * min(0.6, length / 2) }
+                return world.isClear(checked, radius: r + 0.3, lift: lift) && !fixed.contains { rodMeetsShaft(rod, $0, settings: s) }
+            }
             for (fork, junction) in zip(forks, junctions) {
                 let rod = SLASupports.Brace(low: SIMD3(axis.x, axis.y, top), high: junction, radius: branchRadius)
-                guard world.isClear(rod, radius: branchRadius + 0.3, lift: lift) else { failed += fork; continue }
-                guard !fixed.contains(where: { rodMeetsShaft(rod, $0, settings: s) }) else { failed += fork; continue }
-                var reached = 0
+                guard clear(rod) else { failed += fork; continue }
+                var twigs: [SLASupports.Brace] = []
                 for i in fork {
-                    let p = pillars[i], contact = p.contactPoint, surface = contact - down
-                    let out = simd_normalize(junction - contact), length = simd_distance(junction, contact)
-                    let tip = p.tipRadius ?? s.tipRadius
-                    guard -out.z >= cos(tipLean) - 1e-9,
-                          let normal = world.surfaceNormal(near: surface), simd_dot(out, normal) >= cos(maximumOffSquare),
-                          AdaptiveSupportPlanner.tipIsClear(from: surface, out: out, length: length, tip: tip, stem: branchRadius, world: world)
-                    else { failed.append(i); continue }
-                    var q = p
-                    q.x = junction.x; q.y = junction.y; q.top = junction.z; q.bottom = junction.z
-                    q.joined = true; q.ownPillar = false; q.contactZ = contact.z; q.shaftRadius = branchRadius
-                    q.head = .init(knee: junction, contact: contact,
-                                   tip: contact - out * AdaptiveSupportPlanner.leaningTipDepth(at: surface, out: out, settings: s, world: world))
-                    tips[i] = q; reached += 1
+                    let f = feet[i]!
+                    if let stub = stubRod(pillars[i], settings: s) {
+                        guard clear(stub, twig: true) else { failed.append(i); continue }
+                        twigs.append(stub)
+                    }
+                    if fork.count > 1 {
+                        let twig = SLASupports.Brace(low: junction, high: f, radius: pillars[i].shaftRadius ?? s.pillarRadius)
+                        guard clear(twig, twig: pillars[i].head == nil) else { failed.append(i); continue }
+                        twigs.append(twig)
+                    }
+                    tips[i] = joined(pillars[i], at: f, settings: s)
                 }
-                if reached > 0 { branches.append(rod) }
+                // Stubs of tips whose twig failed go with them.
+                twigs.removeAll { t in fork.contains { failed.contains($0) && stubRod(pillars[$0], settings: s) == t } }
+                if fork.contains(where: { tips[$0] != nil }) { branches.append(rod); branches += twigs }
             }
             if failed.isEmpty { return Tree(members: members, trunk: trunk, tips: tips, branches: branches) }
-            // Try again without the tips that couldn't reach: the pillar and junctions move to suit the rest.
+            // Again without the tips that couldn't be reached, which keep their own pillar: the tree goes around those.
             members.removeAll { failed.contains($0) }
+            fixed += failed.map { pillars[$0] }
         }
         return nil
     }
@@ -205,35 +290,57 @@ enum SupportBranches {
 
     // MARK: Bracing
 
-    /// Braced to its nearest neighbour in each of four directions, so every pillar is held from more than one side
-    /// (the nearest few can all lie one way). Braces rise as far as they run: at 45°, never flatter than 30°.
-    static let braceReach = pitch * 1.5
+    /// The tree pillars are braced to each other: each to its nearest in each of four directions (the nearest few can
+    /// all lie one way). A pillar of its own is tied to the nearest tree pillar, or where there is none, to its
+    /// neighbours the same way. Braces rise as far as they run (45°), and only every other one is kept, so the
+    /// bracing is a few separate diagonals, not a mesh hiding the trees.
+    static let braceReach = pitch * 1.6
     static func braces(_ shafts: [SLASupports.Pillar], settings s: SLASupports.Settings, lift: Double, world: SupportGeometry) -> [SLASupports.Brace] {
         let standing = shafts.filter { !$0.onPart }
+        let trunks = standing.indices.filter { standing[$0].isTrunk }
+        func distance(_ i: Int, _ j: Int) -> Double { hypot(standing[i].x - standing[j].x, standing[i].y - standing[j].y) }
+        func apart(_ i: Int, _ j: Int) -> Bool {
+            distance(i, j) > (standing[i].shaftRadius ?? s.pillarRadius) + (standing[j].shaftRadius ?? s.pillarRadius)
+        }
         var pairs = Set<SIMD2<Int>>()
-        for (i, p) in standing.enumerated() {
+        func eachSide(_ i: Int, among others: [Int]) {
             var nearest: [Int: (Int, Double)] = [:]
-            for (j, q) in standing.enumerated() where j != i {
-                let dx = q.x - p.x, dy = q.y - p.y, d = hypot(dx, dy)
-                guard d <= braceReach, d > (p.shaftRadius ?? s.pillarRadius) + (q.shaftRadius ?? s.pillarRadius) else { continue }
+            for j in others where j != i && apart(i, j) {
+                let p = standing[i], q = standing[j], d = distance(i, j)
+                guard d <= braceReach else { continue }
                 // Four quarters, centred on +x, +y, -x and -y.
-                let sector = Int(((atan2(dy, dx) + .pi / 4) / (.pi / 2)).rounded(.down) + 4) % 4
+                let sector = Int(((atan2(q.y - p.y, q.x - p.x) + .pi / 4) / (.pi / 2)).rounded(.down) + 4) % 4
                 if d < nearest[sector]?.1 ?? .infinity { nearest[sector] = (j, d) }
             }
             for (j, _) in nearest.values { pairs.insert(SIMD2(min(i, j), max(i, j))) }
         }
+        for i in trunks { eachSide(i, among: trunks) }
+        for i in standing.indices where !standing[i].isTrunk {
+            if let t = trunks.filter({ apart(i, $0) && distance(i, $0) <= braceReach }).min(by: { distance(i, $0) < distance(i, $1) }) {
+                pairs.insert(SIMD2(min(i, t), max(i, t)))
+            } else { eachSide(i, among: Array(standing.indices)) }
+        }
         let ordered = pairs.sorted { ($0.x, $0.y) < ($1.x, $1.y) }
         let found = (try? Parallel.map(count: ordered.count) { k -> [SLASupports.Brace] in
-            SLASupports.braces(between: standing[ordered[k].x], standing[ordered[k].y], settings: s, lift: lift, world: world,
-                               minimumHeight: 4)
+            sparse(SLASupports.braces(between: standing[ordered[k].x], standing[ordered[k].y], settings: s, lift: lift, world: world,
+                                      minimumHeight: 4))
         }) ?? []
         return reinforced(found.flatMap { $0 }, standing, settings: s, lift: lift, world: world)
+    }
+
+    /// Every other brace of a zig-zag between two pillars, from the bottom: separate diagonals, all leaning one way.
+    static func sparse(_ braces: [SLASupports.Brace]) -> [SLASupports.Brace] {
+        guard let lowest = braces.map(\.low.z).min() else { return [] }
+        return braces.filter { b in
+            let rise = b.high.z - b.low.z
+            return rise <= 1e-9 || Int(((b.low.z - lowest) / rise).rounded()) % 2 == 0
+        }
     }
 
     // MARK: Long unbraced spans
 
     /// A pillar may stand this tall (mm) with nothing bracing it before it's tied in.
-    static let longestFreeSpan = 12.0
+    static let longestFreeSpan = 24.0
     /// A pillar with a long stretch nothing braces (a tall one left unbraced, or whose bracing only reaches part way)
     /// gets tied to the nearest neighbour that is itself well braced, over that stretch. A tie between two weak pillars
     /// holds nothing, so only well-braced neighbours count.
@@ -257,7 +364,7 @@ enum SupportBranches {
                     && result.contains { on(q, $0.low) || on(q, $0.high) } && { let g = span(q, result); return g.high - g.low <= longestFreeSpan }()
             }.sorted { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) }
             guard let q = partners.first else { continue }
-            let ties = SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4)
+            let ties = sparse(SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4))
                 .filter { $0.high.z > gap.low && $0.low.z < gap.high && !result.contains($0) }
             result += ties
         }

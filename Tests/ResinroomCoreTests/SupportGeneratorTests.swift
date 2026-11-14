@@ -174,18 +174,32 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertLessThan(SLASupports.volume(plan), SLASupports.volume(classic))
         let world = SupportGeometry([part]), lift = branched.padThickness + branched.elevation
         func on(_ t: SLASupports.Pillar, _ q: SIMD3<Double>) -> Bool { abs(t.x - q.x) < 1e-6 && abs(t.y - q.y) < 1e-6 }
-        // Every tip is held: it ends on a branch, or on a pillar of its own or a shared one.
-        for p in plan.pillars where p.joined {
-            let knee = try XCTUnwrap(p.head?.knee)
-            XCTAssertTrue(plan.branches.contains { simd_distance($0.high, knee) < 1e-6 } || plan.trunks.contains { on($0, knee) })
+        // Every rod rises, leans no more than a branch may, stays clear of the part, and starts on a pillar (below its
+        // top) or at the end of another rod: following rods down from any tip always reaches a pillar.
+        func reachesPillar(_ point: SIMD3<Double>, depth: Int = 0) -> Bool {
+            if plan.trunks.contains(where: { on($0, point) && point.z <= $0.top + 1e-6 }) { return true }
+            guard depth < 6 else { return false }
+            return plan.branches.contains { simd_distance($0.high, point) < 1e-6 && reachesPillar($0.low, depth: depth + 1) }
         }
-        // Every branch starts on a pillar, below its top, rises to its junction and stays clear of the part.
         for b in plan.branches {
-            let trunk = try XCTUnwrap(plan.trunks.first { on($0, b.low) })
-            XCTAssertLessThanOrEqual(b.low.z, trunk.top)
             XCTAssertGreaterThan(b.high.z, b.low.z)
             XCTAssertLessThanOrEqual(acos((b.high.z - b.low.z) / simd_distance(b.low, b.high)), SupportBranches.branchLean + 1e-6)
-            XCTAssertTrue(world.isClear(b, radius: b.radius ?? branched.braceRadius, lift: lift))
+            XCTAssertTrue(reachesPillar(b.low))
+        }
+        // Every joined tip is held: by rods down to a pillar, or (shared where crowded) straight on a pillar.
+        for p in plan.pillars where p.joined {
+            let knee = try XCTUnwrap(p.head?.knee)
+            XCTAssertTrue(reachesPillar(knee) || plan.branches.contains { simd_distance($0.high, knee) < 1e-6 && reachesPillar($0.low) })
+        }
+        XCTAssertGreaterThan(plan.pillars.filter(\.joined).count, plan.pillars.count / 2, "Most tips are on a tree")
+        // Clear of the part, except the last bit of a rod where it meets a tip (the tip itself was checked by planning).
+        let knees = plan.pillars.compactMap { $0.joined ? $0.head?.knee : nil }
+        for b in plan.branches {
+            var checked = b
+            if knees.contains(where: { simd_distance($0, b.high) < 1e-6 }) {
+                let length = simd_distance(b.low, b.high); checked.high -= (b.high - b.low) / length * min(0.6, length / 2)
+            }
+            XCTAssertTrue(world.isClear(checked, radius: b.radius ?? branched.braceRadius, lift: lift))
         }
         // Braces between the pillars rise at least as far as they run sideways.
         for brace in plan.braces {
@@ -194,22 +208,34 @@ final class SupportGeneratorTests: XCTestCase {
         }
         XCTAssertNotNil(try plan.mesh())
     }
-    func testRemovingBranchedTipsPrunesOnlyTheirBranch() throws {
+    func testRemovingBranchedTipsPrunesOnlyTheirRods() throws {
         var branched = s; branched.structure = .branched
         let plan = try SLASupports.plan([try box([40, 30, 3], at: [0, 0, 25])], settings: branched, thickness: 0.1)
-        let branch = try XCTUnwrap(plan.branches.first)
-        // Every tip on one branch removed: that branch goes, the rest stay as they were.
+        // One tip removed: only the rods that served it alone go.
+        let knees = plan.pillars.compactMap { $0.joined ? $0.head?.knee : nil }
+        let twig = try XCTUnwrap(plan.branches.first { b in knees.contains { simd_distance($0, b.high) < 1e-6 }
+            && plan.branches.filter { simd_distance($0.low, b.low) < 1e-6 }.count > 1 })
         var edited = plan
-        edited.pillars.removeAll { $0.joined && $0.head.map { simd_distance($0.knee, branch.high) < 1e-6 } == true }
+        edited.pillars.removeAll { $0.joined && $0.head.map { simd_distance($0.knee, twig.high) < 1e-6 } == true }
         edited.pruneBranches()
-        XCTAssertEqual(edited.branches.count, plan.branches.count - 1)
-        XCTAssertFalse(edited.branches.contains(branch))
+        XCTAssertFalse(edited.branches.contains(twig))
+        XCTAssertTrue(edited.branches.contains { simd_distance($0.high, twig.low) < 1e-6 } || edited.trunks.contains { abs($0.x - twig.low.x) < 1e-6 && abs($0.y - twig.low.y) < 1e-6 },
+                      "The branch its siblings hang from stays")
+        XCTAssertGreaterThanOrEqual(edited.branches.count, plan.branches.count - 2)
+        XCTAssertEqual(edited.trunks.count, plan.trunks.count)
         // Every tip on one pillar removed: the pillar goes with its branches and the braces to it.
         let trunk = try XCTUnwrap(plan.trunks.first { t in plan.branches.contains { abs($0.low.x - t.x) < 1e-6 && abs($0.low.y - t.y) < 1e-6 } })
         func onTrunk(_ q: SIMD3<Double>) -> Bool { abs(q.x - trunk.x) < 1e-6 && abs(q.y - trunk.y) < 1e-6 }
-        let junctions = plan.branches.filter { onTrunk($0.low) }.map(\.high)
+        // Everything hanging from that pillar, rod by rod.
+        var ends = plan.branches.filter { onTrunk($0.low) }.map(\.high), grew = true
+        while grew {
+            grew = false
+            for b in plan.branches where ends.contains(where: { simd_distance($0, b.low) < 1e-6 }) && !ends.contains(where: { simd_distance($0, b.high) < 1e-6 }) {
+                ends.append(b.high); grew = true
+            }
+        }
         edited = plan
-        edited.pillars.removeAll { p in p.joined && (onTrunk(SIMD3(p.x, p.y, 0)) || junctions.contains { simd_distance($0, p.head?.knee ?? .zero) < 1e-6 }) }
+        edited.pillars.removeAll { p in p.joined && (onTrunk(SIMD3(p.x, p.y, 0)) || ends.contains { simd_distance($0, p.head?.knee ?? .zero) < 1e-6 }) }
         edited.pruneBranches()
         XCTAssertFalse(edited.trunks.contains { onTrunk(SIMD3($0.x, $0.y, 0)) })
         XCTAssertFalse(edited.branches.contains { onTrunk($0.low) })

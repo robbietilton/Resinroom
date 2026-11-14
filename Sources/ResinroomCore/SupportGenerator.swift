@@ -312,8 +312,16 @@ public enum SLASupports {
             guard !branches.isEmpty else { return }
             func near(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { simd_distance(a, b) < 1e-6 }
             func above(_ a: SIMD2<Double>, _ b: SIMD3<Double>) -> Bool { abs(a.x - b.x) < 1e-6 && abs(a.y - b.y) < 1e-6 }
-            let knees = pillars.compactMap { $0.joined ? $0.head?.knee : nil }
-            branches.removeAll { branch in !knees.contains { near($0, branch.high) } }
+            // A rod stays while it ends at a tip, or at the start of another rod that stays (a twig from a branch's end).
+            var ends = pillars.compactMap { $0.joined ? $0.head?.knee : nil }
+            var kept = Array(repeating: false, count: branches.count), grew = true
+            while grew {
+                grew = false
+                for (i, b) in branches.enumerated() where !kept[i] && ends.contains(where: { near($0, b.high) }) {
+                    kept[i] = true; grew = true; ends.append(b.low)
+                }
+            }
+            branches = branches.indices.filter { kept[$0] }.map { branches[$0] }
             let gone = trunks.filter { t in
                 let axis = SIMD2(t.x, t.y)
                 return !branches.contains { above(axis, $0.low) } && !pillars.contains { $0.joined && abs($0.x - t.x) < 1e-6 && abs($0.y - t.y) < 1e-6 }

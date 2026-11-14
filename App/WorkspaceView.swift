@@ -1930,28 +1930,6 @@ private struct TrackSegmentStyle: ButtonStyle {
     }
 }
 
-/// Classic, Branched or Lattice, the same size as the number fields beside it: two halves on an input surface, the chosen one filled.
-private struct StructureChoice: View {
-    @Binding var selection: SLASupports.Settings.Structure
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(SLASupports.Settings.Structure.allCases, id: \.self) { option in
-                let chosen = selection == option
-                Button { NSApp.keyWindow?.focusViewport(); selection = option } label: {
-                    Text(option.label).interfaceFont(12)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(chosen ? AppTheme.label : AppTheme.secondaryLabel)
-                .background(chosen ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .accessibilityAddTraits(chosen ? .isSelected : [])
-            }
-        }
-        .padding(2).frame(width: 168, height: 26)
-        .modifier(PanelInputSurface(focused: false))
-    }
-}
-
 /// Resin applies to the whole plate, so it sits beside the printer rather than with a part's settings.
 struct HeaderMaterialControl: View {
     @ObservedObject var workspace: Workspace
@@ -3072,6 +3050,18 @@ struct SupportSettingsView: View {
                 Text("Mixed settings · Edits apply to the selected objects.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            HStack {
+                Text("Structure")
+                Spacer()
+                NeutralDropdown(selection: Binding(get: { workspace.editedSupportSettings.structure.label }, set: { value in
+                    guard let structure = SLASupports.Settings.Structure.allCases.first(where: { $0.label == value }) else { return }
+                    NSApp.keyWindow?.focusViewport()
+                    workspace.editSupportSettings { $0.structure = structure }
+                }), options: SLASupports.Settings.Structure.allCases.map { DropdownOption($0.label) }, label: "Support structure",
+                fontSize: 12, singleChevron: true)
+                .frame(width: 104)
+            }
+            .help("Classic: a pillar for each tip. Branched: fewer, thicker pillars that fork out to the tips, for less resin. Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
             field("Tip diameter", \.tipRadius, unit: "mm", scale: 2, range: 0.2...0.8, step: 0.05)
                 .help("How wide each tip is where it touches the part.")
             field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2, range: 0.9...2.5, step: 0.1)
@@ -3084,12 +3074,6 @@ struct SupportSettingsView: View {
                 .help("Downward faces up to this angle use full support density.")
             field("Edge offset", \.edgeOffset, unit: "mm", range: 0...1.5, step: 0.05)
                 .help("How far tips stay in from an edge, so taking them off doesn't chip it.")
-            HStack {
-                Text("Structure")
-                Spacer()
-                StructureChoice(selection: supportBinding(\.structure))
-            }
-            .help("Branched: fewer, thicker pillars whose tops fork out to the tips, for less resin and a smaller base. Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
             if workspace.editedSupportSettings.structure == .lattice {
                 field("Lattice size", \.latticeSize, unit: "mm", range: 3...12, step: 0.5)
                     .help("How far apart the lattice pillars stand, and how tall each braced cell is.")
