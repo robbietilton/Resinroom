@@ -35,6 +35,22 @@ final class CustomResinTests: XCTestCase {
         XCTAssertEqual(Int(bytes[settings + 165]) << 8 | Int(bytes[settings + 166]), 6)
     }
 
+    func testCustomSaturnResinCanStartFromAnElegooResin() throws {
+        let profile = PrinterProfile.saturn4Ultra16K
+        let base = try XCTUnwrap(try profile.materials(version: "").first { $0.resin == "Standard Resin 2.0" })
+        // The sheet fills in the base's settings; the user changes the normal exposure.
+        let resin = MaterialProfile.custom(name: "My grey", printer: MaterialProfile.saturn4Ultra16K, layerHeight: base.layerHeight,
+                                           exposure: 3.1, bottomExposure: base.bottomExposure, bottomLayers: base.bottomLayers,
+                                           transitionLayers: base.transitionLayers, base: base)
+        XCTAssertTrue(resin.isValid)
+        XCTAssertEqual(resin.baseID, base.id)
+        let settings = try PP1Writer.LayerSettings(preset: resin)
+        XCTAssertEqual(settings.exposure, 3.1, accuracy: 1e-9); XCTAssertEqual(settings.bottomExposure, base.bottomExposure, accuracy: 1e-9)
+        let raster = PlateRaster(machine: profile.machine)
+        let layer = EncodedLayer.rasterize([PlateRect(x0: 0, y0: 0, x1: 2, y1: 2)], on: raster, contours: 1)
+        XCTAssertNoThrow(try profile.write(PP1Writer.Job(modelName: "m", layers: [layer], preview: [], material: resin)))
+    }
+
     func testCustomP1ResinKeepsItsBasePresetInTheFile() throws {
         let p1 = PrinterProfile.photonP1
         let base = try XCTUnwrap(try p1.materials(version: "x").first { $0.id == p1.activeResin })

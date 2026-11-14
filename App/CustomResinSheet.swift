@@ -16,9 +16,10 @@ struct CustomResinSheet: View {
     @State private var problem: String?
     @State private var confirmDelete = false
 
-    /// Elegoo .goo printers step through transition layers and have no Workshop preset to start from.
+    /// Elegoo .goo printers step through transition layers.
     private var isGoo: Bool { (try? workspace.printerProfile)?.definition.file.format == .elegooGoo }
-    /// P1 resins start from a factory preset, which supplies the lift and other motion settings.
+    /// A new resin starts from one of the printer's own (Anycubic's or Elegoo's): picking one fills in its settings,
+    /// and on the P1 its lift and other motion settings are kept.
     private var bases: [MaterialProfile] { workspace.materials.filter { !$0.isCustom } }
 
     var body: some View {
@@ -27,11 +28,19 @@ struct CustomResinSheet: View {
             Text("For the \(workspace.printerKey). Settings are on the bottle or the resin maker’s site.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-            if !isGoo {
-                Picker("Starts from", selection: $baseID) {
+            if !bases.isEmpty {
+                Picker("Starts from", selection: Binding(get: { baseID }, set: { id in
+                    baseID = id
+                    // A similar resin's settings to start from; change any of them below.
+                    if let base = bases.first(where: { $0.id == id }) {
+                        layerHeight = base.layerHeight; exposure = base.exposure; bottomExposure = base.bottomExposure
+                        bottomLayers = Double(base.bottomLayers); transitionLayers = Double(base.transitionLayers)
+                    }
+                })) {
                     ForEach(bases) { Text($0.label).tag($0.id) }
                 }
-                .help("Its lift and other motion settings are used; the values below replace its layer height and exposures.")
+                .help(isGoo ? "Fills in a similar resin’s settings to start from." :
+                        "Fills in a similar resin’s settings, and keeps its lift and other motion settings.")
             }
             VStack(alignment: .leading, spacing: 8) {
                 field("Layer height", DragNumberField(value: $layerHeight, label: "Layer height", unit: "mm", range: 0.01...0.2, step: 0.01, width: 140))
@@ -54,7 +63,7 @@ struct CustomResinSheet: View {
                         } message: { Text("Plates using it go back to no resin.") }
                 }
                 DialogActionButton(title: "Save", kind: .primary, action: save).keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (!isGoo && baseID.isEmpty))
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (!bases.isEmpty && baseID.isEmpty))
             }
         }
         // As wide as the settings column (130 label + 12 + 140 field) plus padding, so the name, picker and Save end
@@ -83,7 +92,7 @@ struct CustomResinSheet: View {
     }
 
     private func save() {
-        let base = isGoo ? nil : bases.first { $0.id == baseID }
+        let base = bases.first { $0.id == baseID }
         let resin = MaterialProfile.custom(id: editing?.id ?? "custom:" + UUID().uuidString,
                                            name: name.trimmingCharacters(in: .whitespaces), printer: workspace.printerKey,
                                            layerHeight: layerHeight, exposure: exposure, bottomExposure: bottomExposure,
