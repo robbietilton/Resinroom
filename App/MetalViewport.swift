@@ -931,10 +931,13 @@ final class ViewportView: MTKView {
                     showGuide(.init(label: InterfaceUnit.current.format(Double(simd_dot(delta, axisVector(axis)))), pointer: pointer))
                 } else { transformGuide.guide = nil }
             case .rotate(let radians):
-                // The same wedge as turning with the gizmo: from where the pointer started to where the turn is now.
+                // The same wedge as turning with the gizmo, out to that axis's ring: from the side the pointer started
+                // on to where the turn is now.
                 var wedge: [NSPoint] = []
-                if let reference = modal.input.rotationStart {
+                if let start = modal.input.rotationStart, let renderer {
                     let normal = modal.input.rotationNormal, pivot = modal.input.pivot
+                    let reference = simd_normalize(start)*renderer.rotationRingRadius(axis: modal.input.constraint.axisIndex,
+                                                                                     at: pivot, size: bounds.size)
                     let sweep = max(-2 * .pi, min(2 * .pi, radians)), steps = max(8, Int(abs(sweep) / (.pi / 48)))
                     wedge = (0...steps).compactMap { i in
                         screenPoint(pivot + simd_quatf(angle: sweep * Float(i) / Float(steps), axis: normal).act(reference))
@@ -2538,6 +2541,10 @@ final class Renderer: NSObject, MTKViewDelegate {
             if distance < best { best = distance; vector = va+(vb-va)*t }
         }
         return vector
+    }
+    /// The rotate gizmo's ring for an axis (nil: the outer ring that turns in the view), in world units at `pivot`.
+    func rotationRingRadius(axis: Int?, at pivot: SIMD3<Float>, size: CGSize) -> Float {
+        (axis == nil ? Self.outerRingRadius : Self.ringRadius)*worldPerPoint(at: pivot,height: size.height)
     }
     private static let handleLength: Float = 95, ringRadius: Float = 80, outerRingRadius: Float = 94
     private static let scaleCenterRingRadius: Float = 24
