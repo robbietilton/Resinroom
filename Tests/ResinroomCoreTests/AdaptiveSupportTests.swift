@@ -58,11 +58,12 @@ final class AdaptiveSupportTests: XCTestCase {
         let second=try SLASupports.plan([dense],settings:settings,thickness:0.1)
         XCTAssertEqual(first.pillars,second.pillars)
     }
-    func testUpperDisconnectedStartGetsItsOwnAnchorAndInternalSupport() throws {
+    func testUpperStartOverThePartIsReportedNotHeldFromThePart() throws {
+        // Only the lower piece's top is under it: no support may stand there, so the start is left for the user.
         let objects=[try box([10,10,2]),try box([4,4,1],at:[0,0,8])]
         let plan=try SLASupports.plan(objects,settings:settings,thickness:0.1)
-        XCTAssertTrue(plan.pillars.contains { $0.role == .anchor && $0.onPart && ($0.contactZ ?? 0)>13 })
-        XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
+        XCTAssertFalse(plan.pillars.contains(where:\.onPart))
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts,1)
     }
     func testAncestryTracksGrowthAboveNarrowStart() throws {
         let objects=[try box([2,2,4]),try box([12,12,1],at:[0,0,4])]

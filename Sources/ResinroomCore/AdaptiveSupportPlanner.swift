@@ -220,8 +220,10 @@ enum AdaptiveSupportPlanner {
         let length=max(s.tipLength,stem*3),knee=p+out*length
         // The tip's shoulder must fit above the pad.
         guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
+        // Supports stand on the base, never on the part (it would scar that surface), except inside a hollow, on its floor.
         let hit=world.highestSurface(belowX:knee.x,y:knee.y,z:knee.z-0.05,radius:0)
         if hit?.facesDown == true { return nil }
+        if hit != nil && !world.inCavity(knee) { return nil }
         if let hit,world.inHole(SIMD3(knee.x,knee.y,hit.z),margin:stem) { return nil }
         // Runs a little past the knee so the shaft and the leaning tip join solidly.
         let top=knee.z+lift+stem*tan(lean/2),bottom=hit.map { $0.z+lift } ?? s.padThickness
@@ -260,8 +262,12 @@ enum AdaptiveSupportPlanner {
                        world:SupportGeometry) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation
         let (tip,stem)=dimensions(area:area,settings:s)
+        // Supports stand on the base, never on the part: one standing on it would scar that surface. With the part in the
+        // way straight down, the caller leans the tip around it, or leaves the spot for the user. The one exception is
+        // inside a hollow (when asked for), where they stand on its floor, out of sight.
         let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0)
         if hit?.facesDown == true { return nil } // Hidden inside an overlapping solid.
+        if hit != nil && !world.inCavity(p) { return nil }
         // A drain hole where it would land: nothing to stand on, and it would start in mid-air.
         if let hit,world.inHole(SIMD3(p.x,p.y,hit.z),margin:stem) { return nil }
         let top=p.z+lift,bottom=hit.map { $0.z+lift } ?? s.padThickness

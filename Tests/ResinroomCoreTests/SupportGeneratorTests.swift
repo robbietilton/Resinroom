@@ -72,21 +72,24 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertTrue(capContacts.allSatisfy { !$0.onPart }) // Nothing below the cap's overhang but the pad.
     }
 
-    func testFloatingPartLandsOnThePartBelow() throws {
-        let base = try box([20, 20, 2]), cap = try box([10, 10, 1], at: [0, 0, 8]) // Separate parts, cap floating at z 8.
+    func testNoSupportStandsOnThePart() throws {
+        // A cap floating over a wider base: its underside can only be reached from the base's top, so it's left
+        // unsupported and reported, never held by supports standing on the part (they'd scar it).
+        let base = try box([20, 20, 2]), cap = try box([10, 10, 1], at: [0, 0, 8])
         let plan = try SLASupports.plan([base, cap], settings: s, thickness: 0.1)
-        let capPillars = plan.pillars.filter { abs(($0.contactZ ?? $0.top) - (8 + plan.lift)) < 0.15 }
-        XCTAssertFalse(capPillars.isEmpty)
-        XCTAssertTrue(capPillars.allSatisfy { $0.onPart && abs($0.bottom - (2 + plan.lift)) < 0.15 })
-        // Discs: pad below the pad top, tips taper to the contact radius at both ends, nothing above the contact.
-        let p = try XCTUnwrap(capPillars.first)
-        let tip = try XCTUnwrap(p.tipRadius), shaft = try XCTUnwrap(p.shaftRadius) // Each contact has its own sizes.
-        XCTAssertLessThan(tip, shaft)
-        XCTAssertEqual(plan.discs(at: p.top - 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, tip, accuracy: 0.01)
-        XCTAssertEqual(plan.discs(at: p.bottom + 0.01).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, tip, accuracy: 0.01)
-        XCTAssertEqual(plan.discs(at: (p.top + p.bottom) / 2).first { $0.x == p.x && $0.y == p.y }?.r ?? 0, shaft)
-        XCTAssertNil(plan.discs(at: p.top + 0.5).first { $0.x == p.x && $0.y == p.y })
-        XCTAssertGreaterThanOrEqual(plan.discs(at: 0.5).count, plan.pillars.filter { !$0.onPart }.count) // Pad-landing pillars, plus the discs that even out its edge.
+        XCTAssertFalse(plan.pillars.contains(where: \.onPart))
+        XCTAssertFalse(plan.pillars.contains { abs(($0.contactZ ?? $0.top) - (8 + plan.lift)) < 0.15 })
+        XCTAssertGreaterThan(plan.diagnostics?.unresolvedStarts ?? 0, 0, "The cap's start is reported")
+    }
+    func testSupportStandingOnAPartTapersAtBothEnds() throws {
+        // Inside a hollow, supports stand on its floor: a tip at each end.
+        var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)
+        p.tipRadius = 0.25; p.shaftRadius = 0.6
+        let plan = SLASupports.Plan(settings: s, lift: 5.5, pillars: [p])
+        XCTAssertEqual(plan.discs(at: p.top - 0.01).first?.r ?? 0, 0.25, accuracy: 0.01)
+        XCTAssertEqual(plan.discs(at: p.bottom + 0.01).first?.r ?? 0, 0.25, accuracy: 0.01)
+        XCTAssertEqual(plan.discs(at: (p.top + p.bottom) / 2).first?.r ?? 0, 0.6)
+        XCTAssertNil(plan.discs(at: p.top + 0.5).first)
     }
 
     func testSupportedExportReadsBackWithPadPillarsAndPart() throws {
