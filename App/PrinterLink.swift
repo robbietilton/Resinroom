@@ -705,12 +705,16 @@ final class PrinterLink: ObservableObject {
             if command == ElegooSDCP.Command.fileList.rawValue, let files = message.files { elegooFiles = files }
             if command == ElegooSDCP.Command.start.rawValue { elegooStartAck = ack ?? 0 }
             if command == ElegooSDCP.Command.video.rawValue, cameraRequested {
-                if let ack, ack != 0 {
-                    cameraRequested = false
-                    cameraError = ack == 1 ? "The printer’s camera is already in use by two viewers." : "The printer did not start its camera (code \(ack))."
-                    notice(cameraError!, warning: true)
-                } else if let link = message.videoURL {
+                if let link = message.videoURL, ack ?? 0 == 0 {
                     cameraURL = URL(string: link.hasPrefix("rtsp://") ? link : "rtsp://" + link)
+                } else if ack == 1 {
+                    // "Two viewers already": the printer's count keeps viewers that left without saying so, and its video
+                    // server streams regardless. Go straight to where it always streams.
+                    cameraURL = URL(string: "rtsp://\(host):554/video")
+                } else {
+                    cameraRequested = false
+                    cameraError = "The printer did not start its camera (code \(ack ?? -1))."
+                    notice(cameraError!, warning: true)
                 }
             }
             if [129, 130, 131].contains(command), let ack, ack != 0, pendingControl != nil {
