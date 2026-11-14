@@ -754,7 +754,8 @@ enum AdaptiveSupportPlanner {
         // Re-slice the actual model together with its pillar profiles. Repair
         // missed starts once, then independently check the replacement result.
         let separate=pillars
-        let bundled=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
+        let bundled=s.structure == .lattice ? SupportLattice.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
+            : s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
         provisional.trunks=bundled.trunks
         let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
@@ -784,7 +785,11 @@ enum AdaptiveSupportPlanner {
         plan.pad=try SupportRaft.layout(centers:plan.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
                                        height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,
                                        footprints:SupportRaft.footprint(of:world.triangles).map { [$0] } ?? [],isCancelled:isCancelled)
-        if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
+        if s.structure == .lattice {
+            // The grid braced cell by cell; any pillar of its own is braced to its neighbours as usual.
+            plan.braces=SupportLattice.braces(plan.trunks,settings:s,lift:lift,world:world)
+            if s.bracing { plan.braces+=SLASupports.braces(for:plan.pillars.filter { !$0.joined },settings:s,lift:lift,world:world) }
+        } else if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
         try check()
         return plan
     }

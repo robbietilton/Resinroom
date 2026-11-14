@@ -3062,8 +3062,23 @@ struct SupportSettingsView: View {
                 .help("Downward faces up to this angle use full support density.")
             field("Edge offset", \.edgeOffset, unit: "mm", range: 0...1.5, step: 0.05)
                 .help("How far tips stay in from an edge, so taking them off doesn't chip it.")
-            supportToggle("Share pillars", \.bundling)
-                .help("Lets nearby tall supports branch from one pillar.")
+            HStack {
+                Text("Structure")
+                Spacer()
+                Picker("Structure", selection: supportBinding(\.structure)) {
+                    Text("Classic").tag(SLASupports.Settings.Structure.classic)
+                    Text("Lattice").tag(SLASupports.Settings.Structure.lattice)
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
+            .help("Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
+            if workspace.editedSupportSettings.structure == .lattice {
+                field("Lattice size", \.latticeSize, unit: "mm", range: 3...12, step: 0.5)
+                    .help("How far apart the lattice pillars stand, and how tall each braced cell is.")
+            } else {
+                supportToggle("Share pillars", \.bundling)
+                    .help("Lets nearby tall supports branch from one pillar.")
+            }
             supportToggle("Brace tall pillars", \.bracing)
             field("Bracing gap", \.braceGap, unit: "mm", range: 1...10, step: 0.5)
                 .help("Bracing stops this far below the part, so cutters can reach the supports right under it.")
@@ -3117,6 +3132,7 @@ struct SupportSettingsView: View {
                 settings.bundling = workspace.editedSupportSettings.bundling
                 settings.insideHollow = workspace.editedSupportSettings.insideHollow
                 settings.onPart = workspace.editedSupportSettings.onPart
+                settings.structure = workspace.editedSupportSettings.structure
                 workspace.editSupportSettings { $0 = settings }
             }), options: options, label: "Support preset", fontSize: 12, singleChevron: true)
             .frame(width: 88)

@@ -34,11 +34,17 @@ public enum SLASupports {
         /// For a part printed straight on the plate (supports off): mm of extra height in its first layers, which squash
         /// against the plate. 0 until a test print says how much a resin squashes.
         public var bottomCorrection = 0.0
+        /// Classic: each support its own pillar (nearby tall ones may share). Lattice: pillars on an even grid, braced
+        /// to each other all the way up, which crushes and snaps off easily.
+        public enum Structure: String, Codable, Sendable, CaseIterable { case classic, lattice }
+        public var structure = Structure.classic
+        /// mm between lattice pillars, and the height of each braced cell.
+        public var latticeSize = 5.0
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap, bottomCorrection
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap, bottomCorrection, structure, latticeSize
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -49,7 +55,8 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset); try load(.braceGap, &braceGap); try load(.bottomCorrection, &bottomCorrection)
+            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset); try load(.braceGap, &braceGap); try load(.bottomCorrection, &bottomCorrection); try load(.latticeSize, &latticeSize)
+            structure = try c.decodeIfPresent(Structure.self, forKey: .structure) ?? structure
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -73,7 +80,7 @@ public enum SLASupports {
         /// Short name for lists and menus: the preset, or Custom once edited.
         public var displayName: String { preset?.rawValue ?? "Custom" }
         public var preset: Preset? {
-            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; candidate.insideHollow = insideHollow; candidate.onPart = onPart; return candidate == self }
+            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; candidate.insideHollow = insideHollow; candidate.onPart = onPart; candidate.structure = structure; return candidate == self }
         }
         /// Ranges keep pillars printable and the tip narrower than the pillar.
         public var isValid: Bool {
@@ -81,7 +88,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap) && (0...1).contains(bottomCorrection)
+                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap) && (0...1).contains(bottomCorrection) && (3...12).contains(latticeSize)
         }
     }
 
@@ -461,38 +468,43 @@ extension SLASupports {
             } } }
             for (j, _) in near.sorted(by: { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }).prefix(2) { pairs.insert(SIMD2(min(i, j), max(i, j))) }
         }
-        let clearance = 1.0
         let ordered = pairs.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) })
         // Each pair is checked alone, so this runs on every core and joins in pair order.
         let found = (try? Parallel.map(count: ordered.count) { index -> [Brace] in
-            let pair = ordered[index], a = pillars[pair.x], b = pillars[pair.y]
-            var braces: [Brace] = []
-            let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
-            let run = hypot(a.x - b.x, a.y - b.y)
-            // The lowest the part comes anywhere over the strip between these two pillars. Every brace that stays below
-            // that, with its margin, is clear of the part, so only the ones reaching up near it are tested point by point.
-            let margin = s.braceRadius + clearance, strides = max(Int((run / 0.35).rounded(.up)), 1)
-            var underside = Double.infinity
-            for i in 0...strides {
-                let t = Double(i) / Double(strides), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
-                for (dx, dy) in [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)] {
-                    if let hit = world.lowestSurface(aboveX: x + dx, y: y + dy, z: -1e9) { underside = min(underside, hit.z) }
-                }
-            }
-            // Bracing stops below the tips' cones, and at least the bracing gap below the part over it, so cutters can
-            // get in to the supports right under the part.
-            let high = min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
-            guard high - low >= s.braceMinHeight else { return [] }
-            var z = low, fromA = true
-            while z + run <= high {
-                let (p, q) = fromA ? (a, b) : (b, a)
-                let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + run))
-                if z + run - lift + margin + 0.05 < underside || world.isClear(brace, radius: margin, lift: lift) { braces.append(brace) }
-                z += run; fromA.toggle()
-            }
-            return braces
+            braces(between: pillars[ordered[index].x], pillars[ordered[index].y], settings: s, lift: lift, world: world, minimumHeight: s.braceMinHeight)
         }) ?? []
         return found.flatMap { $0 }
+    }
+    /// Zig-zag braces between two pillars, from just above the pad up to below their tips and the bracing gap below the
+    /// part, each clear of the part. None if they share less than `minimumHeight` of straight pillar.
+    static func braces(between a: Pillar, _ b: Pillar, settings s: Settings, lift: Double, world: SupportGeometry,
+                       minimumHeight: Double) -> [Brace] {
+        let clearance = 1.0
+        var braces: [Brace] = []
+        let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
+        let run = hypot(a.x - b.x, a.y - b.y)
+        // The lowest the part comes anywhere over the strip between these two pillars. Every brace that stays below
+        // that, with its margin, is clear of the part, so only the ones reaching up near it are tested point by point.
+        let margin = s.braceRadius + clearance, strides = max(Int((run / 0.35).rounded(.up)), 1)
+        var underside = Double.infinity
+        for i in 0...strides {
+            let t = Double(i) / Double(strides), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
+            for (dx, dy) in [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)] {
+                if let hit = world.lowestSurface(aboveX: x + dx, y: y + dy, z: -1e9) { underside = min(underside, hit.z) }
+            }
+        }
+        // Bracing stops below the tips' cones, and at least the bracing gap below the part over it, so cutters can
+        // get in to the supports right under the part.
+        let high = min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
+        guard high - low >= minimumHeight else { return [] }
+        var z = low, fromA = true
+        while z + run <= high {
+            let (p, q) = fromA ? (a, b) : (b, a)
+            let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + run))
+            if z + run - lift + margin + 0.05 < underside || world.isClear(brace, radius: margin, lift: lift) { braces.append(brace) }
+            z += run; fromA.toggle()
+        }
+        return braces
     }
 }
 

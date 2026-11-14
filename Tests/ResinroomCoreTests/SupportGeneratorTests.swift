@@ -144,6 +144,22 @@ final class SupportGeneratorTests: XCTestCase {
         var supported = try box([10, 10, 4], at: [30, 0, 0]); supported.supports = ObjectSupports(enabled: true, settings: s)
         XCTAssertEqual(SupportScene.bottomCorrection(objects: [part, supported], defaults: nil), 0)
     }
+    func testLatticeStandsTipsOnABracedGrid() throws {
+        // A plate 25 mm up: with Lattice, tips branch to pillars on the grid, braced cell by cell.
+        var lattice = s; lattice.structure = .lattice
+        let part = try box([30, 20, 3], at: [0, 0, 25])
+        let classic = try SLASupports.plan([part], settings: s, thickness: 0.1)
+        let plan = try SLASupports.plan([part], settings: lattice, thickness: 0.1)
+        XCTAssertGreaterThan(plan.trunks.count, 4)
+        // Grid pillars stand a lattice size apart.
+        let spots = plan.trunks.map { SIMD2($0.x, $0.y) }
+        for a in spots { XCTAssertTrue(spots.contains { b in abs(simd_distance(a, b) - lattice.latticeSize) < 1e-6 } || spots.count == 1) }
+        XCTAssertGreaterThan(plan.pillars.filter(\.joined).count, plan.pillars.count / 2, "Most tips branch to the grid")
+        XCTAssertGreaterThan(plan.braces.count, 0)
+        // The same tips as Classic: only how they're held changes.
+        XCTAssertEqual(Set(plan.pillars.map { $0.contactPoint }), Set(classic.pillars.map { $0.contactPoint }))
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+    }
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)
