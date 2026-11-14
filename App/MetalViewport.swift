@@ -1643,9 +1643,9 @@ struct Camera {
         distance = min(max(Self.maximumZoomDistance,distance),max(1,distance*exp(delta)))
     }
     mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
-    /// Fit the selection in camera space, with 9% margin on each viewport edge.
-    mutating func frame(_ bounds: Bounds, aspect: Float) {
-        let aspect = max(aspect,0.01), fill: Float = 0.82
+    /// Fit the selection in camera space, with 9% margin on each viewport edge (`fill` 0.82).
+    mutating func frame(_ bounds: Bounds, aspect: Float, fill: Float = 0.82) {
+        let aspect = max(aspect,0.01)
         let r = right, u = up, b = back
         let center = bounds.center
         let corners = [bounds.minimum.x,bounds.maximum.x].flatMap { x in
@@ -1956,7 +1956,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         guard command.id != lastCommand else { return }; lastCommand = command.id
         switch command.action {
-        case .home: camera = Camera()
+        case .home:
+            // The home angle, centred on the plate and filling most of the view, whatever the printer and window.
+            camera = Camera()
+            let region = view?.interactionRect ?? NSRect(x:0,y:0,width:1,height:1), plate = BuildPlate.size
+            let aspect = region.width > 1 && region.height > 1 ? Float(region.width/region.height) : 1.6
+            camera.frame(Bounds(points: [SIMD3(-plate.x/2,-plate.y/2,0),SIMD3(plate.x/2,plate.y/2,0)]),
+                         aspect:aspect,fill:0.86)
         case .frame(let bounds):
             let region = view?.interactionRect ?? NSRect(x:0,y:0,width:1,height:1)
             camera.frame(bounds,aspect:Float(region.width/max(region.height,1)))
