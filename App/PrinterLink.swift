@@ -250,10 +250,19 @@ final class PrinterLink: ObservableObject {
                 guard listed else { finishSending(failure: "The printer didn’t finish checking the file. Check its screen."); return }
                 guard phase == .online else { finishSending(failure: "The printer disconnected before the print could start. The file is on the printer."); return }
                 sending?.started = true
-                sendElegoo(.start, data: ElegooSDCP.startData(fileName))
-                // It answers at once; the status says printing once the plate starts to move.
-                for _ in 0..<20 where elegooStartAck == nil { try await Task.sleep(for: .milliseconds(250)) }
-                if let ack = elegooStartAck, ack != 0 { finishSending(failure: ElegooSDCP.startRefusal(ack)); return }
+                // Right after the upload the printer is still busy with the file for a moment, and refuses a start
+                // (Ack 1) until it reports itself free. Wait for that, then start, asking again while it says busy.
+                for _ in 0..<20 where workState != "free" { sendElegoo(.status); try await Task.sleep(for: .seconds(1)) }
+                var refused: Int?
+                for _ in 0..<15 {
+                    elegooStartAck = nil
+                    sendElegoo(.start, data: ElegooSDCP.startData(fileName))
+                    for _ in 0..<20 where elegooStartAck == nil { try await Task.sleep(for: .milliseconds(250)) }
+                    refused = elegooStartAck.flatMap { $0 == 0 ? nil : $0 }
+                    if refused != 1 { break }
+                    try await Task.sleep(for: .seconds(2))
+                }
+                if let ack = refused { finishSending(failure: ElegooSDCP.startRefusal(ack)); return }
                 try await Task.sleep(for: .seconds(120))
                 finishSending(failure: "The printer didn’t confirm the print started. Check its screen.")
             } catch is CancellationError {
