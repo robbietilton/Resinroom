@@ -3059,6 +3059,8 @@ struct SupportSettingsView: View {
             supportToggle("Brace tall pillars", \.bracing)
             supportToggle("Scraper edge", \.padBevel)
                 .help("Tapers the edge of the base so a scraper can get under it.")
+            supportToggle("Supports on the part", \.onPart)
+                .help("Only where nothing can reach from the base: a support may stand on the part below. It leaves a mark there.")
             if workspace.selectedObjects.contains(where: { $0.adjustments.hollow?.enabled == true }) {
                 supportToggle("Inside hollow", \.insideHollow)
                     .help("Supports the ceiling inside a hollowed part. They're sealed in and can't be removed.")
@@ -3103,6 +3105,7 @@ struct SupportSettingsView: View {
                 settings.padBevel = workspace.editedSupportSettings.padBevel
                 settings.bundling = workspace.editedSupportSettings.bundling
                 settings.insideHollow = workspace.editedSupportSettings.insideHollow
+                settings.onPart = workspace.editedSupportSettings.onPart
                 workspace.editSupportSettings { $0 = settings }
             }), options: options, label: "Support preset", fontSize: 12, singleChevron: true)
             .frame(width: 88)

@@ -24,11 +24,14 @@ public enum SLASupports {
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
         public var braceMinHeight = 12.0 // mm of shared straight pillar needed before bracing: short pillars stand on their own
         public var insideHollow = false // supports inside a hollowed part's cavity; they can never be removed
+        /// Supports may stand on the part, only where nothing else can reach: a start, or an underside no support from the
+        /// base or leaning around the part can get to. They mark the surface they stand on, so it's off by default.
+        public var onPart = false
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -44,6 +47,7 @@ public enum SLASupports {
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
             insideHollow = try c.decodeIfPresent(Bool.self, forKey: .insideHollow) ?? insideHollow
+            onPart = try c.decodeIfPresent(Bool.self, forKey: .onPart) ?? onPart
         }
 
         public enum Preset: String, CaseIterable, Identifiable, Sendable {
@@ -62,7 +66,7 @@ public enum SLASupports {
         /// Short name for lists and menus: the preset, or Custom once edited.
         public var displayName: String { preset?.rawValue ?? "Custom" }
         public var preset: Preset? {
-            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; candidate.insideHollow = insideHollow; return candidate == self }
+            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; candidate.insideHollow = insideHollow; candidate.onPart = onPart; return candidate == self }
         }
         /// Ranges keep pillars printable and the tip narrower than the pillar.
         public var isValid: Bool {

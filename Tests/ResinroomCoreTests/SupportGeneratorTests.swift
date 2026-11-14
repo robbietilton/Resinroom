@@ -81,6 +81,19 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertFalse(plan.pillars.contains { abs(($0.contactZ ?? $0.top) - (8 + plan.lift)) < 0.15 })
         XCTAssertGreaterThan(plan.diagnostics?.unresolvedStarts ?? 0, 0, "The cap's start is reported")
     }
+    func testSupportsOnThePartOnlyWhereNothingElseReaches() throws {
+        var allowed = s; allowed.onPart = true
+        // The cap over a wider base: with the option on, its start is held from the base's top, as a last resort.
+        let base = try box([20, 20, 2]), cap = try box([10, 10, 1], at: [0, 0, 8])
+        let stacked = try SLASupports.plan([base, cap], settings: allowed, thickness: 0.1)
+        XCTAssertTrue(stacked.pillars.contains { $0.onPart && abs(($0.contactZ ?? $0.top) - (8 + stacked.lift)) < 0.15 })
+        XCTAssertEqual(stacked.diagnostics?.unresolvedStarts, 0)
+        // A plain block everything reaches from the base: turning it on changes nothing.
+        let block = try box([20, 12, 4], at: [0, 0, 3])
+        let without = try SLASupports.plan([block], settings: s, thickness: 0.1), with = try SLASupports.plan([block], settings: allowed, thickness: 0.1)
+        XCTAssertFalse(with.pillars.contains(where: \.onPart))
+        XCTAssertEqual(with.pillars.count, without.pillars.count)
+    }
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)

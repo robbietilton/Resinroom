@@ -175,55 +175,56 @@ enum AdaptiveSupportPlanner {
         while depth>0.05 && !world.contains(p-out*depth) { depth/=2 }
         return depth
     }
-    static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry) -> SLASupports.Pillar? {
+    static func placedPillar(at p:SIMD3<Double>,settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         guard let normal=world.surfaceNormal(near:p),normal.z<=0.05 else { return nil }
-        return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world)
-            ?? pillar(at:p,role:.stabilization,area:nil,settings:s,world:world)
+        return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world,onPart:onPart)
+            ?? pillar(at:p,role:.stabilization,area:nil,settings:s,world:world,onPart:onPart)
     }
     /// An automatic support. The tip leans first, because a straight tip's width decides whether it fits a steep
     /// face, and every level must reach the same surfaces. Starts and reinforcement carry the most load and
     /// stay straight until a test print says otherwise.
     private static func automaticPillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                                        world:SupportGeometry) -> SLASupports.Pillar? {
+                                        world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         guard role == .overhang || role == .stabilization,let normal=world.surfaceNormal(near:p),normal.z<=0.05 else {
-            return pillar(at:p,role:role,area:area,settings:s,world:world)
+            return pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
         }
-        return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world)
-            ?? pillar(at:p,role:role,area:area,settings:s,world:world)
-            ?? detour(at:p,role:role,area:area,settings:s,world:world)
+        return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,onPart:onPart)
+            ?? pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
+            ?? detour(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
     }
     /// When something stands in the way straight below, such as a post or a wall, the tip leans out to the first side
     /// that has room for its pillar.
     private static func detour(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                               world:SupportGeometry,accept:(SLASupports.Pillar) -> Bool={ _ in true }) -> SLASupports.Pillar? {
+                               world:SupportGeometry,onPart:Bool=false,accept:(SLASupports.Pillar) -> Bool={ _ in true }) -> SLASupports.Pillar? {
         for lean in [30.0,45.0] { for k in 0..<8 {
             let angle=Double(k) * .pi/4
-            if let bent=bentPillar(at:p,toward:SIMD2(cos(angle),sin(angle)),lean:lean * .pi/180,role:role,area:area,settings:s,world:world),accept(bent) { return bent }
+            if let bent=bentPillar(at:p,toward:SIMD2(cos(angle),sin(angle)),lean:lean * .pi/180,role:role,area:area,settings:s,world:world,onPart:onPart),accept(bent) { return bent }
         } }
         return nil
     }
     /// Leans as far as the surface asks and the limit allows, then less if that's blocked. Nil means no lean fits or is needed.
     private static func leaningPillar(at p:SIMD3<Double>,normal:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,
-                                      settings s:SLASupports.Settings,world:SupportGeometry) -> SLASupports.Pillar? {
+                                      settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         let offVertical=acos(min(1,max(-1,-normal.z))),ideal=min(offVertical,maximumTipLean),degree=Double.pi/180
         guard ideal>=minimumTipLean else { return nil }
         let sideways=simd_normalize(SIMD2(normal.x,normal.y))
         for lean in [ideal]+[30*degree,15*degree].filter({ $0<ideal-degree }) {
-            if let bent=bentPillar(at:p,toward:sideways,lean:lean,role:role,area:area,settings:s,world:world) { return bent }
+            if let bent=bentPillar(at:p,toward:sideways,lean:lean,role:role,area:area,settings:s,world:world,onPart:onPart) { return bent }
         }
         return nil
     }
     private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
-                                   settings s:SLASupports.Settings,world:SupportGeometry) -> SLASupports.Pillar? {
+                                   settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(area:area,settings:s)
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
         let length=max(s.tipLength,stem*3),knee=p+out*length
         // The tip's shoulder must fit above the pad.
         guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
-        // Supports stand on the base, never on the part (it would scar that surface), except inside a hollow, on its floor.
+        // Supports stand on the base, not on the part (it would scar that surface), except inside a hollow, on its floor,
+        // and where the planner allows one as a last resort (`onPart`).
         let hit=world.highestSurface(belowX:knee.x,y:knee.y,z:knee.z-0.05,radius:0)
         if hit?.facesDown == true { return nil }
-        if hit != nil && !world.inCavity(knee) { return nil }
+        if hit != nil && !onPart && !world.inCavity(knee) { return nil }
         if let hit,world.inHole(SIMD3(knee.x,knee.y,hit.z),margin:stem) { return nil }
         // Runs a little past the knee so the shaft and the leaning tip join solidly.
         let top=knee.z+lift+stem*tan(lean/2),bottom=hit.map { $0.z+lift } ?? s.padThickness
@@ -259,15 +260,16 @@ enum AdaptiveSupportPlanner {
     }
     /// Builds one support from a surface point down to the part below or the pad. Nil if it can't stand there.
     static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                       world:SupportGeometry) -> SLASupports.Pillar? {
+                       world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation
         let (tip,stem)=dimensions(area:area,settings:s)
         // Supports stand on the base, never on the part: one standing on it would scar that surface. With the part in the
         // way straight down, the caller leans the tip around it, or leaves the spot for the user. The one exception is
-        // inside a hollow (when asked for), where they stand on its floor, out of sight.
+        // inside a hollow (when asked for), where they stand on its floor, out of sight, and where the planner allows one
+        // as a last resort (`onPart`, with Supports on the part turned on).
         let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0)
         if hit?.facesDown == true { return nil } // Hidden inside an overlapping solid.
-        if hit != nil && !world.inCavity(p) { return nil }
+        if hit != nil && !onPart && !world.inCavity(p) { return nil }
         // A drain hole where it would land: nothing to stand on, and it would start in mid-air.
         if let hit,world.inHole(SIMD3(p.x,p.y,hit.z),margin:stem) { return nil }
         let top=p.z+lift,bottom=hit.map { $0.z+lift } ?? s.padThickness
@@ -306,6 +308,9 @@ enum AdaptiveSupportPlanner {
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
         var missingStarts=0
+        /// Starts no support from the base could reach. Settled once everything else is placed: one already held by tips
+        /// around it is fine; otherwise it's held from the part (if allowed) or counted as missing.
+        var unreachedStarts:[(point:SIMD3<Double>,area:Double?,counted:Bool)]=[]
         let edits=SupportEditRegions(objects:objects,reach:cover)
 
         // Shafts in a grid, so tips on a flat face never merge: they're hard to remove. A tilted face packs contacts closer
@@ -323,7 +328,8 @@ enum AdaptiveSupportPlanner {
             } } }
             return true
         }
-        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false) -> Bool {
+        /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
+        @discardableResult func add(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false) -> Bool {
             if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
             // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
             if !pinned && !s.insideHollow && world.inCavity(p) { return false }
@@ -335,8 +341,12 @@ enum AdaptiveSupportPlanner {
             if !pinned && !edits.moreSupports.contains(p) {
                 guard let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z-0.05),!above.facesUp,above.z-p.z<0.1 else { return false }
             }
-            guard var pillar=pinned ? placedPillar(at:p,settings:s,world:world)
-                : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world):nil) ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world) else { return false }
+            func build(_ onPart:Bool) -> SLASupports.Pillar? {
+                pinned ? placedPillar(at:p,settings:s,world:world,onPart:onPart)
+                    : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart):nil)
+                        ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
+            }
+            guard var pillar=build(false) ?? ((lastResort || pinned) && s.onPart ? build(true):nil) else { return false }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
             if !pinned && role != .anchor && !edits.moreSupports.contains(p) {
                 if flat && !hasRoom(pillar) { return false }
@@ -389,6 +399,7 @@ enum AdaptiveSupportPlanner {
             }
             let footprint=(hi.x-lo.x)*(hi.y-lo.y)
             if add(representative,role:.anchor,distance:0.02,area:footprint>1e-8 ? footprint:nil) { anchorPoints.append(representative) }
+            else { unreachedStarts.append((representative,footprint>1e-8 ? footprint:nil,false)) }
         }
         // A separate island beginning above the plate gets an essential contact too.
         // Coarse-grid births are snapped back to actual downward mesh surfaces.
@@ -399,7 +410,7 @@ enum AdaptiveSupportPlanner {
             let contact=SIMD3(p.x,p.y,hit.z)
             if anchorPoints.contains(where:{ simd_distance($0,contact)<analysis.pitch*1.5 }) { continue }
             if add(contact,role:.anchor,distance:0.02,area:root.initialArea) { anchorPoints.append(contact) }
-            else if !points.all.contains(where:{simd_distance($0,contact)<s.spacing}) { missingStarts += 1 }
+            else { unreachedStarts.append((contact,root.initialArea,true)) }
         }
 
         // A long lowest edge prints first as a thin strip, and one anchor would hold it only at its centre.
@@ -641,6 +652,21 @@ enum AdaptiveSupportPlanner {
                 }
             }
         }
+        // With Supports on the part on, an underside nothing from the base reaches, big enough to warn about, is held from
+        // the part below. Smaller spots join the part around them as they print, so they're left alone.
+        if s.onPart {
+            for gap in try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:smallestGap,isCancelled:isCancelled) {
+                try check()
+                if add(gap,role:.overhang,distance:1,lastResort:true) { try coverage.register(gap,isCancelled:isCancelled) }
+            }
+        }
+        for start in unreachedStarts {
+            try check()
+            if points.all.contains(where:{ simd_distance($0,start.point)<s.spacing }) { continue }
+            if add(start.point,role:.anchor,distance:0.02,area:start.area,lastResort:true) {
+                anchorPoints.append(start.point); try coverage.register(start.point,isCancelled:isCancelled)
+            } else if start.counted { missingStarts += 1 }
+        }
         let unprunedCount=pillars.count
         // Pruning would take away a neighbour the user didn't touch.
         if base == nil { pillars=try coverage.prune(pillars,isCancelled:isCancelled) }
@@ -663,7 +689,7 @@ enum AdaptiveSupportPlanner {
             try check()
             let p=issue.point
             guard let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z+1e-5,radius:0),hit.facesDown else { continue }
-            if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
+            if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02,lastResort:true) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
         }
         // Repairs are extra anchors, added after bundling and never joined to a trunk.
         let shared=SupportBundler.sharingWhereCrowded(bundled.pillars+pillars.dropFirst(separate.count),trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
