@@ -1962,7 +1962,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let region = view?.interactionRect ?? NSRect(x:0,y:0,width:1,height:1), plate = BuildPlate.size
             let aspect = region.width > 1 && region.height > 1 ? Float(region.width/region.height) : 1.6
             camera.frame(Bounds(points: [SIMD3(-plate.x/2,-plate.y/2,0),SIMD3(plate.x/2,plate.y/2,0)]),
-                         aspect:aspect,fill:0.86)
+                         aspect:aspect,fill:0.78)
         case .frame(let bounds):
             let region = view?.interactionRect ?? NSRect(x:0,y:0,width:1,height:1)
             camera.frame(bounds,aspect:Float(region.width/max(region.height,1)))
