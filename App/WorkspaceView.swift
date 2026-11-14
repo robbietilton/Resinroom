@@ -2430,7 +2430,7 @@ struct TransformBar: View {
             case .select, .move, .supports, .holes:
                 // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
                 let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters, shown = object.placement * unit.perMillimeter
-                vector(shown,unit:unit.rawValue,perPoint:unit == .inches ? 0.005 : 0.1,grain:unit == .inches ? 0.1 : 1) { next in
+                vector(shown,unit:unit.rawValue,perPoint:unit == .inches ? 0.005 : 0.1,grain:unit == .inches ? 0.01 : 0.25,fineGrain:unit == .inches ? 0.01 : 0.05) { next in
                     var placement = object.placement
                     for axis in 0..<3 where next[axis] != shown[axis] { placement[axis] = next[axis] / unit.perMillimeter }
                     return object.transform(placedAt:placement)
@@ -2456,13 +2456,13 @@ struct TransformBar: View {
             }
         }
     }
-    private func vector(_ current: SIMD3<Float>, unit: String, perPoint: Float, grain: Float = 1,
+    private func vector(_ current: SIMD3<Float>, unit: String, perPoint: Float, grain: Float = 1, fineGrain: Float = 0.1,
                         transform: @escaping (SIMD3<Float>) -> Transform) -> some View {
         HStack(spacing: 8) {
             ForEach(0..<3) { axis in
                 HStack(spacing: 6) {
                     if !insetAxisMarkers { axisLabel(axis) }
-                    field(current[axis],axis:axis,unit:insetAxisMarkers ? unit : nil,perPoint:perPoint,grain:grain) { value in
+                    field(current[axis],axis:axis,unit:insetAxisMarkers ? unit : nil,perPoint:perPoint,grain:grain,fineGrain:fineGrain) { value in
                         var next = current; next[axis] = value; return transform(next)
                     }
                 }
@@ -2475,9 +2475,9 @@ struct TransformBar: View {
             .foregroundStyle([Color.red,.green,.blue][axis])
             .fixedSize().frame(width: 12 + interfaceSize.extra).layoutPriority(1)
     }
-    /// `perPoint`: how much a one-point drag changes the value. `grain`: what a drag lands on (whole numbers; a tenth of
-    /// that with Shift held).
-    private func field(_ value: Float,axis: Int,unit: String?,perPoint: Float,grain: Float = 1,smallest: Float = -.infinity,
+    /// `perPoint`: how much a one-point drag changes the value (a tenth of that with Shift held). `grain` and
+    /// `fineGrain`: what a drag lands on, and with Shift.
+    private func field(_ value: Float,axis: Int,unit: String?,perPoint: Float,grain: Float = 1,fineGrain: Float = 0.1,smallest: Float = -.infinity,
                        transform: @escaping (Float) -> Transform) -> some View {
         let id = object.id, rests = tool == .rotate || tool == .scale
         return HStack(spacing:3) {
@@ -2485,7 +2485,7 @@ struct TransformBar: View {
                 if focused { focusedAxis = axis }
                 else if focusedAxis == axis { focusedAxis = nil }
             }, scrub: drag.map { drag in
-                CommitTransformField.Scrub(perPoint: perPoint, grain: grain, smallest: smallest, begin: drag.begin,
+                CommitTransformField.Scrub(perPoint: perPoint, grain: grain, fineGrain: fineGrain, smallest: smallest, begin: drag.begin,
                                            change: { drag.preview([id: transform($0)], rests) }, end: drag.end)
             })
             if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
@@ -2507,7 +2507,7 @@ private struct CommitTransformField: NSViewRepresentable {
     var focusChanged: (Bool) -> Void = { _ in }
     /// Dragging left or right changes the value, like the other number fields; a click without dragging types.
     struct Scrub {
-        var perPoint: Float, grain: Float, smallest: Float
+        var perPoint: Float, grain: Float, fineGrain: Float, smallest: Float
         var begin: () -> Void, change: (Float) -> Void, end: () -> Void
     }
     var scrub: Scrub?
@@ -2606,9 +2606,9 @@ private struct CommitTransformField: NSViewRepresentable {
             case .begin: scrubStart = parent.value; scrub.begin()
             case .change:
                 guard let start = scrubStart else { return }
-                // Lands on whole numbers (tenths with Shift, which also drags slower), so the field doesn't flicker
-                // through decimals.
-                let grain = scrub.grain * (fine ? 0.1 : 1)
+                // Lands on tidy steps (finer with Shift, which also drags slower), so the field doesn't flicker
+                // through long decimals.
+                let grain = fine ? scrub.fineGrain : scrub.grain
                 let raw = start + Float(distance) * scrub.perPoint * (fine ? 0.1 : 1)
                 var next = (raw / grain).rounded() * grain
                 if next < scrub.smallest { next = (scrub.smallest / grain).rounded(.up) * grain }
