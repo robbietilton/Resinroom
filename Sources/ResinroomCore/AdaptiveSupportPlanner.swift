@@ -47,12 +47,21 @@ enum AdaptiveSupportPlanner {
         return finished(plan)
     }
 
-    /// Tip and shaft radius. Every support is the same, so they all take the same pressure to remove. Strength comes from
-    /// more tips, not bigger ones. The one exception is a tiny start, whose tip can't be wider than the start itself.
-    private static func dimensions(area:Double?,settings s:SLASupports.Settings) -> (tip:Double,stem:Double) {
-        let footprint=area.map { sqrt($0/Double.pi)*0.7 } ?? s.tipRadius
-        return (min(s.pillarRadius*0.8,min(1,max(0.075,min(s.tipRadius,footprint)))),s.pillarRadius)
+    /// Tip and shaft radius. Strength comes mostly from more tips, not bigger ones, with two exceptions (as PreForm does):
+    /// a start's tip is a size larger, since it holds everything above it while there's least to hold with, and a tip on
+    /// a thin feature a size smaller, so taking it off doesn't break or mark the feature. A tiny start's tip is never
+    /// wider than the start itself.
+    private static func dimensions(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
+                                   world:SupportGeometry) -> (tip:Double,stem:Double) {
+        var size=s.tipRadius
+        if role == .anchor { size *= startTipScale }
+        else if let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z+0.01),above.facesUp,above.z-p.z<thinFeature { size *= thinTipScale }
+        let footprint=area.map { sqrt($0/Double.pi)*0.7 } ?? size
+        return (min(s.pillarRadius*0.8,min(1,max(0.075,min(size,footprint)))),s.pillarRadius)
     }
+    static let startTipScale=1.3,thinTipScale=0.75
+    /// A part thinner than this (mm) right above a tip counts as a thin feature.
+    static let thinFeature=1.5
     /// How far from a lowest point its ring of six extra tips sits, which is also how far apart they are.
     static let lowestPointRing=2.1
     /// How far above a face's lowest point its tips stay close together, and how close, in mm.
@@ -215,7 +224,7 @@ enum AdaptiveSupportPlanner {
     }
     private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
                                    settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
-        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(area:area,settings:s)
+        let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:role,area:area,settings:s,world:world)
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
         let length=max(s.tipLength,stem*3),knee=p+out*length
         // The tip's shoulder must fit above the pad.
@@ -262,7 +271,7 @@ enum AdaptiveSupportPlanner {
     static func pillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
                        world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation
-        let (tip,stem)=dimensions(area:area,settings:s)
+        let (tip,stem)=dimensions(at:p,role:role,area:area,settings:s,world:world)
         // Supports stand on the base, never on the part: one standing on it would scar that surface. With the part in the
         // way straight down, the caller leans the tip around it, or leaves the spot for the user. The one exception is
         // inside a hollow (when asked for), where they stand on its floor, out of sight, and where the planner allows one

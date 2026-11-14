@@ -107,6 +107,15 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try closest(1.0), 1.0 - 0.06)
         XCTAssertLessThan(try closest(0), try closest(1.0) - 0.15, "Without an offset the row along the rim sits closer")
     }
+    func testThinFeaturesGetSmallerTips() throws {
+        // The same underside, 1 mm thick and 6 mm thick: the thin one's tips are a size smaller.
+        func tips(_ height: Float) throws -> Set<Double> {
+            let plan = try SLASupports.plan([try box([20, 12, height], at: [0, 0, 3])], settings: s, thickness: 0.1)
+            return Set(plan.pillars.filter { $0.role != .anchor }.compactMap(\.tipRadius))
+        }
+        XCTAssertEqual(try tips(6), [s.tipRadius])
+        XCTAssertEqual(try tips(1), [s.tipRadius * AdaptiveSupportPlanner.thinTipScale])
+    }
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)
@@ -322,7 +331,7 @@ final class SupportLoadTests: XCTestCase {
 
     func testATipStaysAtItsContactWidthThroughThePart() throws {
         let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .init(preset: .light), thickness: 0.05)
-        let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil })
+        let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil && $0.role != .anchor })
         let surface = try XCTUnwrap(pillar.contactZ)
         XCTAssertEqual(pillar.top - surface, 0.3, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(pillar.radius(at: surface, settings: plan.settings)), 0.15, accuracy: 1e-9)
@@ -419,13 +428,15 @@ final class SupportLoadTests: XCTestCase {
             XCTAssertTrue(row.contains { simd_distance(SIMD2($0.contactPoint.x, $0.contactPoint.y), SIMD2<Double>(corner)) < 2 }, "\(corner)")
         }
     }
-    func testEverySupportIsOneSizeAndLowestPointsGetMoreTips() throws {
+    func testStartsGetLargerTipsAndLowestPointsGetMoreTips() throws {
         let block = try box([30, 20, 40])
         for preset in SLASupports.Settings.Preset.allCases {
             let settings = SLASupports.Settings(preset: preset)
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
             XCTAssertEqual(Set(plan.pillars.compactMap(\.shaftRadius)), [settings.pillarRadius], "\(preset)")
-            XCTAssertEqual(Set(plan.pillars.compactMap(\.tipRadius)), [settings.tipRadius], "\(preset)")
+            XCTAssertEqual(Set(plan.pillars.filter { $0.role != .anchor }.compactMap(\.tipRadius)), [settings.tipRadius], "\(preset)")
+            XCTAssertEqual(Set(plan.pillars.filter { $0.role == .anchor }.compactMap(\.tipRadius)),
+                           [settings.tipRadius * AdaptiveSupportPlanner.startTipScale], "\(preset): a start's tip is a size larger")
             let anchor = try XCTUnwrap(plan.pillars.first { $0.role == .anchor })
             let around = plan.pillars.filter {
                 let distance = simd_distance($0.contactPoint, anchor.contactPoint)

@@ -30,13 +30,15 @@ final class AdaptiveSupportTests: XCTestCase {
         }
         XCTAssertEqual(SLASupports.volume(plan),integrated,accuracy:1e-8)
     }
-    func testFlatPlateHasOneEssentialStartAndOneSizeOfSupport() throws {
+    func testFlatPlateHasOneEssentialStartWithALargerTip() throws {
         let object=try box([20,12,2])
         let plan=try SLASupports.plan([object],settings:settings,thickness:0.1)
         XCTAssertEqual(plan.pillars.filter {$0.role == .anchor}.count,1)
         XCTAssertTrue(plan.pillars.contains {$0.role == .stabilization})
         XCTAssertTrue(plan.pillars.contains {$0.role == .overhang})
-        XCTAssertEqual(Set(plan.pillars.map {$0.tipRadius!}),[settings.tipRadius])
+        // The start's tip is a size larger; every other tip is the set size.
+        XCTAssertEqual(Set(plan.pillars.filter {$0.role == .anchor}.map {$0.tipRadius!}),[settings.tipRadius*AdaptiveSupportPlanner.startTipScale])
+        XCTAssertEqual(Set(plan.pillars.filter {$0.role != .anchor}.map {$0.tipRadius!}),[settings.tipRadius])
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
         XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
         XCTAssertTrue(plan.pillars.allSatisfy { $0.top > $0.contactZ! && $0.shaftRadius!<=settings.pillarRadius })
