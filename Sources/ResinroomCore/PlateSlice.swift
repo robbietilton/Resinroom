@@ -9,6 +9,9 @@ public struct PlateSlice: Sendable {
     public let raster: PlateRaster
     public let count: Int
     public let lift: Double
+    /// The bottom correction included in `lift` (see `SupportScene.bottomCorrection`); the layers under it print the
+    /// parts' first layer.
+    public let correction: Double
 
     /// `planned`: supports already worked out for these parts (Prepare's, moved with them), used instead of planning again.
     public init(objects: [SceneObject], thickness: Double, supports settings: SLASupports.Settings?,
@@ -23,7 +26,8 @@ public struct PlateSlice: Sendable {
         guard objects.allSatisfy({ SupportScene.settings(for: $0, defaults: settings)?.isValid != false }) else {
             throw ModelError.invalid("Adjust the support settings in Prepare before slicing.")
         }
-        lift = SupportScene.lift(objects: objects, defaults: settings)
+        correction = SupportScene.bottomCorrection(objects: objects, defaults: settings)
+        lift = SupportScene.lift(objects: objects, defaults: settings) + correction
         slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
         let supports = try planned ?? SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         self.supports = supports
@@ -36,7 +40,7 @@ public struct PlateSlice: Sendable {
         var layers = max(Int(ceil((slicer.height + lift)/thickness)), 1)
         while layers > 1 {
             let z = (Double(layers-1)+0.5)*thickness
-            let top = slicer.layer(layers-1, thickness: thickness, raster: raster, antialias: true, lift: lift, discs: supports?.discs(at: z) ?? [])
+            let top = slicer.layer(layers-1, thickness: thickness, raster: raster, antialias: true, lift: lift, discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
             if top.litPixels > 0 { break }
             layers -= 1
         }
@@ -53,14 +57,14 @@ public struct PlateSlice: Sendable {
                                  centerX: (region.x0 + region.x1) / 2, centerY: (region.y0 + region.y1) / 2)
         let z = (Double(index)+0.5)*thickness
         let encoded = slicer.layer(index, thickness: thickness, raster: detail, antialias: true,
-                                   lift: lift, discs: supports?.discs(at: z) ?? [])
+                                   lift: lift, discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
         return try PW0.decode(encoded.image, width: detail.width, height: detail.height)
     }
     public func layer(_ index: Int) throws -> LayerRaster {
         guard (0..<count).contains(index) else { throw ModelError.invalid("Layer is outside the sliced plate.") }
         let z = (Double(index)+0.5)*thickness
         let encoded = slicer.layer(index, thickness: thickness, raster: raster, antialias: true,
-                                   lift: lift, discs: supports?.discs(at: z) ?? [])
+                                   lift: lift, discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
         return try PW0.decode(encoded.image, width: raster.width, height: raster.height)
     }
 }

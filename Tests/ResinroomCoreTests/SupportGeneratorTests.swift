@@ -126,6 +126,24 @@ final class SupportGeneratorTests: XCTestCase {
             XCTAssertLessThanOrEqual(highest, 30 + plan.lift - gap + 1e-6, "gap \(gap)")
         }
     }
+    func testBottomCorrectionAddsTheFirstLayersBack() throws {
+        // A 4 mm block printed straight on the plate: with 0.2 mm of correction it prints 4 layers more, and those
+        // print its first layer.
+        var part = try box([20, 12, 4])
+        var supports = ObjectSupports(enabled: false, settings: s)
+        part.supports = supports
+        let plain = try PlateSlice(objects: [part], thickness: 0.05, supports: nil)
+        supports.settings.bottomCorrection = 0.2; part.supports = supports
+        let corrected = try PlateSlice(objects: [part], thickness: 0.05, supports: nil)
+        XCTAssertEqual(plain.correction, 0); XCTAssertEqual(corrected.correction, 0.2)
+        XCTAssertEqual(corrected.count, plain.count + 4)
+        let first = try plain.layer(0).litPixels
+        for i in 0..<5 { XCTAssertEqual(try corrected.layer(i).litPixels, first, "layer \(i)") }
+        XCTAssertEqual(try corrected.layer(corrected.count - 1).litPixels, try plain.layer(plain.count - 1).litPixels)
+        // A part with supports on the same plate: the pad takes the squash, so no correction.
+        var supported = try box([10, 10, 4], at: [30, 0, 0]); supported.supports = ObjectSupports(enabled: true, settings: s)
+        XCTAssertEqual(SupportScene.bottomCorrection(objects: [part, supported], defaults: nil), 0)
+    }
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)

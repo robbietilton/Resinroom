@@ -31,11 +31,14 @@ public enum SLASupports {
         public var edgeOffset = 0.4
         /// mm bracing stays below the part, so cutters can get in to the supports right under it.
         public var braceGap = 3.0
+        /// For a part printed straight on the plate (supports off): mm of extra height in its first layers, which squash
+        /// against the plate. 0 until a test print says how much a resin squashes.
+        public var bottomCorrection = 0.0
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap, bottomCorrection
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -46,7 +49,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset); try load(.braceGap, &braceGap)
+            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset); try load(.braceGap, &braceGap); try load(.bottomCorrection, &bottomCorrection)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -78,7 +81,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap)
+                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap) && (0...1).contains(bottomCorrection)
         }
     }
 
@@ -823,7 +826,8 @@ extension PlateExport {
                                           isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Data {
         let objects = objects.filter(\.isVisible)
         guard !objects.isEmpty else { throw ModelError.invalid("There are no visible objects to export.") }
-        let lift = SupportScene.lift(objects: objects, defaults: settings)
+        let correction = SupportScene.bottomCorrection(objects: objects, defaults: settings)
+        let lift = SupportScene.lift(objects: objects, defaults: settings) + correction
         for object in objects {
             let b = object.worldBounds
             if SupportScene.settings(for: object, defaults: settings) == nil && b.minimum.z > 0.01 {
@@ -846,7 +850,8 @@ extension PlateExport {
         DispatchQueue.concurrentPerform(iterations: count) { i in
             guard !isCancelled() else { return }
             let z = (Double(i) + 0.5) * thickness
-            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, lift: lift, discs: plan?.discs(at: z) ?? []))
+            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, lift: lift, discs: plan?.discs(at: z) ?? [],
+                                        fillsBelow: correction > 0))
             progress(0.1 + results.fraction * 0.9)
         }
         guard !isCancelled() else { throw CancellationError() }

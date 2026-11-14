@@ -121,9 +121,12 @@ public struct MeshSlicer: Sendable {
     }
 
     /// Layer `index` of the print. The part is raised by `lift` mm (for supports); `discs` are unioned with it.
+    /// `fillsBelow`: the part stands on the plate, raised by a bottom correction, and the layers under it print its
+    /// first layer.
     public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false,
-                      lift: Double = 0, discs: [Disc] = []) -> EncodedLayer {
-        let z = (Double(index) + 0.5) * thickness - lift
+                      lift: Double = 0, discs: [Disc] = [], fillsBelow: Bool = false) -> EncodedLayer {
+        var z = (Double(index) + 0.5) * thickness - lift
+        if fillsBelow && z < 0.5 * thickness { z = min(0.5 * thickness, height * 0.5) }
         let segments = segments(at: z)
         return Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
     }

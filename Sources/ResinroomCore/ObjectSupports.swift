@@ -27,6 +27,13 @@ public enum SupportScene {
         guard let s = settings(for: object, defaults: defaults), s.isValid else { return 0 }
         return s.padThickness + s.elevation
     }
+    /// With no supports anywhere on the plate, every part stands on it: its bottom correction (the largest asked for)
+    /// raises the print that much, the gap filled with each part's first layer. Otherwise 0: the pad takes the squash.
+    public static func bottomCorrection(objects: [SceneObject], defaults: SLASupports.Settings?) -> Double {
+        let visible = objects.filter(\.isVisible)
+        guard !visible.isEmpty, visible.allSatisfy({ settings(for: $0, defaults: defaults) == nil }) else { return 0 }
+        return visible.map { max(0, $0.supports?.settings.bottomCorrection ?? defaults?.bottomCorrection ?? 0) }.max() ?? 0
+    }
     public static func lift(objects: [SceneObject], defaults: SLASupports.Settings?) -> Double {
         objects.filter(\.isVisible).map { lift(for: $0, defaults: defaults) }.max() ?? 0
     }
