@@ -88,7 +88,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap) && (0...1).contains(bottomCorrection) && (3...12).contains(latticeSize)
+                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap) && (0...3).contains(bottomCorrection) && (3...12).contains(latticeSize)
         }
     }
 

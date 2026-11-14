@@ -3022,7 +3022,7 @@ struct SupportSettingsView: View {
                 }
                 // Printed straight on the plate, the first layers squash a little: this much is added back.
                 if !workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed {
-                    field("Bottom correction", \.bottomCorrection, unit: "mm", range: 0...1, step: 0.05)
+                    field("Bottom correction", \.bottomCorrection, unit: "mm", range: 0...3, step: 0.05)
                         .help("Printed without supports, the first layers squash against the plate. This adds the height back. Takes effect when no part on the plate has supports.")
                         .modifier(InsetSection())
                 }
