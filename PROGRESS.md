@@ -2592,3 +2592,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Gizmo and keyboard transforms pivot on the parts own centre (SceneObject.ownCenter / pivot(of:) = average of own bounding-box centres), not the world box centre, so repeated turns stay on the same spot; renderer.dragPivot removed, gizmo and guides follow the part as it settles on the plate.
 - 2026-11-13 (Claude): Transform fields: dragging lands on whole numbers (mm, degrees, %; tenths of an inch), Shift for tenths. No flicker through decimals.
 - 2026-11-13 (Claude): Transform fields: Move drag steps 0.25 mm (0.05 with Shift; 0.01 in for inches); rotate and scale stay whole numbers.
+- 2026-11-13 (Claude): Turning or resizing (gizmo or R/S keys): gizmo and guides stay where the drag started while the part settles on the plate; the gizmo moves to the part when the drag ends. Move still follows live.

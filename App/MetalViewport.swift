@@ -394,6 +394,9 @@ final class ViewportView: MTKView {
             drag?.reference = reference
             renderer.highlightedAxis = axis
             renderer.activeConstraint = axis
+            // Turning or resizing: the gizmo stays where the drag started (the turn is measured about it), and moves to
+            // where the part settled when the drag ends.
+            if workspace.tool != .move { renderer.dragPivot = pivot }
             needsDisplay = true
             workspace.beginInteraction(); return
         }
@@ -474,7 +477,7 @@ final class ViewportView: MTKView {
     private func showGuide(_ guide: TransformGuideOverlay.Guide) { transformGuide.guide = guide }
     private func finishDrag() {
         guard drag != nil else { return }
-        drag = nil; renderer?.activeConstraint = nil; transformGuide.guide = nil
+        drag = nil; renderer?.dragPivot = nil; renderer?.activeConstraint = nil; transformGuide.guide = nil
         renderer?.highlightedAxis = nil; workspace?.endInteraction(); needsDisplay = true
     }
     /// Evaluate in a fixed world plane for the entire interaction (also in perspective).
@@ -497,8 +500,6 @@ final class ViewportView: MTKView {
         guard var drag, let workspace, let handle = GizmoConstraint(rawValue: drag.axis),
               let reference = drag.reference, let value = dragParameter(point: point) else { return }
         let update: (Transform) -> Transform
-        // Drawn once the parts have moved, about their centre then (resting on the plate can lift or lower them).
-        var guide: ((SIMD3<Float>) -> TransformGuideOverlay.Guide)?
         switch drag.tool {
         case .move:
             var delta = value-reference
@@ -521,10 +522,8 @@ final class ViewportView: MTKView {
                 update = { $0.scaled(by: factors,about: drag.pivot) }
             }
             // A dashed line from the centre of the resize to the pointer: further out grows, closer in shrinks.
-            guide = { [unowned self] now in
-                TransformGuideOverlay.Guide(label: TransformGuideOverlay.percent(factor), pointer: point,
-                                            center: screenPoint(now), dashedToPointer: true)
-            }
+            showGuide(TransformGuideOverlay.Guide(label: TransformGuideOverlay.percent(factor), pointer: point,
+                                                  center: screenPoint(drag.pivot), dashedToPointer: true))
         case .rotate:
             let normal = handle.axisIndex.map(axisVector) ?? drag.viewNormal
             drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)
@@ -536,17 +535,14 @@ final class ViewportView: MTKView {
             // A wedge in the ring's plane from where the turn started to where it is now, a dashed line to where it
             // started, and one out to the pointer.
             let sweep = max(-2 * .pi, min(2 * .pi, angle)), steps = max(8, Int(abs(sweep) / (.pi / 48)))
-            guide = { [unowned self] now in
-                let wedge = (0...steps).compactMap { i in
-                    screenPoint(now + simd_quatf(angle: sweep * Float(i) / Float(steps), axis: normal).act(reference))
-                }
-                return TransformGuideOverlay.Guide(label: TransformGuideOverlay.degrees(angle), pointer: point,
-                                                   center: screenPoint(now), dashedToPointer: true, wedge: wedge)
+            let wedge = (0...steps).compactMap { i in
+                screenPoint(drag.pivot + simd_quatf(angle: sweep * Float(i) / Float(steps), axis: normal).act(reference))
             }
+            showGuide(TransformGuideOverlay.Guide(label: TransformGuideOverlay.degrees(angle), pointer: point,
+                                                  center: screenPoint(drag.pivot), dashedToPointer: true, wedge: wedge))
         case .select, .supports, .holes: return
         }
         workspace.previewDisplayed(drag.starts.mapValues(update), restOnPlate: drag.tool != .move)
-        if let guide, let now = SceneObject.pivot(of: workspace.displaySelectedObjects) { showGuide(guide(now)) }
     }
     // MARK: Supports tool
     private struct SupportStroke {
@@ -864,6 +860,7 @@ final class ViewportView: MTKView {
         workspace.tool = operation == .move ? .move : (operation == .rotate ? .rotate : .scale)
         workspace.transformPanel = workspace.tool
         renderer.highlightedAxis = 6
+        if operation != .move { renderer.dragPivot = pivot } // Held while turning or resizing, as with a gizmo drag.
         window.makeFirstResponder(self)
         modalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved,.leftMouseDown,.leftMouseDragged,.rightMouseDown,.keyDown,.flagsChanged,.scrollWheel,.otherMouseDown,.otherMouseDragged,.otherMouseUp,.magnify]) { [weak self] event in
             let handled = MainActor.assumeIsolated { self?.handleModal(event) ?? false }
@@ -926,7 +923,7 @@ final class ViewportView: MTKView {
         let names = ["X","Y","Z","YZ","XZ","XY","View"]
         workspace.transformReadout = valid == nil ? nil : modal.input.value(snapping:modifiers.contains(.control))
         if let readout = workspace.transformReadout, let pointer = modalPointer {
-            let center = screenPoint(SceneObject.pivot(of: workspace.displaySelectedObjects) ?? modal.input.pivot)
+            let center = screenPoint(modal.input.pivot)
             switch readout {
             case .move(let delta):
                 if let axis = modal.input.constraint.axisIndex {
@@ -959,7 +956,7 @@ final class ViewportView: MTKView {
         if !confirm { workspace?.previewDisplayed(modal.starts) }
         workspace?.endInteraction()
         workspace?.tool = modal.previousTool
-        renderer?.highlightedAxis = nil; renderer?.activeConstraint = nil
+        renderer?.highlightedAxis = nil; renderer?.dragPivot = nil; renderer?.activeConstraint = nil
         needsDisplay = true
     }
     private func navigate(_ event: NSEvent) {
@@ -1759,6 +1756,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var reviewedObjects: Set<UUID> = []
     private var tool: TransformTool = .move
     var highlightedAxis: Int?
+    /// While turning or resizing: where the drag started, so the gizmo holds still as the part settles on the plate.
+    var dragPivot: SIMD3<Float>?
     /// Brush ring position and radius on the part being edited.
     var supportBrush: SIMD4<Float>?
     var supportBrushColor = SIMD3<Float>(0.18,0.62,0.30)
@@ -2487,11 +2486,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     // MARK: Transform gizmo
 
-    /// The parts' own centre (see `SceneObject.pivot`), so it stays on the same spot of the part as it turns, and follows
-    /// the part as it settles on the plate.
+    /// The parts' own centre (see `SceneObject.pivot`), so it stays on the same spot of the part as it turns; held where
+    /// a turn or resize started until it ends.
     var gizmoPivot: SIMD3<Float>? {
         guard tool.isTransform else { return nil }
-        return SceneObject.pivot(of: objects.filter { selection.contains($0.id) })
+        return dragPivot ?? SceneObject.pivot(of: objects.filter { selection.contains($0.id) })
     }
     func toCamera(from point: SIMD3<Float>) -> SIMD3<Float> { camera.orthographic ? camera.back : simd_normalize(camera.eye - point) }
     func screen(_ point: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
