@@ -36,7 +36,10 @@ public enum SLASupports {
         public var bottomCorrection = 0.0
         /// Classic: each support its own pillar (nearby tall ones may share). Lattice: pillars on an even grid, braced
         /// to each other all the way up, which crushes and snaps off easily.
-        public enum Structure: String, Codable, Sendable, CaseIterable { case classic, lattice }
+        public enum Structure: String, Codable, Sendable, CaseIterable {
+            case classic, branched, lattice
+            public var label: String { switch self { case .classic: "Classic"; case .branched: "Branched"; case .lattice: "Lattice" } }
+        }
         public var structure = Structure.classic
         /// mm between lattice pillars, and the height of each braced cell.
         public var latticeSize = 5.0
@@ -149,9 +152,13 @@ public enum SLASupports {
         }
     }
 
-    /// A straight rod between two pillars, `low` below `high`, in print coordinates.
+    /// A straight rod, `low` below `high`, in print coordinates: a brace between two pillars, or (with `radius`) a
+    /// branch from the top of a shared pillar out to where its tips start.
     public struct Brace: Sendable, Equatable {
         public var low: SIMD3<Double>, high: SIMD3<Double>
+        /// nil: the settings' brace radius.
+        public var radius: Double? = nil
+        public init(low: SIMD3<Double>, high: SIMD3<Double>, radius: Double? = nil) { self.low = low; self.high = high; self.radius = radius }
     }
 
     public struct Plan: Sendable {
@@ -235,13 +242,13 @@ public enum SLASupports {
                 let offset = UInt32(positions.count)
                 positions += raft.positions; indices += raft.indices.map { $0+offset }
             }
-            for b in braces {
-                let axis = simd_normalize(b.high - b.low)
+            for b in braces + branches {
+                let axis = simd_normalize(b.high - b.low), r = b.radius ?? s.braceRadius
                 let side = simd_normalize(simd_cross(axis, abs(axis.z) < 0.9 ? SIMD3(0, 0, 1) : SIMD3(1, 0, 0))), up = simd_cross(axis, side)
                 func rod(_ c: SIMD3<Double>) -> UInt32 {
                     let start = UInt32(positions.count)
                     for k in 0..<sides {
-                        let a = Double(k) / Double(sides) * 2 * .pi, p = c + (side * cos(a) + up * sin(a)) * s.braceRadius
+                        let a = Double(k) / Double(sides) * 2 * .pi, p = c + (side * cos(a) + up * sin(a)) * r
                         positions.append(SIMD3(Float(p.x), Float(p.y), Float(p.z - lift)))
                     }
                     return start
@@ -260,6 +267,9 @@ public enum SLASupports {
         public internal(set) var pillars: [Pillar]
         /// Shared shafts, when tips are bundled.
         public internal(set) var trunks: [Pillar] = []
+        /// Branched structure: rods from the top of a shared shaft out to a junction, where tips start (see
+        /// `SupportBranches`). A tip on a branch is `joined`, with its knee at the junction.
+        public internal(set) var branches: [Brace] = []
         /// Every shaft that stands on something: separate supports' own, plus the shared ones.
         public var shafts: [Pillar] { pillars.filter { !$0.joined }+trunks }
         /// The contacts before bundling. Hand edits start from these.
@@ -296,6 +306,22 @@ public enum SLASupports {
         public var diagnostics: Diagnostics?
         var pad: SupportRaft.Layout?
         /// Rebuilds the pad after supports were added or removed by hand.
+        /// After tips are removed: a branch no tip starts from goes, then a shared shaft that nothing uses any more,
+        /// with its braces.
+        mutating func pruneBranches() {
+            guard !branches.isEmpty else { return }
+            func near(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { simd_distance(a, b) < 1e-6 }
+            func above(_ a: SIMD2<Double>, _ b: SIMD3<Double>) -> Bool { abs(a.x - b.x) < 1e-6 && abs(a.y - b.y) < 1e-6 }
+            let knees = pillars.compactMap { $0.joined ? $0.head?.knee : nil }
+            branches.removeAll { branch in !knees.contains { near($0, branch.high) } }
+            let gone = trunks.filter { t in
+                let axis = SIMD2(t.x, t.y)
+                return !branches.contains { above(axis, $0.low) } && !pillars.contains { $0.joined && abs($0.x - t.x) < 1e-6 && abs($0.y - t.y) < 1e-6 }
+            }
+            guard !gone.isEmpty else { return }
+            trunks.removeAll { t in gone.contains { $0.x == t.x && $0.y == t.y } }
+            braces.removeAll { b in gone.contains { t in above(SIMD2(t.x, t.y), b.low) || above(SIMD2(t.x, t.y), b.high) } }
+        }
         mutating func refreshPad() throws {
             let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
             pad = centers.isEmpty ? nil : try SupportRaft.layout(centers: centers,radius: settings.padRadius,height: settings.padThickness,
@@ -322,7 +348,8 @@ public enum SLASupports {
             }
             var plan = self
             plan.pillars = pillars.map(move); plan.trunks = trunks.map(move); plan.unbundled = unbundled.map(move)
-            plan.braces = braces.map { Brace(low: move($0.low), high: move($0.high)) }
+            plan.braces = braces.map { Brace(low: move($0.low), high: move($0.high), radius: $0.radius) }
+            plan.branches = branches.map { Brace(low: move($0.low), high: move($0.high), radius: $0.radius) }
             plan.pad = pad?.placed(move, shift: turn == 0 ? shift : nil)
             plan.components = components.map { $0.placed(by: placement) }
             if var d = diagnostics {
@@ -346,12 +373,13 @@ public enum SLASupports {
             }
             // A rod cut by a horizontal plane is an ellipse; three overlapping discs along the rod match it closely.
             var rods: [MeshSlicer.Disc] = []
-            for b in braces where z >= b.low.z && z <= b.high.z {
+            for b in braces + branches where z >= b.low.z && z <= b.high.z && b.high.z > b.low.z {
+                let r = b.radius ?? s.braceRadius
                 let t = (z - b.low.z) / (b.high.z - b.low.z), c = b.low + (b.high - b.low) * t
                 let run = SIMD2(b.high.x - b.low.x, b.high.y - b.low.y), length = simd_length(run)
-                let stretch = length > 1e-9 ? (simd_length(b.high - b.low) / (b.high.z - b.low.z) - 1) * s.braceRadius : 0
+                let stretch = length > 1e-9 ? (simd_length(b.high - b.low) / (b.high.z - b.low.z) - 1) * r : 0
                 let d = length > 1e-9 ? run / length * stretch : .zero
-                for k in [-1.0, 0, 1] { rods.append(MeshSlicer.Disc(x: c.x + d.x * k, y: c.y + d.y * k, r: s.braceRadius)) }
+                for k in [-1.0, 0, 1] { rods.append(MeshSlicer.Disc(x: c.x + d.x * k, y: c.y + d.y * k, r: r)) }
             }
             for p in pillars {
                 guard let head = p.head, z >= head.knee.z, z <= head.tip.z else { continue }
@@ -386,7 +414,7 @@ public enum SLASupports {
             }
         }
         total += plan.pad?.volume ?? 0
-        for brace in plan.braces { total += Double.pi*s.braceRadius*s.braceRadius*simd_distance(brace.low,brace.high) }
+        for rod in plan.braces + plan.branches { let r = rod.radius ?? s.braceRadius; total += Double.pi*r*r*simd_distance(rod.low,rod.high) }
         return total / 1000
     }
 
@@ -397,7 +425,7 @@ public enum SLASupports {
         var result = Plan(settings: first.settings, lift: lift, pillars: pillars)
         result.trunks = plans.flatMap(\.trunks)
         result.components = plans; result.usesComponentGeometry = true
-        result.braces = plans.flatMap(\.braces); result.objectIDs = Set(plans.flatMap(\.objectIDs))
+        result.braces = plans.flatMap(\.braces); result.branches = plans.flatMap(\.branches); result.objectIDs = Set(plans.flatMap(\.objectIDs))
         var diagnostics = Plan.Diagnostics(analysisPitch: 0, analyzedLayers: 0, unresolvedStarts: 0)
         var hasDiagnostics = false
         for plan in plans {

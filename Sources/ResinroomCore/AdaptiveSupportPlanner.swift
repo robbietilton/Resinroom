@@ -777,10 +777,16 @@ enum AdaptiveSupportPlanner {
         // Re-slice the actual model together with its pillar profiles. Repair
         // missed starts once, then independently check the replacement result.
         let separate=pillars
-        let bundled=s.structure == .lattice ? SupportLattice.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
-            : s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
+        let bundled:(pillars:[SLASupports.Pillar],trunks:[SLASupports.Pillar],branches:[SLASupports.Brace])
+        switch s.structure {
+        case .lattice: let b=SupportLattice.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world);bundled=(b.pillars,b.trunks,[])
+        case .branched: bundled=SupportBranches.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
+        case .classic:
+            let b=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
+            bundled=(b.pillars,b.trunks,[])
+        }
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
-        provisional.trunks=bundled.trunks
+        provisional.trunks=bundled.trunks;provisional.branches=bundled.branches
         let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
         var repairs=0
         for issue in issues {
@@ -792,7 +798,7 @@ enum AdaptiveSupportPlanner {
         // Repairs are extra anchors, added after bundling and never joined to a trunk.
         let shared=SupportBundler.sharingWhereCrowded(bundled.pillars+pillars.dropFirst(separate.count),trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
-        plan.trunks=shared.trunks;plan.unbundled=pillars
+        plan.trunks=shared.trunks;plan.branches=bundled.branches;plan.unbundled=pillars
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
         missingStarts=remaining.count
         // A patch this small is at most a millimetre or so from where it joins the part, which prints without a tip.
@@ -812,6 +818,8 @@ enum AdaptiveSupportPlanner {
             // The grid braced cell by cell; any pillar of its own is braced to its neighbours as usual.
             plan.braces=SupportLattice.braces(plan.trunks,settings:s,lift:lift,world:world)
             if s.bracing { plan.braces+=SLASupports.braces(for:plan.pillars.filter { !$0.joined },settings:s,lift:lift,world:world) }
+        } else if s.structure == .branched {
+            if s.bracing { plan.braces=SupportBranches.braces(plan.shafts,settings:s,lift:lift,world:world) }
         } else if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
         try check()
         return plan

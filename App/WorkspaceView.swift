@@ -1930,7 +1930,7 @@ private struct TrackSegmentStyle: ButtonStyle {
     }
 }
 
-/// Classic or Lattice, the same size as the number fields beside it: two halves on an input surface, the chosen one filled.
+/// Classic, Branched or Lattice, the same size as the number fields beside it: two halves on an input surface, the chosen one filled.
 private struct StructureChoice: View {
     @Binding var selection: SLASupports.Settings.Structure
     var body: some View {
@@ -1938,7 +1938,7 @@ private struct StructureChoice: View {
             ForEach(SLASupports.Settings.Structure.allCases, id: \.self) { option in
                 let chosen = selection == option
                 Button { NSApp.keyWindow?.focusViewport(); selection = option } label: {
-                    Text(option == .classic ? "Classic" : "Lattice").interfaceFont(12)
+                    Text(option.label).interfaceFont(12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1947,7 +1947,7 @@ private struct StructureChoice: View {
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
-        .padding(2).frame(width: 104, height: 26)
+        .padding(2).frame(width: 168, height: 26)
         .modifier(PanelInputSurface(focused: false))
     }
 }
@@ -3089,11 +3089,11 @@ struct SupportSettingsView: View {
                 Spacer()
                 StructureChoice(selection: supportBinding(\.structure))
             }
-            .help("Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
+            .help("Branched: fewer, thicker pillars whose tops fork out to the tips, for less resin and a smaller base. Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
             if workspace.editedSupportSettings.structure == .lattice {
                 field("Lattice size", \.latticeSize, unit: "mm", range: 3...12, step: 0.5)
                     .help("How far apart the lattice pillars stand, and how tall each braced cell is.")
-            } else {
+            } else if workspace.editedSupportSettings.structure == .classic {
                 supportToggle("Share pillars", \.bundling)
                     .help("Lets nearby tall supports branch from one pillar.")
             }

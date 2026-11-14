@@ -226,7 +226,7 @@ public struct SupportPreviewCache {
                     if world.contains(q) { throw ModelError.invalid("Supports intersect another object. Move the parts apart or use a shared support recipe.") }
                 }
             }
-            for brace in plan.braces where !world.isClear(brace, radius: s.braceRadius, lift: lift) {
+            for brace in plan.braces + plan.branches where !world.isClear(brace, radius: brace.radius ?? s.braceRadius, lift: lift) {
                 throw ModelError.invalid("Support braces intersect another object. Move the parts apart or use a shared support recipe.")
             }
         }

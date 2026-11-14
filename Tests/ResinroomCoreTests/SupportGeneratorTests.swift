@@ -160,6 +160,77 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual(Set(plan.pillars.map { $0.contactPoint }), Set(classic.pillars.map { $0.contactPoint }))
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
     }
+    func testBranchedForksPillarsOutToTheSameTips() throws {
+        // A plate 25 mm up: with Branched, groups of tips share a pillar whose top forks out to them.
+        var branched = s; branched.structure = .branched
+        let part = try box([40, 30, 3], at: [0, 0, 25])
+        let classic = try SLASupports.plan([part], settings: s, thickness: 0.1)
+        let plan = try SLASupports.plan([part], settings: branched, thickness: 0.1)
+        // The same tips as Classic: only how they're held changes.
+        XCTAssertEqual(Set(plan.pillars.map { $0.contactPoint }), Set(classic.pillars.map { $0.contactPoint }))
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+        XCTAssertFalse(plan.branches.isEmpty)
+        XCTAssertLessThan(plan.shafts.filter { !$0.onPart }.count, classic.shafts.filter { !$0.onPart }.count)
+        XCTAssertLessThan(SLASupports.volume(plan), SLASupports.volume(classic))
+        let world = SupportGeometry([part]), lift = branched.padThickness + branched.elevation
+        func on(_ t: SLASupports.Pillar, _ q: SIMD3<Double>) -> Bool { abs(t.x - q.x) < 1e-6 && abs(t.y - q.y) < 1e-6 }
+        // Every tip is held: it ends on a branch, or on a pillar of its own or a shared one.
+        for p in plan.pillars where p.joined {
+            let knee = try XCTUnwrap(p.head?.knee)
+            XCTAssertTrue(plan.branches.contains { simd_distance($0.high, knee) < 1e-6 } || plan.trunks.contains { on($0, knee) })
+        }
+        // Every branch starts on a pillar, below its top, rises to its junction and stays clear of the part.
+        for b in plan.branches {
+            let trunk = try XCTUnwrap(plan.trunks.first { on($0, b.low) })
+            XCTAssertLessThanOrEqual(b.low.z, trunk.top)
+            XCTAssertGreaterThan(b.high.z, b.low.z)
+            XCTAssertLessThanOrEqual(acos((b.high.z - b.low.z) / simd_distance(b.low, b.high)), SupportBranches.branchLean + 1e-6)
+            XCTAssertTrue(world.isClear(b, radius: b.radius ?? branched.braceRadius, lift: lift))
+        }
+        // Braces between the pillars rise at least as far as they run sideways.
+        for brace in plan.braces {
+            let run = hypot(brace.high.x - brace.low.x, brace.high.y - brace.low.y)
+            XCTAssertGreaterThanOrEqual(brace.high.z - brace.low.z, run * tan(.pi / 6) - 1e-6)
+        }
+        XCTAssertNotNil(try plan.mesh())
+    }
+    func testRemovingBranchedTipsPrunesOnlyTheirBranch() throws {
+        var branched = s; branched.structure = .branched
+        let plan = try SLASupports.plan([try box([40, 30, 3], at: [0, 0, 25])], settings: branched, thickness: 0.1)
+        let branch = try XCTUnwrap(plan.branches.first)
+        // Every tip on one branch removed: that branch goes, the rest stay as they were.
+        var edited = plan
+        edited.pillars.removeAll { $0.joined && $0.head.map { simd_distance($0.knee, branch.high) < 1e-6 } == true }
+        edited.pruneBranches()
+        XCTAssertEqual(edited.branches.count, plan.branches.count - 1)
+        XCTAssertFalse(edited.branches.contains(branch))
+        // Every tip on one pillar removed: the pillar goes with its branches and the braces to it.
+        let trunk = try XCTUnwrap(plan.trunks.first { t in plan.branches.contains { abs($0.low.x - t.x) < 1e-6 && abs($0.low.y - t.y) < 1e-6 } })
+        func onTrunk(_ q: SIMD3<Double>) -> Bool { abs(q.x - trunk.x) < 1e-6 && abs(q.y - trunk.y) < 1e-6 }
+        let junctions = plan.branches.filter { onTrunk($0.low) }.map(\.high)
+        edited = plan
+        edited.pillars.removeAll { p in p.joined && (onTrunk(SIMD3(p.x, p.y, 0)) || junctions.contains { simd_distance($0, p.head?.knee ?? .zero) < 1e-6 }) }
+        edited.pruneBranches()
+        XCTAssertFalse(edited.trunks.contains { onTrunk(SIMD3($0.x, $0.y, 0)) })
+        XCTAssertFalse(edited.branches.contains { onTrunk($0.low) })
+        XCTAssertFalse(edited.braces.contains { onTrunk($0.low) || onTrunk($0.high) })
+        XCTAssertEqual(edited.trunks.count, plan.trunks.count - 1)
+    }
+    func testBranchedBracingReachesEverySide() {
+        // A pillar with a crowd to one side: braced toward each side, not only to its nearest few (all one way).
+        var branched = s; branched.structure = .branched
+        let world = SupportGeometry([]), lift = s.padThickness + s.elevation
+        let middle = SLASupports.Pillar(x: 0, y: 0, top: 40, bottom: s.padThickness, onPart: false)
+        let ring = [(5.0, 0.0), (9.0, 0.5), (9.0, -0.5), (-9.0, 0.0), (0.0, 9.0), (0.0, -9.0)].map {
+            SLASupports.Pillar(x: $0.0, y: $0.1, top: 40, bottom: s.padThickness, onPart: false)
+        }
+        let braces = SupportBranches.braces([middle] + ring, settings: branched, lift: lift, world: world)
+        func toward(_ x: Double, _ y: Double) -> Bool {
+            braces.contains { b in [b.low, b.high].contains { abs($0.x) < 1e-6 && abs($0.y) < 1e-6 } && [b.low, b.high].contains { abs($0.x - x) < 1e-6 && abs($0.y - y) < 1e-6 } }
+        }
+        XCTAssertTrue(toward(5, 0)); XCTAssertTrue(toward(-9, 0)); XCTAssertTrue(toward(0, 9)); XCTAssertTrue(toward(0, -9))
+        XCTAssertFalse(toward(9, 0.5), "One neighbour per side: the nearer one on that side")
+    }
     func testLatticeBracingSurvivesTranslationAcrossHalfCellTies() {
         var lattice = s; lattice.structure = .lattice
         let world = SupportGeometry([]), lift = s.padThickness+s.elevation

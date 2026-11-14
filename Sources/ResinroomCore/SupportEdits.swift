@@ -215,6 +215,7 @@ public enum SupportEditing {
             plan.trunks.removeAll(where: sameShaft)
             plan.braces.removeAll { touches($0.low) || touches($0.high) }
         }
+        plan.pruneBranches()
         try plan.refreshPad()
         return plan
     }
