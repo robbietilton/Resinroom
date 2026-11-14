@@ -14,6 +14,7 @@ class Harness {
     var busyMessage:String?,interactionStart:Int?
     var supportWork:Work?,supportGeneration = UUID(),supportPlan:Int?,supportMesh:Int?,supportMessage:String?
     var undoStates:[HistoryState] = [],redoStates:[HistoryState] = [],isDirty = false
+    func record(_ state: HistoryState) { undoStates.append(state) }
     var historyState:HistoryState { HistoryState(objects:objects) }
     func refreshUndo() {}
 """#

@@ -492,7 +492,7 @@ final class Workspace: ObservableObject {
         guard let start = visibilityStart else { return }
         visibilityStart = nil; visibilityStroke = nil
         guard zip(start.objects,objects).contains(where:{ $0.ownVisible != $1.ownVisible }) else { return }
-        undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
+        record(start)
         redoStates.removeAll(); isDirty = true; refreshUndo()
     }
     private func mergeVisible(_ prepared: [SceneObject]) {
@@ -503,10 +503,15 @@ final class Workspace: ObservableObject {
     }
     var title: String { (projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled plate") + (isDirty ? " •" : "") }
 
+    /// Adds an undo step. History starts with the first part on a new plate: the empty plate it started from isn't a
+    /// step, so Undo never goes back to the start screen. (Opening a project starts a fresh history too.)
+    private func record(_ state: HistoryState) {
+        guard !(undoStates.isEmpty && state.objects.isEmpty && state.folders.isEmpty) else { return }
+        undoStates.append(state); if undoStates.count > 40 { undoStates.removeFirst() }
+    }
     func change(_ edit: (inout [SceneObject]) -> Void) {
         endVisibilityPaint()
-        undoStates.append(historyState)
-        if undoStates.count > 40 { undoStates.removeFirst() }
+        record(historyState)
         redoStates.removeAll(); edit(&objects); ObjectList.tidy(&objects, &folders, &listOrder); isDirty = true; refreshUndo()
     }
     /// A change to the list (parts, folders and their order) as one undo step; nothing is recorded if nothing changed.
@@ -517,8 +522,7 @@ final class Workspace: ObservableObject {
         guard nextFolders != folders || nextOrder != listOrder || nextObjects.map(\.id) != objects.map(\.id)
                 || zip(nextObjects, objects).contains(where: { $0.folder != $1.folder || $0.isVisible != $1.isVisible }) else { return }
         endVisibilityPaint()
-        undoStates.append(historyState)
-        if undoStates.count > 40 { undoStates.removeFirst() }
+        record(historyState)
         redoStates.removeAll(); objects = nextObjects; folders = nextFolders; listOrder = nextOrder; isDirty = true; refreshUndo()
     }
 
@@ -729,7 +733,7 @@ final class Workspace: ObservableObject {
         BuildPlate.raiseToPlate(&objects, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
         BuildPlate.settleOnPlate(&objects, before: start.objects, ids: changedIDs)
         guard zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) else { return }
-        undoStates.append(start); if undoStates.count > 40 { undoStates.removeFirst() }
+        record(start)
         redoStates.removeAll(); isDirty = true; refreshUndo()
     }
     /// Centres the selection as a group, keeping the parts' relative positions, with its lowest point on the plate.
