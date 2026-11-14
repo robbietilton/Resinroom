@@ -237,7 +237,7 @@ final class ViewportView: MTKView {
     private var plateObserver: NSObjectProtocol?, colorObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
         if colorObserver == nil {
-            colorObserver = NotificationCenter.default.addObserver(forName: .viewportColorsChanged, object: nil, queue: .main) { [weak self] _ in
+            colorObserver = NotificationCenter.default.addObserver(forName: AppTheme.colorsChanged, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.requestFrame() }
             }
         }

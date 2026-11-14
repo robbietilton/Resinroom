@@ -187,6 +187,8 @@ enum AppTheme {
     }
     /// Debug (Settings › Appearance): colours being tried out, per mode, over the built-in ones. sRGB hex.
     static let debugColorKeys = ["cut", "xrayCut"]
+    /// Posted when one changes, so the 3D view redraws.
+    static let colorsChanged = Notification.Name("Resinroom.viewportColorsChanged")
     static func debugColorKey(_ key: String, _ mode: AppAppearance) -> String { "debugColor.\(mode.rawValue).\(key)" }
     static func debugColor(_ key: String, _ mode: AppAppearance) -> UInt32? {
         UserDefaults.standard.string(forKey: debugColorKey(key, mode)).flatMap { UInt32($0, radix: 16) }
@@ -195,7 +197,7 @@ enum AppTheme {
         if let hex { UserDefaults.standard.set(String(format: "%06X", hex), forKey: debugColorKey(key, mode)) }
         else { UserDefaults.standard.removeObject(forKey: debugColorKey(key, mode)) }
         viewportPalette = makeViewportPalette(self.mode)
-        NotificationCenter.default.post(name: .viewportColorsChanged, object: nil)
+        NotificationCenter.default.post(name: colorsChanged, object: nil)
     }
     /// What a colour is with no debug choice, as sRGB: the mode's own, else the selection accent the view falls back to.
     static func builtInColor(_ key: String, _ mode: AppAppearance) -> SIMD3<Float> {
