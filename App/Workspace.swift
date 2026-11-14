@@ -680,11 +680,6 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    func sample() {
-        var object = SceneObject(name: "Calibration block", mesh: .calibrationBlock())
-        object.transform.position.x = Float(objects.count)*35
-        change { $0.append(object) }; selection = [object.id]; frameSelection()
-    }
     func apply(_ transform: Transform) {
         guard transform.isValid else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
         guard let id = selected?.id, let i = objects.firstIndex(where: { $0.id == id }), objects[i].transform != transform else { return }

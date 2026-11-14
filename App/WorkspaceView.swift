@@ -235,16 +235,24 @@ struct WorkspaceView: View {
                                   })
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil && !workspace.showExternalPrint {
-                        VStack(spacing: 14) {
-                            Image(systemName: "square.stack.3d.up").interfaceFont(38, weight: .light).foregroundStyle(.secondary)
-                            Text("Start with a model").interfaceFont(25, weight: .medium)
-                            Text("Drop an STL, OBJ, FBX, or STEP model").foregroundStyle(.secondary)
-                            HStack {
-                                Button("Choose file…", action: workspace.chooseImport)
-                                Button("Try a sample", action: workspace.sample)
-                            }
-                        }.padding(32).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // An empty plate: a bar along the bottom, like the other toasts, so the plate looks as it will with
+                        // a model on it.
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.arrow.down").interfaceFont(13).foregroundStyle(.secondary)
+                            Text("Drop models on the plate").interfaceFont(12).foregroundStyle(.secondary)
+                                .padding(.trailing, 6)
+                            Button(action: workspace.chooseImport) {
+                                Text("Import Model…").interfaceFont(12, weight: .medium)
+                                    .padding(.horizontal, 10 + interfaceSize.extra).padding(.vertical, 5 + interfaceSize.extra / 2)
+                            }.buttonStyle(SurfaceButtonStyle(selected: true, primary: true))
+                            Button("Open Project…", action: workspace.openProject).interfaceFont(12)
+                                .buttonStyle(NeutralButtonStyle())
+                        }
+                        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
+                        .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.propertySeparator) }
+                        .padding(.bottom, prepareMessageBottomInset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
                     if showsTransformGuide {
                         TransformKeyGuide(tool: workspace.tool, instant: workspace.instantTransformActive)
