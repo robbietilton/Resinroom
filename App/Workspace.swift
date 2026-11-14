@@ -85,6 +85,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var importProgress: Double?
     @Published var isDirty = false { didSet { scheduleRecovery() } }
     @Published var projectURL: URL?
+    /// File › Open Recent: projects opened or saved lately, newest first (kept by macOS, also in the Dock menu).
+    @Published private(set) var recentProjects: [URL] = Workspace.currentRecents()
     var cameraState: Camera?
     var cameraStateCommand: UUID?
     @Published var cameraCommand: CameraCommand = .init(action: .home)
@@ -1143,6 +1145,7 @@ final class Workspace: ObservableObject {
                     try project.data().write(to: destination, options: .atomic)
                 }.value
                 projectURL = destination; isDirty = false; busyMessage = nil
+                noteRecent(destination)
             } catch { busyMessage = nil; errorMessage = error.localizedDescription }
         }
     }
@@ -1300,6 +1303,15 @@ final class Workspace: ObservableObject {
             installProject(Project(objects: [], material: material), url: nil); busyMessage = nil
         }
     }
+    private static func currentRecents() -> [URL] {
+        NSDocumentController.shared.recentDocumentURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+    private func noteRecent(_ url: URL) {
+        NSDocumentController.shared.noteNewRecentDocumentURL(url); recentProjects = Self.currentRecents()
+    }
+    func clearRecentProjects() {
+        NSDocumentController.shared.clearRecentDocuments(nil); recentProjects = []
+    }
     func openProject() {
         guard busyMessage == nil,pendingImport == nil,!importUnitDialogActive,importQueue.isEmpty else { return }
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(exportedAs: "com.robbietilton.resinroom.project")]
@@ -1346,6 +1358,7 @@ final class Workspace: ObservableObject {
                 guard !Task.isCancelled,generation == revision else { return }
                 installProject(project,url:url)
                 busyMessage = nil; openingProjectURL = nil
+                noteRecent(url)
             } catch {
                 guard generation == revision else { return }
                 busyMessage = nil; openingProjectURL = nil

@@ -39,6 +39,7 @@ struct CameraCommand { enum Action { case home }; let action:Action }
     var material:MaterialProfile? { didSet { scheduleSupportPlan() } }
     var selection:Set<UUID> = []
     var folders:[ObjectFolder] = [],listOrder:[UUID] = []
+    func noteRecent(_ url: URL) {}
     var busyMessage:String?,pendingImport:URL?,errorMessage:String?,transformPanel:Int? = 1
     var importUnitDialogActive = false,importQueue:[URL] = [],interactionStart:Int?
     var isDirty = true,projectURL:URL?,showExternalPrint = true

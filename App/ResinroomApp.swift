@@ -589,6 +589,13 @@ struct ResinroomApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Project", action: workspace.newProject).configuredShortcut(.newProject)
                 Button("Open Project…", action: workspace.openProject).configuredShortcut(.openProject)
+                Menu("Open Recent") {
+                    ForEach(workspace.recentProjects, id: \.self) { url in
+                        Button(url.deletingPathExtension().lastPathComponent) { workspace.openProject(url: url) }
+                    }
+                    Divider()
+                    Button("Clear Menu", action: workspace.clearRecentProjects).disabled(workspace.recentProjects.isEmpty)
+                }
                 Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
             }
             CommandGroup(replacing: .saveItem) {
