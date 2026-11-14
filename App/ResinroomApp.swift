@@ -185,7 +185,34 @@ enum AppTheme {
         mode = newMode
         viewportPalette = makeViewportPalette(newMode)
     }
+    /// Debug (Settings › Appearance): colours being tried out, per mode, over the built-in ones. sRGB hex.
+    static let debugColorKeys = ["cut", "xrayCut"]
+    static func debugColorKey(_ key: String, _ mode: AppAppearance) -> String { "debugColor.\(mode.rawValue).\(key)" }
+    static func debugColor(_ key: String, _ mode: AppAppearance) -> UInt32? {
+        UserDefaults.standard.string(forKey: debugColorKey(key, mode)).flatMap { UInt32($0, radix: 16) }
+    }
+    static func setDebugColor(_ key: String, _ mode: AppAppearance, _ hex: UInt32?) {
+        if let hex { UserDefaults.standard.set(String(format: "%06X", hex), forKey: debugColorKey(key, mode)) }
+        else { UserDefaults.standard.removeObject(forKey: debugColorKey(key, mode)) }
+        viewportPalette = makeViewportPalette(self.mode)
+        NotificationCenter.default.post(name: .viewportColorsChanged, object: nil)
+    }
+    /// What a colour is with no debug choice, as sRGB: the mode's own, else the selection accent the view falls back to.
+    static func builtInColor(_ key: String, _ mode: AppAppearance) -> SIMD3<Float> {
+        func srgb(_ x: Float) -> Float { x <= 0.0031308 ? x*12.92 : 1.055*pow(x,1/2.4)-0.055 }
+        guard let c = basePalette(mode)[key] else { return SIMD3(defaultAccent.x, defaultAccent.y, defaultAccent.z) }
+        return SIMD3(srgb(c.x), srgb(c.y), srgb(c.z))
+    }
     private static func makeViewportPalette(_ mode: AppAppearance) -> [String: SIMD4<Float>] {
+        var palette = basePalette(mode)
+        func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
+        for key in debugColorKeys {
+            guard let n = debugColor(key, mode) else { continue }
+            palette[key] = SIMD4(linear(Float((n>>16)&255)/255), linear(Float((n>>8)&255)/255), linear(Float(n&255)/255), 1)
+        }
+        return palette
+    }
+    private static func basePalette(_ mode: AppAppearance) -> [String: SIMD4<Float>] {
         func linear(_ x: Float) -> Float { x <= 0.04045 ? x/12.92 : pow((x+0.055)/1.055,2.4) }
         func rgb(_ r: Float, _ g: Float, _ b: Float) -> SIMD4<Float> { SIMD4(linear(r), linear(g), linear(b), 1) }
         switch mode {

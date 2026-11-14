@@ -212,12 +212,59 @@ struct AppearanceSettingsView: View {
                 // The last row's own padding would add to the card's.
                 .padding(.bottom, -8)
             }
+            // Debug: trying out colours. Each mode keeps its own; Reset goes back to the built-in one.
+            SettingsSection(title: "Debug colors") {
+                VStack(spacing: 0) {
+                    DebugColorRow(title: "Slice top face", key: "cut", mode: .dark)
+                    SettingsDivider()
+                    DebugColorRow(title: "Slice top face", key: "cut", mode: .light)
+                    SettingsDivider()
+                    DebugColorRow(title: "X-ray top face", key: "xrayCut", mode: .dark)
+                    SettingsDivider()
+                    DebugColorRow(title: "X-ray top face", key: "xrayCut", mode: .light)
+                }
+                .padding(.bottom, -8)
+            }
         }
         .interfaceFont(12)
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(AppTheme.background)
+    }
+}
+
+/// One debug colour for one mode: a colour well, its hex, and Reset when it differs from the built-in colour.
+private struct DebugColorRow: View {
+    let title: String, key: String, mode: AppAppearance
+    @State private var hex: UInt32?
+    private var shown: Color {
+        if let hex { return Color(red: Double((hex>>16)&255)/255, green: Double((hex>>8)&255)/255, blue: Double(hex&255)/255) }
+        let c = AppTheme.builtInColor(key, mode)
+        return Color(red: Double(c.x), green: Double(c.y), blue: Double(c.z))
+    }
+    var body: some View {
+        SettingsRow("\(title) · \(mode == .dark ? "Dark" : "Light")") {
+            HStack(spacing: 8) {
+                if hex != nil {
+                    Button("Reset") { hex = nil; AppTheme.setDebugColor(key, mode, nil) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+                Text(hexText).monospacedDigit().foregroundStyle(.secondary)
+                ColorPicker("", selection: Binding(get: { shown }, set: { color in
+                    guard let c = NSColor(color).usingColorSpace(.sRGB) else { return }
+                    let value = (UInt32((c.redComponent*255).rounded()) << 16) | (UInt32((c.greenComponent*255).rounded()) << 8)
+                        | UInt32((c.blueComponent*255).rounded())
+                    hex = value; AppTheme.setDebugColor(key, mode, value)
+                }), supportsOpacity: false).labelsHidden()
+            }
+        }
+        .onAppear { hex = AppTheme.debugColor(key, mode) }
+    }
+    private var hexText: String {
+        if let hex { return String(format: "#%06X", hex) }
+        let c = AppTheme.builtInColor(key, mode)
+        return String(format: "#%02X%02X%02X", Int((c.x*255).rounded()), Int((c.y*255).rounded()), Int((c.z*255).rounded()))
     }
 }
 

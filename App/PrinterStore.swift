@@ -38,6 +38,8 @@ struct PrinterModel: Codable, Hashable, Identifiable {
 extension Notification.Name {
     /// The build plate changed size because a different printer was picked.
     static let plateChanged = Notification.Name("Resinroom.plateChanged")
+    /// A debug colour was changed in Settings › Appearance.
+    static let viewportColorsChanged = Notification.Name("Resinroom.viewportColorsChanged")
 }
 
 struct PrinterConfig: Codable, Identifiable, Equatable {

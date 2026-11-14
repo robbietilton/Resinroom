@@ -234,8 +234,13 @@ final class ViewportView: MTKView {
     private var shortcutMonitor: Any?, modalMonitor: Any?
     private var modalObservers: [NSObjectProtocol] = []
     override var acceptsFirstResponder: Bool { true }
-    private var plateObserver: NSObjectProtocol?
+    private var plateObserver: NSObjectProtocol?, colorObserver: NSObjectProtocol?
     override func viewDidMoveToWindow() {
+        if colorObserver == nil {
+            colorObserver = NotificationCenter.default.addObserver(forName: .viewportColorsChanged, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.requestFrame() }
+            }
+        }
         // A different printer means a different plate: redraw it, and let plate checks run again.
         if plateObserver == nil {
             plateObserver = NotificationCenter.default.addObserver(forName: .plateChanged, object: nil, queue: .main) { [weak self] _ in
