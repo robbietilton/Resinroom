@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Elegoo (CBD mainboard) LAN protocol, SDCP V3.0.0: UDP discovery on port 3000, then a WebSocket on port 3030.
 /// No pairing, token or printer-side mode. Messages only; sockets live in the app.
@@ -25,17 +26,76 @@ public enum ElegooSDCP {
                        host: host, mainboardID: id, firmware: d["FirmwareVersion"] as? String)
     }
 
-    public enum Command: Int, Sendable { case status = 0, attributes = 1, pause = 129, stop = 130, resume = 131 }
+    public enum Command: Int, Sendable {
+        case status = 0, attributes = 1, start = 128, pause = 129, stop = 130, resume = 131
+        case fileList = 258, deleteFiles = 259, video = 386
+    }
 
     /// A request on `sdcp/request/<mainboard>`. `From` 0 is a local PC on the LAN.
-    public static func request(_ command: Command, mainboardID: String, requestID: String, timestamp: Int) -> String {
+    public static func request(_ command: Command, mainboardID: String, requestID: String, timestamp: Int,
+                               data: [String: Any] = [:]) -> String {
         let body: [String: Any] = [
             "Id": requestID,
-            "Data": ["Cmd": command.rawValue, "Data": [String: Any](), "RequestID": requestID,
+            "Data": ["Cmd": command.rawValue, "Data": data, "RequestID": requestID,
                      "MainboardID": mainboardID, "TimeStamp": timestamp, "From": 0] as [String: Any],
             "Topic": "sdcp/request/\(mainboardID)"]
         let data = (try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)) ?? Data()
         return String(decoding: data, as: UTF8.self)
+    }
+
+    // MARK: Sending a print
+    //
+    // Upload: HTTP POST to :3030/uploadFile/upload, multipart, up to 1 MB a part, each part naming the whole file's MD5,
+    // its offset, one upload ID and the total size. The printer keeps it as "<id>_<name>" until it has checked the MD5,
+    // then renames it to plain <name> in /local/ (seen in the file list). Then Cmd 128 starts it.
+
+    /// Bytes per upload part.
+    public static let uploadChunk = 1 << 20
+    public static func uploadURL(host: String) -> URL? { URL(string: "http://\(host):\(socketPort)/uploadFile/upload") }
+    /// A file name the printer keeps as given: letters, digits, spaces, dashes, underscores and dots, ending .goo.
+    public static func printFileName(_ name: String) -> String {
+        let base = (name as NSString).deletingPathExtension
+        let kept = String(base.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII || "-_ .".unicodeScalars.contains($0) ? Character($0) : "_" })
+            .trimmingCharacters(in: .whitespaces)
+        return String((kept.isEmpty ? "Resinroom" : kept).prefix(80)) + ".goo"
+    }
+    public static func md5(_ data: Data) -> String { Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    /// One part of the upload: the multipart body and its content type.
+    public static func uploadPart(_ chunk: Data, offset: Int, total: Int, md5: String, uploadID: String, fileName: String,
+                                  boundary: String) -> (body: Data, contentType: String) {
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        field("S-File-MD5", md5); field("Check", "1"); field("Offset", String(offset)); field("Uuid", uploadID); field("TotalSize", String(total))
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"File\"; filename=\"\(fileName)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+        body.append(chunk); body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return (body, "multipart/form-data; boundary=\(boundary)")
+    }
+    /// The printer's answer to an upload part: {"code":"000000",…,"success":true}.
+    public static func uploadAccepted(_ body: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        return root["success"] as? Bool == true && (root["code"] as? String ?? "000000") == "000000"
+    }
+    /// Where a sent file lives on the printer, as Cmd 128 wants it.
+    public static func printerPath(_ fileName: String) -> String { "/local/\(fileName)" }
+    public static func startData(_ fileName: String) -> [String: Any] { ["Filename": printerPath(fileName), "StartLayer": 0] }
+    /// Whether the printer's file list has the finished file (it lists them as "/local//name").
+    public static func listed(_ fileName: String, in files: [String]) -> Bool {
+        files.contains { ($0 as NSString).lastPathComponent == fileName }
+    }
+    /// Why Cmd 128 was refused, by its Ack.
+    public static func startRefusal(_ ack: Int) -> String {
+        switch ack {
+        case 1: "The printer is busy."
+        case 2: "The printer couldn’t find the file it was sent."
+        case 3: "The file didn’t arrive intact. Try sending again."
+        case 4: "The printer couldn’t read the file."
+        case 5: "The file’s resolution doesn’t match this printer."
+        case 6: "The printer doesn’t recognise the file format."
+        case 7: "The file was made for a different printer model."
+        default: "The printer refused to start (code \(ack))."
+        }
     }
 
     /// What one message from the printer says, in the same terms as the P1's reports.
@@ -46,6 +106,10 @@ public enum ElegooSDCP {
         public let machineState: String?
         /// `PrinterJob` fields: state, filename, taskid, curr_layer, total_layers, print_time and remain_time (minutes).
         public let printFields: [String: String]
+        /// Cmd 386's answer: where the camera streams (RTSP).
+        public var videoURL: String? = nil
+        /// Cmd 258's answer: file paths on the printer.
+        public var files: [String]? = nil
     }
 
     static let machineStates = [0: "free", 1: "printing", 2: "file_transferring", 3: "exposure_testing", 4: "devices_testing"]
@@ -57,9 +121,12 @@ public enum ElegooSDCP {
         guard let root = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
         let topic = root["Topic"] as? String ?? ""
         if topic.hasPrefix("sdcp/response/") {
-            let d = root["Data"] as? [String: Any]
-            let ack = (d?["Data"] as? [String: Any])?["Ack"].flatMap(int)
-            return Message(kind: .response(command: d?["Cmd"].flatMap(int) ?? -1, ack: ack), machineState: nil, printFields: [:])
+            let d = root["Data"] as? [String: Any], inner = d?["Data"] as? [String: Any]
+            let ack = inner?["Ack"].flatMap(int)
+            var message = Message(kind: .response(command: d?["Cmd"].flatMap(int) ?? -1, ack: ack), machineState: nil, printFields: [:])
+            message.videoURL = inner?["VideoUrl"] as? String
+            message.files = (inner?["FileList"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
+            return message
         }
         guard topic.hasPrefix("sdcp/status/"), let status = root["Status"] as? [String: Any] else {
             return Message(kind: .other, machineState: nil, printFields: [:])

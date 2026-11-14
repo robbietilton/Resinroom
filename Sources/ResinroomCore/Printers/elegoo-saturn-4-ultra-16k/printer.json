@@ -44,7 +44,7 @@
   "connection": {
     "kind": "elegoo-sdcp",
     "discovery": "saturn4ultra16k",
-    "camera": false,
+    "camera": true,
     "light": false
   }
 }

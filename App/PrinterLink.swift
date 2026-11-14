@@ -89,7 +89,9 @@ final class PrinterLink: ObservableObject {
         if model.connection == .elegooSDCP {
             // The Saturn's status is pushed as it changes, so the job checked above is current.
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
-            notice("\(action.rawValue.capitalized) requested"); return
+            notice("\(action.rawValue.capitalized) requested")
+            // A resin printer finishes the layer under way before it pauses or stops, so it gets longer to confirm.
+            controlTimeout(revision, after: 60); return
         }
         if job.isStarting || job.isPaused || job.compensationLayer != nil {
             // During its pre-print checks, Z bottom compensation, and while paused, the P1 doesn't answer a print query, so there's nothing to
@@ -102,8 +104,8 @@ final class PrinterLink: ObservableObject {
         }
         controlTimeout(revision)
     }
-    private func controlTimeout(_ revision: UUID) {
-        DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
+    private func controlTimeout(_ revision: UUID, after seconds: Double = 10) {
+        DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { [weak self] in
             guard let self,self.controlRevision == revision,self.pendingControl != nil else { return }
             self.queuedControl = nil; self.pendingControl = nil
             self.notice("Printer did not confirm the request. Check its status before trying again.",warning:true,lasts:30)
@@ -128,13 +130,15 @@ final class PrinterLink: ObservableObject {
 
     func setCameraEnabled(_ enabled: Bool) {
         cameraRevision = UUID(); cameraError = nil; cameraURL = nil
+        let elegoo = model.connection == .elegooSDCP
         if !enabled {
-            if cameraRequested { _ = command(.stopCapture) }
+            if cameraRequested { if elegoo { sendElegoo(.video, data: ["Enable": 0]) } else { _ = command(.stopCapture) } }
             cameraRequested = false; return
         }
         guard phase == .online else { cameraRequested = false; cameraError = "Connect the printer to view its camera."; return }
         guard model.hasCamera else { cameraRequested = false; cameraError = "This printer’s camera isn’t supported yet."; return }
-        cameraRequested = command(.startCapture)
+        // The Saturn answers Cmd 386 with its RTSP address (see handleElegoo).
+        if elegoo { sendElegoo(.video, data: ["Enable": 1]); cameraRequested = elegooSocket != nil } else { cameraRequested = command(.startCapture) }
         let revision = cameraRevision
         DispatchQueue.main.asyncAfter(deadline:.now()+12) { [weak self] in
             guard let self,self.cameraRevision == revision,self.cameraRequested,self.cameraURL == nil else { return }
@@ -161,6 +165,7 @@ final class PrinterLink: ObservableObject {
 
     /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
     func sendPrint(_ file: Data, name: String, preview: Data?, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
+        if model.connection == .elegooSDCP { sendElegooPrint(file, name: name, preview: preview, done: done); return }
         let fileName = AnycubicLAN.printFileName(name)
         if let preview { PrintPreviews.save(preview, for: fileName) }
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
@@ -199,6 +204,67 @@ final class PrinterLink: ObservableObject {
             }
         }
     }
+
+    /// The Saturn: upload in 1 MB parts over HTTP, wait for the printer to check the file and list it under its own name,
+    /// then start it (Cmd 128) and wait for its status to say printing.
+    private func sendElegooPrint(_ file: Data, name: String, preview: Data?, done: @escaping (String?) -> Void) {
+        let fileName = ElegooSDCP.printFileName(name)
+        if let preview { PrintPreviews.save(preview, for: fileName) }
+        guard canSend, let url = ElegooSDCP.uploadURL(host: host) else {
+            done("The printer isn’t ready for a new print."); return
+        }
+        sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done
+        elegooFiles = nil; elegooStartAck = nil
+        let md5 = ElegooSDCP.md5(file), uploadID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        sendTask = Task {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 60; configuration.timeoutIntervalForResource = 30 * 60
+            let session = URLSession(configuration: configuration)
+            defer { session.finishTasksAndInvalidate() }
+            do {
+                var offset = 0
+                while offset < file.count {
+                    let end = min(file.count, offset + ElegooSDCP.uploadChunk), base = Int64(offset)
+                    let part = ElegooSDCP.uploadPart(file.subdata(in: offset..<end), offset: offset, total: file.count, md5: md5,
+                                                    uploadID: uploadID, fileName: fileName, boundary: "resinroom" + uploadID)
+                    var request = URLRequest(url: url); request.httpMethod = "POST"
+                    request.setValue(part.contentType, forHTTPHeaderField: "Content-Type")
+                    let progress = UploadProgress { [weak self] sent in
+                        Task { @MainActor in
+                            guard let self, self.sending?.name == fileName, self.sending?.started == false else { return }
+                            self.sending?.sent = min(Int64(file.count), base + sent * Int64(end - offset) / Int64(max(part.body.count, 1)))
+                        }
+                    }
+                    let (body, _) = try await session.upload(for: request, from: part.body, delegate: progress)
+                    try Task.checkCancellation()
+                    guard ElegooSDCP.uploadAccepted(body) else { finishSending(failure: "The printer didn’t accept the file."); return }
+                    offset = end; sending?.sent = Int64(offset)
+                }
+                // The printer checks the file's MD5, then lists it under its own name.
+                var listed = false
+                for _ in 0..<60 where !listed {
+                    elegooFiles = nil; sendElegoo(.fileList, data: ["Url": "/local/"])
+                    try await Task.sleep(for: .seconds(1))
+                    listed = elegooFiles.map { ElegooSDCP.listed(fileName, in: $0) } ?? false
+                }
+                guard listed else { finishSending(failure: "The printer didn’t finish checking the file. Check its screen."); return }
+                guard phase == .online else { finishSending(failure: "The printer disconnected before the print could start. The file is on the printer."); return }
+                sending?.started = true
+                sendElegoo(.start, data: ElegooSDCP.startData(fileName))
+                // It answers at once; the status says printing once the plate starts to move.
+                for _ in 0..<20 where elegooStartAck == nil { try await Task.sleep(for: .milliseconds(250)) }
+                if let ack = elegooStartAck, ack != 0 { finishSending(failure: ElegooSDCP.startRefusal(ack)); return }
+                try await Task.sleep(for: .seconds(120))
+                finishSending(failure: "The printer didn’t confirm the print started. Check its screen.")
+            } catch is CancellationError {
+            } catch {
+                if (error as? URLError)?.code == .cancelled { return }
+                finishSending(failure: "Sending failed. " + Self.explain(error))
+            }
+        }
+    }
+    /// The Saturn's last file list and its answer to a start, while sending.
+    private var elegooFiles: [String]?, elegooStartAck: Int?
 
     /// Stops an upload that's still going. Once the print has been started, use Stop instead.
     func cancelSending() {
@@ -567,11 +633,11 @@ final class PrinterLink: ObservableObject {
         sendElegoo(.status); sendElegoo(.attributes)
     }
 
-    func sendElegoo(_ command: ElegooSDCP.Command) {
+    func sendElegoo(_ command: ElegooSDCP.Command, data: [String: Any] = [:]) {
         guard let elegooSocket, let mainboardID else { return }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         elegooSocket.send(.string(ElegooSDCP.request(command, mainboardID: mainboardID, requestID: id,
-                                                     timestamp: Int(Date().timeIntervalSince1970)))) { _ in }
+                                                     timestamp: Int(Date().timeIntervalSince1970), data: data))) { _ in }
     }
 
     private func receiveElegoo(revision: UUID) {
@@ -617,12 +683,27 @@ final class PrinterLink: ObservableObject {
             let oldState = job.state
             printFields.merge(message.printFields) { $1 }; printUpdated = Date()
             if oldState != job.state, job.name != nil { notice("Print status: \(job.state.capitalized)") }
+            // A print just sent counts as started once the printer reports it printing.
+            if let sending, sending.started, job.isPrinting, job.name.map({ ElegooSDCP.listed(sending.name, in: [$0]) }) ?? true {
+                finishSending(failure: nil)
+            }
             if let pendingControl,
                (pendingControl == "pause" && job.isPaused) || (pendingControl == "resume" && job.isPrinting)
                 || (pendingControl == "stop" && ["stopped","finished"].contains(job.state)) {
                 self.pendingControl = nil; controlRevision = UUID(); notice("Printer confirmed \(pendingControl)")
             }
         case .response(let command, let ack):
+            if command == ElegooSDCP.Command.fileList.rawValue, let files = message.files { elegooFiles = files }
+            if command == ElegooSDCP.Command.start.rawValue { elegooStartAck = ack ?? 0 }
+            if command == ElegooSDCP.Command.video.rawValue, cameraRequested {
+                if let ack, ack != 0 {
+                    cameraRequested = false
+                    cameraError = ack == 1 ? "The printer’s camera is already in use by two viewers." : "The printer did not start its camera (code \(ack))."
+                    notice(cameraError!, warning: true)
+                } else if let link = message.videoURL {
+                    cameraURL = URL(string: link.hasPrefix("rtsp://") ? link : "rtsp://" + link)
+                }
+            }
             if [129, 130, 131].contains(command), let ack, ack != 0, pendingControl != nil {
                 pendingControl = nil; controlRevision = UUID()
                 notice("Printer refused the request (code \(ack)).", warning: true)

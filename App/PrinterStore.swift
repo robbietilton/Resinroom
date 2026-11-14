@@ -22,8 +22,8 @@ struct PrinterModel: Codable, Hashable, Identifiable {
     var connection: PrinterDefinition.Connection.Kind { definition.connection.kind }
     var hasCamera: Bool { definition.connection.camera }
     var hasLight: Bool { definition.connection.light }
-    /// Wireless send and start (Anycubic LAN Mode). Elegoo printers are monitored and controlled, but not sent to yet.
-    var canSend: Bool { connection == .anycubicLAN }
+    /// Wireless send and start: Anycubic LAN Mode, and Elegoo SDCP.
+    var canSend: Bool { connection == .anycubicLAN || connection == .elegooSDCP }
 
     init(from decoder: any Decoder) throws {
         let name = try decoder.singleValueContainer().decode(String.self)
