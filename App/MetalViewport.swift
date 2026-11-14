@@ -291,7 +291,8 @@ final class ViewportView: MTKView {
         middleSnapDelta = .zero; middleSnapped = false
         window?.makeFirstResponder(self)
         prepareOrbitPivot(at: point)
-        cameraDrag.begin(window:window,buttonNumber:button == .left ? 0 : button == .right ? 1 : 2) { [weak self] _ in self?.endNavigation() }
+        // The pointer stays visible and moves with the drag. (The camera buttons and view cube hide it instead; see
+        // `RelativeMouseDrag`.)
         return true
     }
     private func endNavigation() {
@@ -351,7 +352,7 @@ final class ViewportView: MTKView {
     }
     private func finishNavigation(button: NavigationButton) -> Bool {
         guard navigationButton == button else { return false }
-        cameraDrag.finish(cancelled:false); endNavigation()
+        endNavigation()
         return true
     }
     override func otherMouseDown(with event: NSEvent) {
