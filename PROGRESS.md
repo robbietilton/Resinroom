@@ -2603,3 +2603,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-13 (Claude): Home view zoomed out a touch (plate fill 0.86 -> 0.78).
 - 2026-11-13 (Claude): Keyboard rotate (R, with or without X/Y/Z) draws the same wedge as the gizmo: KeyboardTransform.rotationStart lays the start pointer into the turn plane along the view; no wedge when the plane is edge-on. Test added.
 - 2026-11-13 (Claude): Keyboard rotate wedge reaches the gizmo ring for that axis (outer ring with no axis), not the pointer distance.
+- 2026-11-13 (Claude): Keyboard rotate locked to X/Y/Z measures the turn on that axis plane (like a gizmo ring drag), so the wedge edge, dashed line and pointer line up; screen angle when the plane is edge-on, the turn began on the pivot, or no axis. Full turns accumulate. Test added.

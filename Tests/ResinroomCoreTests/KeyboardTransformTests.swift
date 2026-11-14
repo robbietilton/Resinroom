@@ -104,4 +104,24 @@ final class KeyboardTransformTests: XCTestCase {
         var edgeOn = input(.rotate, right: [1, 0, 0], up: [0, 0, 1]); edgeOn.lock(axis: 2, excluding: false)
         XCTAssertNil(edgeOn.rotationStart)
     }
+
+    func testLockedTurnFollowsThePointerOnTheAxisPlane() throws {
+        // Seen from above at a tilt, like the home view: a Z turn's plane is foreshortened on screen.
+        let up = simd_normalize(SIMD3<Float>(0, 1, 1)), right = SIMD3<Float>(1, 0, 0)
+        var turn = input(.rotate, start: [60, 0], right: right, up: up)
+        turn.lock(axis: 2, excluding: false)
+        let start = try XCTUnwrap(turn.rotationStart)
+        for pointer: SIMD2<Float> in [[50, 30], [0, 40], [-50, 20], [-40, -30]] {
+            turn.movePointer(to: pointer, precision: false)
+            guard case .rotate(let radians) = turn.value(snapping: false) else { return XCTFail("Missing angle") }
+            // The wedge's far edge, seen on screen, points straight at the pointer.
+            let edge = simd_quatf(angle: radians, axis: [0, 0, 1]).act(start)
+            let onScreen = simd_normalize(SIMD2(simd_dot(edge, right), simd_dot(edge, up)))
+            XCTAssertEqual(simd_dot(onScreen, simd_normalize(pointer)), 1, accuracy: 1e-4)
+        }
+        // Round once more to where it began: a whole turn, not back to zero.
+        turn.movePointer(to: [60, -1], precision: false); turn.movePointer(to: [60, 0], precision: false)
+        guard case .rotate(let full) = turn.value(snapping: false) else { return XCTFail("Missing angle") }
+        XCTAssertEqual(abs(full), 2 * .pi, accuracy: 1e-3)
+    }
 }

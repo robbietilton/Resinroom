@@ -17,6 +17,10 @@ public struct KeyboardTransform: Sendable {
     private var raw, effective: SIMD2<Float>
     private var angle: Float = 0
     private var lastAngle: Float
+    /// Turning about X, Y or Z: the turn measured on that axis's plane, like dragging its gizmo ring, so the turn
+    /// follows the pointer and the wedge's edge points at it. `lastPlane` is the pointer on the plane last time.
+    private var planeAngle: Float = 0
+    private var lastPlane: SIMD3<Float>?
 
     public init(operation: Operation,pivot: SIMD3<Float>,right: SIMD3<Float>,up: SIMD3<Float>,
                 worldPerPoint: Float,start: SIMD2<Float>,center: SIMD2<Float>) {
@@ -32,19 +36,31 @@ public struct KeyboardTransform: Sendable {
     /// For drawing a turn: from the pivot to where the pointer was when it began, laid into the plane of the turn
     /// (along the view direction, so on screen it still points at where the pointer started). Nil when the plane is
     /// seen edge-on, or the pointer started on the pivot.
-    public var rotationStart: SIMD3<Float>? {
+    public var rotationStart: SIMD3<Float>? { onPlane(start) }
+    /// A screen point laid into the plane of the turn along the view direction. Nil when the plane is seen edge-on or
+    /// the point is on the pivot.
+    private func onPlane(_ point: SIMD2<Float>) -> SIMD3<Float>? {
         let normal = rotationNormal, back = simd_normalize(simd_cross(right,up))
-        let offset = (start-center)*worldPerPoint
+        let offset = (point-center)*worldPerPoint
         var vector = right*offset.x+up*offset.y
         let facing = simd_dot(back,normal)
-        guard abs(facing) > 0.08 else { return nil }
+        guard abs(facing) > 0.08, simd_length(point-center) > 1 else { return nil }
         vector -= back*(simd_dot(vector,normal)/facing)
         return simd_length(vector) > 1e-4 ? vector : nil
+    }
+    /// A locked turn follows the pointer on the axis's plane, unless that plane is edge-on or the turn began on the
+    /// pivot; then it's the angle swept on screen.
+    private var turnsOnPlane: Bool { constraint.axisIndex != nil && simd_length(start-center) >= 10 && onPlane(start) != nil }
+    private mutating func restartPlaneTurn() {
+        lastPlane = nil; planeAngle = 0
+        guard turnsOnPlane, let from = onPlane(start), let to = onPlane(effective) else { return }
+        planeAngle = GizmoConstraint.signedAngle(from: from, to: to, normal: rotationNormal); lastPlane = to
     }
     public mutating func lock(axis: Int,excluding: Bool) {
         guard (0..<3).contains(axis) else { return }
         let next = GizmoConstraint(rawValue: axis+(excluding && operation != .rotate ? 3 : 0))!
         constraint = constraint == next ? .view : next
+        restartPlaneTurn()
     }
     public mutating func movePointer(to point: SIMD2<Float>,precision: Bool) {
         guard point.x.isFinite, point.y.isFinite else { return }
@@ -56,6 +72,11 @@ public struct KeyboardTransform: Sendable {
             var step = next-lastAngle
             if step > .pi { step -= 2 * .pi } else if step < -.pi { step += 2 * .pi }
             angle += step; lastAngle = next
+        }
+        if turnsOnPlane, let now = onPlane(effective) {
+            if let lastPlane { planeAngle += GizmoConstraint.signedAngle(from: lastPlane, to: now, normal: rotationNormal) }
+            else if let from = onPlane(start) { planeAngle = GizmoConstraint.signedAngle(from: from, to: now, normal: rotationNormal) }
+            lastPlane = now
         }
     }
     /// Exact operation delta used for both the live readout and geometry (radians for rotation).
@@ -83,7 +104,7 @@ public struct KeyboardTransform: Sendable {
             let normal = constraint.axisIndex.map(GizmoConstraint.axis) ?? simd_normalize(simd_cross(right,up))
             let viewNormal = simd_normalize(simd_cross(right,up))
             let facing: Float = simd_dot(normal,viewNormal) >= 0 ? 1 : -1
-            var radians = numeric.map { $0 * .pi/180 } ?? angle*facing
+            var radians = numeric.map { $0 * .pi/180 } ?? (turnsOnPlane ? planeAngle : angle*facing)
             if snapping { let step: Float = .pi/12; radians = (radians/step).rounded()*step }
             return .rotate(radians)
         case .scale:
