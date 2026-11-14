@@ -649,8 +649,12 @@ final class ViewportView: MTKView {
             }
             return
         }
+        // What's lit red is what goes: the hovered support, worked out the same way the hover was (by dot when dots are
+        // showing, else by pillar), so a pillar between the pointer and a dot can't take the click.
         if workspace.supportAction == .remove, workspace.showSupports,
-           let hit = SupportEditing.pillar(in: workspace.supportPlacements,origin: ray.0,direction: ray.1,tolerance: supportPickTolerance()) {
+           let hit = renderer.hoveredSupport
+               ?? (workspace.supportEditView.showsDots ? supportDot(at: point)
+                   : SupportEditing.pillar(in: workspace.supportPlacements,origin: ray.0,direction: ray.1,tolerance: supportPickTolerance())) {
             workspace.removeSupport(hit)
             renderer.hoveredSupport = nil; requestFrame()
             return
