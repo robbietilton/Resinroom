@@ -144,7 +144,7 @@ final class Workspace: ObservableObject {
     @Published var supportAction: SupportAction = .add { didSet { supportToolNote = nil } }
     /// How supports show while editing them (Supports tool › View). Remembered between launches.
     @Published var supportEditView: SupportEditView = SupportEditView(rawValue: UserDefaults.standard.string(forKey: SupportEditView.key) ?? "")
-        ?? .seeThrough { didSet { UserDefaults.standard.set(supportEditView.rawValue, forKey: SupportEditView.key) } }
+        ?? .seeThroughDots { didSet { UserDefaults.standard.set(supportEditView.rawValue, forKey: SupportEditView.key) } }
     /// Brush radius on the plate, in mm.
     @Published var supportBrushRadius: Float = 3
     /// A short message about the last click, for example why a support wasn't added.

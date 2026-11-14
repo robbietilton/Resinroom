@@ -681,7 +681,10 @@ final class ViewportView: MTKView {
         let ray = renderer.ray(point: point,size: bounds.size)
         if workspace.tool == .supports, workspace.supportAction == .remove, stroke == nil {
             renderer.supportBrush = nil
-            renderer.hoveredSupport = workspace.showSupports ? SupportEditing.pillar(in: workspace.supportPlacements,origin: ray.0,direction: ray.1,tolerance: supportPickTolerance()) : nil
+            // With dots showing, the dot under the pointer is what a click deletes; otherwise the pillar it's over.
+            renderer.hoveredSupport = !workspace.showSupports ? nil
+                : workspace.supportEditView.showsDots ? supportDot(at: point)
+                : SupportEditing.pillar(in: workspace.supportPlacements,origin: ray.0,direction: ray.1,tolerance: supportPickTolerance())
             requestFrame(); return
         }
         renderer.hoveredSupport = nil
@@ -692,6 +695,30 @@ final class ViewportView: MTKView {
         }
         pendingProbe = (object,ray.0,ray.1)
         runSurfaceProbe()
+    }
+    /// The support whose contact dot is nearest the pointer on screen, within a few points. Dots are drawn through the
+    /// part, so this doesn't test against it.
+    private func supportDot(at point: NSPoint) -> SupportEditing.PillarHit? {
+        guard let renderer, let workspace else { return nil }
+        let pointer = SIMD2(Float(point.x),Float(point.y))
+        var best: (Float,SupportEditing.PillarHit)?
+        for (e,placed) in workspace.supportPlacements.enumerated() {
+            let lift = placed.plan.lift
+            for (i,p) in placed.plan.pillars.enumerated() {
+                let contact = SIMD3<Float>(p.contactPoint-SIMD3(0,0,lift)), shown = placed.display.apply(contact)
+                guard let screen = renderer.screen(shown,size: bounds.size) else { continue }
+                let d = simd_distance(screen,pointer)
+                guard d <= 9, d < (best?.0 ?? .infinity) else { continue }
+                var hit = SupportEditing.PillarHit(entry: e,pillar: i,contact: placed.stored.apply(contact),
+                                                   displayTop: placed.display.apply(SIMD3(Float(p.x),Float(p.y),Float(p.top-lift))),
+                                                   displayBottom: placed.display.apply(SIMD3(Float(p.x),Float(p.y),Float(p.bottom-lift))),
+                                                   radius: Float(p.shaftRadius ?? placed.plan.settings.pillarRadius))
+                hit.displayKnee = p.head.map { placed.display.apply(SIMD3<Float>($0.knee-SIMD3(0,0,lift))) }
+                hit.displayContact = shown
+                best = (d,hit)
+            }
+        }
+        return best?.1
     }
     /// Surface tests can be slow on big meshes, so only the newest pointer position is ever tested.
     private func runSurfaceProbe() {
@@ -2239,8 +2266,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setRenderPipelineState(pipeline); encoder.setCullMode(.none)
         }
         if liveCut, let height = clipHeight { drawLiveCaps(height: height) }
-        // The support a click would delete, slightly proud of the real one so it reads as a highlight.
-        if let hovered = hoveredSupport {
+        // The support a click would delete, slightly proud of the real one so it reads as a highlight. With dots showing
+        // it's the dot that lights up instead (see `drawSupportDots`).
+        if let hovered = hoveredSupport, !(tool.editsPart && supportView.showsDots) {
             let sides = 16, radius = hovered.radius+0.04
             var vertices: [Vertex] = []
             func tube(_ a: SIMD3<Float>, _ b: SIMD3<Float>) {
@@ -2313,6 +2341,20 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
                 encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: points.count)
+            }
+            // The dot a click would delete: red and a little larger, drawn over everything.
+            if let hovered = hoveredSupport, let shown = hovered.displayContact {
+                var one = [SIMD4(shown, 1)]
+                guard let dot = device.makeBuffer(bytes: &one, length: MemoryLayout<SIMD4<Float>>.stride) else { return }
+                encoder.setVertexBuffer(dot, offset: 0, index: 0)
+                let red = AppTheme.linearAccent(SIMD4(0.85,0.18,0.16,1)), light = AppTheme.linearAccent(SIMD4(1,0.75,0.72,1))
+                var u = Uniforms(viewProjection: vp, model: matrix_identity_float4x4, color: SIMD4(red.x, red.y, red.z, 1),
+                                 options: SIMD4(radius*1.4, Float(view.drawableSize.width), Float(view.drawableSize.height), 0))
+                u.accent = SIMD4(light.x, light.y, light.z, 1)
+                encoder.setDepthStencilState(overlay)
+                encoder.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+                encoder.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
             }
         }
         if ghostSupports && supportView != .dots {

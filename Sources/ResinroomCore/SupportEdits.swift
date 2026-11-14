@@ -120,6 +120,10 @@ public enum SupportEditing {
         /// Where a leaning tip goes from the top of the shaft, when it has one.
         public var displayKnee: SIMD3<Float>? = nil, displayContact: SIMD3<Float>? = nil
         public var radius: Float
+        public init(entry: Int, pillar: Int, contact: SIMD3<Float>, displayTop: SIMD3<Float>, displayBottom: SIMD3<Float>, radius: Float) {
+            self.entry = entry; self.pillar = pillar; self.contact = contact
+            self.displayTop = displayTop; self.displayBottom = displayBottom; self.radius = radius
+        }
     }
     /// One group's plan with the placement that puts its pillars where they are displayed.
     public struct PlacedPlan: Sendable {
