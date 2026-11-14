@@ -503,9 +503,10 @@ final class ViewportView: MTKView {
             if handle != .view { delta *= handle.mask }
             if snap { delta = delta.rounded(.toNearestOrAwayFromZero) }
             update = { var t = $0; t.position += delta; return t }
-            // Along one axis the move has a direction; otherwise it's how far.
-            let distance = handle.axisIndex.map { simd_dot(delta, axisVector($0)) } ?? simd_length(delta)
-            showGuide(TransformGuideOverlay.Guide(label: InterfaceUnit.current.format(Double(distance)), pointer: point))
+            // Along one axis: how far, with its direction. A move in a plane or the view has no single value to show.
+            if let axis = handle.axisIndex {
+                showGuide(TransformGuideOverlay.Guide(label: InterfaceUnit.current.format(Double(simd_dot(delta, axisVector(axis)))), pointer: point))
+            } else { transformGuide.guide = nil }
         case .scale:
             let denominator = simd_length_squared(reference)
             guard denominator > 1e-6 else { return }
@@ -528,13 +529,14 @@ final class ViewportView: MTKView {
             if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
             let rotation = simd_quatf(angle: angle,axis: normal)
             update = { $0.rotated(by: rotation,about: drag.pivot) }
-            // A wedge in the ring's plane from where the turn started to where it is now, with a dashed line to each.
+            // A wedge in the ring's plane from where the turn started to where it is now, a dashed line to where it
+            // started, and one out to the pointer.
             let sweep = max(-2 * .pi, min(2 * .pi, angle)), steps = max(8, Int(abs(sweep) / (.pi / 48)))
             let wedge = (0...steps).compactMap { i in
                 screenPoint(drag.pivot + simd_quatf(angle: sweep * Float(i) / Float(steps), axis: normal).act(reference))
             }
             showGuide(TransformGuideOverlay.Guide(label: TransformGuideOverlay.degrees(angle), pointer: point,
-                                                  center: screenPoint(drag.pivot), wedge: wedge))
+                                                  center: screenPoint(drag.pivot), dashedToPointer: true, wedge: wedge))
         case .select, .supports, .holes: return
         }
         workspace.previewDisplayed(drag.starts.mapValues(update), restOnPlate: drag.tool != .move)
@@ -922,8 +924,9 @@ final class ViewportView: MTKView {
             let center = screenPoint(modal.input.pivot)
             switch readout {
             case .move(let delta):
-                let distance = modal.input.constraint.axisIndex.map { simd_dot(delta, axisVector($0)) } ?? simd_length(delta)
-                showGuide(.init(label: InterfaceUnit.current.format(Double(distance)), pointer: pointer))
+                if let axis = modal.input.constraint.axisIndex {
+                    showGuide(.init(label: InterfaceUnit.current.format(Double(simd_dot(delta, axisVector(axis)))), pointer: pointer))
+                } else { transformGuide.guide = nil }
             case .rotate(let radians):
                 showGuide(.init(label: TransformGuideOverlay.degrees(radians), pointer: pointer, center: center, dashedToPointer: true))
             case .scale(let factor):
@@ -1357,7 +1360,7 @@ final class TransformGuideOverlay: NSView {
                 ink.withAlphaComponent(0.12).setFill(); wedge.fill()
                 let arc = NSBezierPath(); arc.move(to: guide.wedge[0]); guide.wedge.dropFirst().forEach { arc.line(to: $0) }
                 arc.lineWidth = 1; ink.withAlphaComponent(0.5).setStroke(); arc.stroke()
-                dashed(center, guide.wedge[0]); dashed(center, guide.wedge[guide.wedge.count - 1])
+                dashed(center, guide.wedge[0])
             }
             if guide.dashedToPointer { dashed(center, guide.pointer) }
             let dot = NSBezierPath(ovalIn: NSRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5))
