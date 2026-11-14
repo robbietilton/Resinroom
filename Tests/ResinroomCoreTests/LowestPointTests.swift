@@ -78,4 +78,18 @@ final class LowestPointTests: XCTestCase {
             XCTAssertEqual(BuildPlate.lowestPoint(object), mesh.positions.map { (m * SIMD4($0, 1)).z }.min()!)
         }
     }
+    /// Turning about the parts' own centre leaves that centre where it was, however often it's done.
+    func testPivotStaysPutWhenTurnedAboutIt() throws {
+        var long = SceneObject(name: "Long", mesh: try Mesh(positions: [SIMD3(0,0,0),SIMD3(40,0,0),SIMD3(0,6,0),SIMD3(0,0,3)], indices: [0,1,2, 0,1,3, 0,2,3, 1,2,3]))
+        long.transform.position = SIMD3(10, -4, 2)
+        var other = long; other.id = UUID(); other.transform.position = SIMD3(-20, 15, 2)
+        let pivot = try XCTUnwrap(SceneObject.pivot(of: [long, other]))
+        for step in 1...6 {
+            let turn = simd_quatf(angle: Float(step) * 0.4, axis: simd_normalize(SIMD3(0.3, 0.2, 1)))
+            var a = long, b = other
+            a.transform = long.transform.rotated(by: turn, about: pivot); b.transform = other.transform.rotated(by: turn, about: pivot)
+            let now = try XCTUnwrap(SceneObject.pivot(of: [a, b]))
+            XCTAssertLessThan(simd_distance(now, pivot), 0.001)
+        }
+    }
 }

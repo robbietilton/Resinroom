@@ -258,6 +258,18 @@ public struct SceneObject: Codable, Sendable, Identifiable {
         var still = transform; still.rotation = .zero; still.position = .zero
         return boundsCache.bounds(mesh:mesh,transform:still).size
     }
+    /// The centre of the part's own bounding box (in its imported frame), where it is now. It turns and moves with the
+    /// part, so turning about it always turns about the same spot on the part.
+    public var ownCenter: SIMD3<Float> {
+        let c = transform.matrix * SIMD4(mesh.bounds.center, 1)
+        return SIMD3(c.x, c.y, c.z)
+    }
+    /// What the transform gizmo turns and resizes about: the average of the parts' own centres. An average (not the
+    /// middle of a box around them) stays put when they turn or resize about it together.
+    public static func pivot(of objects: [SceneObject]) -> SIMD3<Float>? {
+        guard !objects.isEmpty else { return nil }
+        return objects.reduce(SIMD3<Float>.zero) { $0 + $1.ownCenter } / Float(objects.count)
+    }
     /// Where the part is, as people see it: X and Y of its centre, and Z of its lowest point above the plate.
     /// The stored position is the imported mesh's origin, which can be anywhere relative to the part.
     public var placement: SIMD3<Float> {
