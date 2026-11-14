@@ -52,3 +52,6 @@ __pycache__/
 
 # Rust model importer output is generated outside Dropbox
 ImportHelper/target/
+
+# Private research notes, never published
+PREFORM_BINARY_REVIEW.md
