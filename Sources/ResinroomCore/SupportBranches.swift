@@ -20,10 +20,10 @@ enum SupportBranches {
     /// A tip needs this much height above the pad (mm) to fork; lower ones keep their own pillar.
     static let minimumHeight = 6.0
     /// A pillar's radius grows with the tips it carries, up to this many times the settings' pillar radius.
-    static let fullTreeScale = 1.5
+    static let fullTreeScale = 1.75
 
     static func trunkRadius(tips: Int, settings s: SLASupports.Settings) -> Double {
-        s.pillarRadius * (1 + (fullTreeScale - 1) * min(1, Double(max(0, tips - 1)) / Double(tipsPerPillar / 2 - 1)))
+        s.pillarRadius * (1 + (fullTreeScale - 1) * min(1, Double(max(0, tips - 1)) / 9))
     }
 
     struct Tree {
@@ -118,36 +118,66 @@ enum SupportBranches {
             trees = kept
             settle()
         }
+        var kept = trees.indices.filter { accepted[$0] }.map { trees[$0] }
+        // A small tree beside a bigger one is folded into it: its tips lean onto the neighbours' pillars, if every one
+        // of them can, so fewer pillars with a single fork stand all the way from the base.
+        for small in kept.indices.sorted(by: { kept[$0].tips.count < kept[$1].tips.count }) where kept[small].tips.count <= 3 {
+            let tree = kept[small], others = kept.indices.filter { $0 != small && !kept[$0].members.isEmpty }
+            guard others.contains(where: { o in hypot(kept[o].trunk.x - tree.trunk.x, kept[o].trunk.y - tree.trunk.y) <= pitch }) else { continue }
+            let held = Set(kept.flatMap { Array($0.tips.keys) })
+            let around = fixed + eligible.filter { !held.contains($0) }.map { pillars[$0] }
+            var leaned: [Int: [SLASupports.Brace]] = [:]
+            for i in tree.tips.keys.sorted() {
+                guard let rods = lean(pillars[i], onto: others.map { kept[$0].trunk }, avoiding: around, settings: s, world: world) else { break }
+                leaned[i] = rods
+            }
+            guard leaned.count == tree.tips.count else { continue }
+            for (i, rods) in leaned {
+                let o = others.min { hypot(kept[$0].trunk.x - rods[0].low.x, kept[$0].trunk.y - rods[0].low.y) < hypot(kept[$1].trunk.x - rods[0].low.x, kept[$1].trunk.y - rods[0].low.y) }!
+                kept[o].tips[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s); kept[o].members.append(i)
+                kept[o].branches += rods
+            }
+            kept[small].members = []; kept[small].tips = [:]; kept[small].branches = []
+        }
+        kept.removeAll { $0.tips.isEmpty }
         var result = pillars, trunks: [SLASupports.Pillar] = [], branches: [SLASupports.Brace] = []
-        for t in trees.indices where accepted[t] {
-            trunks.append(trees[t].trunk); branches += trees[t].branches
-            for (i, tip) in trees[t].tips { result[i] = tip }
+        for tree in kept {
+            trunks.append(tree.trunk); branches += tree.branches
+            for (i, tip) in tree.tips { result[i] = tip }
         }
         // Tips still on a pillar of their own lean onto the nearest tree's pillar, if a straight rod reaches it.
         let left = eligible.filter { !result[$0].joined }
         for i in left {
-            let p = pillars[i], f = foot(p, settings: s), stem = p.shaftRadius ?? s.pillarRadius
             let others = left.filter { $0 != i && !result[$0].joined }.map { pillars[$0] } + fixed
-            let near = trunks.indices.filter { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) <= pitch }
-                .sorted { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) < hypot(trunks[$1].x - f.x, trunks[$1].y - f.y) }
-            for t in near {
-                let trunk = trunks[t], run = hypot(trunk.x - f.x, trunk.y - f.y)
-                let z = min(trunk.top, f.z - max(1, run / tan(branchLean)))
-                guard z - s.padThickness >= 2 else { continue }
-                let rod = SLASupports.Brace(low: SIMD3(trunk.x, trunk.y, z), high: f, radius: stem)
-                let stub = stubRod(p, settings: s)
-                guard world.isClear(rod, radius: stem + 0.3, lift: lift),
-                      stub.map({ b in
-                          let l = simd_distance(b.low, b.high); var c = b; c.high -= (b.high - b.low) / l * min(0.6, l / 2)
-                          return world.isClear(c, radius: stem + 0.3, lift: lift)
-                      }) ?? true,
-                      !others.contains(where: { rodMeetsShaft(rod, $0, settings: s) }),
-                      !trunks.indices.contains(where: { $0 != t && rodMeetsShaft(rod, trunks[$0], settings: s) }) else { continue }
-                result[i] = joined(p, at: f, settings: s); branches.append(rod); if let stub { branches.append(stub) }
-                break
-            }
+            guard let rods = lean(pillars[i], onto: trunks, avoiding: others, settings: s, world: world) else { continue }
+            result[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s); branches += rods
         }
         return (result, trunks, branches)
+    }
+
+    /// The rods that lean tip `p` onto the nearest of `trunks` it can reach within the branch lean and 15 mm: a rod
+    /// from the pillar to its foot (and its stub). Nil if none is clear of the part, of `avoiding` and of other pillars.
+    static func lean(_ p: SLASupports.Pillar, onto trunks: [SLASupports.Pillar], avoiding others: [SLASupports.Pillar],
+                     settings s: SLASupports.Settings, world: SupportGeometry) -> [SLASupports.Brace]? {
+        let lift = s.padThickness + s.elevation, f = foot(p, settings: s), stem = p.shaftRadius ?? s.pillarRadius
+        let stub = stubRod(p, settings: s)
+        if let stub {
+            let l = simd_distance(stub.low, stub.high); var c = stub; c.high -= (stub.high - stub.low) / l * min(0.6, l / 2)
+            guard world.isClear(c, radius: stem + 0.3, lift: lift) else { return nil }
+        }
+        let near = trunks.indices.filter { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) <= pitch }
+            .sorted { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) < hypot(trunks[$1].x - f.x, trunks[$1].y - f.y) }
+        for t in near {
+            let trunk = trunks[t], run = hypot(trunk.x - f.x, trunk.y - f.y)
+            let z = min(trunk.top, f.z - max(1, run / tan(branchLean)))
+            guard z - s.padThickness >= 2 else { continue }
+            let rod = SLASupports.Brace(low: SIMD3(trunk.x, trunk.y, z), high: f, radius: stem)
+            guard world.isClear(rod, radius: stem + 0.3, lift: lift),
+                  !others.contains(where: { rodMeetsShaft(rod, $0, settings: s) }),
+                  !trunks.indices.contains(where: { $0 != t && rodMeetsShaft(rod, trunks[$0], settings: s) }) else { continue }
+            return [rod] + (stub.map { [$0] } ?? [])
+        }
+        return nil
     }
 
     /// Where a tip meets its pillar: the bottom of its taper. Planning already leaned it the best way for its surface,
@@ -217,7 +247,11 @@ enum SupportBranches {
             func direction(_ i: Int) -> Double { atan2(feet[i]!.y - axis.y, feet[i]!.x - axis.x) }
             let order = members.sorted { direction($0) < direction($1) }
             let count = max(1, Int((Double(order.count) / Double(tipsPerBranch)).rounded(.up)))
-            let forks = (0..<count).map { k in Array(order[(k * order.count / count)..<((k + 1) * order.count / count)]) }
+            // A pillar with a few tips, or a branch with one or two, splits straight to them (a clean Y): twigs only
+            // where a branch carries three or more.
+            let forks = members.count <= 3 ? order.map { [$0] }
+                : (0..<count).map { k in Array(order[(k * order.count / count)..<((k + 1) * order.count / count)]) }
+                    .flatMap { $0.count <= 2 ? $0.map { [$0] } : [$0] }
             // Each branch ends below its tips, low enough for a twig to each within the lean; a branch of one runs
             // straight to its tip.
             let junctions = forks.map { fork -> SIMD3<Double> in
@@ -290,11 +324,13 @@ enum SupportBranches {
 
     // MARK: Bracing
 
-    /// The tree pillars are braced to each other: each to its nearest in each of four directions (the nearest few can
-    /// all lie one way). A pillar of its own is tied to the nearest tree pillar, or where there is none, to its
-    /// neighbours the same way. Braces rise as far as they run (45°), and only every other one is kept, so the
-    /// bracing is a few separate diagonals, not a mesh hiding the trees.
+    /// The tree pillars are braced to their two or three nearest tree pillars, each in a clearly different direction
+    /// (the nearest few can all lie one way), with crossed braces: two zig-zags, one starting from each pillar, make a
+    /// column of X's, and neighbouring pairs line up into a braced frame. A pillar of its own is tied by one zig-zag to
+    /// the nearest tree pillar, or where there is none, to its neighbour on each side. Braces rise as far as they run.
     static let braceReach = pitch * 1.6
+    static let bracedNeighbours = 3
+    static let neighbourSeparation = 60.0 * .pi / 180
     static func braces(_ shafts: [SLASupports.Pillar], settings s: SLASupports.Settings, lift: Double, world: SupportGeometry) -> [SLASupports.Brace] {
         let standing = shafts.filter { !$0.onPart }
         let trunks = standing.indices.filter { standing[$0].isTrunk }
@@ -302,45 +338,45 @@ enum SupportBranches {
         func apart(_ i: Int, _ j: Int) -> Bool {
             distance(i, j) > (standing[i].shaftRadius ?? s.pillarRadius) + (standing[j].shaftRadius ?? s.pillarRadius)
         }
-        var pairs = Set<SIMD2<Int>>()
-        func eachSide(_ i: Int, among others: [Int]) {
-            var nearest: [Int: (Int, Double)] = [:]
-            for j in others where j != i && apart(i, j) {
-                let p = standing[i], q = standing[j], d = distance(i, j)
-                guard d <= braceReach else { continue }
-                // Four quarters, centred on +x, +y, -x and -y.
-                let sector = Int(((atan2(q.y - p.y, q.x - p.x) + .pi / 4) / (.pi / 2)).rounded(.down) + 4) % 4
-                if d < nearest[sector]?.1 ?? .infinity { nearest[sector] = (j, d) }
+        func direction(_ i: Int, _ j: Int) -> Double { atan2(standing[j].y - standing[i].y, standing[j].x - standing[i].x) }
+        var crossed = Set<SIMD2<Int>>(), single = Set<SIMD2<Int>>()
+        for i in trunks {
+            var chosen: [Int] = []
+            for j in trunks.filter({ $0 != i && apart(i, $0) && distance(i, $0) <= braceReach }).sorted(by: { distance(i, $0) < distance(i, $1) })
+            where chosen.count < bracedNeighbours {
+                let turn = { (k: Int) -> Double in let d = abs(direction(i, j) - direction(i, k)); return min(d, 2 * .pi - d) }
+                if chosen.allSatisfy({ turn($0) >= neighbourSeparation }) { chosen.append(j) }
             }
-            for (j, _) in nearest.values { pairs.insert(SIMD2(min(i, j), max(i, j))) }
+            for j in chosen { crossed.insert(SIMD2(min(i, j), max(i, j))) }
         }
-        for i in trunks { eachSide(i, among: trunks) }
         for i in standing.indices where !standing[i].isTrunk {
             if let t = trunks.filter({ apart(i, $0) && distance(i, $0) <= braceReach }).min(by: { distance(i, $0) < distance(i, $1) }) {
-                pairs.insert(SIMD2(min(i, t), max(i, t)))
-            } else { eachSide(i, among: Array(standing.indices)) }
+                single.insert(SIMD2(min(i, t), max(i, t)))
+            } else {
+                var nearest: [Int: (Int, Double)] = [:]
+                for j in standing.indices where j != i && apart(i, j) && distance(i, j) <= braceReach {
+                    // Four quarters, centred on +x, +y, -x and -y.
+                    let sector = Int(((direction(i, j) + .pi / 4) / (.pi / 2)).rounded(.down) + 4) % 4
+                    if distance(i, j) < nearest[sector]?.1 ?? .infinity { nearest[sector] = (j, distance(i, j)) }
+                }
+                for (j, _) in nearest.values { single.insert(SIMD2(min(i, j), max(i, j))) }
+            }
         }
-        let ordered = pairs.sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        let ordered = crossed.sorted { ($0.x, $0.y) < ($1.x, $1.y) } + single.subtracting(crossed).sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        let crossedCount = crossed.count
         let found = (try? Parallel.map(count: ordered.count) { k -> [SLASupports.Brace] in
-            sparse(SLASupports.braces(between: standing[ordered[k].x], standing[ordered[k].y], settings: s, lift: lift, world: world,
-                                      minimumHeight: 4))
+            let a = standing[ordered[k].x], b = standing[ordered[k].y]
+            let zig = SLASupports.braces(between: a, b, settings: s, lift: lift, world: world, minimumHeight: 4)
+            guard k < crossedCount else { return zig }
+            return zig + SLASupports.braces(between: b, a, settings: s, lift: lift, world: world, minimumHeight: 4)
         }) ?? []
         return reinforced(found.flatMap { $0 }, standing, settings: s, lift: lift, world: world)
-    }
-
-    /// Every other brace of a zig-zag between two pillars, from the bottom: separate diagonals, all leaning one way.
-    static func sparse(_ braces: [SLASupports.Brace]) -> [SLASupports.Brace] {
-        guard let lowest = braces.map(\.low.z).min() else { return [] }
-        return braces.filter { b in
-            let rise = b.high.z - b.low.z
-            return rise <= 1e-9 || Int(((b.low.z - lowest) / rise).rounded()) % 2 == 0
-        }
     }
 
     // MARK: Long unbraced spans
 
     /// A pillar may stand this tall (mm) with nothing bracing it before it's tied in.
-    static let longestFreeSpan = 24.0
+    static let longestFreeSpan = 16.0
     /// A pillar with a long stretch nothing braces (a tall one left unbraced, or whose bracing only reaches part way)
     /// gets tied to the nearest neighbour that is itself well braced, over that stretch. A tie between two weak pillars
     /// holds nothing, so only well-braced neighbours count.
@@ -364,7 +400,7 @@ enum SupportBranches {
                     && result.contains { on(q, $0.low) || on(q, $0.high) } && { let g = span(q, result); return g.high - g.low <= longestFreeSpan }()
             }.sorted { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) }
             guard let q = partners.first else { continue }
-            let ties = sparse(SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4))
+            let ties = SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4)
                 .filter { $0.high.z > gap.low && $0.low.z < gap.high && !result.contains($0) }
             result += ties
         }
