@@ -160,6 +160,53 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual(Set(plan.pillars.map { $0.contactPoint }), Set(classic.pillars.map { $0.contactPoint }))
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
     }
+    func testLatticeBracingSurvivesTranslationAcrossHalfCellTies() {
+        var lattice = s; lattice.structure = .lattice
+        let world = SupportGeometry([]), lift = s.padThickness+s.elevation
+        func braces(offset: Double) -> [SLASupports.Brace] {
+            let trunks = [0.0, lattice.latticeSize].map {
+                SLASupports.Pillar(x: $0+offset,y: 0,top: 30,bottom: s.padThickness,onPart: false)
+            }
+            return SupportLattice.braces(trunks,settings: lattice,lift: lift,world: world)
+        }
+        let original = braces(offset: 0)
+        XCTAssertFalse(original.isEmpty)
+        for offset in [-7.5, -2.5, 2.5, 1.234] {
+            let moved = braces(offset: offset)
+            XCTAssertEqual(moved.count,original.count,"Translation \(offset) lost braces")
+            for (a,b) in zip(original,moved) {
+                XCTAssertLessThan(simd_distance(a.low+SIMD3(offset,0,0),b.low),1e-8)
+                XCTAssertLessThan(simd_distance(a.high+SIMD3(offset,0,0),b.high),1e-8)
+            }
+        }
+    }
+
+    func testRejectedLatticeGroupsKeepTheirShaftsAsObstacles() throws {
+        var lattice = s; lattice.structure = .lattice
+        // Model bounds anchor grid nodes at 0, 5, 10. Empty collision world isolates
+        // support-to-support routing: the protected anchor blocks the first node.
+        let object = try box([20,10,1],at: [10,5,30])
+        var anchor = SLASupports.Pillar(x: 0,y: 0,top: 20,bottom: s.padThickness,onPart: false)
+        anchor.role = .anchor
+        func leaning(shaft: Double, contact: Double) -> SLASupports.Pillar {
+            var p = SLASupports.Pillar(x: shaft,y: 0,top: 20,bottom: s.padThickness,onPart: false)
+            p.head = .init(knee: SIMD3(shaft,0,20),contact: SIMD3(contact,0,26),tip: SIMD3(contact,0,26.1))
+            return p
+        }
+        // When node 0 is rejected its shaft at 4.5 stays, blocking node 5. That
+        // rejection restores the shaft at 9.5, which must also block node 10.
+        var inputs = [anchor,leaning(shaft: 4.5,contact: 1),leaning(shaft: 9.5,contact: 6),leaning(shaft: 12,contact: 11)]
+        inputs[1].shaftRadius = 1.1
+        let result = SupportLattice.build(inputs,keepAlone: [],objects: [object],settings: lattice,world: SupportGeometry([]))
+        XCTAssertTrue(result.trunks.isEmpty,"A restored shaft must invalidate dependent lattice nodes")
+        XCTAssertEqual(result.pillars,inputs,"Rejected branches must retain every original contact and shaft")
+        let withoutAnchor = SupportLattice.build(Array(inputs.dropFirst()),keepAlone: [],objects: [object],settings: lattice,world: SupportGeometry([]))
+        XCTAssertEqual(withoutAnchor.trunks.count,3,"The same branches are valid without the blocking anchor")
+        XCTAssertEqual(withoutAnchor.trunks.first?.shaftRadius,1.1,"A shared trunk must not narrow a thicker branch")
+        XCTAssertTrue(withoutAnchor.pillars.allSatisfy(\.joined))
+        XCTAssertEqual(withoutAnchor.pillars.map(\.contactPoint),inputs.dropFirst().map(\.contactPoint))
+    }
+
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)

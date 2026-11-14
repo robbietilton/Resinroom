@@ -30,37 +30,67 @@ enum SupportLattice {
             guard let branch = SupportBundler.branch(p,to: node(home),settings: s,world: world) else { continue }
             members[home,default: []].append((i,branch))
         }
-        var result = pillars, trunks: [SLASupports.Pillar] = []
-        // A grid pillar never stands overlapping a pillar that stays: one not branching to any grid pillar.
-        let room = 4*s.pillarRadius, branching = Set(members.values.flatMap { $0.map(\.index) })
-        var standing: [SIMD2<Int>: [Int]] = [:]
-        for (i,p) in pillars.enumerated() where !p.onPart && !branching.contains(i) {
-            standing[SIMD2(Int(floor(p.x/room)),Int(floor(p.y/room))),default: []].append(i)
-        }
+        // Validate trunks before replacing any original shaft. A rejected group keeps its original
+        // pillars, which can in turn block another group. Resolve those dependencies to a fixed point.
+        let homes = members.keys.sorted { ($0.x,$0.y) < ($1.x,$1.y) }
+        var candidates: [SIMD2<Int>: SLASupports.Pillar] = [:]
         let halfX = Double(BuildPlate.size.x/2), halfY = Double(BuildPlate.size.y/2)
-        for home in members.keys.sorted(by: { ($0.x,$0.y) < ($1.x,$1.y) }) {
-            let group = members[home]!, axis = node(home), radius = s.pillarRadius
-            let joining = Set(group.map(\.index)), cell = SIMD2(Int(floor(axis.x/room)),Int(floor(axis.y/room)))
-            var crowded = false
-            for dx in -1...1 { for dy in -1...1 { for i in standing[cell &+ SIMD2(dx,dy)] ?? [] where !joining.contains(i) {
-                if hypot(pillars[i].x-axis.x,pillars[i].y-axis.y) < radius+(pillars[i].shaftRadius ?? s.pillarRadius) { crowded = true }
-            } } }
+        for home in homes {
+            let group = members[home]!, axis = node(home)
+            let radius = max(s.pillarRadius,group.map { pillars[$0.index].shaftRadius ?? s.pillarRadius }.max() ?? s.pillarRadius)
             let high = group.map(\.branch.top).max()!+radius*0.5
-            guard !crowded,abs(axis.x)+s.padRadius <= halfX,abs(axis.y)+s.padRadius <= halfY,
+            guard abs(axis.x)+s.padRadius <= halfX,abs(axis.y)+s.padRadius <= halfY,
                   world.highestSurface(belowX: axis.x,y: axis.y,z: high-lift,radius: 0) == nil else { continue }
             var trunk = SLASupports.Pillar(x: axis.x,y: axis.y,top: high,bottom: s.padThickness,onPart: false)
             trunk.shaftRadius = radius; trunk.tipRadius = radius; trunk.isTrunk = true
             guard world.isClear(trunk,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: high-lift+s.tipLength) else { continue }
+            candidates[home] = trunk
+        }
+        let maxRadius = max(s.pillarRadius,pillars.map { $0.shaftRadius ?? s.pillarRadius }.max() ?? s.pillarRadius)
+        let room = max(0.01,2*maxRadius)
+        func cell(_ x: Double, _ y: Double) -> SIMD2<Int> { SIMD2(Int(floor(x/room)),Int(floor(y/room))) }
+        var standing: [SIMD2<Int>: [Int]] = [:], owner: [Int: SIMD2<Int>] = [:]
+        for home in homes where candidates[home] != nil {
+            for member in members[home]! { owner[member.index] = home }
+        }
+        for (i,p) in pillars.enumerated() where !p.onPart && !p.joined {
+            standing[cell(p.x,p.y),default: []].append(i)
+        }
+        var dependents: [SIMD2<Int>: Set<SIMD2<Int>>] = [:], rejected = Set<SIMD2<Int>>()
+        for home in homes {
+            guard let trunk = candidates[home] else { continue }
+            let c = cell(trunk.x,trunk.y), radius = trunk.shaftRadius!
+            for dx in -1...1 { for dy in -1...1 { for i in standing[c &+ SIMD2(dx,dy)] ?? [] {
+                let p = pillars[i]
+                guard owner[i] != home,
+                      hypot(p.x-trunk.x,p.y-trunk.y) < radius+(p.shaftRadius ?? s.pillarRadius) else { continue }
+                if let other = owner[i] { dependents[other,default: []].insert(home) }
+                else { rejected.insert(home) }
+            } } }
+        }
+        var queue = homes.filter { rejected.contains($0) }, cursor = 0
+        while cursor < queue.count {
+            let home = queue[cursor]; cursor += 1
+            for other in dependents[home] ?? [] where rejected.insert(other).inserted { queue.append(other) }
+        }
+        var result = pillars, trunks: [SLASupports.Pillar] = []
+        for home in homes where !rejected.contains(home) {
+            guard let trunk = candidates[home] else { continue }
             trunks.append(trunk)
-            for member in group { result[member.index] = member.branch; result[member.index].ownPillar = false }
+            for member in members[home]! { result[member.index] = member.branch; result[member.index].ownPillar = false }
         }
         return (result,trunks)
     }
 
     /// Every pair of neighbouring grid pillars braced to each other all the way up, each brace one lattice cell high.
     static func braces(_ trunks: [SLASupports.Pillar], settings s: SLASupports.Settings, lift: Double, world: SupportGeometry) -> [SLASupports.Brace] {
+        guard let first = trunks.first else { return [] }
+        // Subtract a grid node before rounding. World-space half-cell ties on opposite sides of
+        // zero round apart and used to break a neighbour connection when the model was translated.
         var at: [SIMD2<Int>: Int] = [:]
-        for (i,t) in trunks.enumerated() { at[SIMD2(Int((t.x/s.latticeSize).rounded()),Int((t.y/s.latticeSize).rounded()))] = i }
+        for (i,t) in trunks.enumerated() {
+            at[SIMD2(Int(((t.x-first.x)/s.latticeSize).rounded()),Int(((t.y-first.y)/s.latticeSize).rounded()))] = i
+        }
         var pairs: [(Int,Int)] = []
         for (cell,i) in at.sorted(by: { ($0.key.x,$0.key.y) < ($1.key.x,$1.key.y) }) {
             for step in [SIMD2(1,0),SIMD2(0,1)] { if let j = at[cell &+ step] { pairs.append((i,j)) } }
