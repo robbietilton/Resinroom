@@ -372,13 +372,52 @@ final class Workspace: ObservableObject {
         }
         hollowCalculating = !shellTasks.isEmpty
     }
-    var selectionHasSupportEdits: Bool { selectedObjects.contains { $0.supports?.edits.isEmpty == false } }
+    var selectionHasSupportEdits: Bool { selectedObjects.contains { $0.supports?.edits.hasUserChanges == true } }
     /// One undo step, however many parts are selected.
     func clearSupportEdits() {
         guard busyMessage == nil, interactionStart == nil, selectionHasSupportEdits else { return }
         let ids = selection
         supportToolNote = nil
-        change { objects in for i in objects.indices where ids.contains(objects[i].id) { objects[i].supports?.edits = .init() } }
+        change { objects in
+            for i in objects.indices where ids.contains(objects[i].id) {
+                var cleared = SupportEdits() // The app's own island fixes stay.
+                cleared.fixes = objects[i].supports?.edits.fixes ?? []; cleared.fixedFor = objects[i].supports?.edits.fixedFor ?? []
+                objects[i].supports?.edits = cleared
+            }
+        }
+    }
+    /// The full-resolution layer check found pieces starting in mid-air at `points` (plate coordinates): put a support
+    /// under each, as the planner would have if its grid had seen them. Not an undo step: it's part of planning. Where
+    /// it can't (nothing to hold, or the user deleted a support there), the warning stays.
+    func fixIslands(_ points: [SIMD3<Float>]) {
+        guard !points.isEmpty, busyMessage == nil, interactionStart == nil else { return }
+        let revision = plateRevision
+        let candidates = visibleObjects.filter { $0.supports?.enabled == true }
+        Task {
+            let found = await Task.detached(priority: .utility) { () -> [(UUID, SIMD3<Float>)] in
+                points.compactMap { point in
+                    // The part the piece belongs to: the one whose box holds it, nearest centre first.
+                    func holds(_ object: SceneObject) -> Bool {
+                        let b = object.worldBounds, margin = SIMD3<Float>(repeating: 0.5)
+                        let low = b.minimum - margin, high = b.maximum + margin
+                        return (0..<3).allSatisfy { point[$0] >= low[$0] && point[$0] <= high[$0] }
+                    }
+                    func distance(_ object: SceneObject) -> Float { simd_distance(object.worldBounds.center, point) }
+                    let owners = candidates.filter(holds).sorted { distance($0) < distance($1) }
+                    for owner in owners { if let local = SupportEditing.islandFix(owner, at: point) { return (owner.id, local) } }
+                    return nil
+                }
+            }.value
+            guard plateRevision == revision, busyMessage == nil, interactionStart == nil, !found.isEmpty else { return }
+            var next = objects, added = false
+            for (id, local) in found {
+                guard let i = next.firstIndex(where: { $0.id == id }), next[i].supports != nil else { continue }
+                let matrix = next[i].transform.matrix
+                if next[i].supports!.edits.addFix(local, partMatrix: matrix) { added = true }
+            }
+            guard added else { return }
+            objects = next; isDirty = true
+        }
     }
     var showSupports: Bool { visibleObjects.contains { SupportScene.settings(for: $0, defaults: nil) != nil } }
     /// Transform gestures operate in displayed coordinates; persistence retains each object's own base plane.

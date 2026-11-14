@@ -16,8 +16,46 @@ public struct SupportEdits: Codable, Equatable, Sendable {
     /// Automatic supports the user deleted.
     public var removed: [SIMD3<Float>] = []
     public var stamps: [Stamp] = []
+    /// Supports the app added itself, under a piece the full-resolution layer check found starting in mid-air (too thin
+    /// for the planner's grid to see). Automatic: one the user deletes stays deleted. Only for the orientation in
+    /// `fixedFor`; turning or resizing the part drops them, and the check finds what that orientation needs.
+    public var fixes: [SIMD3<Float>] = []
+    public var fixedFor: [Float] = []
     public init() {}
-    public var isEmpty: Bool { pins.isEmpty && removed.isEmpty && stamps.isEmpty }
+    /// Nothing for the planner to apply.
+    public var isEmpty: Bool { pins.isEmpty && removed.isEmpty && stamps.isEmpty && fixes.isEmpty }
+    /// What the user changed by hand (the app's own fixes aren't theirs to clear).
+    public var hasUserChanges: Bool { !pins.isEmpty || !removed.isEmpty || !stamps.isEmpty }
+
+    enum CodingKeys: String, CodingKey { case pins, removed, stamps, fixes, fixedFor }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pins = try values.decodeIfPresent([SIMD3<Float>].self, forKey: .pins) ?? []
+        removed = try values.decodeIfPresent([SIMD3<Float>].self, forKey: .removed) ?? []
+        stamps = try values.decodeIfPresent([Stamp].self, forKey: .stamps) ?? []
+        fixes = try values.decodeIfPresent([SIMD3<Float>].self, forKey: .fixes) ?? []
+        fixedFor = try values.decodeIfPresent([Float].self, forKey: .fixedFor) ?? []
+    }
+
+    /// The part's turn and size, which fixes belong to (moving it keeps them).
+    static func shape(_ matrix: simd_float4x4) -> [Float] {
+        [matrix.columns.0, matrix.columns.1, matrix.columns.2].flatMap { [$0.x, $0.y, $0.z] }
+    }
+    /// The fixes that still fit the part as it's turned now.
+    func fixes(for matrix: simd_float4x4) -> [SIMD3<Float>] {
+        let now = Self.shape(matrix)
+        guard fixedFor.count == now.count, zip(fixedFor, now).allSatisfy({ abs($0 - $1) < 1e-4 }) else { return [] }
+        return fixes
+    }
+    /// Adds a fix at `point` (the part's own coordinates), unless one is already there or the user deleted a support
+    /// there. False when nothing was added, so the island is left for the user.
+    public mutating func addFix(_ point: SIMD3<Float>, partMatrix matrix: simd_float4x4) -> Bool {
+        if fixes(for: matrix).isEmpty { fixes = []; fixedFor = Self.shape(matrix) }
+        guard fixes.count < 64, !fixes.contains(where: { simd_distance($0, point) < 1 }),
+              !removed.contains(where: { simd_distance($0, point) < 2 }) else { return false }
+        fixes.append(point)
+        return true
+    }
 
     static let matchDistance: Float = 0.05
     /// Local mm around a deleted support where the planner won't put another.
@@ -51,6 +89,16 @@ public struct SupportEdits: Codable, Equatable, Sendable {
 
 /// Picking used by the Supports tool. Kept here because it needs no GPU or window.
 public enum SupportEditing {
+    /// Where a support goes under a piece found starting in mid-air at `point` (plate coordinates, at the layer it
+    /// starts on): the underside of that piece straight below, in the part's own coordinates. Nil if there's no
+    /// downward-facing surface there to hold.
+    public static func islandFix(_ object: SceneObject, at point: SIMD3<Float>) -> SIMD3<Float>? {
+        let world = SupportGeometry([object]), p = SIMD3<Double>(point)
+        guard let hit = world.highestSurface(belowX: p.x, y: p.y, z: p.z + 1e-3, radius: 0), hit.facesDown,
+              p.z - hit.z < 1 else { return nil }
+        let local = object.transform.matrix.inverse * SIMD4(Float(p.x), Float(p.y), Float(hit.z), 1)
+        return SIMD3(local.x, local.y, local.z)
+    }
     public struct SurfaceHit: Equatable, Sendable {
         public var objectID: UUID
         /// In the part's own coordinates.
@@ -214,6 +262,8 @@ struct SupportEditRegions {
         }
     }
     var pins: [SIMD3<Double>] = []
+    /// The app's own island fixes that still fit their parts (see `SupportEdits.fixes`).
+    var fixes: [SIMD3<Double>] = []
     private(set) var hasRemovals = false
     private(set) var paintsMore = false
     let noSupports: Zones, moreSupports: Zones, removedTips: Zones, removedReach: Zones, holes: Zones
@@ -221,6 +271,7 @@ struct SupportEditRegions {
     init(objects: [SceneObject], reach: Double) {
         var no: [(SIMD3<Double>,Double)] = [], more: [(SIMD3<Double>,Double)] = []
         var tips: [(SIMD3<Double>,Double)] = [], around: [(SIMD3<Double>,Double)] = [], pins: [SIMD3<Double>] = [], cut: [(SIMD3<Double>,Double)] = []
+        var fixes: [SIMD3<Double>] = []
         for object in objects {
             // A support can't land on material a hole removes.
             for cylinder in object.holeCylinders() { cut.append((SIMD3<Double>(cylinder.start),Double(cylinder.radius)+0.5)) }
@@ -231,6 +282,7 @@ struct SupportEditRegions {
             }
             let size = Double(simd_length(matrix.columns.0)+simd_length(matrix.columns.1)+simd_length(matrix.columns.2))/3
             pins += edits.pins.map(world)
+            fixes += edits.fixes(for: matrix).map(world)
             for stamp in edits.stamps {
                 let zone = (world(stamp.center),Double(stamp.radius)*size)
                 if stamp.kind == .noSupports { no.append(zone) } else { more.append(zone) }
@@ -240,7 +292,7 @@ struct SupportEditRegions {
                 around.append((world(point),reach))
             }
         }
-        self.pins = pins
+        self.pins = pins; self.fixes = fixes
         hasRemovals = !no.isEmpty || !tips.isEmpty
         paintsMore = !more.isEmpty
         noSupports = Zones(no); moreSupports = Zones(more); removedTips = Zones(tips); removedReach = Zones(around); holes = Zones(cut)

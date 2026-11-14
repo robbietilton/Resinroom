@@ -136,6 +136,12 @@ struct WorkspaceView: View {
                                    revision: workspace.plateRevision)
             }
         }
+        // Pieces the full-resolution check finds starting in mid-air get a support of their own (see `fixIslands`).
+        .onChange(of: preview.isChecking) { _, checking in
+            guard !checking, !workspace.showExternalPrint, preview.plate != nil, preview.matches(workspace.plateRevision) else { return }
+            workspace.fixIslands(preview.issues.filter { $0.message.contains("unsupported island") }
+                .compactMap { preview.modelPoint($0.location, layer: $0.layer) })
+        }
         .background(AppTheme.background)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard workspace.busyMessage == nil, workspace.pendingImport == nil, !providers.isEmpty else { return false }
@@ -2274,7 +2280,7 @@ private struct SupportToolPanel: View {
     }
     private var confirmation: some View {
         EditToolConfirmation(workspace: workspace, clearLabel: "Clear custom edits",
-                             canClear: workspace.supportEditTarget?.supports.map { $0.enabled && !$0.edits.isEmpty } ?? false,
+                             canClear: workspace.supportEditTarget?.supports.map { $0.enabled && $0.edits.hasUserChanges } ?? false,
                              clear: workspace.clearSupportEdits)
     }
     private var brush: some View {

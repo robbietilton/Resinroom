@@ -506,6 +506,45 @@ final class SupportEditsTests: XCTestCase {
         object.supports?.edits.addPin(local)
         XCTAssertEqual(try plan(object).diagnostics?.rejectedPins,0)
     }
+    // MARK: Island fixes
+    private func supportedBlock() -> SceneObject {
+        var object = SceneObject(name: "Block", mesh: .calibrationBlock())
+        object.centerOnPlate(); object.transform.position.z += 5
+        object.supports = ObjectSupports(enabled: true, settings: SLASupports.Settings(preset: .light))
+        return object
+    }
+    func testIslandFixIsPlacedAsAnAutomaticSupport() throws {
+        var object = supportedBlock()
+        let underside = SIMD3<Float>(3.3, 2.7, object.worldBounds.minimum.z + 0.02)
+        let local = try XCTUnwrap(SupportEditing.islandFix(object, at: underside))
+        XCTAssertTrue(object.supports!.edits.addFix(local, partMatrix: object.transform.matrix))
+        XCTAssertFalse(object.supports!.edits.hasUserChanges, "The app's own fix isn't something the user changed")
+        let plan = try SLASupports.plan([object], settings: object.supports!.settings, thickness: 0.05)
+        XCTAssertTrue(plan.pillars.contains { simd_distance(SIMD2($0.contactPoint.x, $0.contactPoint.y), SIMD2(3.3, 2.7)) < 0.01 })
+        // Deleted, it stays deleted, and the same island isn't fixed again.
+        object.supports!.edits.removeSupport(at: local)
+        XCTAssertFalse(object.supports!.edits.addFix(local, partMatrix: object.transform.matrix))
+        let after = try SLASupports.plan([object], settings: object.supports!.settings, thickness: 0.05)
+        XCTAssertFalse(after.pillars.contains { simd_distance(SIMD2($0.contactPoint.x, $0.contactPoint.y), SIMD2(3.3, 2.7)) < 0.01 })
+    }
+    func testIslandFixesFollowMovesButNotTurns() throws {
+        var object = supportedBlock()
+        XCTAssertTrue(object.supports!.edits.addFix([1, 2, -20], partMatrix: object.transform.matrix))
+        XCTAssertFalse(object.supports!.edits.addFix([1.5, 2, -20], partMatrix: object.transform.matrix), "One fix per spot")
+        object.transform.position.x += 10
+        XCTAssertEqual(object.supports!.edits.fixes(for: object.transform.matrix).count, 1)
+        object.transform.rotation.x = 30
+        XCTAssertTrue(object.supports!.edits.fixes(for: object.transform.matrix).isEmpty, "Turned, the part needs its own fixes")
+        XCTAssertTrue(object.supports!.edits.addFix([1, 2, -20], partMatrix: object.transform.matrix))
+        XCTAssertEqual(object.supports!.edits.fixes.count, 1, "The old orientation's fixes are dropped")
+    }
+    func testEditsWithoutFixesStillRead() throws {
+        let edits = try JSONDecoder().decode(SupportEdits.self, from: Data(#"{"pins":[[1,2,3]],"removed":[],"stamps":[]}"#.utf8))
+        XCTAssertEqual(edits.pins, [[1, 2, 3]]); XCTAssertTrue(edits.fixes.isEmpty)
+        var fixed = edits; _ = fixed.addFix([0, 0, 0], partMatrix: matrix_identity_float4x4)
+        XCTAssertEqual(try JSONDecoder().decode(SupportEdits.self, from: JSONEncoder().encode(fixed)), fixed)
+    }
+
     // MARK: Suction cups
     /// A box with a sealed floor and open top: walls `wall` thick, hollow from `floor` up.
     private func cupMesh(size w: Float = 30, height h: Float = 30, wall t: Float = 3, floor f: Float = 3) throws -> Mesh {

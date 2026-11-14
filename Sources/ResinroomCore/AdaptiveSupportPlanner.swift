@@ -348,6 +348,8 @@ enum AdaptiveSupportPlanner {
         // The user's own supports come first, so nothing automatic takes their place.
         var rejectedPins=0
         for pin in edits.pins where !add(pin,role:.stabilization,distance:0.02,pinned:true) { rejectedPins += 1 }
+        // The app's own fixes for pieces starting in mid-air: automatic anchors, so a deleted one stays deleted.
+        for fix in edits.fixes { add(fix,role:.anchor,distance:0.02,straight:true) }
         let pinnedCount=pillars.count
 
         var deleted:[SIMD3<Double>]=[]
