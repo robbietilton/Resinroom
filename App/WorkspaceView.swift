@@ -3074,7 +3074,7 @@ struct SupportSettingsView: View {
             }
             field("Tip diameter", \.tipRadius, unit: "mm", scale: 2, range: 0.2...0.8, step: 0.05)
                 .help("How wide each tip is where it touches the part.")
-            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2, range: 0.8...2.5, step: 0.1)
+            field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2, range: 0.9...2.5, step: 0.1)
             field("Spacing", \.spacing, unit: "mm", range: 1.5...6, step: 0.1)
                 .help("How far apart supports are. The row along an edge is two thirds of this.")
             field("Lift above base", \.elevation, unit: "mm", range: 2...10, step: 0.5)
@@ -3216,6 +3216,8 @@ struct DragNumberField: View {
                         .textFieldStyle(.plain).multilineTextAlignment(.trailing)
                         .foregroundStyle(AppTheme.label).focused($focused).accessibilityLabel(label)
                         .onSubmit { commitTyped(); editing = false }
+                        // Escape leaves the field as it was and hands the keys back to the viewport.
+                        .onExitCommand { editing = false; focused = false; NSApp.keyWindow?.focusViewport() }
                 } else if mixed && dragged == nil {
                     Text("Mixed").foregroundStyle(.secondary)
                 } else {
@@ -3266,7 +3268,9 @@ struct DragNumberField: View {
     /// Writes what was typed, if it's a number. Empty or unchanged text in a field that wasn't Mixed leaves it alone.
     private func commitTyped() {
         let text = typed.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let number = Double(text), number.isFinite else { return }
+        guard let typedNumber = Double(text), typedNumber.isFinite else { return }
+        // Outside what the setting allows, it goes to the nearest end of its range.
+        let number = min(range.upperBound, max(range.lowerBound, typedNumber))
         if !mixed && number == value { return }
         value = number
     }
