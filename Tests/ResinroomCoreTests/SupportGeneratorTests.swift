@@ -116,6 +116,16 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual(try tips(6), [s.tipRadius])
         XCTAssertEqual(try tips(1), [s.tipRadius * AdaptiveSupportPlanner.thinTipScale])
     }
+    func testBracingStopsTheGapBelowThePart() throws {
+        // A tall block 30 mm up: bracing between its pillars ends at least the bracing gap below its underside.
+        for gap in [3.0, 6.0] {
+            var settings = s; settings.braceGap = gap
+            let plan = try SLASupports.plan([try box([20, 12, 4], at: [0, 0, 30])], settings: settings, thickness: 0.1)
+            XCTAssertFalse(plan.braces.isEmpty)
+            let highest = plan.braces.map { max($0.low.z, $0.high.z) }.max() ?? 0
+            XCTAssertLessThanOrEqual(highest, 30 + plan.lift - gap + 1e-6, "gap \(gap)")
+        }
+    }
     func testSupportStandingOnAPartTapersAtBothEnds() throws {
         // Inside a hollow, supports stand on its floor: a tip at each end.
         var p = SLASupports.Pillar(x: 0, y: 0, top: 13.5, bottom: 7.5, onPart: true)

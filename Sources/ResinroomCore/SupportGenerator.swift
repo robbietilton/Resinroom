@@ -29,11 +29,13 @@ public enum SLASupports {
         public var onPart = false
         /// mm a tip keeps in from the edge of the surface it touches, so taking it off doesn't chip the edge.
         public var edgeOffset = 0.4
+        /// mm bracing stays below the part, so cutters can get in to the supports right under it.
+        public var braceGap = 3.0
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -44,7 +46,7 @@ public enum SLASupports {
             try load(.pillarRadius, &pillarRadius); try load(.tipRadius, &tipRadius); try load(.tipLength, &tipLength)
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
-            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset)
+            try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset); try load(.braceGap, &braceGap)
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
@@ -76,7 +78,7 @@ public enum SLASupports {
                 && (0.5...20).contains(elevation) && (0.3...3).contains(padThickness) && (0.5...3).contains(tipLength)
                 && (20...80).contains(overhangAngle) && (0...5).contains(padMargin)
                 && (0.1...1).contains(braceRadius) && braceRadius <= pillarRadius && (2...15).contains(braceSpan) && (2...50).contains(braceMinHeight)
-                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset)
+                && (0...1).contains(tipDepth) && (0...1.5).contains(edgeOffset) && (1...10).contains(braceGap)
         }
     }
 
@@ -463,9 +465,7 @@ extension SLASupports {
             let pair = ordered[index], a = pillars[pair.x], b = pillars[pair.y]
             var braces: [Brace] = []
             let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
-            let high = min(a.top, b.top) - s.tipLength - 1
             let run = hypot(a.x - b.x, a.y - b.y)
-            guard high - low >= s.braceMinHeight else { return [] }
             // The lowest the part comes anywhere over the strip between these two pillars. Every brace that stays below
             // that, with its margin, is clear of the part, so only the ones reaching up near it are tested point by point.
             let margin = s.braceRadius + clearance, strides = max(Int((run / 0.35).rounded(.up)), 1)
@@ -476,6 +476,10 @@ extension SLASupports {
                     if let hit = world.lowestSurface(aboveX: x + dx, y: y + dy, z: -1e9) { underside = min(underside, hit.z) }
                 }
             }
+            // Bracing stops below the tips' cones, and at least the bracing gap below the part over it, so cutters can
+            // get in to the supports right under the part.
+            let high = min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
+            guard high - low >= s.braceMinHeight else { return [] }
             var z = low, fromA = true
             while z + run <= high {
                 let (p, q) = fromA ? (a, b) : (b, a)
