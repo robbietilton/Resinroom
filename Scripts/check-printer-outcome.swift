@@ -5,6 +5,7 @@ let lan = try String(contentsOfFile:"Sources/ResinroomCore/AnycubicLAN.swift",en
 let retryPolicy = try String(contentsOfFile:"Sources/ResinroomCore/ConnectionRetry.swift",encoding:.utf8)
 let device = try String(contentsOfFile:"Sources/ResinroomCore/PrinterDevice.swift",encoding:.utf8)
 let elegoo = try String(contentsOfFile:"Sources/ResinroomCore/ElegooSDCP.swift",encoding:.utf8)
+let halot = try String(contentsOfFile:"Sources/ResinroomCore/CrealityHalot.swift",encoding:.utf8)
 func appSource(_ path: String) throws -> String {
     try String(contentsOfFile:path,encoding:.utf8).replacingOccurrences(of:"import ResinroomCore",with:"import Combine")
         .replacingOccurrences(of:"private(set) ",with:"").replacingOccurrences(of:"private ",with:"")
@@ -53,7 +54,7 @@ MainActor.assumeIsolated {
 let stub = """
 enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
 struct PrinterModel: Codable, Equatable {
-    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, none }
+    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, crealityHalot, none }
     var connection: Kind; var hasCamera = true; var hasLight = true
     struct Definition: Codable, Equatable { struct File: Codable, Equatable { var `extension` = "pp1" }; var file = File() }
     var definition = Definition()
@@ -62,6 +63,11 @@ struct PrinterModel: Codable, Equatable {
     static let saturn4Ultra16K = PrinterModel(connection: .elegooSDCP, hasCamera: false, hasLight: false)
 }
 struct PrinterConfig: Codable, Identifiable, Equatable { var id = UUID(); var model: PrinterModel; var name: String; var host: String }
+enum ZipWriter { static func deflate(_ data: Data) -> Data? { nil } }
+extension Data {
+    mutating func be32(_ v: UInt32) { for s in [24, 16, 8, 0] { append(UInt8((v >> UInt32(s)) & 0xFF)) } }
+    mutating func le16(_ v: UInt16) { append(UInt8(v & 0xff)); append(UInt8(v >> 8)) }
+}
 enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
 enum PrinterStatusPopover { static func duration(_ t: Double) -> String { "" } }
 @MainActor enum CheckNotify { static var posted = 0; static func post(_ s: PrinterStatus, printer: String?) { posted += 1 } }
@@ -69,6 +75,6 @@ enum PrinterStatusPopover { static func duration(_ t: Double) -> String { "" } }
 """
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-outcome-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }
-try (lan+device+retryPolicy+elegoo+link+status+stub+checks).write(to:file,atomically:true,encoding:.utf8)
+try (lan+device+retryPolicy+elegoo+halot+link+status+stub+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

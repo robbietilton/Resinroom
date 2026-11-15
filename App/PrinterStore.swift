@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Security
 import ResinroomCore
 
 /// A printer model Resinroom supports: one of the definitions in ResinroomCore's `Printers/` folder.
@@ -22,8 +23,10 @@ struct PrinterModel: Codable, Hashable, Identifiable {
     var connection: PrinterDefinition.Connection.Kind { definition.connection.kind }
     var hasCamera: Bool { definition.connection.camera }
     var hasLight: Bool { definition.connection.light }
-    /// Wireless send and start: Anycubic LAN Mode, and Elegoo SDCP.
-    var canSend: Bool { connection == .anycubicLAN || connection == .elegooSDCP }
+    /// Wireless send and start: Anycubic LAN Mode, Elegoo SDCP and Creality HALOT.
+    var canSend: Bool { connection != .none }
+    /// A HALOT needs the network password shown on its screen.
+    var needsPassword: Bool { connection == .crealityHalot }
 
     init(from decoder: any Decoder) throws {
         let name = try decoder.singleValueContainer().decode(String.self)
@@ -80,18 +83,21 @@ final class PrinterStore: ObservableObject {
             ? nil : "Enter the IPv4 address shown on the printer, like 192.168.1.50."
     }
 
-    /// Adds a printer, selects it, and connects (the user just asked for it).
-    func add(model: PrinterModel, name: String, host: String) {
+    /// Adds a printer, selects it, and connects (the user just asked for it). A password goes to the Keychain.
+    func add(model: PrinterModel, name: String, host: String, password: String? = nil) {
         var printer = PrinterConfig(model: model, name: name, host: host.trimmingCharacters(in: .whitespaces))
         if printer.name.trimmingCharacters(in: .whitespaces).isEmpty { printer.name = model.defaultName }
+        if let password { PrinterPasswords.set(password, for: printer.id) }
         printers.append(printer); save(); select(printer.id)
     }
 
-    func update(_ printer: PrinterConfig) {
+    /// `password` nil leaves the saved one as it is.
+    func update(_ printer: PrinterConfig, password: String? = nil) {
         guard let i = printers.firstIndex(where: { $0.id == printer.id }) else { return }
-        let hostChanged = printers[i].host != printer.host || printers[i].model != printer.model
+        var changed = printers[i].host != printer.host || printers[i].model != printer.model
+        if let password, password != PrinterPasswords.get(printer.id) { PrinterPasswords.set(password, for: printer.id); changed = true }
         printers[i] = printer; save()
-        if printer.id == selectedID, hostChanged { select(printer.id) }
+        if printer.id == selectedID, changed { select(printer.id) }
     }
 
     /// Puts printer `id` in the gap before `index` (0 is the top; `count` the end). This is the order of Printer
@@ -104,7 +110,7 @@ final class PrinterStore: ObservableObject {
     }
 
     func remove(_ id: UUID) {
-        printers.removeAll { $0.id == id }; save()
+        printers.removeAll { $0.id == id }; save(); PrinterPasswords.set(nil, for: id)
         if selectedID == id { select(printers.first?.id) }
     }
 
@@ -113,8 +119,8 @@ final class PrinterStore: ObservableObject {
         link.disconnect()
         selectedID = id; UserDefaults.standard.set(id?.uuidString, forKey: selectedKey)
         usePlate()
-        guard let printer = selected else { link.host = ""; return }
-        link.model = printer.model; link.host = printer.host
+        guard let printer = selected else { link.host = ""; link.password = nil; return }
+        link.model = printer.model; link.host = printer.host; link.password = printer.model.needsPassword ? PrinterPasswords.get(printer.id) : nil
         if !printer.host.isEmpty { link.connect() } // No address: export only, nothing to connect to.
     }
 
@@ -122,7 +128,7 @@ final class PrinterStore: ObservableObject {
     func resume() {
         usePlate()
         if let printer = selected {
-            link.model = printer.model; link.host = printer.host
+            link.model = printer.model; link.host = printer.host; link.password = printer.model.needsPassword ? PrinterPasswords.get(printer.id) : nil
             if !printer.host.isEmpty { link.connect() }
         }
     }
@@ -140,4 +146,32 @@ final class PrinterStore: ObservableObject {
     /// Leave the printer alone until the next launch or until it's picked again (Settings only).
     func disconnect() { link.disconnect() }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(printers), forKey: key) }
+}
+
+/// Printer passwords (a HALOT's network password), kept in the Keychain under the printer's ID: never in settings,
+/// files or logs.
+enum PrinterPasswords {
+    private static let service = "com.robbietilton.Resinroom.printer"
+
+    static func get(_ id: UUID) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: id.uuidString, kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// nil or empty removes it.
+    static func set(_ password: String?, for id: UUID) {
+        let match: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: id.uuidString]
+        SecItemDelete(match as CFDictionary)
+        guard let password, !password.isEmpty else { return }
+        var item = match
+        item[kSecValueData as String] = Data(password.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        item[kSecAttrLabel as String] = "Resinroom printer password"
+        SecItemAdd(item as CFDictionary, nil)
+    }
 }

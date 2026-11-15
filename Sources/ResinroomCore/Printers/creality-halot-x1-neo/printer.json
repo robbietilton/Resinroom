@@ -1,0 +1,50 @@
+{
+  "name": "Creality HALOT-X1 Neo",
+  "shortName": "HALOT-X1 Neo",
+  "details": "Single vat · 9K mono LCD · 153 × 78 × 160 mm",
+  "plate": [
+    153.36,
+    77.76,
+    160
+  ],
+  "rank": 3,
+  "file": {
+    "format": "creality-cxdlp",
+    "extension": "cxdlpv4",
+    "cxdlp": {
+      "model": "R013",
+      "resolutionX": 8520,
+      "resolutionY": 4320,
+      "size": [
+        153.36,
+        77.76,
+        160
+      ],
+      "encoding": "grey7",
+      "mirrorX": true,
+      "topRowIsBack": true,
+      "settingsTail": "0000803f000070420000c04001000000"
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.3,
+      "bottomExposure": 40,
+      "bottomLayers": 5,
+      "transitionLayers": 20,
+      "lightOff": 2,
+      "bottomLiftHeight": 8,
+      "bottomLiftSpeed": 240,
+      "liftHeight": 5,
+      "liftSpeed": 240,
+      "retractSpeed": 300
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "CHITUBOX default for this printer, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "creality-halot"
+  }
+}

@@ -16,8 +16,10 @@ struct CustomResinSheet: View {
     @State private var problem: String?
     @State private var confirmDelete = false
 
-    /// Elegoo .goo printers step through transition layers.
-    private var isGoo: Bool { (try? workspace.printerProfile)?.definition.file.format == .elegooGoo }
+    /// The printer's default transition layers, when its files have them (Elegoo, newer Creality).
+    private var defaultTransitions: Int? { (try? workspace.printerProfile)?.transitionLayers }
+    /// Only Anycubic resins carry lift and other motion settings over from the resin they start from.
+    private var keepsMotion: Bool { (try? workspace.printerProfile)?.definition.file.format == .anycubicPP1 }
     /// A new resin starts from one of the printer's own (Anycubic's or Elegoo's): picking one fills in its settings,
     /// and on the P1 its lift and other motion settings are kept.
     private var bases: [MaterialProfile] { workspace.materials.filter { !$0.isCustom } }
@@ -39,7 +41,7 @@ struct CustomResinSheet: View {
                 })) {
                     ForEach(bases) { Text($0.label).tag($0.id) }
                 }
-                .help(isGoo ? "Fills in a similar resin’s settings to start from." :
+                .help(!keepsMotion ? "Fills in a similar resin’s settings to start from." :
                         "Fills in a similar resin’s settings, and keeps its lift and other motion settings.")
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -47,7 +49,7 @@ struct CustomResinSheet: View {
                 field("Normal exposure", DragNumberField(value: $exposure, label: "Normal exposure", unit: "s", range: 0.1...60, step: 0.1, width: 140))
                 field("Bottom exposure", DragNumberField(value: $bottomExposure, label: "Bottom exposure", unit: "s", range: 1...200, step: 1, width: 140))
                 field("Bottom layers", DragNumberField(value: $bottomLayers, label: "Bottom layers", unit: "", range: 1...50, step: 1, width: 140))
-                if isGoo {
+                if defaultTransitions != nil {
                     field("Transition layers", DragNumberField(value: $transitionLayers, label: "Transition layers", unit: "", range: 0...30, step: 1, width: 140))
                         .help("Layers after the bottom ones that step evenly down to the normal exposure.")
                 }
@@ -75,8 +77,8 @@ struct CustomResinSheet: View {
             if let start {
                 layerHeight = start.layerHeight; exposure = start.exposure; bottomExposure = start.bottomExposure
                 bottomLayers = Double(start.bottomLayers); transitionLayers = Double(start.transitionLayers)
-            } else if isGoo, case .goo(_, let s)? = (try? workspace.printerProfile)?.format {
-                transitionLayers = Double(s.transitionLayers)
+            } else if let defaultTransitions {
+                transitionLayers = Double(defaultTransitions)
             }
             let defaultBase = editing?.baseID ?? workspace.material.map { $0.baseID ?? $0.id } ?? (try? workspace.printerProfile)?.activeResin
             baseID = bases.first { $0.id == defaultBase }?.id ?? bases.first?.id ?? ""
@@ -97,7 +99,7 @@ struct CustomResinSheet: View {
                                            name: name.trimmingCharacters(in: .whitespaces), printer: workspace.printerKey,
                                            layerHeight: layerHeight, exposure: exposure, bottomExposure: bottomExposure,
                                            bottomLayers: Int(bottomLayers.rounded()),
-                                           transitionLayers: isGoo ? Int(transitionLayers.rounded()) : 0, base: base)
+                                           transitionLayers: defaultTransitions != nil ? Int(transitionLayers.rounded()) : 0, base: base)
         do { _ = try PP1Writer.LayerSettings(preset: resin) } catch { problem = error.localizedDescription; return }
         workspace.saveCustomResin(resin); dismiss()
     }

@@ -1,0 +1,49 @@
+{
+  "name": "Creality HALOT-ONE Pro",
+  "shortName": "HALOT-ONE Pro",
+  "details": "Single vat · 2.5K mono LCD · 131 × 122 × 160 mm",
+  "plate": [
+    130.56,
+    122.4,
+    160
+  ],
+  "rank": 8,
+  "file": {
+    "format": "creality-cxdlp",
+    "extension": "cxdlp",
+    "cxdlp": {
+      "model": "CL-70",
+      "resolutionX": 2560,
+      "resolutionY": 2400,
+      "size": [
+        130.56,
+        122.4,
+        160
+      ],
+      "encoding": "columns",
+      "mirrorX": false,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.0,
+      "bottomExposure": 40,
+      "bottomLayers": 2,
+      "transitionLayers": 0,
+      "lightOff": 4,
+      "bottomLiftHeight": 6,
+      "bottomLiftSpeed": 60,
+      "liftHeight": 6,
+      "liftSpeed": 60,
+      "retractSpeed": 60
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "CHITUBOX default for this printer, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "creality-halot"
+  }
+}

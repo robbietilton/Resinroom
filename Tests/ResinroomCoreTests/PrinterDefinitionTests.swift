@@ -7,6 +7,8 @@ final class PrinterDefinitionTests: XCTestCase {
         let all = PrinterDefinition.all
         // By maker, newer and higher-end printers first.
         XCTAssertEqual(all.map(\.name), ["Anycubic Photon P1", "Anycubic Photon P1 Max", "Anycubic Photon Mono 4 Ultra",
+                                          "Creality HALOT-X1 Max", "Creality HALOT-X1", "Creality HALOT-X1 Neo", "Creality HALOT-Mage S",
+                                          "Creality HALOT-Mage Pro", "Creality HALOT-Mage", "Creality HALOT-ONE Plus", "Creality HALOT-ONE Pro",
                                           "Elegoo Saturn 4 Ultra 16K", "Elegoo Saturn 4 Ultra", "Elegoo Saturn 3 Ultra",
                                           "Elegoo Mars 5 Ultra", "Elegoo Mars 4 Ultra"])
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
@@ -16,7 +18,9 @@ final class PrinterDefinitionTests: XCTestCase {
             XCTAssertFalse(resins.isEmpty, definition.name)
             XCTAssertTrue(resins.allSatisfy { $0.printer == definition.name }, definition.name)
             XCTAssertEqual(profile.fileExtension, definition.file.extension)
-            XCTAssertNotEqual(definition.connection.kind == .none, definition.connection.discovery != nil, definition.name)
+            // Anycubic and Elegoo printers say what they are on the network; a HALOT doesn't, so its model is chosen.
+            let identifies = [.anycubicLAN, .elegooSDCP].contains(definition.connection.kind)
+            XCTAssertEqual(identifies, definition.connection.discovery != nil, definition.name)
         }
         XCTAssertEqual(PrinterDefinition.photonP1.plate, SIMD3(223, 126, 230))
         XCTAssertEqual(BuildPlate.size, PrinterDefinition.photonP1.plate)

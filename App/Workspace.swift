@@ -1156,9 +1156,10 @@ final class Workspace: ObservableObject {
                     Task { @MainActor [weak self] in if self?.generation == revision { self?.busyMessage = "Verifying print file…" } }
                     // Re-read what was written: every entry's CRC and every layer's pixel count must check out.
                     let written = try destination.map { try Data(contentsOf: $0) } ?? data
-                    if case .goo(let printer, _) = file.format {
-                        try GooWriter.verify(written, printer: printer)
-                    } else {
+                    switch file.format {
+                    case .goo(let printer, _): try GooWriter.verify(written, printer: printer)
+                    case .cxdlp(let printer, _): try CXDLPWriter.verify(written, printer: printer)
+                    case .pp1:
                         let pp1 = try PP1File(archive: ZipArchive(data: written))
                         for i in pp1.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try pp1.layer(i) }
                     }

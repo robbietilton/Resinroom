@@ -24,7 +24,7 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
 
     public struct File: Decodable, Sendable, Hashable {
         public enum Format: String, Decodable, Sendable {
-            case anycubicPP1 = "anycubic-pp1", elegooGoo = "elegoo-goo"
+            case anycubicPP1 = "anycubic-pp1", elegooGoo = "elegoo-goo", crealityCXDLP = "creality-cxdlp"
         }
         public let format: Format
         /// The print file's extension.
@@ -38,6 +38,20 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
         /// Elegoo: the header's fixed facts, and CHITUBOX's default exposure and motion for this printer.
         public let goo: GooWriter.Printer?
         public let defaults: GooWriter.Settings?
+        /// Creality: the header's fixed facts and image encoding, and CHITUBOX's default exposure and motion (`defaults`).
+        public let cxdlp: CXDLPWriter.Printer?
+        public let cxdlpDefaults: CXDLPWriter.Settings?
+
+        enum CodingKeys: String, CodingKey { case format, `extension`, template, layers, goo, defaults, cxdlp }
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            format = try c.decode(Format.self, forKey: .format); `extension` = try c.decode(String.self, forKey: .extension)
+            template = try c.decodeIfPresent([String].self, forKey: .template); layers = try c.decodeIfPresent(Layers.self, forKey: .layers)
+            goo = try c.decodeIfPresent(GooWriter.Printer.self, forKey: .goo); cxdlp = try c.decodeIfPresent(CXDLPWriter.Printer.self, forKey: .cxdlp)
+            // `defaults` holds the settings of whichever file the printer takes.
+            defaults = format == .elegooGoo ? try c.decodeIfPresent(GooWriter.Settings.self, forKey: .defaults) : nil
+            cxdlpDefaults = format == .crealityCXDLP ? try c.decodeIfPresent(CXDLPWriter.Settings.self, forKey: .defaults) : nil
+        }
     }
 
     public struct Resins: Decodable, Sendable, Hashable {
@@ -59,6 +73,8 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
             case anycubicLAN = "anycubic-lan"
             /// Elegoo's SDCP over WebSocket.
             case elegooSDCP = "elegoo-sdcp"
+            /// Creality HALOT: JSON over WebSocket on port 18188, with a password-derived token.
+            case crealityHalot = "creality-halot"
             /// No network: print files are exported.
             case none
         }
@@ -100,7 +116,8 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
         let definition = try decoder.decode(Self.self, from: Data(contentsOf: folder.appendingPathComponent("printer.json")))
         switch definition.file.format {
         case .anycubicPP1 where definition.file.template?.isEmpty != false,
-             .elegooGoo where definition.file.goo == nil || definition.file.defaults == nil:
+             .elegooGoo where definition.file.goo == nil || definition.file.defaults == nil,
+             .crealityCXDLP where definition.file.cxdlp == nil || definition.file.cxdlpDefaults == nil:
             throw ModelError.invalid("\(definition.name): its print file settings are incomplete.")
         default: return definition
         }

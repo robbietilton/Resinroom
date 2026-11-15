@@ -1,0 +1,50 @@
+{
+  "name": "Creality HALOT-X1 Max",
+  "shortName": "HALOT-X1 Max",
+  "details": "Single vat · 16K mono LCD · 302 × 162 × 350 mm",
+  "plate": [
+    302.4,
+    161.98,
+    350
+  ],
+  "rank": 1,
+  "file": {
+    "format": "creality-cxdlp",
+    "extension": "cxdlpv4",
+    "cxdlp": {
+      "model": "R012",
+      "resolutionX": 15120,
+      "resolutionY": 6230,
+      "size": [
+        302.4,
+        161.98,
+        350
+      ],
+      "encoding": "grey6",
+      "mirrorX": true,
+      "topRowIsBack": true,
+      "settingsTail": "0000a0400000f0420000404001000000"
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 1.4,
+      "bottomExposure": 40,
+      "bottomLayers": 5,
+      "transitionLayers": 0,
+      "lightOff": 3,
+      "bottomLiftHeight": 10,
+      "bottomLiftSpeed": 300,
+      "liftHeight": 10,
+      "liftSpeed": 300,
+      "retractSpeed": 300
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "CHITUBOX default for this printer, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "creality-halot"
+  }
+}

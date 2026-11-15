@@ -4,13 +4,13 @@ import Foundation
 /// that are copied into every print. Made from a `PrinterDefinition`; nothing here is user-specific.
 public struct PrinterProfile: Sendable {
     /// Which print file this printer takes.
-    public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings) }
+    public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings), cxdlp(CXDLPWriter.Printer, CXDLPWriter.Settings) }
     public let format: Format
     public let definition: PrinterDefinition
     /// The printer name resins are kept under (`MaterialProfile.printer`).
     public var printerKey: String { definition.name }
     public var fileExtension: String { definition.file.extension }
-    /// How this printer takes its layers: outlines (the Mono 4 Ultra) or pixels (the P1, P1 Max and Saturn).
+    /// How this printer takes its layers: outlines (the Mono 4 Ultra) or pixels (everything else).
     public var layerForm: MeshSlicer.LayerForm {
         if case .pp1 = format, definition.file.layers == .outlines { return .outlines }
         return .pixels
@@ -47,16 +47,36 @@ public struct PrinterProfile: Sendable {
             guard let printer = definition.file.goo, let settings = definition.file.defaults else {
                 throw ModelError.invalid("\(definition.name): its print file settings are incomplete.")
             }
-            self.init(definition: definition, goo: printer, settings: settings)
+            self.init(definition: definition, format: .goo(printer, settings), machine: printer.machine, thickness: settings.thickness,
+                      layerCount: settings.bottomLayers + settings.transitionLayers, exposure: settings.exposure(layer:),
+                      lift: (settings.liftDistance, settings.liftSpeed))
+        case .crealityCXDLP:
+            guard let printer = definition.file.cxdlp, let settings = definition.file.cxdlpDefaults else {
+                throw ModelError.invalid("\(definition.name): its print file settings are incomplete.")
+            }
+            self.init(definition: definition, format: .cxdlp(printer, settings), machine: printer.machine, thickness: settings.thickness,
+                      layerCount: settings.bottomLayers + settings.transitionLayers, exposure: settings.exposure(layer:),
+                      lift: (settings.liftHeight, settings.liftSpeed))
         }
     }
 
-    init(definition: PrinterDefinition, goo printer: GooWriter.Printer, settings: GooWriter.Settings) {
+    /// A printer whose defaults are a bottom-and-transition rule rather than a Workshop layer table.
+    init(definition: PrinterDefinition, format: Format, machine: PP1File.Machine, thickness: Double, layerCount: Int,
+         exposure: (Int) -> Double, lift: (height: Double, speed: Double)) {
         self.definition = definition
-        format = .goo(printer, settings); machine = printer.machine; activeResin = nil; entries = [:]
-        layers = (0...(settings.bottomLayers + settings.transitionLayers)).map {
-            PP1File.Layer(index: $0, height: Double($0) * settings.thickness, thickness: settings.thickness,
-                          exposure: settings.exposure(layer: $0), liftHeight: settings.liftDistance, liftSpeed: settings.liftSpeed)
+        self.format = format; self.machine = machine; activeResin = nil; entries = [:]
+        layers = (0...layerCount).map {
+            PP1File.Layer(index: $0, height: Double($0) * thickness, thickness: thickness,
+                          exposure: exposure($0), liftHeight: lift.height, liftSpeed: lift.speed)
+        }
+    }
+
+    /// The default number of transition layers, for printers whose files have them (Elegoo, Creality version 4).
+    public var transitionLayers: Int? {
+        switch format {
+        case .pp1: return nil
+        case .goo(_, let s): return s.transitionLayers
+        case .cxdlp(let p, let s): return p.version == 4 ? s.transitionLayers : nil
         }
     }
 
@@ -113,8 +133,14 @@ public struct PrinterProfile: Sendable {
             return try WorkshopProfiles.read(entry(definition.resins.file), version: definition.resins.source,
                                              printer: definition.name, suffix: definition.file.extension)
         case .rangeTable:
-            guard case .goo(_, let settings) = format else { throw ModelError.invalid("\(definition.name): a resin table needs Elegoo defaults.") }
-            return try ResinTable.read(definition.data(definition.resins.file), printer: definition.name, defaults: settings)
+            let bottomLayers: Int
+            switch format {
+            case .goo(_, let s): bottomLayers = s.bottomLayers
+            case .cxdlp(_, let s): bottomLayers = s.bottomLayers
+            case .pp1: throw ModelError.invalid("\(definition.name): a resin table needs the printer's defaults.")
+            }
+            return try ResinTable.read(definition.data(definition.resins.file), printer: definition.name,
+                                       bottomLayers: bottomLayers, transitionLayers: transitionLayers ?? 0)
         }
     }
 
@@ -132,6 +158,13 @@ public struct PrinterProfile: Sendable {
                 settings.transitionLayers = m.transitionLayers; settings.profileName = m.label
             }
             return try GooWriter.write(layers: job.layers, preview: job.preview, printer: printer, settings: settings)
+        case .cxdlp(let printer, var settings):
+            if let m = job.material {
+                settings.thickness = m.layerHeight; settings.exposure = m.exposure
+                settings.bottomExposure = m.bottomExposure; settings.bottomLayers = m.bottomLayers
+                settings.transitionLayers = printer.version == 4 ? m.transitionLayers : 0
+            }
+            return try CXDLPWriter.write(layers: job.layers, preview: job.preview, printer: printer, settings: settings)
         }
     }
 }

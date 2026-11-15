@@ -4,6 +4,7 @@ let lan = try String(contentsOfFile:"Sources/ResinroomCore/AnycubicLAN.swift",en
 let retryPolicy = try String(contentsOfFile:"Sources/ResinroomCore/ConnectionRetry.swift",encoding:.utf8)
 let device = try String(contentsOfFile:"Sources/ResinroomCore/PrinterDevice.swift",encoding:.utf8)
 let elegoo = try String(contentsOfFile:"Sources/ResinroomCore/ElegooSDCP.swift",encoding:.utf8)
+let halot = try String(contentsOfFile:"Sources/ResinroomCore/CrealityHalot.swift",encoding:.utf8)
 var link = try String(contentsOfFile:"App/PrinterLink.swift",encoding:.utf8)
 link = link.replacingOccurrences(of:"import ResinroomCore",with:"import Combine")
     .replacingOccurrences(of:"private(set) ",with:"").replacingOccurrences(of:"private ",with:"")
@@ -16,7 +17,9 @@ link = link.replacingOccurrences(of:"""
         elegooSent.append(command.rawValue); return
         guard let elegooSocket, let mainboardID else { return }
 """)
-link = link.replacingOccurrences(of:"    var mainboardID: String?",with:"    var mainboardID: String?\n    var elegooSent: [Int] = []")
+link = link.replacingOccurrences(of:"    var mainboardID: String?",with:"    var mainboardID: String?\n    var elegooSent: [Int] = []\n    var halotSent: [String] = []")
+// Capture HALOT frames too.
+link = link.replacingOccurrences(of:"func sendHalot(_ text: String) { halotSocket?.send(.string(text)) { _ in } }",with:"func sendHalot(_ text: String) { halotSent.append(CrealityHalot.message(text)?.command ?? \"?\") }")
 let checks = #"""
 MainActor.assumeIsolated {
     let retrying = PrinterLink()
@@ -121,6 +124,26 @@ MainActor.assumeIsolated {
         precondition(saturn.pendingControl == nil, "A refused request clears the pending control")
         saturn.setCameraEnabled(true); precondition(!saturn.cameraRequested && saturn.cameraError != nil)
         print("PASS: Elegoo status mapping, pause/stop requests and confirmation, refused request, no camera.")
+
+        // HALOT: a status poll drives the job; pause and resume are one command, confirmed by the next status.
+        let halot = PrinterLink(); halot.model = .halotX1; halot.password = "1234"; halot.halotToken = "t"
+        let busy = #"{"cmd":"GET_PRINT_STATUS","printStatus":"PRINT_PROCESSING","filename":"a.cxdlpv4","curSliceLayer":"5","sliceLayerCount":"50","printRemainTime":"600"}"#
+        halot.handleHalot(busy, revision: halot.generation)
+        precondition(halot.phase == .online && halot.job.isPrinting && halot.canPause)
+        halot.control(.pause); precondition(halot.halotSent == ["PRINT_PAUSE"] && halot.pendingControl == "pause")
+        halot.handleHalot(busy.replacingOccurrences(of:"PRINT_PROCESSING",with:"PRINT_PAUSE"), revision: halot.generation)
+        precondition(halot.job.isPaused && halot.pendingControl == nil && halot.canResume)
+        halot.control(.resume); precondition(halot.halotSent == ["PRINT_PAUSE","PRINT_PAUSE"])
+        halot.handleHalot(busy, revision: halot.generation); precondition(halot.pendingControl == nil)
+        halot.control(.stop); precondition(halot.halotSent.last == "PRINT_STOP")
+        halot.handleHalot(busy.replacingOccurrences(of:"PRINT_PROCESSING",with:"PRINT_STOP"), revision: halot.generation)
+        precondition(halot.pendingControl == nil && !halot.job.isPrinting)
+        halot.handleHalot(#"{"cmd":"GET_PRINT_STATUS","printStatus":"PRINT_GENERAL"}"#, revision: halot.generation)
+        precondition(halot.printFields.isEmpty && halot.job.state == "idle")
+        let locked = PrinterLink(); locked.model = .halotX1; locked.password = "abc"; locked.halotToken = "t"; locked.wantsConnection = false
+        locked.handleHalot(#"{"cmd":"GET_PRINT_STATUS","printStatus":"TOKEN_ERROR"}"#, revision: locked.generation)
+        precondition(locked.phase != .online, "A wrong password never counts as connected")
+        print("PASS: HALOT status mapping, one-command pause and resume, stop, idle, wrong password.")
     } catch { fatalError(error.localizedDescription) }
 }
 """#
@@ -129,17 +152,23 @@ defer { try? FileManager.default.removeItem(at:file) }
 let stub = """
 enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
 struct PrinterModel: Codable, Equatable {
-    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, none }
+    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, crealityHalot, none }
     var connection: Kind; var hasCamera = true; var hasLight = true
     struct Definition: Codable, Equatable { struct File: Codable, Equatable { var `extension` = "pp1" }; var file = File() }
     var definition = Definition()
     var canSend: Bool { connection == .anycubicLAN }
     static let fallback = PrinterModel(connection: .anycubicLAN), photonP1 = fallback
     static let saturn4Ultra16K = PrinterModel(connection: .elegooSDCP, hasCamera: false, hasLight: false)
+    static let halotX1 = PrinterModel(connection: .crealityHalot, hasCamera: false, hasLight: false)
+}
+enum ZipWriter { static func deflate(_ data: Data) -> Data? { nil } }
+extension Data {
+    mutating func be32(_ v: UInt32) { for s in [24, 16, 8, 0] { append(UInt8((v >> UInt32(s)) & 0xFF)) } }
+    mutating func le16(_ v: UInt16) { append(UInt8(v & 0xff)); append(UInt8(v >> 8)) }
 }
 enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
 
 """
-try (lan+device+retryPolicy+elegoo+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
+try (lan+device+retryPolicy+elegoo+halot+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

@@ -12,7 +12,7 @@ struct AddPrinterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var discovery = PrinterDiscovery()
 
-    enum Page: Equatable { case find, address, manual, name(Candidate) }
+    enum Page: Equatable { case find, address, manual, halotModel(host: String, source: String), name(Candidate) }
     struct Candidate: Equatable {
         let model: PrinterModel
         let host: String
@@ -23,6 +23,7 @@ struct AddPrinterSheet: View {
     @State private var page = Page.find
     @State private var waitedLong = false
     @State private var name = ""
+    @State private var password = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -32,6 +33,11 @@ struct AddPrinterSheet: View {
             case .manual: ManualPage(back: { page = .find }) { model in
                 store.add(model: model, name: model.defaultName, host: ""); dismiss()
             }
+            case .halotModel(let host, let source):
+                HalotModelPage(host: host, back: { page = .find }) { model in
+                    name = model.defaultName
+                    page = .name(Candidate(model: model, host: host, note: nil, source: source))
+                }
             case .name(let candidate): namePage(candidate)
             }
         }
@@ -53,7 +59,7 @@ struct AddPrinterSheet: View {
     /// Printers found, without ones already added (unless they're the model being connected) or of another model.
     private var found: [PrinterDiscovery.Found] {
         discovery.found.filter { printer in
-            if let connecting { return printer.model == connecting.model }
+            if let connecting { return printer.model == connecting.model || printer.halot && connecting.model.needsPassword }
             return true
         }
     }
@@ -123,7 +129,7 @@ struct AddPrinterSheet: View {
 
     private func foundCard(_ printer: PrinterDiscovery.Found) -> some View {
         let added = alreadyAdded(printer)
-        let usable = printer.model != nil && added == nil
+        let usable = printer.usable && added == nil
         let detail = [printer.host, added.map { "Already added as \($0.name)" } ?? printer.note].compactMap { $0 }.joined(separator: " · ")
         return Button {
             guard usable else { return }
@@ -164,7 +170,9 @@ struct AddPrinterSheet: View {
     }
 
     private func choose(_ printer: PrinterDiscovery.Found, source: String) {
-        guard let model = printer.model else { return }
+        // A HALOT doesn't say which model it is: the one being connected, or chosen next.
+        if printer.halot, connecting == nil { page = .halotModel(host: printer.host, source: source); return }
+        guard let model = printer.model ?? (printer.halot ? connecting?.model : nil) else { return }
         name = connecting?.name ?? model.defaultName
         page = .name(Candidate(model: model, host: printer.host, note: printer.note, source: source))
     }
@@ -172,14 +180,15 @@ struct AddPrinterSheet: View {
     // MARK: Name
 
     private func namePage(_ candidate: Candidate) -> some View {
-        NamePage(candidate: candidate, name: $name, connecting: connecting != nil, back: { page = .find }) {
+        NamePage(candidate: candidate, name: $name, password: $password, connecting: connecting != nil, back: { page = .find }) {
             let chosen = name.trimmingCharacters(in: .whitespaces)
+            let secret = candidate.model.needsPassword ? password : nil
             if var printer = connecting {
                 printer.host = candidate.host
                 if !chosen.isEmpty { printer.name = chosen }
-                store.update(printer); store.select(printer.id)
+                store.update(printer, password: secret); store.select(printer.id)
             } else {
-                store.add(model: candidate.model, name: chosen, host: candidate.host)
+                store.add(model: candidate.model, name: chosen, host: candidate.host, password: secret)
             }
             dismiss()
         }
@@ -192,10 +201,12 @@ struct AddPrinterSheet: View {
 private struct NamePage: View {
     let candidate: AddPrinterSheet.Candidate
     @Binding var name: String
+    @Binding var password: String
     let connecting: Bool
     let back: () -> Void
     let add: () -> Void
     @FocusState private var focused: Bool
+    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -207,8 +218,18 @@ private struct NamePage: View {
                 .textFieldStyle(.plain).interfaceFont(14)
                 .padding(.horizontal, 10).frame(height: 34)
                 .modifier(PanelInputSurface(focused: focused))
-                .focused($focused).onSubmit(add)
+                .focused($focused).onSubmit { if passwordOK { add() } }
             Text("Shown in the printer menu.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 6)
+            if candidate.model.needsPassword {
+                Text("Network password").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 14).padding(.bottom, 5)
+                SecureField("", text: $password)
+                    .textFieldStyle(.plain).interfaceFont(14)
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .modifier(PanelInputSurface(focused: passwordFocused))
+                    .focused($passwordFocused).onSubmit { if passwordOK { add() } }
+                Text("On the printer’s screen, in its network settings. Kept in this Mac’s Keychain.")
+                    .interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 6)
+            }
             PrinterCard(title: candidate.model.rawValue,
                         lines: [[candidate.host, candidate.note].compactMap { $0 }.joined(separator: " · "), candidate.model.details])
                 .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -229,9 +250,51 @@ private struct NamePage: View {
                 DialogActionButton(title: "Back", kind: .plain, action: back).keyboardShortcut(.cancelAction)
                 Spacer()
                 DialogActionButton(title: connecting ? "Connect" : "Add", kind: .primary, action: add).keyboardShortcut(.defaultAction)
+                    .disabled(!passwordOK)
             }
         }
         .onAppear { focused = true }
+    }
+
+    /// A HALOT's password is 1 to 8 characters.
+    private var passwordOK: Bool { !candidate.model.needsPassword || (1...8).contains(password.count) }
+}
+
+/// A HALOT found on the network doesn't say which model it is: pick it from Creality's.
+private struct HalotModelPage: View {
+    let host: String
+    let back: () -> Void
+    let next: (PrinterModel) -> Void
+    @State private var selection: PrinterModel?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageTitle("Which HALOT is it?", back: back)
+            Text("Found a Creality HALOT at \(host). Choose its model.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 3).padding(.bottom, 14)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(PrinterModel.allCases.filter(\.needsPassword)) { model in
+                        Button { selection = model } label: {
+                            HStack(spacing: 8) {
+                                Text(model.modelName).lineLimit(1)
+                                Spacer(minLength: 12)
+                                Text(model.summary).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).lineLimit(1)
+                            }
+                            .padding(.horizontal, 8).frame(height: 30).contentShape(Rectangle())
+                        }
+                        .buttonStyle(SurfaceButtonStyle(cornerRadius: 7, selected: selection == model, quietSelection: true))
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { next(model) })
+                    }
+                }
+            }
+            HStack {
+                DialogActionButton(title: "Back", kind: .plain, action: back).keyboardShortcut(.cancelAction)
+                Spacer()
+                DialogActionButton(title: "Next", kind: .primary) { if let selection { next(selection) } }
+                    .keyboardShortcut(.defaultAction).disabled(selection == nil)
+            }.padding(.top, 12)
+        }
     }
 }
 
@@ -269,9 +332,9 @@ private struct AddressPage: View {
                 Text("At this address").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 14).padding(.bottom, 6)
                 Button { choose(printer) } label: {
                     PrinterCard(title: printer.model?.rawValue ?? printer.name, lines: [[printer.host, printer.note].compactMap { $0 }.joined(separator: " · ")],
-                                chevron: printer.model != nil)
+                                chevron: printer.usable)
                 }
-                .buttonStyle(CardButtonStyle()).disabled(printer.model == nil)
+                .buttonStyle(CardButtonStyle()).disabled(!printer.usable)
             case .message(let text):
                 Text(text).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
             default:
@@ -307,7 +370,7 @@ private struct AddressPage: View {
             let printer = await PrinterDiscovery.lookUp(host: address)
             guard !Task.isCancelled else { return }
             guard let printer else { state = .message("No supported printer answered at that address. Check it’s on and the address is right."); return }
-            if let model, printer.model != model {
+            if let model, printer.model != model, !(printer.halot && model.needsPassword) {
                 state = .message("That’s \(printer.model?.rawValue ?? printer.name), not \(model.rawValue).")
             } else { state = .found(printer) }
         }

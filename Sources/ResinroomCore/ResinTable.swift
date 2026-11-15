@@ -18,16 +18,17 @@ public enum ResinTable {
         let resins: [Row]
     }
 
-    public static func read(_ data: Data, printer: String, defaults: GooWriter.Settings) throws -> [MaterialProfile] {
+    public static func read(_ data: Data, printer: String, bottomLayers: Int, transitionLayers: Int) throws -> [MaterialProfile] {
         let table = try JSONDecoder().decode(Table.self, from: data)
         return table.resins.map { row in
             let slug = (row.resin + " " + row.colours).lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }
             return MaterialProfile.custom(id: table.idPrefix + String(slug), name: row.resin, variant: row.colours,
                                           printer: printer, layerHeight: row.layerHeight,
                                           exposure: middle(row.exposure), bottomExposure: middle(row.bottomExposure),
-                                          bottomLayers: defaults.bottomLayers, transitionLayers: defaults.transitionLayers, base: nil,
+                                          bottomLayers: bottomLayers, transitionLayers: transitionLayers, base: nil,
                                           source: "\(table.maker) recommends \(dashed(row.bottomExposure)) s bottom, "
-                                              + "\(dashed(row.exposure)) s normal; Resinroom uses the middle.")
+                                              + "\(dashed(row.exposure)) s normal"
+                                              + (row.bottomExposure.contains("-") || row.exposure.contains("-") ? "; Resinroom uses the middle." : "."))
         }
     }
     private static func dashed(_ range: String) -> String { range.replacingOccurrences(of: "-", with: "–") }

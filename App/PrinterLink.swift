@@ -8,6 +8,8 @@ import ResinroomCore
 /// Photon P1: signed handshake, then MQTT over TLS (credentials live in memory for one connection); files go up over
 /// HTTP and start over MQTT.
 /// Elegoo Saturn: SDCP over a plain WebSocket, no credentials.
+/// Creality HALOT: JSON over a plain WebSocket, with a token from the printer's network password (from the Keychain,
+/// held only while connected); files go up over the same socket.
 @MainActor
 final class PrinterLink: ObservableObject {
     enum Phase: Equatable { case off, connecting, online, failed(String) }
@@ -15,6 +17,8 @@ final class PrinterLink: ObservableObject {
     /// Set by `PrinterStore` from the selected printer; not persisted here.
     var host = "" { didSet { if host != oldValue { notices = [] } } }
     var model: PrinterModel = .fallback
+    /// A HALOT's network password, set by `PrinterStore` from the Keychain. Never logged.
+    var password: String?
     @Published private(set) var phase: Phase = .off {
         didSet {
             guard phase != oldValue else { return }
@@ -64,7 +68,11 @@ final class PrinterLink: ObservableObject {
     }
     func refreshPrint() {
         guard phase == .online else { return }
-        if model.connection == .elegooSDCP { sendElegoo(.status) } else { _ = command(.query) }
+        switch model.connection {
+        case .elegooSDCP: sendElegoo(.status)
+        case .crealityHalot: sendHalotStatus()
+        default: _ = command(.query)
+        }
     }
     private func command(_ action: AnycubicLAN.DeviceAction) -> Bool {
         guard phase == .online, let credentials else { return false }
@@ -91,6 +99,12 @@ final class PrinterLink: ObservableObject {
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
             notice("\(action.rawValue.capitalized) requested")
             // A resin printer finishes the layer under way before it pauses or stops, so it gets longer to confirm.
+            controlTimeout(revision, after: 60); return
+        }
+        if model.connection == .crealityHalot {
+            // One command pauses and resumes; the status poll confirms it.
+            sendHalot(CrealityHalot.request(action == .stop ? .stop : .pause, token: halotToken))
+            notice("\(action.rawValue.capitalized) requested")
             controlTimeout(revision, after: 60); return
         }
         if job.isStarting || job.isPaused || job.compensationLayer != nil {
@@ -160,12 +174,13 @@ final class PrinterLink: ObservableObject {
     @Published private(set) var sending: Sending?
     private var sendTask: Task<Void, Never>?
     private var sendDone: ((String?) -> Void)?
-    /// Only the Photon P1 can be sent to so far, and only in LAN Mode (starting needs its local broker).
+    /// Printers that take prints over the network, once connected and not busy (an Anycubic needs LAN Mode on).
     var canSend: Bool { model.canSend && phase == .online && sending == nil && !job.isPrinting && !job.isPaused }
 
     /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
     func sendPrint(_ file: Data, name: String, preview: Data?, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
         if model.connection == .elegooSDCP { sendElegooPrint(file, name: name, preview: preview, done: done); return }
+        if model.connection == .crealityHalot { sendHalotPrint(file, name: name, preview: preview, done: done); return }
         let fileName = AnycubicLAN.printFileName(name, extension: model.definition.file.extension)
         if let preview { PrintPreviews.save(preview, for: fileName) }
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
@@ -272,6 +287,68 @@ final class PrinterLink: ObservableObject {
             }
         }
     }
+    /// A HALOT: announce the file, send it in 1 MiB parts (zlib-packed when the printer asks), each answered with how
+    /// much has arrived; the printer checks it, then it's started by name and the status poll confirms it printing.
+    private func sendHalotPrint(_ file: Data, name: String, preview: Data?, done: @escaping (String?) -> Void) {
+        let fileName = CrealityHalot.printFileName(name, extension: model.definition.file.extension)
+        if let preview { PrintPreviews.save(preview, for: fileName) }
+        guard canSend, halotSocket != nil else { done("The printer isn’t ready for a new print."); return }
+        sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done
+        halotInbox = []
+        sendTask = Task {
+            var announced = false
+            do {
+                sendHalot(CrealityHalot.startFile(fileName, file: file)); announced = true
+                let answer = try await halotReply(["START_FILE"], timeout: 30)
+                if answer.errorCode == 1 {
+                    announced = false
+                    finishSending(failure: "The printer is still receiving another file. Restart it, then try again."); return
+                }
+                guard answer.errorCode == 0 else { finishSending(failure: "The printer refused the file (code \(answer.errorCode))."); return }
+                let compress = ["true", "1"].contains(answer["compress"] ?? "")
+                var offset = 0, check: CrealityHalot.Message?
+                while offset < file.count, check == nil {
+                    let end = min(file.count, offset + CrealityHalot.uploadChunk)
+                    guard let socket = halotSocket else { throw ModelError.invalid("The printer disconnected.") }
+                    try await socket.send(.data(CrealityHalot.uploadPart(file.subdata(in: offset..<end), compress: compress)))
+                    let reply = try await halotReply(["START_DATA", "CHECK_DATA"], timeout: 60)
+                    if reply.command == "CHECK_DATA" { check = reply; break }
+                    guard reply.errorCode == 0 else { throw ModelError.invalid("The printer stopped the upload (code \(reply.errorCode)).") }
+                    offset = end; sending?.sent = Int64(offset)
+                }
+                sending?.sent = Int64(file.count)
+                let checked: CrealityHalot.Message
+                if let check { checked = check } else { checked = try await halotReply(["CHECK_DATA"], timeout: 120) }
+                announced = false
+                // Accepted is 1 on the HALOT-R6, 0 on the Mage Pro.
+                guard ["0", "1"].contains(checked["checkstate"] ?? "") else {
+                    finishSending(failure: "The printer rejected the file (check \(checked["checkstate"] ?? "?"))."); return
+                }
+                guard phase == .online else { finishSending(failure: "The printer disconnected before the print could start. The file is on the printer."); return }
+                sending?.started = true
+                sendHalot(CrealityHalot.request(.start, token: halotToken, fields: ["filename": fileName]))
+                try await Task.sleep(for: .seconds(120))
+                finishSending(failure: "The printer didn’t confirm the print started. Check its screen.")
+            } catch {
+                // A half-sent file stays tied to this connection and blocks the next upload until it's cancelled.
+                if announced { sendHalot(CrealityHalot.cancelFile(fileName, file: file)) }
+                if error is CancellationError { return }
+                finishSending(failure: "Sending failed. " + Self.explain(error))
+            }
+        }
+    }
+
+    /// Waits for the HALOT's next answer of one of these kinds during an upload.
+    private func halotReply(_ commands: [String], timeout: Double) async throws -> CrealityHalot.Message {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            if let i = halotInbox.firstIndex(where: { commands.contains($0.command ?? "") }) { return halotInbox.remove(at: i) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw ModelError.invalid("The printer stopped answering.")
+    }
+
     /// The Saturn's last file list and its answer to a start, while sending.
     private var elegooFiles: [String]?, elegooStartAck: Int?
 
@@ -298,6 +375,11 @@ final class PrinterLink: ObservableObject {
     private var elegooSession: URLSession?
     private var elegooSocket: URLSessionWebSocketTask?
     private var mainboardID: String?
+    private var halotSession: URLSession?
+    private var halotSocket: URLSessionWebSocketTask?
+    /// The token form the printer accepted (see `CrealityHalot.token`), and answers to upload commands.
+    private var halotExtended = true, halotTriedBoth = false, halotToken: String?
+    private var halotInbox: [CrealityHalot.Message] = []
     private var timer: Timer?
     private var retryPolicy = ConnectionRetry()
     private var connectionDeadline: DispatchWorkItem?
@@ -359,6 +441,7 @@ final class PrinterLink: ObservableObject {
         }
         connectionDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline:.now()+ConnectionRetry.attemptTimeout,execute:deadline)
+        if model.connection == .crealityHalot { openHalot(host: host, revision: revision); return }
         if model.connection == .elegooSDCP {
             handshake = Task {
                 do {
@@ -396,6 +479,8 @@ final class PrinterLink: ObservableObject {
         if let connection { connection.send(content: MQTT.disconnect, completion: .idempotent); connection.cancel() }
         elegooSocket?.cancel(with: .goingAway, reason: nil); elegooSocket = nil
         elegooSession?.invalidateAndCancel(); elegooSession = nil; mainboardID = nil
+        halotSocket?.cancel(with: .goingAway, reason: nil); halotSocket = nil
+        halotSession?.invalidateAndCancel(); halotSession = nil; halotToken = nil; halotInbox = []
         connection = nil; credentials = nil; parser = MQTT.Parser()
         workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil; lightOn = nil; preprintChecks = [:]
         cameraRequested = false; cameraURL = nil; cameraError = nil; cameraRevision = UUID()
@@ -722,6 +807,87 @@ final class PrinterLink: ObservableObject {
                 notice("Printer refused the request (code \(ack)).", warning: true)
             }
         case .other: break
+        }
+    }
+
+    // MARK: Creality HALOT
+
+    private func openHalot(host: String, revision: UUID) {
+        guard let password, !password.isEmpty else {
+            fail("Enter the printer’s network password: Settings → Printers → Edit.", revision: revision); return
+        }
+        guard let url = URL(string: "ws://\(host):\(CrealityHalot.port)") else { fail("Enter the printer’s IPv4 address.", revision: revision); return }
+        halotExtended = true; halotTriedBoth = false
+        do { halotToken = try CrealityHalot.token(password: password, extended: halotExtended) }
+        catch { fail(Self.explain(error), revision: revision); return }
+        let session = URLSession(configuration: .ephemeral)
+        let socket = session.webSocketTask(with: url)
+        socket.maximumMessageSize = 1 << 20
+        halotSession = session; halotSocket = socket
+        socket.resume()
+        receiveHalot(revision: revision)
+        sendHalot(CrealityHalot.request(.version))
+    }
+
+    private func sendHalot(_ text: String) { halotSocket?.send(.string(text)) { _ in } }
+    private func sendHalotStatus() { if let halotToken { sendHalot(CrealityHalot.request(.status, token: halotToken)) } }
+
+    private func receiveHalot(revision: UUID) {
+        halotSocket?.receive { [weak self] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == revision else { return }
+                    switch result {
+                    case .failure(let error): self.fail(Self.explain(error), revision: revision)
+                    case .success(let message):
+                        if case .string(let text) = message { self.handleHalot(text, revision: revision) }
+                        self.receiveHalot(revision: revision)
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleHalot(_ text: String, revision: UUID) {
+        guard let message = CrealityHalot.message(text) else { return }
+        lastUpdate = Date()
+        if message.command == nil, message.version != nil { sendHalotStatus(); return } // Answer to VERSION_CHECK.
+        guard let command = message.command else { return }
+        if command != CrealityHalot.Command.status.rawValue {
+            if sending != nil { halotInbox.append(message); if halotInbox.count > 50 { halotInbox.removeFirst() } }
+            return
+        }
+        if message.tokenRejected {
+            // Two forms of token exist for passwords over 4 characters; the printer accepts one.
+            if !halotTriedBoth, (password?.count ?? 0) > 4, let password {
+                halotTriedBoth = true; halotExtended.toggle()
+                halotToken = try? CrealityHalot.token(password: password, extended: halotExtended)
+                sendHalotStatus(); return
+            }
+            fail("The printer didn’t accept its password. Check the network password on its screen, then edit the printer.", revision: revision)
+            return
+        }
+        if phase != .online {
+            connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
+            phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == revision else { return }
+                    if let last = self.lastUpdate, Date().timeIntervalSince(last) > 45 { self.fail("Printer stopped responding.", revision: revision); return }
+                    self.sendHalotStatus()
+                }
+            }
+        }
+        let fields = message.printFields
+        let oldState = job.state
+        workState = fields["state"]
+        printFields = fields["state"] == "idle" ? [:] : fields; printUpdated = Date()
+        if oldState != job.state, job.name != nil { notice("Print status: \(job.state.capitalized)") }
+        if let sending, sending.started, job.isPrinting, job.name == nil || job.name == sending.name { finishSending(failure: nil) }
+        if let pendingControl,
+           (pendingControl == "pause" && job.isPaused) || (pendingControl == "resume" && job.isPrinting)
+            || (pendingControl == "stop" && !job.isPrinting && !job.isPaused) {
+            self.pendingControl = nil; controlRevision = UUID(); notice("Printer confirmed \(pendingControl)")
         }
     }
 }

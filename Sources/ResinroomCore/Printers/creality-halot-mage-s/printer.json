@@ -1,0 +1,49 @@
+{
+  "name": "Creality HALOT-Mage S",
+  "shortName": "HALOT-Mage S",
+  "details": "Single vat · 14K mono LCD · 223 × 126 × 230 mm",
+  "plate": [
+    223,
+    126,
+    230
+  ],
+  "rank": 4,
+  "file": {
+    "format": "creality-cxdlp",
+    "extension": "cxdlpv4",
+    "cxdlp": {
+      "model": "R006",
+      "resolutionX": 13320,
+      "resolutionY": 5120,
+      "size": [
+        223,
+        126,
+        230
+      ],
+      "encoding": "runs",
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.8,
+      "bottomExposure": 30,
+      "bottomLayers": 4,
+      "transitionLayers": 0,
+      "lightOff": 6,
+      "bottomLiftHeight": 6,
+      "bottomLiftSpeed": 60,
+      "liftHeight": 8,
+      "liftSpeed": 300,
+      "retractSpeed": 60
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "CHITUBOX default for this printer, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "creality-halot"
+  }
+}

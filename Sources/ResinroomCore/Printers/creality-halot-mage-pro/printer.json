@@ -1,0 +1,49 @@
+{
+  "name": "Creality HALOT-Mage Pro",
+  "shortName": "HALOT-Mage Pro",
+  "details": "Single vat · 8K mono LCD · 228 × 128 × 230 mm",
+  "plate": [
+    228.096,
+    128.304,
+    230
+  ],
+  "rank": 5,
+  "file": {
+    "format": "creality-cxdlp",
+    "extension": "cxdlpv4",
+    "cxdlp": {
+      "model": "CL-103",
+      "resolutionX": 7680,
+      "resolutionY": 4320,
+      "size": [
+        228.096,
+        128.304,
+        230
+      ],
+      "encoding": "runs",
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 1.6,
+      "bottomExposure": 30,
+      "bottomLayers": 4,
+      "transitionLayers": 0,
+      "lightOff": 6,
+      "bottomLiftHeight": 6,
+      "bottomLiftSpeed": 60,
+      "liftHeight": 8,
+      "liftSpeed": 300,
+      "retractSpeed": 60
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "CHITUBOX default for this printer, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "creality-halot"
+  }
+}

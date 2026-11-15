@@ -2854,12 +2854,16 @@ private struct EditPrinterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var host = ""
+    @State private var password = ""
     @State private var confirmRemove = false
     @StateObject private var discovery = PrinterDiscovery()
 
     private var model: PrinterModel { editing.model }
+    private var passwordOK: Bool { !model.needsPassword || password.count <= 8 }
     /// Found printers of this model at another address.
-    private var nearby: [PrinterDiscovery.Found] { discovery.found.filter { $0.model == model && $0.host != host } }
+    private var nearby: [PrinterDiscovery.Found] {
+        discovery.found.filter { ($0.model == model || $0.halot && model.needsPassword) && $0.host != host }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -2879,6 +2883,10 @@ private struct EditPrinterSheet: View {
             }
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
             TextField("IP address (optional), e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
+            if model.needsPassword {
+                SecureField("Network password, from the printer’s screen", text: $password).textFieldStyle(.roundedBorder).onSubmit(commit)
+                if !passwordOK { Text("The printer’s password has at most 8 characters.").font(.caption).foregroundStyle(.orange) }
+            }
             if let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
             else if host.trimmingCharacters(in: .whitespaces).isEmpty {
                 Text("Without an IP address you can still export print files for it. Add the address later to connect.")
@@ -2901,19 +2909,22 @@ private struct EditPrinterSheet: View {
                         Button("Remove", role: .destructive) { store.remove(editing.id); dismiss() }
                     } message: { Text("Resinroom forgets this printer. Nothing on the printer changes.") }
                 DialogActionButton(title: "Save", kind: .primary, action: commit).keyboardShortcut(.defaultAction)
-                    .disabled(PrinterStore.validate(host: host) != nil)
+                    .disabled(PrinterStore.validate(host: host) != nil || !passwordOK)
             }
         }
         .padding(28).frame(width: 460)
-        .onAppear { name = editing.name; host = editing.host; discovery.start() }
+        .onAppear {
+            name = editing.name; host = editing.host; discovery.start()
+            if model.needsPassword { password = PrinterPasswords.get(editing.id) ?? "" }
+        }
         .onDisappear { discovery.stop() }
     }
 
     private func commit() {
-        guard PrinterStore.validate(host: host) == nil else { return }
+        guard PrinterStore.validate(host: host) == nil, passwordOK else { return }
         var printer = editing
         printer.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? model.defaultName : name
-        printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer)
+        printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer, password: model.needsPassword ? password : nil)
         dismiss()
     }
 }

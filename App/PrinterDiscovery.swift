@@ -4,8 +4,9 @@ import os
 import ResinroomCore
 
 /// Finds printers on the local network so nobody has to type an IP.
-/// Elegoo printers answer a UDP broadcast. The Photon P1 has no broadcast, so each address on this Mac's
-/// network gets one quick `GET /info` on the P1's port; only that answer is read (its token is never kept).
+/// Elegoo printers answer a UDP broadcast. Anycubic and Creality HALOT printers have none, so each address on this
+/// Mac's network gets one quick `GET /info` on Anycubic's port (only that answer is read; its token is never kept) and
+/// one `VERSION_CHECK` on the HALOT's WebSocket. A HALOT doesn't say which model it is, so that's chosen next.
 @MainActor
 final class PrinterDiscovery: ObservableObject {
     struct Found: Identifiable, Equatable {
@@ -16,6 +17,9 @@ final class PrinterDiscovery: ObservableObject {
         let name: String
         /// Something to do on the printer first, or why it can't be used.
         let note: String?
+        /// A Creality HALOT: its model is chosen when it's added.
+        var halot = false
+        var usable: Bool { model != nil || halot }
     }
 
     @Published private(set) var found: [Found] = []
@@ -32,9 +36,11 @@ final class PrinterDiscovery: ObservableObject {
         if !keeping { found = [] }
         scan = Task {
             async let elegoo = Task.detached { Self.elegooQuery(to: Self.broadcastAddresses(), wait: 2) }.value
+            async let halots: Void = Self.findHalots { [weak self] printer in Task { @MainActor in self?.add([printer]) } }
             // Each P1 shows up as soon as it answers; a sweep of a large home network takes several seconds.
             let sweep = await Self.findP1s { [weak self] printer in Task { @MainActor in self?.add([printer]) } }
             let elegoos = await elegoo
+            await halots
             guard !Task.isCancelled else { return }
             add(elegoos.map(Self.describe))
             blocked = found.isEmpty && sweep.blocked
@@ -46,13 +52,14 @@ final class PrinterDiscovery: ObservableObject {
 
     private func add(_ printers: [Found]) {
         let merged = found.filter { old in !printers.contains { $0.host == old.host } } + printers
-        found = merged.sorted { ($0.model == nil ? 1 : 0, $0.name, $0.host) < ($1.model == nil ? 1 : 0, $1.name, $1.host) }
+        found = merged.sorted { ($0.usable ? 0 : 1, $0.name, $0.host) < ($1.usable ? 0 : 1, $1.name, $1.host) }
     }
 
     /// Asks one address what printer is there, for "Connect by IP address": an Anycubic answers its `/info`, an Elegoo
-    /// the SDCP discovery message. Nil if nothing supported answers.
+    /// the SDCP discovery message, a HALOT `VERSION_CHECK`. Nil if nothing supported answers.
     nonisolated static func lookUp(host: String) async -> Found? {
         async let elegoo = Task.detached { elegooQuery(to: [host], wait: 2.5) }.value
+        async let halot = askHalot(host: host, wait: 2.5)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 2.5; configuration.urlCache = nil
         let session = URLSession(configuration: configuration)
@@ -64,10 +71,64 @@ final class PrinterDiscovery: ObservableObject {
             return Found(host: host, model: model, name: name,
                          note: model == nil ? "Not supported yet" : info.isLANMode ? nil : "Turn on LAN Mode on the printer to connect")
         }
+        if await halot { return halotFound(host) }
         let replies = await elegoo
         guard let printer = replies.first(where: { $0.host == host }) ?? replies.first else { return nil }
         let found = describe(printer)
         return Found(host: host, model: found.model, name: found.name, note: found.note)
+    }
+
+    // MARK: Creality HALOT
+
+    nonisolated static func halotFound(_ host: String) -> Found {
+        Found(host: host, model: nil, name: "Creality HALOT", note: "Choose its model next", halot: true)
+    }
+
+    /// Whether a HALOT answers `VERSION_CHECK` on its WebSocket within `wait` seconds.
+    nonisolated static func askHalot(host: String, wait: Double, session: URLSession? = nil) async -> Bool {
+        guard let url = URL(string: "ws://\(host):\(CrealityHalot.port)") else { return false }
+        let own = session == nil ? URLSession(configuration: .ephemeral) : nil
+        defer { own?.invalidateAndCancel() }
+        let socket = (session ?? own!).webSocketTask(with: url)
+        socket.resume()
+        return await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                do {
+                    try await socket.send(.string(CrealityHalot.request(.version)))
+                    for _ in 0..<3 {
+                        guard case .string(let text) = try await socket.receive() else { continue }
+                        if CrealityHalot.message(text)?.version != nil { return true }
+                    }
+                } catch {}
+                return false
+            }
+            group.addTask { try? await Task.sleep(for: .seconds(wait)); return false }
+            let answered = await group.next() ?? false
+            socket.cancel(with: .goingAway, reason: nil) // Ends the receive still waiting.
+            group.cancelAll()
+            return answered
+        }
+    }
+
+    /// Asks every address on this Mac's network for a HALOT, reporting each as it answers.
+    private static func findHalots(_ report: @escaping @Sendable (Found) -> Void) async {
+        let hosts = localHosts()
+        guard !hosts.isEmpty else { return }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        await withTaskGroup(of: String?.self) { group in
+            var next = 0
+            func add() {
+                guard next < hosts.count else { return }
+                let host = hosts[next]; next += 1
+                group.addTask { await askHalot(host: host, wait: 1.5, session: session) ? host : nil }
+            }
+            for _ in 0..<64 { add() } // At most 64 at once.
+            for await host in group {
+                if let host { report(halotFound(host)) }
+                add()
+            }
+        }
     }
 
     // MARK: Elegoo

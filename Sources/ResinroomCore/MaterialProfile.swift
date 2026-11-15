@@ -17,7 +17,7 @@ public struct MaterialProfile: Codable, Sendable, Identifiable, Equatable {
     public let originalPreset: Data
     /// The printer this resin's settings are for (`PrinterDefinition.name`).
     public let printer: String
-    /// Layers after the bottom ones that step evenly down to the normal exposure (Elegoo .goo only).
+    /// Layers after the bottom ones that step evenly down to the normal exposure (Elegoo .goo and Creality .cxdlpv4 only).
     public let transitionLayers: Int
     /// A custom P1 resin: the factory preset it started from, whose motion settings and file entry it reuses.
     public let baseID: String?
