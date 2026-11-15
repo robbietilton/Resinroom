@@ -19,7 +19,7 @@ final class PrinterDefinitionTests: XCTestCase {
         XCTAssertEqual(BuildPlate.size, PrinterDefinition.all[0].plate)
     }
 
-    /// The P1 Max: its own screen and resins from Photon Workshop 4.2.1, .pp1m files that read back at its resolution.
+    /// The P1 Max: its own screen and resins from a Photon Workshop 4.2.1 .pp1m export, files that read back at its resolution.
     func testPhotonP1MaxWritesItsOwnFiles() throws {
         let definition = try XCTUnwrap(PrinterDefinition.named("Anycubic Photon P1 Max"))
         XCTAssertEqual(definition.plate, SIMD3(285.5, 214, 300))
@@ -33,6 +33,8 @@ final class PrinterDefinitionTests: XCTestCase {
         XCTAssertNotNil(resins.first { $0.id == max.activeResin })
         let library = try XCTUnwrap(try JSONSerialization.jsonObject(with: max.entry("anycubic_photon_resins.pwsp")) as? [String: Any])
         XCTAssertEqual(((library["machine_extern"] as? [String: Any])?["user_resins"] as? [Any])?.count, 0)
+        // As a Workshop export carries it (version 3), not the older copy in Workshop's own folder.
+        XCTAssertEqual((library["machine_extern"] as? [String: Any])?["version"] as? String, "3")
         // A P1 resin isn't offered for it, and its files are its own.
         XCTAssertFalse(resins.contains { $0.printer == "Anycubic Photon P1" })
         let job = CalibrationPattern.job(raster: PlateRaster(machine: max.machine), thickness: 0.05)
