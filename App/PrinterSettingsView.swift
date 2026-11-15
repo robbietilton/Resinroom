@@ -9,6 +9,8 @@ struct PrinterSettingsView: View {
     @State private var confirmingRemoval = false
     /// The printer being dragged by its handle, to reorder the list.
     @State private var dragging: UUID?
+    /// The card under the pointer: its drag dots brighten.
+    @State private var hoveredCard: UUID?
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
@@ -53,12 +55,6 @@ struct PrinterSettingsView: View {
     private func printerRow(_ config: PrinterConfig) -> some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(alignment:.top,spacing:12) {
-                // Drag here to reorder.
-                Image(systemName:"line.3.horizontal").interfaceFont(12).foregroundStyle(.tertiary)
-                    .frame(width:16,height:28).contentShape(Rectangle())
-                    .onDrag { dragging = config.id; return NSItemProvider(object: config.id.uuidString as NSString) }
-                    .help("Drag to reorder")
-                    .onHover { inside in if inside { NSCursor.openHand.push() } else { NSCursor.pop() } }
                 ResinPrinterIcon(size: 28).foregroundStyle(.secondary)
                 VStack(alignment:.leading,spacing:5) {
                     HStack(spacing:8) {
@@ -101,7 +97,20 @@ struct PrinterSettingsView: View {
                 Button("Edit…") { sheet = .edit(config) }
                 Button("Remove…") { removing = config; confirmingRemoval = true }
             }.interfaceFont(12)
-        }.padding(16).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+        }.padding(16).padding(.leading, 4).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+            // Drag the dots on the left edge to reorder: faint until the pointer is over the card.
+            .overlay(alignment: .leading) {
+                VStack(spacing: 3) {
+                    ForEach(0..<4, id: \.self) { _ in Circle().frame(width: 3, height: 3) }
+                }
+                .foregroundStyle(AppTheme.secondaryLabel.opacity(hoveredCard == config.id ? 0.9 : 0.3))
+                .frame(width: 16).frame(maxHeight: .infinity).contentShape(Rectangle())
+                .onDrag { dragging = config.id; return NSItemProvider(object: config.id.uuidString as NSString) }
+                .onHover { inside in if inside { NSCursor.openHand.push() } else { NSCursor.pop() } }
+                .help("Drag to reorder")
+                .accessibilityLabel("Reorder \(config.name)")
+            }
+            .onHover { inside in if inside { hoveredCard = config.id } else if hoveredCard == config.id { hoveredCard = nil } }
     }
 }
 
