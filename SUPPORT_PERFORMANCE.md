@@ -43,3 +43,37 @@ RESINROOM_SUPPORT_BENCHMARK=1 RESINROOM_SUPPORT_MODEL=/absolute/path/to/model.ob
 ```
 
 Without the benchmark environment variable, the timing test skips. Personal OBJ files are not included in the repository. Benchmark output includes each sample and geometry/diagnostic counts. Geometry tests cover solid union, thin-neighborhood response, smooth spacing, independent lattice height/angle, and crowded anchor preservation; existing support/edits/coverage tests remain in place.
+
+## Branching scaffold regularity — 2026-11-14
+
+Baseline `4653655`; local `case-test1.obj`, rotation [0,-20,0], dropped/centered, Light / Branched / 0.05 mm. Three fresh object identities in an optimized build; import and post-run invariant checks excluded. This is a different pose/preset from the older measurements above. External model is not committed.
+
+| Measure | Before | After |
+|---|---:|---:|
+| Median complete generation | 482.94 ms | 502.38 ms |
+| Samples | 501.61 / 482.94 / 477.00 ms | 518.25 / 502.38 / 486.55 ms |
+| Contacts | 576 | 576 |
+| Shared trunks | 88 | 74 |
+| Independent pillars | 53 | 91 |
+| Shared trunk diameters | 1.2–2.1 mm (10 sizes) | 2.1 mm (one size) |
+| Branch rods | 984 | 981 |
+| Scaffold braces | 879 | 424 |
+| Braces not parallel to a grid row/column in XY | 582 | 139 |
+| Approximate support + raft resin | 23.99 mL | 26.10 mL |
+| Reported unresolved starts / surface regions | 0 / 0 | 0 / 0 |
+
+The 4% timing change is about 19 ms on this case. Uniform trunks retain the previous maximum shaft radius, including late-attached contacts; this costs roughly 9% more resin. No contact thinning. Independent low/blocked/manual/start supports retain their original dimensions and positions. This is a more regular scaffold, not a claim of fewer total pillars or a calibrated strength improvement.
+
+Branching no longer runs Classic crowded sharing afterward, which previously added thin off-grid trunks and could extend existing trunks into their branch fans. Grid pairs keep crossed braces; exceptional off-grid connections use single ties. Shared 10 mm vertical storeys (whole multiples for longer ties) eliminate tiny dense ladders while retaining brace inclinations of at least 45 degrees above horizontal. Brace clearance now uses the final brace radius during generation and reinforcement, rather than thickening rods after checking them. Classic and Lattice brace spacing is unchanged.
+
+Regression coverage includes mixed grid spacing, translation, sloped plate contact/anchor preservation, final uniform/grid trunks, actual-radius model clearance, and existing branch deletion/mesh tests. No physical prints or app screenshot inspection performed. PreForm screenshots are a visual reference, not evidence of exact internal dimensions or equivalent print reliability.
+
+Reproduce the optional external-model measurement:
+
+```sh
+RESINROOM_BRANCH_MODEL=/absolute/path/to/case-test1.obj \
+  swift test -c release --scratch-path /tmp/Resinroom-tests \
+  --filter BranchingScaffoldTests
+```
+
+Set `RESINROOM_BRANCH_DUMP=/tmp/branches.json` to export scaffold coordinates for offline inspection. The test asserts retained contacts/anchors, grid and diameter consistency, actual brace clearance, and zero reported starts/surface gaps on the reference case.

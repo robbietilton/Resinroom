@@ -10,7 +10,7 @@ import simd
 /// starts, placed supports and tips too low to fork keep a straight pillar of their own.
 ///
 /// Every number here is a starting guess, to be tuned by test prints, not a target: pillar spacing, tips per pillar and
-/// per branch, how far branches lean, how thick a pillar gets for what it carries.
+/// per branch, how far branches lean, and the shared pillar diameter.
 enum SupportBranches {
     /// A tip that can't be on a tree of its own grid spot leans onto a pillar at most this far away (mm).
     static let leanReach = 15.0
@@ -27,11 +27,12 @@ enum SupportBranches {
     static let branchLean = 45.0 * .pi / 180
     /// A tip needs this much height above the pad (mm) to fork; lower ones keep their own pillar.
     static let minimumHeight = 6.0
-    /// A pillar's radius grows with the tips it carries, up to this many times the settings' pillar radius.
+    /// Shared shafts use one conservative diameter, including tips attached later by lean().
+    /// Keep the previous full-tree size rather than thinning loaded trunks for appearance.
     static let fullTreeScale = 1.75
 
-    static func trunkRadius(tips: Int, settings s: SLASupports.Settings) -> Double {
-        s.pillarRadius * (1 + (fullTreeScale - 1) * min(1, Double(max(0, tips - 1)) / 9))
+    static func trunkRadius(settings s: SLASupports.Settings) -> Double {
+        s.pillarRadius * fullTreeScale
     }
 
     /// Tree pillars stand on even square grids anchored to the parts, never anywhere else, so the bracing between them
@@ -229,15 +230,15 @@ enum SupportBranches {
     static func tree(_ group: [Int], _ pillars: [SLASupports.Pillar], axis spot: SIMD2<Double>, minimum: Int = 2, fixed: [SLASupports.Pillar] = [],
                      settings s: SLASupports.Settings, world: SupportGeometry) -> Tree? {
         let lift = s.padThickness + s.elevation
-        var members = group, fixed = fixed
+        var members = group.sorted(), fixed = fixed
         for _ in 0..<3 {
             guard members.count >= max(1, minimum) else { return nil }
             let feet = Dictionary(uniqueKeysWithValues: members.map { ($0, foot(pillars[$0], settings: s)) })
-            let radius = trunkRadius(tips: members.count, settings: s), branchRadius = s.pillarRadius
+            let radius = trunkRadius(settings: s), branchRadius = s.pillarRadius
             let axis = spot
             // Tips grouped by the direction they lie in from the pillar, a branch for each few.
             func direction(_ i: Int) -> Double { atan2(feet[i]!.y - axis.y, feet[i]!.x - axis.x) }
-            let order = members.sorted { direction($0) < direction($1) }
+            let order = members.sorted { direction($0) == direction($1) ? $0 < $1 : direction($0) < direction($1) }
             let count = max(1, Int((Double(order.count) / Double(tipsPerBranch)).rounded(.up)))
             // A pillar with a few tips, or a branch with one or two, splits straight to them (a clean Y): twigs only
             // where a branch carries three or more.
@@ -318,13 +319,16 @@ enum SupportBranches {
 
     /// Tree pillars are braced to their neighbours along their grid row and column; one with none to its two or three
     /// nearest tree pillars, each in a clearly different direction (the nearest few can all lie one way). Braces are crossed: two zig-zags, one starting from each pillar, make a
-    /// column of X's, and neighbouring pairs line up into a braced frame. A pillar of its own is tied by one zig-zag to
-    /// the nearest tree pillar, or where there is none, to its neighbour on each side. Braces rise as far as they run.
+    /// column of X's on shared storeys. Off-grid exceptions get single ties instead of a second diagonal mesh. A pillar of its own is tied by one zig-zag to
+    /// the nearest tree pillar, or where there is none, to its neighbour on each side. Brace rises are whole scaffold storeys and always at least their horizontal run.
     static let braceReach = 16.0
     static let bracedNeighbours = 3
     static let neighbourSeparation = 60.0 * .pi / 180
     static func braces(_ shafts: [SLASupports.Pillar], settings s: SLASupports.Settings, lift: Double, world: SupportGeometry) -> [SLASupports.Brace] {
         // A tree pillar has no tip at its top to keep clear of (its branches start there), so bracing goes on up it.
+        let braceSettings: SLASupports.Settings = {
+            var result = s; result.braceRadius = max(s.braceRadius, s.pillarRadius * braceScale); return result
+        }()
         let standing = shafts.filter { !$0.onPart }.map { p in var p = p; if p.isTrunk { p.top += s.tipLength }; return p }
         let trunks = standing.indices.filter { standing[$0].isTrunk }
         func distance(_ i: Int, _ j: Int) -> Double { hypot(standing[i].x - standing[j].x, standing[i].y - standing[j].y) }
@@ -335,7 +339,7 @@ enum SupportBranches {
         var crossed = Set<SIMD2<Int>>(), single = Set<SIMD2<Int>>()
         // Along its row and its column, each way, the nearest tree pillar (within a coarse grid step). Every pillar is
         // on the finest grid and every pair starts at the same height, so all their X's fall on one diagonal lattice
-        // and line up into even diamonds, larger where the grid is coarse, smaller near the plate.
+        // and line up into even diamonds. Fine-grid pillars use the same storeys, not tiny brace ladders.
         func aligned(_ i: Int, _ j: Int) -> Bool {
             min(abs(standing[i].x - standing[j].x), abs(standing[i].y - standing[j].y)) < 1e-6
         }
@@ -355,7 +359,7 @@ enum SupportBranches {
                 let turn = { (k: Int) -> Double in let d = abs(direction(i, j) - direction(i, k)); return min(d, 2 * .pi - d) }
                 if chosen.allSatisfy({ turn($0) >= neighbourSeparation }) { chosen.append(j) }
             }
-            for j in chosen { crossed.insert(SIMD2(min(i, j), max(i, j))) }
+            for j in chosen { single.insert(SIMD2(min(i, j), max(i, j))) }
         }
         for i in standing.indices where !standing[i].isTrunk {
             if let t = trunks.filter({ apart(i, $0) && distance(i, $0) <= braceReach }).min(by: { distance(i, $0) < distance(i, $1) }) {
@@ -374,13 +378,12 @@ enum SupportBranches {
         let crossedCount = crossed.count
         let found = (try? Parallel.map(count: ordered.count) { k -> [SLASupports.Brace] in
             let a = standing[ordered[k].x], b = standing[ordered[k].y]
-            let zig = SLASupports.braces(between: a, b, settings: s, lift: lift, world: world, minimumHeight: 4)
+            let zig = SLASupports.braces(between: a, b, settings: braceSettings, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: gridPitch)
             guard k < crossedCount else { return zig }
-            return zig + SLASupports.braces(between: b, a, settings: s, lift: lift, world: world, minimumHeight: 4)
+            return zig + SLASupports.braces(between: b, a, settings: braceSettings, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: gridPitch)
         }) ?? []
-        let radius = max(s.braceRadius, s.pillarRadius * braceScale)
-        return reinforced(found.flatMap { $0 }, standing, settings: s, lift: lift, world: world).map { b in
-            var b = b; b.radius = radius; return b
+        return reinforced(found.flatMap { $0 }, standing, settings: braceSettings, lift: lift, world: world).map { b in
+            var b = b; b.radius = braceSettings.braceRadius; return b
         }
     }
 
@@ -411,7 +414,7 @@ enum SupportBranches {
                     && result.contains { on(q, $0.low) || on(q, $0.high) } && { let g = span(q, result); return g.high - g.low <= longestFreeSpan }()
             }.sorted { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) }
             guard let q = partners.first else { continue }
-            let ties = SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4)
+            let ties = SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: gridPitch)
                 .filter { $0.high.z > gap.low && $0.low.z < gap.high && !result.contains($0) }
             result += ties
         }

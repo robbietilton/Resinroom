@@ -514,7 +514,7 @@ extension SLASupports {
     /// Zig-zag braces between two pillars, from just above the pad up to below their tips and the bracing gap below the
     /// part, each clear of the part. None if they share less than `minimumHeight` of straight pillar.
     static func braces(between a: Pillar, _ b: Pillar, settings s: Settings, lift: Double, world: SupportGeometry,
-                       minimumHeight: Double, maximumCellHeight: Double? = nil) -> [Brace] {
+                       minimumHeight: Double, maximumCellHeight: Double? = nil, scaffoldPitch: Double? = nil) -> [Brace] {
         let clearance = 1.0
         var braces: [Brace] = []
         let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
@@ -536,7 +536,14 @@ extension SLASupports {
         // Classic keeps 45-degree braces. Lattice may independently cap their vertical span.
         // A wide grid must not flatten a brace indefinitely to hit that target.
         // Keep at least 30 degrees above horizontal; this is provisional calibration.
-        let rise = max(0.1, min(run, max(run/sqrt(3), maximumCellHeight ?? run)))
+        let rise: Double
+        if let pitch = scaffoldPitch, pitch > 0 {
+            // Shared storeys prevent close fallback shafts producing tiny, dense brace ladders.
+            // Longer ties use whole storeys, so every endpoint stays on the same levels.
+            rise = max(pitch, ceil((run - 1e-6) / pitch) * pitch)
+        } else {
+            rise = max(0.1, min(run, max(run/sqrt(3), maximumCellHeight ?? run)))
+        }
         var z = low, fromA = true
         while z + rise <= high {
             let (p, q) = fromA ? (a, b) : (b, a)

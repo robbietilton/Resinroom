@@ -796,7 +796,11 @@ enum AdaptiveSupportPlanner {
             if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02,lastResort:true) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
         }
         // Repairs are extra anchors, added after bundling and never joined to a trunk.
-        let shared=SupportBundler.sharingWhereCrowded(bundled.pillars+pillars.dropFirst(separate.count),trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
+        // Branching already routes its contacts and settles shaft collisions. The Classic crowded-sharing pass
+        // would add off-grid, thin trunks and extend scaffold shafts through their existing branch fans.
+        let routed = bundled.pillars + pillars.dropFirst(separate.count)
+        let shared = s.structure == .branched ? (pillars: routed, trunks: bundled.trunks)
+            : SupportBundler.sharingWhereCrowded(routed,trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
         plan.trunks=shared.trunks;plan.branches=bundled.branches;plan.unbundled=pillars
         let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)

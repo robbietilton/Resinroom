@@ -1,0 +1,91 @@
+import XCTest
+import simd
+@testable import ResinroomCore
+
+final class BranchingScaffoldTests: XCTestCase {
+    func testMixedSpacingKeepsSharedBraceLevels() {
+        let settings = SLASupports.Settings(preset: .light)
+        func generate(offset: SIMD2<Double>) -> [SLASupports.Brace] {
+            let shafts = [0.0, 2.5, 10.0, 20.0].flatMap { x in [0.0, 10.0].map { y in
+                var p = SLASupports.Pillar(x: x+offset.x, y: y+offset.y, top: 46, bottom: 1, onPart: false)
+                p.isTrunk = true; p.shaftRadius = 1.05; return p
+            } }
+            return SupportBranches.braces(shafts, settings: settings, lift: 5.5, world: SupportGeometry([]))
+        }
+        let braces = generate(offset: .zero)
+        XCTAssertFalse(braces.isEmpty)
+        // Closely spaced pillars must not add dozens of tiny rungs to the same scaffold.
+        let levels = Set(braces.flatMap { [$0.low.z, $0.high.z] }.map { ($0*1000).rounded() })
+        XCTAssertLessThanOrEqual(levels.count, 5)
+        XCTAssertTrue(braces.allSatisfy { $0.high.z-$0.low.z >= 5 })
+        let shift = SIMD2<Double>(1.234, -7.5), moved = generate(offset: shift)
+        XCTAssertEqual(moved.count, braces.count)
+        for (a,b) in zip(braces,moved) {
+            XCTAssertLessThan(simd_distance(a.low+SIMD3(shift.x,shift.y,0), b.low),1e-8)
+            XCTAssertLessThan(simd_distance(a.high+SIMD3(shift.x,shift.y,0), b.high),1e-8)
+        }
+    }
+
+    func testSlopedScaffoldsPreserveContactsAndAnchors() throws {
+        let unit = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions: unit.positions.map { SIMD3($0.x*2, $0.y*2, $0.z/10) }, indices: unit.indices)
+        for angle: Float in [0, 25, 60] {
+            var object = SceneObject(name: "Sloped plate", mesh: mesh)
+            object.transform.rotation = [0, angle, 0]
+            object.dropToPlate(); object.transform.position.z += 20
+            var settings = SLASupports.Settings(preset: .light); settings.structure = .branched
+            let plan = try SLASupports.plan([object], settings: settings, thickness: 0.05)
+            try checkScaffold(plan)
+            XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+        }
+    }
+
+    private func checkScaffold(_ plan: SLASupports.Plan) throws {
+        XCTAssertEqual(Set(plan.pillars.map(\.contactPoint)), Set(plan.unbundled.map(\.contactPoint)))
+        for anchor in plan.unbundled where anchor.role == .anchor { XCTAssertTrue(plan.pillars.contains(anchor)) }
+        let first = try XCTUnwrap(plan.trunks.first)
+        for trunk in plan.trunks {
+            XCTAssertEqual(trunk.shaftRadius, first.shaftRadius)
+            for delta in [trunk.x-first.x, trunk.y-first.y] {
+                XCTAssertEqual((delta/2.5).rounded()*2.5, delta, accuracy: 1e-6, "Cleanup added an off-grid trunk")
+            }
+        }
+    }
+
+    func testReferenceCaseBenchmark() throws {
+        guard let path = ProcessInfo.processInfo.environment["RESINROOM_BRANCH_MODEL"] else {
+            throw XCTSkip("Set RESINROOM_BRANCH_MODEL to an external OBJ for the Y=-20 degree benchmark")
+        }
+        let mesh = try MeshImporter.load(url: URL(fileURLWithPath: path), unit: .millimeters)
+        for run in 0..<3 {
+            var object = SceneObject(name: "Reference case", mesh: mesh)
+            object.transform.rotation = [0, -20, 0]
+            object.dropToPlate(); object.centerOnPlate()
+            var settings = SLASupports.Settings(preset: .light); settings.structure = .branched
+            let start = Date()
+            let plan = try SLASupports.plan([object], settings: settings, thickness: 0.05)
+            let elapsed = Date().timeIntervalSince(start)
+            let radii = Set(plan.trunks.map { (($0.shaftRadius ?? settings.pillarRadius) * 1000).rounded() })
+            let offGrid = plan.braces.filter { min(abs($0.high.x-$0.low.x), abs($0.high.y-$0.low.y)) > 1e-6 }.count
+            print("BRANCH_BENCH run=\(run) seconds=\(elapsed) contacts=\(plan.pillars.count) trunks=\(plan.trunks.count) own=\(plan.pillars.filter { !$0.joined }.count) radii=\(radii.sorted()) branches=\(plan.branches.count) braces=\(plan.braces.count) oblique=\(offGrid) ml=\(SLASupports.volume(plan)) starts=\(plan.diagnostics?.unresolvedStarts ?? -1) gaps=\(plan.diagnostics?.unresolvedSurfaceRegions ?? -1)")
+            XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+            XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0)
+            if run == 0 {
+                try checkScaffold(plan)
+                // The reference's curved footprint avoids the ray/face-edge ambiguity of exact box bounds.
+                let world = SupportGeometry([object])
+                for brace in plan.braces {
+                    XCTAssertTrue(world.isClear(brace, radius: brace.radius ?? settings.braceRadius, lift: plan.lift))
+                }
+            }
+            if run == 0, let output = ProcessInfo.processInfo.environment["RESINROOM_BRANCH_DUMP"] {
+                func line(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ r: Double) -> [Double] { [a.x,a.y,a.z,b.x,b.y,b.z,r] }
+                let data: [String: [[Double]]] = [
+                    "shafts": plan.shafts.map { line(SIMD3($0.x,$0.y,$0.bottom), SIMD3($0.x,$0.y,$0.top), $0.shaftRadius ?? settings.pillarRadius) },
+                    "branches": plan.branches.map { line($0.low,$0.high,$0.radius ?? settings.braceRadius) },
+                    "braces": plan.braces.map { line($0.low,$0.high,$0.radius ?? settings.braceRadius) }]
+                try JSONSerialization.data(withJSONObject: data).write(to: URL(fileURLWithPath: output))
+            }
+        }
+    }
+}
