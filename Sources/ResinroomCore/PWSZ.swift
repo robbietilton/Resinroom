@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// Anycubic's outline layers (`layer_images/layer_N.pwszImg`), used by the Photon Mono M7, M7 Pro and Mono 4 Ultra
+/// Anycubic's outline layers (`layer_images/layer_N.pwszImg`), used by the Photon Mono 4 Ultra (and the M7 and M7 Pro)
 /// instead of pixel images. The printer fills each layer itself from its outline.
 ///
 /// Worked out from Photon Workshop 4.2.1 exports (every layer of the same model for three printers, checked against the

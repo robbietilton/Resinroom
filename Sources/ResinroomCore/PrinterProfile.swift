@@ -4,19 +4,16 @@ import Foundation
 /// that are copied into every print. Made from a `PrinterDefinition`; nothing here is user-specific.
 public struct PrinterProfile: Sendable {
     /// Which print file this printer takes.
-    public enum Format: Sendable { case pp1, pws, goo(GooWriter.Printer, GooWriter.Settings) }
+    public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings) }
     public let format: Format
     public let definition: PrinterDefinition
     /// The printer name resins are kept under (`MaterialProfile.printer`).
     public var printerKey: String { definition.name }
     public var fileExtension: String { definition.file.extension }
-    /// How this printer takes its layers. Anycubic: Workshop draws pixel layers for printers whose screen it turns
-    /// half a turn (`rotate_z` 180, as the P1) the way Resinroom's plate is; for the rest it doesn't turn them, so they
-    /// are turned here. Outline layers are always in Workshop's frame.
+    /// How this printer takes its layers: outlines (the Mono 4 Ultra) or pixels (the P1, P1 Max and Saturn).
     public var layerForm: MeshSlicer.LayerForm {
-        switch format { case .pp1, .pws: break; case .goo: return .pixels }
-        if definition.file.layers == .outlines { return .outlines }
-        return machine.rotateZ == 180 ? .pixels : .turnedPixels
+        if case .pp1 = format, definition.file.layers == .outlines { return .outlines }
+        return .pixels
     }
     public let machine: PP1File.Machine
     /// Layer settings used when no resin is chosen: layer i uses entry i, then the last entry.
@@ -42,7 +39,7 @@ public struct PrinterProfile: Sendable {
 
     init(_ definition: PrinterDefinition) throws {
         switch definition.file.format {
-        case .anycubicPP1, .anycubicPWS:
+        case .anycubicPP1:
             var entries: [String: Data] = [:]
             for name in definition.file.template ?? [] { entries[name] = try definition.data(name) }
             try self.init(definition: definition, entries: entries, layers: nil)
@@ -80,7 +77,7 @@ public struct PrinterProfile: Sendable {
         guard let resins = entries[definition.resins.file] else { throw ModelError.invalid("The printer profile has no resin list.") }
         let profile = try JSONDecoder().decode(Profile.self, from: resins)
         self.definition = definition
-        format = definition.file.format == .anycubicPWS ? .pws : .pp1
+        format = .pp1
         machine = profile.machine_type
         let active = profile.machine_extern?.active_resins?.first
         activeResin = active
@@ -128,7 +125,6 @@ public struct PrinterProfile: Sendable {
         }
         switch format {
         case .pp1: return try PP1Writer.write(job, printer: self)
-        case .pws: return try PWSWriter.write(job, printer: self)
         case .goo(let printer, var settings):
             if let m = job.material {
                 settings.thickness = m.layerHeight; settings.exposure = m.exposure

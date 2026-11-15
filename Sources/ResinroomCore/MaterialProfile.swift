@@ -147,15 +147,13 @@ public enum WorkshopProfiles {
         var profiles: [MaterialProfile] = []
         for preset in presets {
             guard let p = preset["property"] as? [String: Any], let s = preset["slicepara"] as? [String: Any],
-                  let id = p["name"] as? String,
+                  let id = p["name"] as? String, let resin = p["resin_name"] as? String,
+                  let variant = p["setting_name"] as? String, let film = p["film_name"] as? String,
                   let layer = s["zthick"] as? Double, let exposure = s["exposure_time"] as? Double,
-                  let bottom = s["bott_time"] as? Double, let layers = s["bott_layers"] as? Int else {
+                  let bottom = s["bott_time"] as? Double, let layers = s["bott_layers"] as? Int,
+                  let temperature = p["target_temperature"] as? Double else {
                 throw ModelError.invalid("A Workshop preset is missing required fields. No profiles were imported.")
             }
-            // Older printers' libraries (the M5 family) start with a plain default, `standard_resin`, that names only
-            // itself: its resin is its name, and it's the normal setting, on no particular film, at room temperature.
-            let resin = p["resin_name"] as? String ?? id, variant = p["setting_name"] as? String ?? "normal_print"
-            let film = p["film_name"] as? String ?? "", temperature = p["target_temperature"] as? Double ?? 25
             let profile = MaterialProfile(id: id, resin: names[resin] ?? resin.replacingOccurrences(of: "_", with: " ").capitalized,
                 variant: variants[variant] ?? variant.replacingOccurrences(of: "_", with: " "), film: film,
                 layerHeight: layer, exposure: exposure, bottomExposure: bottom, bottomLayers: layers, temperature: temperature,

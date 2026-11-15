@@ -25,6 +25,9 @@
     "source": "4.2.1, built in"
   },
   "connection": {
-    "kind": "none"
+    "kind": "anycubic-lan",
+    "discovery": "Photon Mono 4 Ultra",
+    "camera": false,
+    "light": false
   }
 }

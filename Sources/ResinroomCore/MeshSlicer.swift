@@ -130,7 +130,7 @@ public struct MeshSlicer: Sendable {
         var z = (Double(index) + 0.5) * thickness - lift
         if fillsBelow && z < 0.5 * thickness { z = min(0.5 * thickness, height * 0.5) }
         var segments = segments(at: z), discs = discs
-        if form != .pixels {
+        if form == .outlines {
             // Half a turn: same handedness, so outlines keep their direction.
             segments = segments.map { Segment(p: -$0.p, q: -$0.q, cuts: $0.cuts) }
             discs = discs.map { Disc(x: -$0.x, y: -$0.y, r: $0.r) }
@@ -144,11 +144,8 @@ public struct MeshSlicer: Sendable {
 
     /// How a printer takes its layers.
     public enum LayerForm: Sendable, Equatable {
-        /// Pixel images on the plate as Resinroom draws it (the P1 and other printers whose screens Workshop turns
-        /// half a turn).
+        /// Pixel images on the plate as Resinroom draws it (the P1, P1 Max and Saturn).
         case pixels
-        /// Pixel images turned half a turn (Anycubic printers whose screens Workshop leaves as is).
-        case turnedPixels
         /// Outlines (`PWSZ`), in Workshop's frame: half a turn from the plate.
         case outlines
     }

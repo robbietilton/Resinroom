@@ -493,10 +493,6 @@ struct PrintPreviewCommands: Commands {
     let preview: PrintPreview
     let workspace: Workspace
     var body: some Commands {
-        CommandGroup(after: .newItem) {
-            Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true } }
-                .configuredShortcut(.openPrint)
-        }
         CommandGroup(after: .sidebar) {
             Button("Layer Up") { preview.step(1) }.configuredShortcut(.nextLayer)
             Button("Layer Down") { preview.step(-1) }.configuredShortcut(.previousLayer)
