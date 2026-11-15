@@ -97,8 +97,10 @@ struct PrinterSettingsView: View {
                     Button("Use this printer") { store.select(config.id) }
                 }
                 Spacer()
-                Button("Edit…") { sheet = .edit(config) }.buttonStyle(.borderless)
-                Button("Remove…") { removing = config; confirmingRemoval = true }.buttonStyle(.borderless).foregroundStyle(.red)
+                HStack(spacing:2) {
+                    DialogActionButton(title: "Edit…", kind: .quiet) { sheet = .edit(config) }
+                    DialogActionButton(title: "Remove…", kind: .destructive) { removing = config; confirmingRemoval = true }
+                }
             }.interfaceFont(12)
         }
         .padding(16)

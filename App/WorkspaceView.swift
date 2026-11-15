@@ -1732,7 +1732,8 @@ private struct EditToolConfirmation: View {
 /// The app's own dialog buttons: the light main action, solid grey for a second choice, and plain text for Cancel or a
 /// destructive action.
 struct DialogActionButton: View {
-    enum Kind { case primary, secondary, plain, destructive }
+    /// `quiet`: text only at rest, a grey fill on hover (beside a destructive button, like Edit… next to Remove…).
+    enum Kind { case primary, secondary, plain, quiet, destructive }
     let title: String
     var kind = Kind.secondary
     let action: () -> Void
@@ -1740,7 +1741,7 @@ struct DialogActionButton: View {
     @State private var hovering = false
 
     var body: some View {
-        let primary = kind == .primary, flat = kind == .plain || kind == .destructive, destructive = kind == .destructive
+        let primary = kind == .primary, flat = kind == .plain || kind == .quiet || kind == .destructive, destructive = kind == .destructive
         Button(action: action) {
             Text(title).interfaceFont(12.5, weight: primary ? .medium : nil)
                 .foregroundStyle(primary ? AppTheme.primaryLabel : destructive ? (hovering && isEnabled ? Color.white : Color.red) : AppTheme.label)
