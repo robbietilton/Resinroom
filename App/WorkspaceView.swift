@@ -2696,6 +2696,8 @@ struct HeaderPrinterControl: View {
     @State private var hovered = false
     /// The menu row under the pointer: while it's another row, the chosen one drops its fill (one fill at a time).
     @State private var hoveredRow: String?
+    /// A printer set up manually being connected (the Add a printer search, for its model).
+    @State private var connecting: PrinterConfig?
 
     var body: some View {
         let override = status.debug.selectorName
@@ -2725,6 +2727,7 @@ struct HeaderPrinterControl: View {
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             printerList.background(AppTheme.panelBackground)
         }
+        .sheet(item: $connecting) { printer in PrinterSheet(store: store, mode: .connect(printer)) }
     }
 
     private var printerList: some View {
@@ -2736,6 +2739,16 @@ struct HeaderPrinterControl: View {
                 }
                 .padding(Self.inset)
                 AppTheme.propertySeparator.frame(height: 1)
+            }
+            if let selected = store.selected, selected.host.isEmpty {
+                // Set up manually: connecting it starts with finding it on the network.
+                Button { isOpen = false; connecting = selected } label: {
+                    Text("Connect \(selected.name)…").frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).frame(height: rowHeight)
+                }
+                .buttonStyle(SurfaceButtonStyle(cornerRadius: Self.rowRadius))
+                .onHover { trackHover("connect", $0) }
+                .padding([.horizontal, .top], Self.inset)
             }
             Button { isOpen = false; SettingsRootView.showPrinters(openSettings) } label: {
                 Text("Manage printers…").frame(maxWidth: .infinity, alignment: .leading)
@@ -2809,155 +2822,97 @@ struct HeaderPrinterControl: View {
     }
 }
 
-/// Add or edit a printer: pick one found on the network, or choose the model and enter its IP.
+/// Add a printer (see `AddPrinterSheet`), connect one set up manually, or edit a saved one's name and address.
 struct PrinterSheet: View {
     enum Mode: Identifiable {
-        case add, edit(PrinterConfig)
-        var id: String { if case .edit(let p) = self { return p.id.uuidString }; return "add" }
+        case add, connect(PrinterConfig), edit(PrinterConfig)
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .connect(let p): "connect-" + p.id.uuidString
+            case .edit(let p): p.id.uuidString
+            }
+        }
     }
     @ObservedObject var store: PrinterStore
     let mode: Mode
+
+    var body: some View {
+        switch mode {
+        case .add: AddPrinterSheet(store: store)
+        case .connect(let printer): AddPrinterSheet(store: store, connecting: printer)
+        case .edit(let printer): EditPrinterSheet(store: store, editing: printer)
+        }
+    }
+}
+
+/// A saved printer's name and address.
+private struct EditPrinterSheet: View {
+    @ObservedObject var store: PrinterStore
+    let editing: PrinterConfig
     @Environment(\.dismiss) private var dismiss
-    @State private var model: PrinterModel?
     @State private var name = ""
     @State private var host = ""
     @State private var confirmRemove = false
     @StateObject private var discovery = PrinterDiscovery()
 
-    private var editing: PrinterConfig? { if case .edit(let p) = mode { return p }; return nil }
-    /// Found printers of this model that aren't already the one being edited.
-    private func found(_ model: PrinterModel) -> [PrinterDiscovery.Found] {
-        discovery.found.filter { $0.model == model && $0.host != host }
-    }
+    private var model: PrinterModel { editing.model }
+    /// Found printers of this model at another address.
+    private var nearby: [PrinterDiscovery.Found] { discovery.found.filter { $0.model == model && $0.host != host } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(editing == nil ? "Add a printer" : "Edit printer").font(.title2.bold())
-            if let model {
-                HStack(spacing: 10) {
-                    ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
-                    VStack(alignment: .leading) { Text(model.rawValue).font(.headline); Text(model.details).font(.caption).foregroundStyle(.secondary) }
-                    Spacer()
-                    if editing == nil { DialogActionButton(title: "Change") { self.model = nil } }
-                }
+            Text("Edit printer").font(.title2.bold())
+            HStack(spacing: 10) {
+                ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
+                VStack(alignment: .leading) { Text(model.rawValue).font(.headline); Text(model.details).font(.caption).foregroundStyle(.secondary) }
+            }
+            if model.connection == .anycubicLAN {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("On the printer").font(.headline)
-                    switch model.connection {
-                    case .anycubicLAN:
-                        Text("Open Settings → Network and turn on **LAN Mode**. Its IP address is shown there.")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("LAN Mode stops the Anycubic cloud app from reaching the printer until you turn it off again.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    case .elegooSDCP:
-                        Text("Nothing to change. It just needs to be on the same Wi-Fi as this Mac.")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("Export makes .\(model.definition.file.extension) files for it. Sending prints over Wi-Fi isn’t available yet.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    case .none:
-                        Text("Nothing to change. Export makes .\(model.definition.file.extension) files to copy to it on a USB drive.")
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                TextField("Name", text: $name).textFieldStyle(.roundedBorder)
-                TextField("IP address (optional), e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
-                if let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
-                else if host.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Text("Without an IP address you can still export print files for it. Add the address later to connect.")
+                    Text("Open Settings → Network and turn on **LAN Mode**. Its IP address is shown there.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("LAN Mode stops the Anycubic cloud app from reaching the printer until you turn it off again.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                let nearby = found(model)
-                if !nearby.isEmpty {
-                    HStack(spacing: 6) {
-                        Text("Found:").font(.caption).foregroundStyle(.secondary)
-                        ForEach(nearby) { printer in
-                            Button(printer.host) { host = printer.host }.controlSize(.small)
-                                .help(printer.note ?? "Use this printer’s address")
-                        }
+            }
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+            TextField("IP address (optional), e.g. 192.168.1.50", text: $host).textFieldStyle(.roundedBorder).onSubmit(commit)
+            if let problem = PrinterStore.validate(host: host) { Text(problem).font(.caption).foregroundStyle(.orange) }
+            else if host.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text("Without an IP address you can still export print files for it. Add the address later to connect.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !nearby.isEmpty {
+                HStack(spacing: 6) {
+                    Text("Found:").font(.caption).foregroundStyle(.secondary)
+                    ForEach(nearby) { printer in
+                        Button(printer.host) { host = printer.host }.controlSize(.small)
+                            .help(printer.note ?? "Use this printer’s address")
                     }
                 }
-            } else {
-                foundPrinters
-                Text(discovery.found.isEmpty ? "Choose your printer" : "Or choose a model").font(.headline)
-                ForEach(PrinterModel.allCases) { candidate in
-                    Button { model = candidate; if name.isEmpty { name = candidate.defaultName } } label: {
-                        HStack(spacing: 12) {
-                            ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
-                            VStack(alignment: .leading) { Text(candidate.rawValue).font(.headline); Text(candidate.details).font(.caption).foregroundStyle(.secondary) }
-                            Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-                Text("More printers will be added later.").font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 DialogActionButton(title: "Cancel", kind: .plain) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if let editing {
-                    DialogActionButton(title: "Remove Printer", kind: .destructive) { confirmRemove = true }
-                        .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmRemove) {
-                            Button("Remove", role: .destructive) { store.remove(editing.id); dismiss() }
-                        } message: { Text("Resinroom forgets this printer. Nothing on the printer changes.") }
-                }
-                DialogActionButton(title: editing == nil ? "Add" : "Save", kind: .primary, action: commit).keyboardShortcut(.defaultAction)
-                    .disabled(model == nil || PrinterStore.validate(host: host) != nil)
+                DialogActionButton(title: "Remove Printer", kind: .destructive) { confirmRemove = true }
+                    .confirmationDialog("Remove \(editing.name)?", isPresented: $confirmRemove) {
+                        Button("Remove", role: .destructive) { store.remove(editing.id); dismiss() }
+                    } message: { Text("Resinroom forgets this printer. Nothing on the printer changes.") }
+                DialogActionButton(title: "Save", kind: .primary, action: commit).keyboardShortcut(.defaultAction)
+                    .disabled(PrinterStore.validate(host: host) != nil)
             }
         }
         .padding(28).frame(width: 460)
-        .onAppear {
-            if let editing { model = editing.model; name = editing.name; host = editing.host }
-            discovery.start()
-        }
+        .onAppear { name = editing.name; host = editing.host; discovery.start() }
         .onDisappear { discovery.stop() }
     }
 
-    /// Printers that answered on this Mac's network; picking one fills in everything.
-    @ViewBuilder private var foundPrinters: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("On your network").font(.headline)
-                Spacer()
-                if discovery.scanning { ProgressView().controlSize(.small) }
-                else { Button("Search Again") { discovery.start() }.controlSize(.small) }
-            }
-            if discovery.blocked {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("macOS is blocking Resinroom from your local network, so it can’t look for printers. Turn on Resinroom in Privacy & Security → Local Network, then search again.")
-                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                    Button("Open Local Network Settings") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") { NSWorkspace.shared.open(url) }
-                    }.controlSize(.small)
-                }
-            } else if discovery.found.isEmpty {
-                Text(discovery.scanning ? "Looking for printers… this can take up to half a minute."
-                     : "No printers found. Check the printer is on and on the same Wi-Fi, or choose its model below.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            ForEach(discovery.found) { printer in
-                Button {
-                    guard let found = printer.model else { return }
-                    model = found; host = printer.host
-                    if name.isEmpty || PrinterModel.allCases.contains(where: { $0.defaultName == name }) { name = found.defaultName }
-                } label: {
-                    HStack(spacing: 12) {
-                        ResinPrinterIcon(size: 26).foregroundStyle(.secondary)
-                        VStack(alignment: .leading) {
-                            Text(printer.model?.rawValue ?? printer.name).font(.headline)
-                            Text([printer.host, printer.note].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                    }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(printer.model == nil)
-            }
-        }
-    }
-
     private func commit() {
-        guard let model, PrinterStore.validate(host: host) == nil else { return }
-        if var printer = editing {
-            printer.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? model.defaultName : name
-            printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer)
-        } else { store.add(model: model, name: name, host: host) }
+        guard PrinterStore.validate(host: host) == nil else { return }
+        var printer = editing
+        printer.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? model.defaultName : name
+        printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer)
         dismiss()
     }
 }

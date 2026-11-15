@@ -131,6 +131,8 @@ enum ModelError: LocalizedError { case invalid(String); var errorDescription: St
 struct PrinterModel: Codable, Equatable {
     enum Kind: String, Codable { case anycubicLAN, elegooSDCP, none }
     var connection: Kind; var hasCamera = true; var hasLight = true
+    struct Definition: Codable, Equatable { struct File: Codable, Equatable { var `extension` = "pp1" }; var file = File() }
+    var definition = Definition()
     var canSend: Bool { connection == .anycubicLAN }
     static let fallback = PrinterModel(connection: .anycubicLAN), photonP1 = fallback
     static let saturn4Ultra16K = PrinterModel(connection: .elegooSDCP, hasCamera: false, hasLight: false)

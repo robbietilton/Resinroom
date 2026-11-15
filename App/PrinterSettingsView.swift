@@ -59,7 +59,8 @@ struct PrinterSettingsView: View {
                         }
                     }
                     Text(config.model.rawValue).interfaceFont(12).foregroundStyle(.secondary)
-                    Text(config.host.isEmpty ? "No IP address" : config.host).font(.system(size:12,design:.monospaced)).foregroundStyle(.secondary)
+                    Text(config.host.isEmpty ? "Set up manually, not connected" : config.host)
+                        .font(.system(size:12,design:config.host.isEmpty ? .default : .monospaced)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if config.id == store.selectedID { PrinterStatusBadge(printer:printer) }
@@ -71,7 +72,11 @@ struct PrinterSettingsView: View {
             }
             Divider().overlay(AppTheme.propertySeparator)
             HStack(spacing:8) {
-                if config.id == store.selectedID {
+                if config.host.isEmpty {
+                    // Set up manually: no address yet, so connecting starts with finding it.
+                    if config.id != store.selectedID { Button("Use printer") { store.select(config.id) } }
+                    Button("Connect…") { sheet = .connect(config) }
+                } else if config.id == store.selectedID {
                     if !printer.connectionMenuCanDisconnect {
                         Button("Connect",action:store.connect)
                     } else {

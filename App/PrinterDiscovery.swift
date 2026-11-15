@@ -25,8 +25,11 @@ final class PrinterDiscovery: ObservableObject {
     private var scan: Task<Void, Never>?
     private static let log = Logger(subsystem: "com.robbietilton.Resinroom", category: "discovery")
 
-    func start() {
-        scan?.cancel(); scanning = true; blocked = false; found = []
+    /// One search of the network. `keeping` holds on to printers already found (for searching again and again while the
+    /// Add a printer dialog is open, without the list emptying each time).
+    func start(keeping: Bool = false) {
+        scan?.cancel(); scanning = true; blocked = false
+        if !keeping { found = [] }
         scan = Task {
             async let elegoo = Task.detached { Self.elegooQuery(to: Self.broadcastAddresses(), wait: 2) }.value
             // Each P1 shows up as soon as it answers; a sweep of a large home network takes several seconds.
@@ -44,6 +47,27 @@ final class PrinterDiscovery: ObservableObject {
     private func add(_ printers: [Found]) {
         let merged = found.filter { old in !printers.contains { $0.host == old.host } } + printers
         found = merged.sorted { ($0.model == nil ? 1 : 0, $0.name, $0.host) < ($1.model == nil ? 1 : 0, $1.name, $1.host) }
+    }
+
+    /// Asks one address what printer is there, for "Connect by IP address": an Anycubic answers its `/info`, an Elegoo
+    /// the SDCP discovery message. Nil if nothing supported answers.
+    nonisolated static func lookUp(host: String) async -> Found? {
+        async let elegoo = Task.detached { elegooQuery(to: [host], wait: 2.5) }.value
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 2.5; configuration.urlCache = nil
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        if let url = URL(string: "http://\(host):\(AnycubicLAN.httpPort)/info"),
+           let data = try? await session.data(from: url).0,
+           let info = try? JSONDecoder().decode(AnycubicLAN.Info.self, from: data), let name = info.modelName {
+            let model = anycubicModel(name)
+            return Found(host: host, model: model, name: name,
+                         note: model == nil ? "Not supported yet" : info.isLANMode ? nil : "Turn on LAN Mode on the printer to connect")
+        }
+        let replies = await elegoo
+        guard let printer = replies.first(where: { $0.host == host }) ?? replies.first else { return nil }
+        let found = describe(printer)
+        return Found(host: host, model: found.model, name: found.name, note: found.note)
     }
 
     // MARK: Elegoo
@@ -65,7 +89,7 @@ final class PrinterDiscovery: ObservableObject {
             .max { $0.1 < $1.1 }?.0
     }
 
-    private static func describe(_ printer: ElegooSDCP.Printer) -> Found {
+    private nonisolated static func describe(_ printer: ElegooSDCP.Printer) -> Found {
         let key = printer.machine.lowercased().filter { $0.isLetter || $0.isNumber }
         let model = PrinterModel.allCases.first { $0.connection == .elegooSDCP && $0.definition.connection.discovery.map(key.contains) == true }
         let name = printer.machine.isEmpty ? (printer.name.isEmpty ? "Elegoo printer" : printer.name) : printer.machine
