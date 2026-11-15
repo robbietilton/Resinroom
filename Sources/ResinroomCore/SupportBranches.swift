@@ -15,6 +15,14 @@ enum SupportBranches {
     /// A tip that can't be on a tree of its own grid spot leans onto a pillar at most this far away (mm).
     static let leanReach = 15.0
     static let tipsPerBranch = 4
+    /// Up to this many tips fan straight out from the pillar's top, one prong each, so the fork is short and the pillar
+    /// (and its bracing) reaches nearly up to the part. Only bigger trees branch twice.
+    static let fanTips = 6
+    /// Finer grids are for tips this close to the base (mm); higher up a tip the coarse grid can't take leans onto a
+    /// neighbouring pillar, or keeps its own, rather than crowd the frame with extra pillars.
+    static let lowZone = 15.0
+    /// Braces between tree pillars are this much of the pillar thickness, so the frame reads as one solid structure.
+    static let braceScale = 0.75
     /// Branches and twigs lean at most this far from vertical.
     static let branchLean = 45.0 * .pi / 180
     /// A tip needs this much height above the pad (mm) to fork; lower ones keep their own pillar.
@@ -65,11 +73,11 @@ enum SupportBranches {
         for (level, size) in gridLevels.enumerated() {
             let finest = level == gridLevels.count - 1
             var cells: [SIMD2<Int>: [Int]] = [:]
-            for i in waiting {
+            for i in waiting where level == 0 || foot(pillars[i], settings: s).z - s.padThickness < lowZone {
                 let c = foot(pillars[i], settings: s)
                 cells[SIMD2(Int(((c.x - origin.x) / size).rounded()), Int(((c.y - origin.y) / size).rounded())), default: []].append(i)
             }
-            var left: [Int] = []
+            var left = level == 0 ? [] : waiting.filter { foot(pillars[$0], settings: s).z - s.padThickness >= lowZone }
             for key in cells.keys.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) }) {
                 let group = cells[key]!, spot = origin + SIMD2(Double(key.x), Double(key.y)) * size
                 guard group.count >= (finest ? 1 : 2), !trees.contains(where: { hypot($0.trunk.x - spot.x, $0.trunk.y - spot.y) < 1e-6 }),
@@ -233,7 +241,7 @@ enum SupportBranches {
             let count = max(1, Int((Double(order.count) / Double(tipsPerBranch)).rounded(.up)))
             // A pillar with a few tips, or a branch with one or two, splits straight to them (a clean Y): twigs only
             // where a branch carries three or more.
-            let forks = members.count <= 3 ? order.map { [$0] }
+            let forks = members.count <= fanTips ? order.map { [$0] }
                 : (0..<count).map { k in Array(order[(k * order.count / count)..<((k + 1) * order.count / count)]) }
                     .flatMap { $0.count <= 2 ? $0.map { [$0] } : [$0] }
             // Each branch ends below its tips, low enough for a twig to each within the lean; a branch of one runs
@@ -316,7 +324,8 @@ enum SupportBranches {
     static let bracedNeighbours = 3
     static let neighbourSeparation = 60.0 * .pi / 180
     static func braces(_ shafts: [SLASupports.Pillar], settings s: SLASupports.Settings, lift: Double, world: SupportGeometry) -> [SLASupports.Brace] {
-        let standing = shafts.filter { !$0.onPart }
+        // A tree pillar has no tip at its top to keep clear of (its branches start there), so bracing goes on up it.
+        let standing = shafts.filter { !$0.onPart }.map { p in var p = p; if p.isTrunk { p.top += s.tipLength }; return p }
         let trunks = standing.indices.filter { standing[$0].isTrunk }
         func distance(_ i: Int, _ j: Int) -> Double { hypot(standing[i].x - standing[j].x, standing[i].y - standing[j].y) }
         func apart(_ i: Int, _ j: Int) -> Bool {
@@ -369,7 +378,10 @@ enum SupportBranches {
             guard k < crossedCount else { return zig }
             return zig + SLASupports.braces(between: b, a, settings: s, lift: lift, world: world, minimumHeight: 4)
         }) ?? []
-        return reinforced(found.flatMap { $0 }, standing, settings: s, lift: lift, world: world)
+        let radius = max(s.braceRadius, s.pillarRadius * braceScale)
+        return reinforced(found.flatMap { $0 }, standing, settings: s, lift: lift, world: world).map { b in
+            var b = b; b.radius = radius; return b
+        }
     }
 
     // MARK: Long unbraced spans
