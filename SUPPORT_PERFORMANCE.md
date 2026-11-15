@@ -77,3 +77,23 @@ RESINROOM_BRANCH_MODEL=/absolute/path/to/case-test1.obj \
 ```
 
 Set `RESINROOM_BRANCH_DUMP=/tmp/branches.json` to export scaffold coordinates for offline inspection. The test asserts retained contacts/anchors, grid and diameter consistency, actual brace clearance, and zero reported starts/surface gaps on the reference case.
+
+## Secondary starts on the existing Branching scaffold — 2026-11-14
+
+Follow-up to `5d58e55`, same external case, [0,-20,0], Light, 0.05 mm. The central rear protrusions had many high local-start contacts; the blanket anchor exemption gave each a full-height independent column. High secondary starts can now route onto an existing grid trunk, with their contact/tip geometry retained and a 4 mm vertical terminal stem. Earliest starts (within 4 mm of the earliest contact), feet below 15 mm, manual pins, and on-part supports remain excluded. This supersedes the earlier blanket prohibition on routing every anchor; Classic crowded sharing still cannot move them.
+
+Remaining routes are proposed together so removable shafts do not permanently block one another. Routes that touch retained shafts try another scaffold host; every rod (including tip stubs) is checked against retained shafts; rejected routes restore their original shaft and rejection propagates until the result is stable. No new grid trunks or model contacts are added by this cleanup.
+
+| Measure | Before (`5d58e55`) | After |
+|---|---:|---:|
+| Contacts | 576 | 576 |
+| Grid trunks | 74 | 74 |
+| Independent pillars | 91 | 78 |
+| Branch rods | 981 | 1007 |
+| Scaffold braces | 424 | 393 |
+| Oblique XY braces | 139 | 108 |
+| Approximate support + raft resin | 26.10 mL | 25.54 mL |
+| Reported unresolved starts / surface regions | 0 / 0 | 0 / 0 |
+| Median complete generation | 502.38 ms | 499.50 ms |
+
+Final timing samples (fresh identities, within the full test run): 499.50 / 495.94 / 508.00 ms. Treat this as approximately unchanged half-second generation, not a general speedup claim. Synthetic regression checks two high starts reusing one scaffold trunk, unchanged earliest/manual starts, and no routing through the retained pinned shaft. Sloped tests verify contact and tip retention and terminal stems. Full optimized suite with external reference: 411 tests, 3 optional skips, 0 failures. Geometry/layer validation is not physical load or peel-force validation; this routing change still needs a print.

@@ -40,9 +40,44 @@ final class BranchingScaffoldTests: XCTestCase {
         }
     }
 
+    func testSecondaryStartsShareScaffoldButPinnedAndLowestStartsStay() throws {
+        var settings = SLASupports.Settings(preset: .light); settings.structure = .branched
+        let object = SceneObject(name: "Bounds", mesh: .calibrationBlock())
+        func pillar(_ x: Double, _ y: Double, _ z: Double, anchor: Bool = false) -> SLASupports.Pillar {
+            var p = SLASupports.Pillar(x:x,y:y,top:z,bottom:settings.padThickness,onPart:false)
+            if anchor { p.role = .anchor }
+            return p
+        }
+        let inputs = [pillar(-10,-5,8,anchor:true), pillar(3,0,40), pillar(6,0,40),
+                      pillar(7,3,30,anchor:true), pillar(8.5,3,30,anchor:true)]
+        let world = SupportGeometry([])
+        let result = SupportBranches.build(inputs, keepAlone: [], objects: [object], settings: settings, world: world)
+        XCTAssertEqual(result.pillars[0], inputs[0], "The first start keeps its own load path")
+        XCTAssertTrue(result.pillars[3].joined)
+        XCTAssertTrue(result.pillars[4].joined)
+        XCTAssertEqual(result.trunks.count, 1, "Starts reuse the scaffold rather than grow new columns")
+        XCTAssertEqual(result.pillars.map(\.contactPoint), inputs.map(\.contactPoint))
+        let pin = inputs[3].contactPoint - SIMD3(0,0,settings.padThickness+settings.elevation)
+        let pinned = SupportBranches.build(inputs, keepAlone: [pin], objects: [object], settings: settings, world: world)
+        XCTAssertEqual(pinned.pillars[3], inputs[3])
+        for rod in pinned.branches {
+            XCTAssertFalse(SupportBranches.rodMeetsShaft(rod, inputs[3], settings: settings), "Fallback must respect retained pinned shafts")
+        }
+    }
+
     private func checkScaffold(_ plan: SLASupports.Plan) throws {
         XCTAssertEqual(Set(plan.pillars.map(\.contactPoint)), Set(plan.unbundled.map(\.contactPoint)))
-        for anchor in plan.unbundled where anchor.role == .anchor { XCTAssertTrue(plan.pillars.contains(anchor)) }
+        for anchor in plan.unbundled where anchor.role == .anchor {
+            let actual = try XCTUnwrap(plan.pillars.first { $0.contactPoint == anchor.contactPoint })
+            if !actual.joined { XCTAssertEqual(actual, anchor); continue }
+            XCTAssertEqual(actual.role, .anchor)
+            XCTAssertGreaterThanOrEqual(actual.contactPoint.z, (plan.unbundled.map { $0.contactPoint.z }.min() ?? 0) + 4)
+            XCTAssertEqual(actual.tipRadius, anchor.tipRadius)
+            if let head = anchor.head { XCTAssertEqual(actual.head, head) }
+            let foot = SupportBranches.foot(anchor, settings: plan.settings)
+            XCTAssertGreaterThanOrEqual(foot.z-plan.settings.padThickness, SupportBranches.lowZone)
+            XCTAssertTrue(plan.branches.contains { simd_distance($0.high,foot) < 1e-6 && simd_distance($0.low,foot-SIMD3(0,0,4)) < 1e-6 }, "High starts retain a straight terminal stem")
+        }
         let first = try XCTUnwrap(plan.trunks.first)
         for trunk in plan.trunks {
             XCTAssertEqual(trunk.shaftRadius, first.shaftRadius)

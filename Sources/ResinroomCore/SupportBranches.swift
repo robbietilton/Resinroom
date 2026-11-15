@@ -7,7 +7,8 @@ import simd
 /// run up to the tips. Each tip is exactly
 /// the tip planning made (same spot, same lean), so the part is held just as it was, by far fewer pillars: less resin,
 /// and supports that come away together. A tip that can't fit on a tree leans onto the nearest pillar instead; only
-/// starts, placed supports and tips too low to fork keep a straight pillar of their own.
+/// the lowest starts, placed supports and tips too low to fork keep a straight pillar of their own.
+/// Higher secondary starts may reuse the scaffold below a preserved tip and a short vertical terminal stem.
 ///
 /// Every number here is a starting guess, to be tuned by test prints, not a target: pillar spacing, tips per pillar and
 /// per branch, how far branches lean, and the shared pillar diameter.
@@ -157,12 +158,52 @@ enum SupportBranches {
             trunks.append(tree.trunk); branches += tree.branches
             for (i, tip) in tree.tips { result[i] = tip }
         }
-        // Tips still on a pillar of their own lean onto the nearest tree's pillar, if a straight rod reaches it.
-        let left = eligible.filter { !result[$0].joined }
+        // Route remaining contacts as a batch. Testing each against every original shaft made neighbouring
+        // contacts block one another, even when both shafts could disappear into the same scaffold.
+        // Propose routes around protected shafts, then reject routes touching any shaft that must remain.
+        // Rejection propagates until stable: no accepted route depends on removing a rejected route's shaft.
+        let firstContact = pillars.map { $0.contactPoint.z }.min() ?? 0
+        let secondaryStarts = pillars.indices.filter {
+            let p = pillars[$0]
+            return p.role == .anchor && !p.onPart && !p.joined
+                && p.contactPoint.z >= firstContact + 4
+                && foot(p, settings: s).z - s.padThickness >= lowZone
+                && !pinned.contains { simd_distance($0, p.contactPoint - down) < 0.01 }
+        }
+        let left = (eligible + secondaryStarts).filter { !result[$0].joined }.sorted()
+        let movable = Set(left)
+        let retainedFixed = pillars.indices.filter { !movable.contains($0) && !result[$0].joined }.map { result[$0] }
+        func route(_ i: Int, avoiding obstacles: [SLASupports.Pillar]) -> [SLASupports.Brace]? {
+            guard let rods = lean(pillars[i], onto: trunks, avoiding: obstacles, settings: s, world: world,
+                                  terminalStem: pillars[i].role == .anchor ? 4 : 0),
+                  !rods.contains(where: { rod in obstacles.contains { rodMeetsShaft(rod, $0, settings: s) } }) else { return nil }
+            return rods
+        }
+        var routes: [Int: [SLASupports.Brace]] = [:]
         for i in left {
-            let others = left.filter { $0 != i && !result[$0].joined }.map { pillars[$0] } + fixed
-            guard let rods = lean(pillars[i], onto: trunks, avoiding: others, settings: s, world: world) else { continue }
-            result[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s); branches += rods
+            if let rods = route(i, avoiding: retainedFixed) {
+                routes[i] = rods
+            }
+        }
+        var changed = true
+        while changed {
+            changed = false
+            let retained = left.filter { routes[$0] == nil }.map { pillars[$0] }
+            for i in left {
+                guard let rods = routes[i] else { continue }
+                if rods.contains(where: { rod in retained.contains { rodMeetsShaft(rod, $0, settings: s) } }) {
+                    if let alternative = route(i, avoiding: retainedFixed + retained) {
+                        routes[i] = alternative
+                    } else {
+                        routes.removeValue(forKey: i); changed = true
+                    }
+                }
+            }
+        }
+        for i in left {
+            guard let rods = routes[i] else { continue }
+            result[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s)
+            branches += rods
         }
         return (result, trunks, branches)
     }
@@ -170,24 +211,33 @@ enum SupportBranches {
     /// The rods that lean tip `p` onto the nearest of `trunks` it can reach within the branch lean and 15 mm: a rod
     /// from the pillar to its foot (and its stub). Nil if none is clear of the part, of `avoiding` and of other pillars.
     static func lean(_ p: SLASupports.Pillar, onto trunks: [SLASupports.Pillar], avoiding others: [SLASupports.Pillar],
-                     settings s: SLASupports.Settings, world: SupportGeometry) -> [SLASupports.Brace]? {
+                     settings s: SLASupports.Settings, world: SupportGeometry, terminalStem: Double = 0) -> [SLASupports.Brace]? {
         let lift = s.padThickness + s.elevation, f = foot(p, settings: s), stem = p.shaftRadius ?? s.pillarRadius
         let stub = stubRod(p, settings: s)
         if let stub {
             let l = simd_distance(stub.low, stub.high); var c = stub; c.high -= (stub.high - stub.low) / l * min(0.6, l / 2)
             guard world.isClear(c, radius: stem + 0.3, lift: lift) else { return nil }
         }
+        // High secondary starts keep their original tip and a straight stem below it. Only the lower load path
+        // moves onto the scaffold; the first layers attached to that start see the same contact geometry.
+        let end = f - SIMD3<Double>(0, 0, terminalStem)
+        let terminal = terminalStem > 0 ? SLASupports.Brace(low: end, high: f, radius: stem) : nil
+        if let terminal {
+            guard world.isClear(terminal, radius: stem + 0.3, lift: lift),
+                  !others.contains(where: { rodMeetsShaft(terminal, $0, settings: s) }),
+                  !trunks.contains(where: { rodMeetsShaft(terminal, $0, settings: s) }) else { return nil }
+        }
         let near = trunks.indices.filter { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) <= leanReach }
             .sorted { hypot(trunks[$0].x - f.x, trunks[$0].y - f.y) < hypot(trunks[$1].x - f.x, trunks[$1].y - f.y) }
         for t in near {
             let trunk = trunks[t], run = hypot(trunk.x - f.x, trunk.y - f.y)
-            let z = min(trunk.top, f.z - max(1, run / tan(branchLean)))
+            let z = min(trunk.top, end.z - max(1, run / tan(branchLean)))
             guard z - s.padThickness >= 2 else { continue }
-            let rod = SLASupports.Brace(low: SIMD3(trunk.x, trunk.y, z), high: f, radius: stem)
+            let rod = SLASupports.Brace(low: SIMD3(trunk.x, trunk.y, z), high: end, radius: stem)
             guard world.isClear(rod, radius: stem + 0.3, lift: lift),
                   !others.contains(where: { rodMeetsShaft(rod, $0, settings: s) }),
                   !trunks.indices.contains(where: { $0 != t && rodMeetsShaft(rod, trunks[$0], settings: s) }) else { continue }
-            return [rod] + (stub.map { [$0] } ?? [])
+            return [rod] + (terminal.map { [$0] } ?? []) + (stub.map { [$0] } ?? [])
         }
         return nil
     }
