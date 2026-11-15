@@ -303,10 +303,12 @@ public enum BuildPlate {
     }
     /// Builds a mesh's lowest-point index ahead of time (it takes a moment on a large mesh).
     public static func prepareLowestPoint(_ mesh: Mesh) { _ = LowestPointIndex.for(mesh); _ = MeshRayIndex.for(mesh) }
-    /// The selected printer's build volume (mm), set when the printer changes. The first known printer's until then.
+    /// The selected printer's build volume (mm), set when the printer changes. The Photon P1's until then (the app's
+    /// own starting printer), so adding printers never changes it.
     public static var size: SIMD3<Float> { lock.lock(); defer { lock.unlock() }; return current }
     public static func use(_ size: SIMD3<Float>) { lock.lock(); current = size; lock.unlock() }
-    nonisolated(unsafe) private static var current = PrinterDefinition.all.first?.plate ?? SIMD3<Float>(200, 120, 200)
+    nonisolated(unsafe) private static var current = (PrinterDefinition.named("Anycubic Photon P1") ?? PrinterDefinition.all.first)?.plate
+        ?? SIMD3<Float>(200, 120, 200)
     private static let lock = NSLock()
     /// Raise an edited group only when it penetrates the plate. Use real mesh vertices rather than
     /// rotated bounding-box corners, and preserve relative positions and intentional positive height.

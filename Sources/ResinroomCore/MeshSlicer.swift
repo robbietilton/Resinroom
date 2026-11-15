@@ -123,12 +123,75 @@ public struct MeshSlicer: Sendable {
     /// Layer `index` of the print. The part is raised by `lift` mm (for supports); `discs` are unioned with it.
     /// `fillsBelow`: the part stands on the plate, raised by a bottom correction, and the layers under it print its
     /// first layer.
+    /// `form`: how the printer takes its layers (see `LayerForm`). The image is the pixel layer, or the outline for
+    /// printers that fill outlines themselves; pixel count and bounds come from the pixel layer either way.
     public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false,
-                      lift: Double = 0, discs: [Disc] = [], fillsBelow: Bool = false) -> EncodedLayer {
+                      lift: Double = 0, discs: [Disc] = [], fillsBelow: Bool = false, form: LayerForm = .pixels) -> EncodedLayer {
         var z = (Double(index) + 0.5) * thickness - lift
         if fillsBelow && z < 0.5 * thickness { z = min(0.5 * thickness, height * 0.5) }
-        let segments = segments(at: z)
-        return Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
+        var segments = segments(at: z), discs = discs
+        if form != .pixels {
+            // Half a turn: same handedness, so outlines keep their direction.
+            segments = segments.map { Segment(p: -$0.p, q: -$0.q, cuts: $0.cuts) }
+            discs = discs.map { Disc(x: -$0.x, y: -$0.y, r: $0.r) }
+        }
+        let pixels = Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
+        guard form == .outlines else { return pixels }
+        let outline = Self.outline(segments, discs: discs, raster: raster)
+        return EncodedLayer(image: PWSZ.encode(outline.edges, loops: outline.loops), litPixels: pixels.litPixels,
+                            bounds: pixels.bounds, contours: outline.loops)
+    }
+
+    /// How a printer takes its layers.
+    public enum LayerForm: Sendable, Equatable {
+        /// Pixel images on the plate as Resinroom draws it (the P1 and other printers whose screens Workshop turns
+        /// half a turn).
+        case pixels
+        /// Pixel images turned half a turn (Anycubic printers whose screens Workshop leaves as is).
+        case turnedPixels
+        /// Outlines (`PWSZ`), in Workshop's frame: half a turn from the plate.
+        case outlines
+    }
+
+    /// The layer's outline: the cross-section's own edges and a polygon for each support disc, which the printer's
+    /// nonzero fill joins as the pixel layer does. A cut (a hole drilled through the part) only removes material by
+    /// its weight, which an outline can't carry, so a layer with one is outlined from the fill itself instead: a
+    /// rectangle per run of filled spans, a pixel row tall, exact to the row.
+    static func outline(_ segments: [Segment], discs: [Disc], raster: PlateRaster) -> (edges: [PWSZ.Edge], loops: Int) {
+        let round = discs.filter { $0.r > 0 }
+        if !segments.contains(where: \.cuts) {
+            return (segments.map { PWSZ.Edge($0.p, $0.q) } + round.flatMap(PWSZ.circle), loops(segments) + round.count)
+        }
+        var crossings = [[(x: Double, winding: Int)]](repeating: [], count: raster.height)
+        for s in segments where s.p.y != s.q.y {
+            for row in raster.rows(min(s.p.y, s.q.y), max(s.p.y, s.q.y)) {
+                let y = raster.y(row: row) + raster.pitchY / 2
+                crossings[row].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), s.weight))
+            }
+        }
+        var edges: [PWSZ.Edge] = [], loops = 0
+        // Rectangles grow down the rows while the same span continues.
+        var open: [Double: (x1: Double, y0: Double)] = [:]
+        func close(_ x0: Double, _ rect: (x1: Double, y0: Double), _ y1: Double) {
+            let a = SIMD2(x0, rect.y0), b = SIMD2(rect.x1, rect.y0), c = SIMD2(rect.x1, y1), d = SIMD2(x0, y1)
+            edges += [PWSZ.Edge(a, b), PWSZ.Edge(b, c), PWSZ.Edge(c, d), PWSZ.Edge(d, a)]; loops += 1
+        }
+        for row in 0..<raster.height {
+            let y0 = raster.y(row: row), y1 = y0 + raster.pitchY, mid = y0 + raster.pitchY / 2
+            var row_spans = spans(crossings[row])
+            for d in round where abs(mid - d.y) < d.r {
+                let half = (d.r * d.r - (mid - d.y) * (mid - d.y)).squareRoot(); row_spans.append((d.x - half, d.x + half))
+            }
+            let filled = union(row_spans)
+            var next: [Double: (x1: Double, y0: Double)] = [:]
+            for (x0, x1) in filled {
+                if let rect = open[x0], rect.x1 == x1 { next[x0] = rect; open[x0] = nil } else { next[x0] = (x1, y0) }
+            }
+            for (x0, rect) in open { close(x0, rect, y0) }
+            open = next
+            if row == raster.height - 1 { for (x0, rect) in open { close(x0, rect, y1) } }
+        }
+        return (edges, loops)
     }
 
     static let subrows = 4
@@ -270,7 +333,7 @@ public enum PlateExport {
         let results = LayerResults(count: count)
         DispatchQueue.concurrentPerform(iterations: count) { i in
             guard !isCancelled() else { return }
-            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias))
+            results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, form: printer.layerForm))
             progress(results.fraction)
         }
         guard !isCancelled() else { throw CancellationError() }

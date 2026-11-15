@@ -943,7 +943,7 @@ extension PlateExport {
             guard !isCancelled() else { return }
             let z = (Double(i) + 0.5) * thickness
             results.set(i, slicer.layer(i, thickness: thickness, raster: raster, antialias: antialias, lift: lift, discs: plan?.discs(at: z) ?? [],
-                                        fillsBelow: correction > 0))
+                                        fillsBelow: correction > 0, form: printer.layerForm))
             progress(0.1 + results.fraction * 0.9)
         }
         guard !isCancelled() else { throw CancellationError() }

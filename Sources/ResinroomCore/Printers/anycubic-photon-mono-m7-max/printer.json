@@ -1,0 +1,29 @@
+{
+  "name": "Anycubic Photon Mono M7 Max",
+  "shortName": "Photon Mono M7 Max",
+  "details": "Single vat · 7K mono LCD · 297 × 164 × 300 mm",
+  "plate": [
+    297.5,
+    164.0,
+    300.0
+  ],
+  "file": {
+    "format": "anycubic-pp1",
+    "extension": "pm7m",
+    "template": [
+      "anycubic_photon_resins.pwsp",
+      "software_info.conf",
+      "lcd_function.json",
+      "print_info.json",
+      "scene.slice"
+    ]
+  },
+  "resins": {
+    "format": "photon-workshop",
+    "file": "anycubic_photon_resins.pwsp",
+    "source": "4.2.1, built in"
+  },
+  "connection": {
+    "kind": "none"
+  }
+}

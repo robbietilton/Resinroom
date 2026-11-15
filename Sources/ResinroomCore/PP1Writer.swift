@@ -165,7 +165,8 @@ public enum PP1Writer {
         }
         try archive.add("layers_controller.conf", layersController(layers))
         try archive.add("lcd_function.json", lcdFunction(printer: printer, name: job.modelName))
-        for (i, layer) in job.layers.enumerated() { try archive.add("layer_images/layer_\(i).pw0Img", layer.image) }
+        let kind = printer.layerForm == .outlines ? "pwszImg" : "pw0Img"
+        for (i, layer) in job.layers.enumerated() { try archive.add("layer_images/layer_\(i).\(kind)", layer.image) }
         try archive.add("calc_layer_volumes.data", volumeTable(areas: areas, layers: layers))
         try archive.add("scene.slice", scene(printer: printer, job: job, layers: layers, areas: areas, height: total))
         return archive.finish()

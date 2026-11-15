@@ -5,7 +5,10 @@ final class PrinterDefinitionTests: XCTestCase {
     /// Every shipped folder reads, makes a profile, and has resins named for it.
     func testEveryShippedPrinterLoads() throws {
         let all = PrinterDefinition.all
-        XCTAssertEqual(all.map(\.name), ["Anycubic Photon P1", "Anycubic Photon P1 Max", "Elegoo Saturn 4 Ultra 16K"])
+        XCTAssertEqual(all.map(\.name), ["Anycubic Photon Mono 4", "Anycubic Photon Mono 4 Ultra", "Anycubic Photon Mono M5",
+                                          "Anycubic Photon Mono M5s", "Anycubic Photon Mono M5s Pro", "Anycubic Photon Mono M7",
+                                          "Anycubic Photon Mono M7 Max", "Anycubic Photon Mono M7 Pro", "Anycubic Photon P1",
+                                          "Anycubic Photon P1 Max", "Elegoo Saturn 4 Ultra 16K"])
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
         for definition in all {
             let profile = try PrinterProfile.of(definition)
@@ -16,7 +19,7 @@ final class PrinterDefinitionTests: XCTestCase {
             XCTAssertNotEqual(definition.connection.kind == .none, definition.connection.discovery != nil, definition.name)
         }
         XCTAssertEqual(PrinterDefinition.photonP1.plate, SIMD3(223, 126, 230))
-        XCTAssertEqual(BuildPlate.size, PrinterDefinition.all[0].plate)
+        XCTAssertEqual(BuildPlate.size, PrinterDefinition.photonP1.plate)
     }
 
     /// The P1 Max: its own screen and resins from a Photon Workshop 4.2.1 .pp1m export, files that read back at its resolution.

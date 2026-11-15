@@ -108,6 +108,9 @@ public struct PP1File: Sendable {
     /// Decodes one layer to 8-bit grey (0 = dark, 255 = full exposure). Allocates resolutionX × resolutionY bytes.
     public func layer(_ index: Int) throws -> LayerRaster {
         guard layerEntries.indices.contains(index) else { throw ModelError.invalid("Layer \(index) is out of range.") }
+        if layerEntries[index].hasSuffix(".pwszImg") {
+            return try PWSZ.rasterize(archive.read(layerEntries[index], limit: 256 << 20), on: PlateRaster(machine: machine))
+        }
         return try PW0.decode(archive.read(layerEntries[index], limit: 2 * machine.resolutionX * machine.resolutionY),
                               width: machine.resolutionX, height: machine.resolutionY)
     }

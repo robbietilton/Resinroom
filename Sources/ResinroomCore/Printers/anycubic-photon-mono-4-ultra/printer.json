@@ -1,0 +1,30 @@
+{
+  "name": "Anycubic Photon Mono 4 Ultra",
+  "shortName": "Photon Mono 4 Ultra",
+  "details": "Single vat · 10K mono LCD · 153 × 87 × 165 mm",
+  "plate": [
+    153.41,
+    87.04,
+    165.0
+  ],
+  "file": {
+    "format": "anycubic-pp1",
+    "extension": "pm4u",
+    "layers": "outlines",
+    "template": [
+      "anycubic_photon_resins.pwsp",
+      "software_info.conf",
+      "lcd_function.json",
+      "print_info.json",
+      "scene.slice"
+    ]
+  },
+  "resins": {
+    "format": "photon-workshop",
+    "file": "anycubic_photon_resins.pwsp",
+    "source": "4.2.1, built in"
+  },
+  "connection": {
+    "kind": "none"
+  }
+}

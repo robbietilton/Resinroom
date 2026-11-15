@@ -21,12 +21,17 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
     public let folder: URL
 
     public struct File: Decodable, Sendable, Hashable {
-        public enum Format: String, Decodable, Sendable { case anycubicPP1 = "anycubic-pp1", elegooGoo = "elegoo-goo" }
+        public enum Format: String, Decodable, Sendable {
+            case anycubicPP1 = "anycubic-pp1", anycubicPWS = "anycubic-pws", elegooGoo = "elegoo-goo"
+        }
         public let format: Format
         /// The print file's extension.
         public let `extension`: String
         /// Anycubic: the Photon Workshop file parts copied into every print, from a Workshop export for this printer.
         public let template: [String]?
+        /// Anycubic: `outlines` for printers that take outline layers (`.pwszImg`, see `PWSZ`); pixel layers otherwise.
+        public let layers: Layers?
+        public enum Layers: String, Decodable, Sendable { case pixels, outlines }
         /// Elegoo: the header's fixed facts, and CHITUBOX's default exposure and motion for this printer.
         public let goo: GooWriter.Printer?
         public let defaults: GooWriter.Settings?
