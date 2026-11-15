@@ -2673,3 +2673,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-15 (Claude): Phrozen Sonic Mighty 8K and Mega 8K. CTBWriter writes unencrypted CHITUBOX v4 .ctb (layout from UVtools' description; layer key 0; no CHITUBOX encryption key anywhere). Resin presets are Phrozen's from CHITUBOX (60 and 23). ChituNetwork + PrinterLink: UDP 3000, M28 upload in 1280-byte parts with offset/XOR/0x83 tails, M29, M6030 start, M25/M24/M33 I5, M4000/M4006 status; discovery broadcasts M99999 and leads to a model picker (shared with Halot). Untested on hardware: whether these boards accept unencrypted v4, orientation (Mighty mirrored per CHITUBOX), and the paused flag in M4000's D field.
 
 - 2026-11-15 (Claude): Set up manually list: each maker's printers in their own rounded panel (option C; B, a line and space above each maker, is the fallback).
+
+- 2026-11-15 (Claude): Set up manually list: option D instead of C, no panels or lines, more space above each maker, no counts.
