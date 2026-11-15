@@ -9,8 +9,6 @@ struct PrinterSettingsView: View {
     @State private var confirmingRemoval = false
     /// The printer being dragged by its handle, to reorder the list.
     @State private var dragging: UUID?
-    /// The card under the pointer: its drag dots brighten.
-    @State private var hoveredCard: UUID?
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
@@ -52,38 +50,43 @@ struct PrinterSettingsView: View {
                 Button("Cancel",role:.cancel) { removing = nil }
             } message: { Text("This removes the saved connection from Resinroom. It does not cancel a print or change the printer’s settings.") }
     }
+    /// One printer: name and status, its details as a labelled list, and its actions. The printer in use is outlined
+    /// and has its connection's details. Drag anywhere on it (not a button) to reorder.
     private func printerRow(_ config: PrinterConfig) -> some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack(alignment:.top,spacing:12) {
-                ResinPrinterIcon(size: 28).foregroundStyle(.secondary)
-                VStack(alignment:.leading,spacing:5) {
-                    HStack(spacing:8) {
-                        Text(config.name).interfaceFont(14, weight: .semibold)
-                        if config.id == store.selectedID {
-                            Text("Selected").interfaceFont(10, weight: .medium).foregroundStyle(.secondary)
-                                .padding(.horizontal,7).padding(.vertical,3)
-                                .background(Color.primary.opacity(0.07),in:Capsule())
-                        }
-                    }
-                    Text(config.model.rawValue).interfaceFont(12).foregroundStyle(.secondary)
-                    Text(config.host.isEmpty ? "Set up manually, not connected" : config.host)
-                        .font(.system(size:12,design:config.host.isEmpty ? .default : .monospaced)).foregroundStyle(.secondary)
+        let inUse = config.id == store.selectedID
+        return VStack(alignment:.leading,spacing:0) {
+            HStack(spacing:8) {
+                Text(config.name).interfaceFont(15, weight: .semibold).lineLimit(1)
+                if inUse {
+                    Text("In use").interfaceFont(11).foregroundStyle(.secondary)
+                        .padding(.horizontal,7).padding(.vertical,2)
+                        .background(Color.primary.opacity(0.07),in:RoundedRectangle(cornerRadius:5))
                 }
                 Spacer()
-                if config.id == store.selectedID { PrinterStatusBadge(printer:printer) }
-                else { Text("Not connected").interfaceFont(11).foregroundStyle(.secondary) }
+                if inUse && !config.host.isEmpty { PrinterStatusBadge(printer:printer) }
+                else { Text(config.host.isEmpty ? "Set up manually" : "Not connected").interfaceFont(12).foregroundStyle(.secondary) }
             }
-            if config.id == store.selectedID {
-                Divider().overlay(AppTheme.propertySeparator)
-                PrinterConnectionDetails(printer: printer)
+            .padding(.bottom,10)
+            Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:6) {
+                detail("Model", config.model.rawValue)
+                detail("Address", config.host.isEmpty ? "None yet; exports print files only" : config.host, quiet: config.host.isEmpty)
+                if inUse && !config.host.isEmpty {
+                    detail("Connection", printer.connectionMenuStatus)
+                    detail("Camera and light", [config.model.hasCamera ? "Camera" : nil, config.model.definition.connection.light ? "light" : nil]
+                        .compactMap { $0 }.joined(separator: " and ").capitalizedFirst.nonEmpty ?? "None")
+                }
             }
-            Divider().overlay(AppTheme.propertySeparator)
+            .interfaceFont(12)
+            if inUse && !config.host.isEmpty {
+                PrinterConnectionDetails(printer: printer).padding(.top,12)
+            }
+            Divider().overlay(AppTheme.propertySeparator).padding(.top,12).padding(.bottom,10)
             HStack(spacing:8) {
                 if config.host.isEmpty {
                     // Set up manually: no address yet, so connecting starts with finding it.
-                    if config.id != store.selectedID { Button("Use printer") { store.select(config.id) } }
+                    if !inUse { Button("Use this printer") { store.select(config.id) } }
                     Button("Connect…") { sheet = .connect(config) }
-                } else if config.id == store.selectedID {
+                } else if inUse {
                     if !printer.connectionMenuCanDisconnect {
                         Button("Connect",action:store.connect)
                     } else {
@@ -91,27 +94,32 @@ struct PrinterSettingsView: View {
                         Button("Disconnect",action:store.disconnect)
                     }
                 } else {
-                    Button("Use printer") { store.select(config.id) }
+                    Button("Use this printer") { store.select(config.id) }
                 }
                 Spacer()
-                Button("Edit…") { sheet = .edit(config) }
-                Button("Remove…") { removing = config; confirmingRemoval = true }
+                Button("Edit…") { sheet = .edit(config) }.buttonStyle(.borderless)
+                Button("Remove…") { removing = config; confirmingRemoval = true }.buttonStyle(.borderless).foregroundStyle(.red)
             }.interfaceFont(12)
-        }.padding(16).padding(.leading, 4).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
-            // Drag the dots on the left edge to reorder: faint until the pointer is over the card.
-            .overlay(alignment: .leading) {
-                VStack(spacing: 3) {
-                    ForEach(0..<4, id: \.self) { _ in Circle().frame(width: 3, height: 3) }
-                }
-                .foregroundStyle(AppTheme.secondaryLabel.opacity(hoveredCard == config.id ? 0.9 : 0.3))
-                .frame(width: 16).frame(maxHeight: .infinity).contentShape(Rectangle())
-                .onDrag { dragging = config.id; return NSItemProvider(object: config.id.uuidString as NSString) }
-                .onHover { inside in if inside { NSCursor.openHand.push() } else { NSCursor.pop() } }
-                .help("Drag to reorder")
-                .accessibilityLabel("Reorder \(config.name)")
-            }
-            .onHover { inside in if inside { hoveredCard = config.id } else if hoveredCard == config.id { hoveredCard = nil } }
+        }
+        .padding(16)
+        .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
+        .overlay { if inUse { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.secondaryLabel.opacity(0.35),lineWidth:1) } }
+        .contentShape(RoundedRectangle(cornerRadius:12))
+        .onDrag { dragging = config.id; return NSItemProvider(object: config.id.uuidString as NSString) }
+        .help(store.printers.count > 1 ? "Drag to reorder" : "")
     }
+
+    @ViewBuilder private func detail(_ label: String, _ value: String, quiet: Bool = false) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).frame(minWidth:110,alignment:.leading)
+            Text(value).foregroundStyle(quiet ? .secondary : .primary)
+        }
+    }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 /// Reorders the printer list as a dragged card passes over another.
