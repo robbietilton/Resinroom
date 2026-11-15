@@ -1,0 +1,54 @@
+{
+  "name": "Elegoo Mars 4 Ultra",
+  "shortName": "Mars 4 Ultra",
+  "details": "Single vat · 9K mono LCD · 153 × 77 × 165 mm",
+  "plate": [
+    153.36,
+    77.76,
+    165.0
+  ],
+  "file": {
+    "format": "elegoo-goo",
+    "extension": "goo",
+    "goo": {
+      "name": "ELEGOO Mars 4 Ultra",
+      "resolutionX": 8520,
+      "resolutionY": 4320,
+      "size": [
+        153.36,
+        77.76,
+        165.0
+      ],
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.5,
+      "bottomExposure": 32.0,
+      "bottomLayers": 2,
+      "transitionLayers": 5,
+      "waitAfterRetract": 0.5,
+      "liftDistance": 2.0,
+      "liftSpeed": 75.0,
+      "retractDistance": 3.0,
+      "retractSpeed": 230.0,
+      "secondLiftDistance": 3.0,
+      "secondLiftSpeed": 230.0,
+      "secondRetractDistance": 2.0,
+      "secondRetractSpeed": 75.0,
+      "profileName": "Standard Resin_Normal"
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "ELEGOO Wiki resin settings, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "elegoo-sdcp",
+    "discovery": "mars4ultra",
+    "camera": false,
+    "light": false
+  }
+}

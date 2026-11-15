@@ -1,0 +1,54 @@
+{
+  "name": "Elegoo Saturn 3 Ultra",
+  "shortName": "Saturn 3 Ultra",
+  "details": "Single vat · 12K mono LCD · 218 × 122 × 260 mm",
+  "plate": [
+    218.88,
+    122.88,
+    260.0
+  ],
+  "file": {
+    "format": "elegoo-goo",
+    "extension": "goo",
+    "goo": {
+      "name": "ELEGOO Saturn 3 Ultra",
+      "resolutionX": 11520,
+      "resolutionY": 5120,
+      "size": [
+        218.88,
+        122.88,
+        260.0
+      ],
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.5,
+      "bottomExposure": 35.0,
+      "bottomLayers": 2,
+      "transitionLayers": 8,
+      "waitAfterRetract": 1.0,
+      "liftDistance": 3.0,
+      "liftSpeed": 90.0,
+      "retractDistance": 5.5,
+      "retractSpeed": 320.0,
+      "secondLiftDistance": 4.0,
+      "secondLiftSpeed": 320.0,
+      "secondRetractDistance": 1.5,
+      "secondRetractSpeed": 90.0,
+      "profileName": "Standard Resin_Normal"
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "ELEGOO Wiki resin settings, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "elegoo-sdcp",
+    "discovery": "saturn3ultra",
+    "camera": false,
+    "light": false
+  }
+}

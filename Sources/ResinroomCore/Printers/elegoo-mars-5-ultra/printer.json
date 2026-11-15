@@ -1,0 +1,50 @@
+{
+  "name": "Elegoo Mars 5 Ultra",
+  "shortName": "Mars 5 Ultra",
+  "details": "Single vat · 9K mono LCD · 153 × 77 × 165 mm",
+  "plate": [
+    153.36,
+    77.76,
+    165.0
+  ],
+  "file": {
+    "format": "elegoo-goo",
+    "extension": "goo",
+    "goo": {
+      "name": "ELEGOO Mars 5 Ultra",
+      "resolutionX": 8520,
+      "resolutionY": 4320,
+      "size": [
+        153.36,
+        77.76,
+        165.0
+      ],
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.75,
+      "bottomExposure": 30.0,
+      "bottomLayers": 3,
+      "transitionLayers": 5,
+      "waitAfterRetract": 0.5,
+      "liftDistance": 0.05,
+      "liftSpeed": 0.05,
+      "retractDistance": 0.05,
+      "retractSpeed": 0.05,
+      "profileName": "Default"
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "ELEGOO Wiki resin settings, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "elegoo-sdcp",
+    "discovery": "mars5ultra",
+    "camera": true,
+    "light": false
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "name": "Elegoo Saturn 4 Ultra",
+  "shortName": "Saturn 4 Ultra",
+  "details": "Single vat · 12K mono LCD · 218 × 122 × 220 mm",
+  "plate": [
+    218.88,
+    122.88,
+    220.0
+  ],
+  "file": {
+    "format": "elegoo-goo",
+    "extension": "goo",
+    "goo": {
+      "name": "ELEGOO Saturn 4 Ultra",
+      "resolutionX": 11520,
+      "resolutionY": 5120,
+      "size": [
+        218.88,
+        122.88,
+        220.0
+      ],
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.5,
+      "bottomExposure": 35.0,
+      "bottomLayers": 5,
+      "transitionLayers": 5,
+      "waitAfterRetract": 1.0,
+      "liftDistance": 0.05,
+      "liftSpeed": 0.05,
+      "retractDistance": 0.05,
+      "retractSpeed": 0.05,
+      "profileName": "Profile"
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "ELEGOO Wiki resin settings, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "elegoo-sdcp",
+    "discovery": "saturn4ultra",
+    "camera": true,
+    "light": false
+  }
+}

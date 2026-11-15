@@ -91,7 +91,10 @@ final class PrinterDiscovery: ObservableObject {
 
     private nonisolated static func describe(_ printer: ElegooSDCP.Printer) -> Found {
         let key = printer.machine.lowercased().filter { $0.isLetter || $0.isNumber }
-        let model = PrinterModel.allCases.first { $0.connection == .elegooSDCP && $0.definition.connection.discovery.map(key.contains) == true }
+        // The longest name it contains wins, so a Saturn 4 Ultra 16K isn't taken for a Saturn 4 Ultra.
+        let model = PrinterModel.allCases.filter { $0.connection == .elegooSDCP }
+            .compactMap { model in model.definition.connection.discovery.flatMap { key.contains($0) ? (model, $0.count) : nil } }
+            .max { $0.1 < $1.1 }?.0
         let name = printer.machine.isEmpty ? (printer.name.isEmpty ? "Elegoo printer" : printer.name) : printer.machine
         return Found(host: printer.host, model: model, name: name, note: model == nil ? "Not supported yet" : nil)
     }

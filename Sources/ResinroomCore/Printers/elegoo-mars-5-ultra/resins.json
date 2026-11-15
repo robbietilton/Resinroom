@@ -1,0 +1,336 @@
+{
+  "source": "ELEGOO Wiki resin settings, 15 Nov 2026",
+  "maker": "Elegoo",
+  "about": "Elegoo's recommended settings for its resins on the Mars 5 Ultra, from the ELEGOO Wiki's resin settings table (wiki.elegoo.com/resin-settings, read 15 Nov 2026). Colours with the same settings share one entry. Elegoo gives exposures as ranges; presets use the middle. It doesn't list bottom-layer or transition counts, so those are the printer's defaults (printer.json).",
+  "idPrefix": "elegoo:",
+  "resins": [
+    {
+      "resin": "Standard Resin 1.0",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Resin 1.0",
+      "colours": "Translucent, Maroon",
+      "bottomExposure": "35-40",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Resin 1.0",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Resin 2.0",
+      "colours": "Most colours",
+      "bottomExposure": "35-40",
+      "exposure": "3.5-4",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Resin 2.0",
+      "colours": "Grey, White",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Resin 2.0",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 1.0",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 1.0",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 1.0",
+      "colours": "Clear",
+      "bottomExposure": "35-40",
+      "exposure": "6-8",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 1.0",
+      "colours": "Maroon",
+      "bottomExposure": "35-40",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 2.0",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.8-3.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "2.8-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0",
+      "colours": "Translucent",
+      "bottomExposure": "35-40",
+      "exposure": "2.8-3.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0 +",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.8-3.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0 +",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "2.8-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0 +",
+      "colours": "Translucent",
+      "bottomExposure": "35-40",
+      "exposure": "2.8-3.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0 Pro",
+      "colours": "Most colours",
+      "bottomExposure": "30-35",
+      "exposure": "2.8-3.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Resin 3.0 Pro",
+      "colours": "Black, Translucent",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Water Washable Resin",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Water Washable Resin",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Water Washable 2.0 Resin",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Water Washable 2.0 Resin",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Water Washable ABS-Like Resin",
+      "colours": "Most colours",
+      "bottomExposure": "25-30",
+      "exposure": "2.8-3.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Water Washable ABS-Like Resin",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Plant-based Photopolymer Resin",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Plant-based Photopolymer Resin",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Standard Plant-based Photopolymer Resin",
+      "colours": "Translucent",
+      "bottomExposure": "35-40",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Plant-based Photopolymer Resin",
+      "colours": "Most colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Plant-based Photopolymer Resin",
+      "colours": "Black",
+      "bottomExposure": "30-35",
+      "exposure": "3-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "8K Water Washable Photopolymer Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "8K Standard Photopolymer Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "8K ABS-Like 3.0 Photopolymer Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "8K Water Washable ABS-Like Photopolymer Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "8K Water Washable 2.0 Photopolymer Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "ABS-Like Ultra Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Tough Resin 1.0",
+      "colours": "All colours",
+      "bottomExposure": "35-40",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Thermochromic Resin",
+      "colours": "All colours",
+      "bottomExposure": "35-40",
+      "exposure": "2.5-3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Dental Castable UV Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "3.5-4.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Dental Orthodontic UV Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    },
+    {
+      "resin": "Dental Model UV Resin",
+      "colours": "All colours",
+      "bottomExposure": "25-35",
+      "exposure": "2.5-3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 0.5
+    }
+  ]
+}

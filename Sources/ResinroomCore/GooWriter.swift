@@ -33,8 +33,14 @@ public enum GooWriter {
         public var bottomLayers = 5, transitionLayers = 10
         public var waitAfterRetract = 1.2
         public var liftDistance = 0.05, liftSpeed = 0.05, retractDistance = 0.05, retractSpeed = 0.05
+        /// Printers that lift in two stages (Mars 4 Ultra, Saturn 3 Ultra: slow off the film, then fast; fast back
+        /// down, then slow): the second stage. None on printers that tilt their vat.
+        public var secondLiftDistance: Double?, secondLiftSpeed: Double?, secondRetractDistance: Double?, secondRetractSpeed: Double?
         public var profileName = "Default"
         public init() {}
+        var secondStage: [Double] {
+            [secondLiftDistance ?? 0, secondLiftSpeed ?? 0, secondRetractDistance ?? 0, secondRetractSpeed ?? 0]
+        }
 
         /// Bottom layers, then `transitionLayers` stepping evenly down to the normal exposure.
         public func exposure(layer i: Int) -> Double {
@@ -75,7 +81,9 @@ public enum GooWriter {
         out.be32(UInt32(settings.bottomLayers))
         let motion = [settings.liftDistance, settings.liftSpeed, settings.liftDistance, settings.liftSpeed,       // bottom, normal lift
                       settings.retractDistance, settings.retractSpeed, settings.retractDistance, settings.retractSpeed] // bottom, normal retract
-        for v in motion + Array(repeating: 0.0, count: 8) { out.beFloat(v) } // Second-stage lift and retract: unused.
+        // Second-stage lift (bottom, normal) and retract (bottom, normal); zero for tilting printers.
+        let second = settings.secondStage
+        for v in motion + [second[0], second[1], second[0], second[1], second[2], second[3], second[2], second[3]] { out.beFloat(v) }
         out.be16(255); out.be16(255); out.append(0) // Full light power; the header's settings, not per-layer ones.
         out.be32(UInt32(time.rounded())); out.beFloat(volume); out.beFloat(volume * 1.1 / 1000); out.beFloat(0); out.text("$", 8)
         out.be32(UInt32(out.count + 4 + 1 + 2)) // Layer content starts right after this field, the grey flag and transitions.
@@ -84,8 +92,9 @@ public enum GooWriter {
         for (i, layer) in layers.enumerated() {
             let top = Double(i + 1) * settings.thickness
             out.be16(0); out.beFloat(top); out.beFloat(top); out.beFloat(settings.exposure(layer: i))
-            for v in [0, 0, 0, settings.waitAfterRetract, settings.liftDistance, settings.liftSpeed, 0, 0,
-                      settings.retractDistance, settings.retractSpeed, 0, 0] { out.beFloat(v) }
+            let second = settings.secondStage
+            for v in [0, 0, 0, settings.waitAfterRetract, settings.liftDistance, settings.liftSpeed, second[0], second[1],
+                      settings.retractDistance, settings.retractSpeed, second[2], second[3]] { out.beFloat(v) }
             out.be16(255); out.append(delimiter)
             let image = try encode(layer.image, printer: printer)
             out.be32(UInt32(image.count)); out.append(image); out.append(delimiter)

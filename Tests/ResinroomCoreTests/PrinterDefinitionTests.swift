@@ -6,7 +6,8 @@ final class PrinterDefinitionTests: XCTestCase {
     func testEveryShippedPrinterLoads() throws {
         let all = PrinterDefinition.all
         XCTAssertEqual(all.map(\.name), ["Anycubic Photon Mono 4 Ultra", "Anycubic Photon P1", "Anycubic Photon P1 Max",
-                                          "Elegoo Saturn 4 Ultra 16K"])
+                                          "Elegoo Mars 4 Ultra", "Elegoo Mars 5 Ultra", "Elegoo Saturn 3 Ultra",
+                                          "Elegoo Saturn 4 Ultra", "Elegoo Saturn 4 Ultra 16K"])
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
         for definition in all {
             let profile = try PrinterProfile.of(definition)
