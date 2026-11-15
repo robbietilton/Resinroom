@@ -1979,7 +1979,8 @@ struct HeaderMaterialControl: View {
             .frame(height: HeaderControlMetrics.height + 2 * interfaceSize.extra)
             .background(missing ? AppTheme.warning.opacity(0.12) : Color.primary.opacity(hovered || isOpen ? 0.08 : 0),
                         in: RoundedRectangle(cornerRadius: HeaderControlMetrics.cornerRadius, style: .continuous))
-            .frame(maxWidth: 256, alignment: .leading)
+            // Wider in step with the name's text at larger interface sizes, so as much of the name still fits.
+            .frame(maxWidth: 256 * (13 + interfaceSize.extra) / 13, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

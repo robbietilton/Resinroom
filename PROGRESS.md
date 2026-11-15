@@ -2649,3 +2649,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - 2026-11-14 (Claude): Structure moved out of Advanced to a dropdown right under Preset (same width and style; shows Mixed when selected parts differ). Lattice size and Share pillars stay in Advanced.
 - 2026-11-14 (Claude): New parts (new imports, and in new projects) start with the preset and structure last chosen (UserDefaults newPartSupports.v1, Workspace.newPartSettings / rememberForNewParts). Saved on each support edit only while the preset is a named one, not Custom; other values start from that preset. Defaults to Light, Classic. Saved projects keep their own settings.
+- 2026-11-14 (Claude): Header resin button: its widest grows with the interface size in step with its text (256 pt at Small, ~285 Medium, ~315 Large).
