@@ -7,20 +7,21 @@ struct PrinterSettingsView: View {
     @State private var sheet: PrinterSheet.Mode?
     @State private var removing: PrinterConfig?
     @State private var confirmingRemoval = false
-    /// The printer being dragged by its handle, to reorder the list.
+    /// Reordering, as the object list does it: the printer being dragged (dimmed), and where it would land, as an index
+    /// into the list and the height of the line drawn there.
     @State private var dragging: UUID?
+    @State private var dropIndex = 0
+    @State private var dropLineY: CGFloat = 0
+    @State private var cardFrames: [UUID: CGRect] = [:]
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
-                VStack(alignment:.leading,spacing:5) {
-                    Text("Printers").interfaceFont(20, weight: .semibold)
-                    Text("Saved printers and local connections").interfaceFont(12).foregroundStyle(.secondary)
-                }
+                Text("Printers").interfaceFont(20, weight: .semibold)
                 Spacer()
                 Button { sheet = .add } label: { Label("Add printer…",systemImage:"plus") }
             }
             if store.printers.isEmpty {
-                // Centred in the space between the header and the note at the bottom.
+                // Centred in the space below the header.
                 VStack(spacing:12) {
                     ResinPrinterIcon(size: 40, lineWidth: 0.9)
                     Text("No printers added").interfaceFont(14, weight: .semibold)
@@ -32,13 +33,29 @@ struct PrinterSettingsView: View {
                     VStack(spacing:10) {
                         ForEach(store.printers) { config in
                             printerRow(config)
-                                .onDrop(of: [.text], delegate: PrinterReorder(target: config.id, store: store, dragging: $dragging))
+                                .opacity(dragging == config.id ? 0.5 : 1)
+                                .background(GeometryReader { geometry in
+                                    Color.clear.preference(key: PrinterCardFrames.self, value: [config.id: geometry.frame(in: .named("printerList"))])
+                                })
+                                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("printerList"))
+                                    .onChanged { drag in
+                                        guard store.printers.count > 1 else { return }
+                                        dragging = config.id; dragMoved(to: drag.location.y)
+                                    }
+                                    .onEnded { _ in dragEnded() })
                         }
                     }
+                    .coordinateSpace(name: "printerList")
+                    .onPreferenceChange(PrinterCardFrames.self) { cardFrames = $0 }
+                    // Where the dragged printer would land.
+                    .overlay(alignment: .topLeading) {
+                        if dragging != nil {
+                            Capsule().fill(AppTheme.label).frame(height: 2).offset(y: dropLineY - 1).allowsHitTesting(false)
+                        }
+                    }
+                    .padding(.vertical, 6) // Room for the line above the first printer or below the last.
                 }
             }
-            Text("Resinroom keeps trying to reach the selected printer while it’s open, and lets go of it when you quit.")
-                .interfaceFont(11).foregroundStyle(.secondary)
         }.padding(24).background(AppTheme.background)
             .sheet(item:$sheet) { mode in PrinterSheet(store:store,mode:mode) }
             .confirmationDialog(removing.map { "Remove \($0.name)?" } ?? "Remove printer?",
@@ -58,7 +75,7 @@ struct PrinterSettingsView: View {
             HStack(spacing:8) {
                 Text(config.name).interfaceFont(15, weight: .semibold).lineLimit(1)
                 if inUse {
-                    Text("In use").interfaceFont(11).foregroundStyle(.secondary)
+                    Text("Selected").interfaceFont(11).foregroundStyle(.secondary)
                         .padding(.horizontal,7).padding(.vertical,2)
                         .background(Color.primary.opacity(0.07),in:RoundedRectangle(cornerRadius:5))
                 }
@@ -105,10 +122,22 @@ struct PrinterSettingsView: View {
         }
         .padding(16)
         .background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
-        .overlay { if inUse { RoundedRectangle(cornerRadius:12).strokeBorder(AppTheme.secondaryLabel.opacity(0.35),lineWidth:1) } }
         .contentShape(RoundedRectangle(cornerRadius:12))
-        .onDrag { dragging = config.id; return NSItemProvider(object: config.id.uuidString as NSString) }
         .help(store.printers.count > 1 ? "Drag to reorder" : "")
+    }
+
+    /// The gap the pointer is nearest: before the first card, between two, or after the last.
+    private func dragMoved(to y: CGFloat) {
+        let frames = store.printers.compactMap { cardFrames[$0.id] }
+        guard frames.count == store.printers.count, let first = frames.first, let last = frames.last else { return }
+        let index = frames.firstIndex { y < $0.midY } ?? frames.count
+        dropIndex = index
+        dropLineY = index == 0 ? first.minY - 5 : index == frames.count ? last.maxY + 5 : (frames[index - 1].maxY + frames[index].minY) / 2
+    }
+    private func dragEnded() {
+        guard let id = dragging else { return }
+        dragging = nil
+        store.move(id, toIndex: dropIndex)
     }
 
     @ViewBuilder private func detail(_ label: String, _ value: String, quiet: Bool = false) -> some View {
@@ -124,18 +153,10 @@ private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
-/// Reorders the printer list as a dragged card passes over another.
-private struct PrinterReorder: DropDelegate {
-    let target: UUID
-    let store: PrinterStore
-    @Binding var dragging: UUID?
-    func dropEntered(info: DropInfo) {
-        guard let dragging, dragging != target else { return }
-        withAnimation(.easeInOut(duration: 0.15)) { store.move(dragging, to: target) }
-    }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-    func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
-    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
+/// Each printer card's frame in the list, to find where a dragged one would land.
+private struct PrinterCardFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
 }
 
 enum HeaderControlMetrics {
