@@ -2675,3 +2675,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-15 (Claude): Set up manually list: each maker's printers in their own rounded panel (option C; B, a line and space above each maker, is the fallback).
 
 - 2026-11-15 (Claude): Set up manually list: option D instead of C, no panels or lines, more space above each maker, no counts.
+
+- 2026-11-15 (Claude): Add a printer: spinner beside the subtitle whenever searching; "up to 30 seconds" removed; tips card full width.

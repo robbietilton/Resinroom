@@ -71,7 +71,7 @@ struct AddPrinterSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(connecting.map { "Connect \($0.name)" } ?? "Add a printer").interfaceFont(20, weight: .semibold)
             HStack(spacing: 6) {
-                if !found.isEmpty || waitedLong { ProgressView().controlSize(.mini) }
+                if !discovery.blocked { ProgressView().controlSize(.mini) } // Always searching while open.
                 Text(subtitle).foregroundStyle(AppTheme.secondaryLabel)
             }
             .interfaceFont(12).padding(.top, 3).padding(.bottom, 16)
@@ -111,9 +111,9 @@ struct AddPrinterSheet: View {
     }
 
     private var subtitle: String {
-        if !found.isEmpty { return "Still looking. This can take up to 30 seconds." }
+        if !found.isEmpty { return "Still looking for more." }
         if waitedLong { return "No printers found yet. Still looking." }
-        return "Looking for printers on your Wi-Fi. This can take up to 30 seconds."
+        return "Looking for printers on your Wi-Fi."
     }
 
     private var blockedNote: some View {
@@ -159,6 +159,7 @@ struct AddPrinterSheet: View {
                 .padding(.leading, 38).padding(.trailing, 12).padding(.bottom, 12)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading) // As wide as the row under it.
         .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
     private func tip(_ icon: String, _ text: String) -> some View {
