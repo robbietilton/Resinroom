@@ -97,3 +97,25 @@ Remaining routes are proposed together so removable shafts do not permanently bl
 | Median complete generation | 502.38 ms | 499.50 ms |
 
 Final timing samples (fresh identities, within the full test run): 499.50 / 495.94 / 508.00 ms. Treat this as approximately unchanged half-second generation, not a general speedup claim. Synthetic regression checks two high starts reusing one scaffold trunk, unchanged earliest/manual starts, and no routing through the retained pinned shaft. Sloped tests verify contact and tip retention and terminal stems. Full optimized suite with external reference: 411 tests, 3 optional skips, 0 failures. Geometry/layer validation is not physical load or peel-force validation; this routing change still needs a print.
+
+
+## Frame-supported Branching crowns — 2026-11-14
+
+Follow-up to `0a6134b`, same external case, [0,-20,0], Light / Branched / 0.05 mm. The new structural distinction is that a crown can terminate on two descending scaffold members instead of extending another shaft to the raft. Both carriers must meet at the same height, approach from directions at least 60 degrees apart, and connect to distinct grounded hosts. Each host carries at most one suspended crown and cannot itself be suspended. Carriers are strengthened to 85% of the crown shaft radius (or the configured brace radius if larger), clearance checked again, and retained as branch dependencies during tip deletion. This is a geometric heuristic, not a calibrated strength model or a recovered PreForm algorithm.
+
+Crown grouping separates height bands with gaps over 4 mm, so a lower protrusion need not pull down the whole upper fork. Up to 12 contacts use direct fans before two-level branching. Grid pitch remains 10/5/2.5 mm: a trial denser grid increased clutter/material and was discarded. Branching braces can reach the higher endpoint of a sloped pair, with endpoint-height and model-clearance checks. Classic/Lattice are unchanged. Actual layer geometry is rechecked after crown trimming; any reported unsupported start restores the fully grounded plan.
+
+| Measure | Before (`0a6134b`) | After |
+|---|---:|---:|
+| Contacts | 576 | 576 |
+| Shared shafts reaching raft | 74 | 60 |
+| Additional short frame-supported crowns | 0 | 13 |
+| Independent pillars | 78 | 84 |
+| Branch rods (including carriers) | 1007 | 978 |
+| Scaffold braces | 393 | 298 |
+| Oblique XY braces | 108 | 122 |
+| Approximate support + raft resin | 25.54 mL | 24.96 mL |
+| Reported unresolved starts / surface regions | 0 / 0 | 0 / 0 |
+| Median complete generation | 499.50 ms | 515.72 ms |
+
+Final full-suite timing samples: 527.63 / 514.16 / 515.72 ms. The extra layer check is included. The reduction is specifically in redundant full-height shared shafts and brace runs, not every count: independent fallback pillars and oblique braces increase slightly. Tip positions and simplified base remain unchanged. Inspected an offline orthographic plot of generated rods; no app screenshots or UI automation. Full optimized suite: 412 tests, 3 optional skips, 0 failures, including a new test for two grounded carrier dependencies surviving partial tip deletion, complete cleanup after deleting all tips, and rejecting a single-carrier crown. Physical peel/load validation remains outstanding.

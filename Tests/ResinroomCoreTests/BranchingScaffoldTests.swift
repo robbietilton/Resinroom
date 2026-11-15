@@ -65,6 +65,41 @@ final class BranchingScaffoldTests: XCTestCase {
         }
     }
 
+    func testFrameSupportedCrownKeepsBothLoadPathsWhenEditing() throws {
+        var settings = SLASupports.Settings(preset: .light); settings.structure = .branched
+        func shaft(_ x: Double, _ y: Double, _ top: Double) -> SLASupports.Pillar {
+            var p = SLASupports.Pillar(x:x,y:y,top:top,bottom:settings.padThickness,onPart:false)
+            p.isTrunk = true; p.shaftRadius = 1.05; return p
+        }
+        let tips = [-1.0,1.0].map { x in
+            var p = SLASupports.Pillar(x:x,y:0,top:48,bottom:settings.padThickness,onPart:false)
+            p.joined = true; p.head = .init(knee:SIMD3(x,0,46),contact:SIMD3(x,0,48),tip:SIMD3(x,0,48.3))
+            return p
+        }
+        var plan = SLASupports.Plan(settings:settings,lift:5.5,pillars:tips)
+        plan.trunks = [shaft(-10,0,35),shaft(0,10,35),shaft(0,0,45)]
+        plan.branches = tips.map { .init(low:SIMD3(0,0,44),high:$0.head!.knee) }
+        plan.braces = [.init(low:SIMD3(-10,0,11),high:SIMD3(0,0,21)),
+                       .init(low:SIMD3(0,10,11),high:SIMD3(0,0,21))]
+        var oneCarrier = plan; oneCarrier.braces.removeLast()
+        XCTAssertEqual(SupportBranches.supportCrowns(&oneCarrier,world:SupportGeometry([])),0)
+        XCTAssertEqual(oneCarrier.trunks,plan.trunks)
+        XCTAssertEqual(SupportBranches.supportCrowns(&plan,world:SupportGeometry([])),1)
+        XCTAssertEqual(plan.trunks[2].bottom,20.475,accuracy:1e-6)
+        XCTAssertNil(plan.trunks[2].radius(at:5,settings:settings))
+        XCTAssertEqual(plan.trunks[0].bottom,settings.padThickness)
+        XCTAssertEqual(plan.trunks[1].bottom,settings.padThickness)
+        XCTAssertEqual(plan.branches.count,4)
+        XCTAssertTrue(plan.braces.isEmpty)
+        plan.pillars.removeLast(); plan.pruneBranches()
+        XCTAssertEqual(plan.trunks.count,3,"Both grounded hosts remain dependencies of the surviving crown")
+        XCTAssertEqual(plan.branches.count,3,"One tip branch goes; both carriers stay")
+        XCTAssertNotNil(try plan.mesh())
+        plan.pillars.removeAll(); plan.pruneBranches()
+        XCTAssertTrue(plan.trunks.isEmpty)
+        XCTAssertTrue(plan.branches.isEmpty)
+    }
+
     private func checkScaffold(_ plan: SLASupports.Plan) throws {
         XCTAssertEqual(Set(plan.pillars.map(\.contactPoint)), Set(plan.unbundled.map(\.contactPoint)))
         for anchor in plan.unbundled where anchor.role == .anchor {
@@ -82,7 +117,7 @@ final class BranchingScaffoldTests: XCTestCase {
         for trunk in plan.trunks {
             XCTAssertEqual(trunk.shaftRadius, first.shaftRadius)
             for delta in [trunk.x-first.x, trunk.y-first.y] {
-                XCTAssertEqual((delta/2.5).rounded()*2.5, delta, accuracy: 1e-6, "Cleanup added an off-grid trunk")
+                XCTAssertEqual((delta/SupportBranches.gridLevels.last!).rounded()*SupportBranches.gridLevels.last!, delta, accuracy: 1e-6, "Cleanup added an off-grid trunk")
             }
         }
     }
@@ -100,9 +135,10 @@ final class BranchingScaffoldTests: XCTestCase {
             let start = Date()
             let plan = try SLASupports.plan([object], settings: settings, thickness: 0.05)
             let elapsed = Date().timeIntervalSince(start)
+            let suspended = plan.trunks.filter { $0.bottom > settings.padThickness+1 }.count
             let radii = Set(plan.trunks.map { (($0.shaftRadius ?? settings.pillarRadius) * 1000).rounded() })
             let offGrid = plan.braces.filter { min(abs($0.high.x-$0.low.x), abs($0.high.y-$0.low.y)) > 1e-6 }.count
-            print("BRANCH_BENCH run=\(run) seconds=\(elapsed) contacts=\(plan.pillars.count) trunks=\(plan.trunks.count) own=\(plan.pillars.filter { !$0.joined }.count) radii=\(radii.sorted()) branches=\(plan.branches.count) braces=\(plan.braces.count) oblique=\(offGrid) ml=\(SLASupports.volume(plan)) starts=\(plan.diagnostics?.unresolvedStarts ?? -1) gaps=\(plan.diagnostics?.unresolvedSurfaceRegions ?? -1)")
+            print("BRANCH_BENCH run=\(run) seconds=\(elapsed) suspended=\(suspended) contacts=\(plan.pillars.count) trunks=\(plan.trunks.count) own=\(plan.pillars.filter { !$0.joined }.count) radii=\(radii.sorted()) branches=\(plan.branches.count) braces=\(plan.braces.count) oblique=\(offGrid) ml=\(SLASupports.volume(plan)) starts=\(plan.diagnostics?.unresolvedStarts ?? -1) gaps=\(plan.diagnostics?.unresolvedSurfaceRegions ?? -1)")
             XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
             XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0)
             if run == 0 {

@@ -315,8 +315,14 @@ public enum SLASupports {
             // A rod stays while it ends at a tip, or at the start of another rod that stays (a twig from a branch's end).
             var ends = pillars.compactMap { $0.joined ? $0.head?.knee : nil }
             var kept = Array(repeating: false, count: branches.count), grew = true
+            var reachedShafts = Set<Int>()
             while grew {
                 grew = false
+                for (i,t) in trunks.enumerated() where !reachedShafts.contains(i) {
+                    if ends.contains(where: { above(SIMD2(t.x,t.y),$0) && $0.z >= t.bottom-1e-6 && $0.z <= t.top+1e-6 }) {
+                        reachedShafts.insert(i); ends.append(SIMD3(t.x,t.y,t.bottom+(t.shaftRadius ?? settings.pillarRadius)*0.5)); grew = true
+                    }
+                }
                 for (i, b) in branches.enumerated() where !kept[i] && ends.contains(where: { near($0, b.high) }) {
                     kept[i] = true; grew = true; ends.append(b.low)
                 }
@@ -531,7 +537,9 @@ extension SLASupports {
         }
         // Bracing stops below the tips' cones, and at least the bracing gap below the part over it, so cutters can
         // get in to the supports right under the part.
-        let high = min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
+        let high = scaffoldPitch == nil
+            ? min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
+            : max(a.top, b.top) - s.tipLength - 1
         guard high - low >= minimumHeight else { return [] }
         // Classic keeps 45-degree braces. Lattice may independently cap their vertical span.
         // A wide grid must not flatten a brace indefinitely to hit that target.
@@ -548,7 +556,9 @@ extension SLASupports {
         while z + rise <= high {
             let (p, q) = fromA ? (a, b) : (b, a)
             let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + rise))
-            if z + rise - lift + margin + 0.05 < underside || world.isClear(brace, radius: margin, lift: lift) { braces.append(brace) }
+            let attached = scaffoldPitch == nil || (z <= p.top-s.tipLength-1 && z+rise <= q.top-s.tipLength-1)
+            if attached && (z + rise - lift + margin + 0.05 < underside
+                || world.isClear(brace, radius: scaffoldPitch == nil ? margin : max(margin,s.braceGap), lift: lift)) { braces.append(brace) }
             z += rise; fromA.toggle()
         }
         return braces

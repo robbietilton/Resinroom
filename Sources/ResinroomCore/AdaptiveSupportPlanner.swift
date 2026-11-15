@@ -825,6 +825,14 @@ enum AdaptiveSupportPlanner {
         } else if s.structure == .branched {
             if s.bracing { plan.braces=SupportBranches.braces(plan.shafts,settings:s,lift:lift,world:world) }
         } else if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
+        if s.structure == .branched && s.bracing {
+            let grounded = plan
+            if SupportBranches.supportCrowns(&plan,world:world) > 0 {
+                let crownIssues = try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
+                // Fail closed if the actual resulting layer geometry introduces an unsupported start.
+                if !crownIssues.isEmpty { plan = grounded }
+            }
+        }
         try check()
         return plan
     }

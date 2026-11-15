@@ -18,7 +18,7 @@ enum SupportBranches {
     static let tipsPerBranch = 4
     /// Up to this many tips fan straight out from the pillar's top, one prong each, so the fork is short and the pillar
     /// (and its bracing) reaches nearly up to the part. Only bigger trees branch twice.
-    static let fanTips = 6
+    static let fanTips = 12
     /// Finer grids are for tips this close to the base (mm); higher up a tip the coarse grid can't take leans onto a
     /// neighbouring pillar, or keeps its own, rather than crowd the frame with extra pillars.
     static let lowZone = 15.0
@@ -280,7 +280,21 @@ enum SupportBranches {
     static func tree(_ group: [Int], _ pillars: [SLASupports.Pillar], axis spot: SIMD2<Double>, minimum: Int = 2, fixed: [SLASupports.Pillar] = [],
                      settings s: SLASupports.Settings, world: SupportGeometry) -> Tree? {
         let lift = s.padThickness + s.elevation
-        var members = group.sorted(), fixed = fixed
+        // Do not pull an entire crown down to one lower protrusion in the same XY cell.
+        // Separate distinct height bands; the lower contacts can attach to this trunk's side in lean().
+        let heights: [(Int, Double)] = group.map { i -> (Int, Double) in
+            let f = foot(pillars[i], settings: s)
+            let run: Double = hypot(f.x-spot.x, f.y-spot.y)
+            let height: Double = f.z - max(1.0, run / tan(branchLean))
+            return (i, height)
+        }
+        let orderedHeights = heights.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }
+        var first = 0
+        if orderedHeights.count > 2 {
+            for i in 1..<orderedHeights.count where orderedHeights[i].1-orderedHeights[i-1].1 > 4
+                && orderedHeights.count-i >= minimum { first = i }
+        }
+        var members = orderedHeights.dropFirst(first).map { $0.0 }.sorted(), fixed = fixed
         for _ in 0..<3 {
             guard members.count >= max(1, minimum) else { return nil }
             let feet = Dictionary(uniqueKeysWithValues: members.map { ($0, foot(pillars[$0], settings: s)) })
@@ -363,6 +377,61 @@ enum SupportBranches {
         let a = SIMD2(from.x, from.y), b = SIMD2(to.x, to.y), c = SIMD2(p.x, p.y)
         let ab = b - a, t = simd_length_squared(ab) > 1e-12 ? min(1, max(0, simd_dot(c - a, ab) / simd_length_squared(ab))) : 0
         return simd_distance(a + ab * t, c) < clearance
+    }
+
+    /// Short crowns can stand on two descending frame members instead of duplicating a shaft to the raft.
+    /// Both hosts must remain grounded, each may carry only one crown, and all crown branches stay above the cut.
+    /// The two carriers become load-bearing branches, so pruning must preserve their host shafts as dependencies.
+    static func supportCrowns(_ plan: inout SLASupports.Plan, world: SupportGeometry) -> Int {
+        let s = plan.settings
+        func on(_ p: SLASupports.Pillar, _ q: SIMD3<Double>) -> Bool {
+            abs(p.x-q.x) < 1e-6 && abs(p.y-q.y) < 1e-6
+        }
+        var groundedHosts = Set<Int>(), suspended = Set<Int>(), carriers = Set<Int>()
+        let order = plan.trunks.indices.sorted { plan.trunks[$0].top > plan.trunks[$1].top }
+        for i in order where !groundedHosts.contains(i) {
+            let p = plan.trunks[i], radius = p.shaftRadius ?? s.pillarRadius
+            let attachment = plan.branches.filter { on(p,$0.low) }.map { $0.low.z }.min() ?? p.top
+            let incoming = plan.braces.indices.filter {
+                let b = plan.braces[$0]
+                return on(p,b.high) && b.high.z <= attachment-2 && b.high.z >= s.padThickness+10
+            }.sorted { plan.braces[$0].high.z > plan.braces[$1].high.z }
+            var chosen: [(Int,Int)] = []
+            for a in incoming {
+                let first = plan.braces[a]
+                guard let hostA = plan.trunks.indices.first(where: { $0 != i && on(plan.trunks[$0],first.low) }),
+                      !suspended.contains(hostA), !groundedHosts.contains(hostA) else { continue }
+                for b in incoming where b != a && abs(plan.braces[b].high.z-first.high.z) < 1e-6 {
+                    let second = plan.braces[b]
+                    guard let hostB = plan.trunks.indices.first(where: { $0 != i && on(plan.trunks[$0],second.low) }),
+                          hostB != hostA, !suspended.contains(hostB), !groundedHosts.contains(hostB) else { continue }
+                    let u = simd_normalize(SIMD2(first.low.x-p.x,first.low.y-p.y))
+                    let v = simd_normalize(SIMD2(second.low.x-p.x,second.low.y-p.y))
+                    guard simd_dot(u,v) <= 0.5 else { continue }
+                    let r = max(s.braceRadius, radius*0.85)
+                    guard world.isClear(first,radius:r+0.3,lift:plan.lift),
+                          world.isClear(second,radius:r+0.3,lift:plan.lift) else { continue }
+                    chosen = [(a,hostA),(b,hostB)]; break
+                }
+                if !chosen.isEmpty { break }
+            }
+            guard chosen.count == 2 else { continue }
+            let level = plan.braces[chosen[0].0].high.z
+            plan.trunks[i].bottom = level-radius*0.5
+            suspended.insert(i)
+            for (braceIndex,host) in chosen {
+                groundedHosts.insert(host); carriers.insert(braceIndex)
+                var rod = plan.braces[braceIndex]; rod.radius = max(s.braceRadius,radius*0.85)
+                plan.branches.append(rod)
+            }
+        }
+        plan.braces = plan.braces.enumerated().filter { index,b in
+            !carriers.contains(index) && !suspended.contains { i in
+                let p = plan.trunks[i]
+                return (on(p,b.low) && b.low.z < p.bottom) || (on(p,b.high) && b.high.z < p.bottom)
+            }
+        }.map { $0.element }
+        return suspended.count
     }
 
     // MARK: Bracing
