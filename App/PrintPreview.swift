@@ -140,8 +140,8 @@ final class PrintPreview: ObservableObject {
 
     func choose() -> Bool {
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "pp1") ?? .data]
-        panel.message = "Open a Photon P1 print file to inspect its layers. The file is not modified."
+        panel.allowedContentTypes = ["pp1", "pp1m"].compactMap { UTType(filenameExtension: $0) }
+        panel.message = "Open a Photon P1 or P1 Max print file to inspect its layers. The file is not modified."
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         open(url); return true
     }

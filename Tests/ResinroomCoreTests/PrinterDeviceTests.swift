@@ -68,6 +68,8 @@ final class PrinterDeviceTests: XCTestCase {
     func testUploadAndStartMatchWhatThePrinterAccepted() throws {
         XCTAssertEqual(AnycubicLAN.printFileName("Bracket v3 (final)"),"Bracket_v3__final.pp1")
         XCTAssertEqual(AnycubicLAN.printFileName("é.pp1"),"plate.pp1")
+        XCTAssertEqual(AnycubicLAN.printFileName("Case.pp1m", extension: "pp1m"),"Case.pp1m")
+        XCTAssertEqual(AnycubicLAN.printFileName("Case", extension: "pp1m"),"Case.pp1m")
         let upload = try XCTUnwrap(AnycubicLAN.uploadRequest(host:"10.0.0.2",fileName:"a.pp1"))
         XCTAssertEqual(upload.url?.absoluteString,"http://10.0.0.2:18910/upload/a.pp1"); XCTAssertEqual(upload.httpMethod,"POST")
         XCTAssertEqual(upload.value(forHTTPHeaderField:"Content-Type"),"application/octet-stream")

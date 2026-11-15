@@ -84,12 +84,13 @@ extension AnycubicLAN {
         return ("\(topicBase)/pc/printer/\(c.modeId)/\(c.deviceId)/light", payload)
     }
 
-    /// A name the printer stores as is: letters, digits, `-`, `_` and `.` only, ending in .pp1.
-    public static func printFileName(_ name: String) -> String {
-        var base = name.hasSuffix(".pp1") ? String(name.dropLast(4)) : name
+    /// A name the printer stores as is: letters, digits, `-`, `_` and `.` only, ending in the printer's extension
+    /// (.pp1 for the P1, .pp1m for the P1 Max).
+    public static func printFileName(_ name: String, extension ext: String = "pp1") -> String {
+        var base = name.hasSuffix("." + ext) ? String(name.dropLast(ext.count + 1)) : name
         base = String(base.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII || "-_.".unicodeScalars.contains($0) ? Character($0) : "_" })
         base = String(base.prefix(60)).trimmingCharacters(in: CharacterSet(charactersIn: "._"))
-        return (base.isEmpty ? "plate" : base) + ".pp1"
+        return (base.isEmpty ? "plate" : base) + "." + ext
     }
 
     /// The file's bytes as the whole body (not a form), as Photon Workshop sends it. Works with LAN Mode on or off.

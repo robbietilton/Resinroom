@@ -166,7 +166,7 @@ final class PrinterLink: ObservableObject {
     /// Uploads the file to the printer, then starts it. `done` gets nil once the printer reports it printing, or why not.
     func sendPrint(_ file: Data, name: String, preview: Data?, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
         if model.connection == .elegooSDCP { sendElegooPrint(file, name: name, preview: preview, done: done); return }
-        let fileName = AnycubicLAN.printFileName(name)
+        let fileName = AnycubicLAN.printFileName(name, extension: model.definition.file.extension)
         if let preview { PrintPreviews.save(preview, for: fileName) }
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
             done(model.canSend ? "The printer isn’t ready for a new print." : "Sending to this printer isn’t available yet."); return

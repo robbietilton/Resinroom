@@ -1,0 +1,32 @@
+{
+  "name": "Anycubic Photon P1 Max",
+  "shortName": "Photon P1 Max",
+  "details": "Single vat · 12K mono LCD · 285 × 214 × 300 mm",
+  "plate": [
+    285.5,
+    214,
+    300
+  ],
+  "file": {
+    "format": "anycubic-pp1",
+    "extension": "pp1m",
+    "template": [
+      "anycubic_photon_resins.pwsp",
+      "software_info.conf",
+      "lcd_function.json",
+      "print_info.json",
+      "scene.slice"
+    ]
+  },
+  "resins": {
+    "format": "photon-workshop",
+    "file": "anycubic_photon_resins.pwsp",
+    "source": "4.2.1, built in"
+  },
+  "connection": {
+    "kind": "anycubic-lan",
+    "discovery": "Photon P1 Max",
+    "camera": true,
+    "light": false
+  }
+}
