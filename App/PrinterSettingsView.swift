@@ -67,8 +67,8 @@ struct PrinterSettingsView: View {
                 Button("Cancel",role:.cancel) { removing = nil }
             } message: { Text("This removes the saved connection from Resinroom. It does not cancel a print or change the printer’s settings.") }
     }
-    /// One printer: name and status, its details as a labelled list, and its actions. The printer in use is outlined
-    /// and has its connection's details. Drag anywhere on it (not a button) to reorder.
+    /// One printer: name and status, its details as a labelled list, and its actions. The selected printer also has its
+    /// connection's state and details. Drag anywhere on it (not a button) to reorder.
     private func printerRow(_ config: PrinterConfig) -> some View {
         let inUse = config.id == store.selectedID
         return VStack(alignment:.leading,spacing:0) {
@@ -89,8 +89,6 @@ struct PrinterSettingsView: View {
                 detail("Address", config.host.isEmpty ? "None yet; exports print files only" : config.host, quiet: config.host.isEmpty)
                 if inUse && !config.host.isEmpty {
                     detail("Connection", printer.connectionMenuStatus)
-                    detail("Camera and light", [config.model.hasCamera ? "Camera" : nil, config.model.definition.connection.light ? "light" : nil]
-                        .compactMap { $0 }.joined(separator: " and ").capitalizedFirst.nonEmpty ?? "None")
                 }
             }
             .interfaceFont(12)
@@ -146,11 +144,6 @@ struct PrinterSettingsView: View {
             Text(value).foregroundStyle(quiet ? .secondary : .primary)
         }
     }
-}
-
-private extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
-    var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 /// Each printer card's frame in the list, to find where a dragged one would land.
