@@ -11,6 +11,7 @@ print file format and connection are already supported is added by adding a fold
 | `shortName` | What a newly added printer is called. |
 | `details` | One line for the printer list. |
 | `plate` | Build volume in mm: `[width, depth, height]`. |
+| `rank` | Place among the maker's printers in lists, 1 first: newer, higher-end printers first. |
 | `file.format` | `anycubic-pp1` (Photon Workshop's zip format: P1, P1 Max, Mono 4 Ultra) or `elegoo-goo`. |
 | `file.layers` | `anycubic-pp1` only: `outlines` for printers that take outline layers (`.pwszImg`: the Mono 4 Ultra); pixel layers otherwise. |
 | `file.extension` | The print file's extension. |

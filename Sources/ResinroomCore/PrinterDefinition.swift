@@ -14,6 +14,8 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
     public let details: String
     /// Build volume (mm) for the viewport and plate checks.
     public let plate: SIMD3<Float>
+    /// Place among its maker's printers in lists: 1 first. Newer, higher-end printers come first.
+    public let rank: Int
     public let file: File
     public let resins: Resins
     public let connection: Connection
@@ -74,7 +76,7 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case name, shortName, details, plate, file, resins, connection }
+    enum CodingKeys: String, CodingKey { case name, shortName, details, plate, rank, file, resins, connection }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name); shortName = try c.decode(String.self, forKey: .shortName)
@@ -84,6 +86,7 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
             throw DecodingError.dataCorruptedError(forKey: .plate, in: c, debugDescription: "plate is [width, depth, height] in mm")
         }
         self.plate = SIMD3(plate[0], plate[1], plate[2])
+        rank = try c.decode(Int.self, forKey: .rank)
         file = try c.decode(File.self, forKey: .file); resins = try c.decode(Resins.self, forKey: .resins)
         connection = try c.decode(Connection.self, forKey: .connection)
         guard let folder = decoder.userInfo[Self.folderKey] as? URL else { throw ModelError.invalid("A printer definition needs its folder.") }
@@ -109,7 +112,7 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
         return try Data(contentsOf: folder.appendingPathComponent(name))
     }
 
-    /// Every printer that ships with the app, by name.
+    /// Every printer that ships with the app: by maker, then by `rank` (newer, higher-end first).
     public static let all: [PrinterDefinition] = {
         guard let root = Bundle.module.url(forResource: "Printers", withExtension: nil),
               let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
@@ -118,7 +121,10 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
                 do { return try read(folder: folder) }
                 catch { assertionFailure("Printer \(folder.lastPathComponent): \(error)"); return nil }
             }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { a, b in
+                let makers = (a.name.split(separator: " ").first ?? "", b.name.split(separator: " ").first ?? "")
+                return makers.0 != makers.1 ? makers.0 < makers.1 : a.rank < b.rank
+            }
     }()
 
     public static func named(_ name: String) -> PrinterDefinition? { all.first { $0.name == name } }

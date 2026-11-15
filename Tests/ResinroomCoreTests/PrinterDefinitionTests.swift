@@ -5,9 +5,10 @@ final class PrinterDefinitionTests: XCTestCase {
     /// Every shipped folder reads, makes a profile, and has resins named for it.
     func testEveryShippedPrinterLoads() throws {
         let all = PrinterDefinition.all
-        XCTAssertEqual(all.map(\.name), ["Anycubic Photon Mono 4 Ultra", "Anycubic Photon P1", "Anycubic Photon P1 Max",
-                                          "Elegoo Mars 4 Ultra", "Elegoo Mars 5 Ultra", "Elegoo Saturn 3 Ultra",
-                                          "Elegoo Saturn 4 Ultra", "Elegoo Saturn 4 Ultra 16K"])
+        // By maker, newer and higher-end printers first.
+        XCTAssertEqual(all.map(\.name), ["Anycubic Photon P1", "Anycubic Photon P1 Max", "Anycubic Photon Mono 4 Ultra",
+                                          "Elegoo Saturn 4 Ultra 16K", "Elegoo Saturn 4 Ultra", "Elegoo Saturn 3 Ultra",
+                                          "Elegoo Mars 5 Ultra", "Elegoo Mars 4 Ultra"])
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
         for definition in all {
             let profile = try PrinterProfile.of(definition)
