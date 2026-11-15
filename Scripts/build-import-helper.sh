@@ -4,9 +4,9 @@ cd "$(dirname "$0")/.."
 helper_root="${RESINROOM_IMPORT_BUILD_ROOT:-/tmp/resinroom-import-build}"
 if command -v cargo >/dev/null 2>&1; then
   cargo_command="$(command -v cargo)"
-elif [ -x /private/tmp/resinroom-cargo/bin/cargo ]; then
-  cargo_command=/private/tmp/resinroom-cargo/bin/cargo
-  export CARGO_HOME=/private/tmp/resinroom-cargo RUSTUP_HOME=/private/tmp/resinroom-rustup
+elif [ -x "$HOME/.cargo/bin/cargo" ]; then
+  # rustup's usual place; Xcode's build phases don't see the shell's PATH.
+  cargo_command="$HOME/.cargo/bin/cargo"
 else
   echo 'Rust is required to build the bundled model importer. Install the stable Rust toolchain, then rebuild.' >&2
   exit 1
