@@ -417,8 +417,11 @@ private struct ManualPage: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(groups, id: \.brand) { group in
                         Text(group.brand.uppercased()).interfaceFont(10.5, weight: .medium).foregroundStyle(AppTheme.secondaryLabel)
-                            .padding(.top, 10).padding(.bottom, 3).padding(.leading, 8)
-                        ForEach(group.models) { model in row(model) }
+                            .padding(.top, 12).padding(.bottom, 5).padding(.leading, 8)
+                        // Each maker's printers in their own panel, like the cards in Printer settings.
+                        VStack(spacing: 0) { ForEach(group.models) { model in row(model) } }
+                            .padding(4)
+                            .background(AppTheme.subtleSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     if groups.isEmpty {
                         Text("No printers match “\(search)”.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 16).padding(.leading, 8)
