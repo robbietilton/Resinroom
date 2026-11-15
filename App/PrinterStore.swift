@@ -94,6 +94,13 @@ final class PrinterStore: ObservableObject {
         if printer.id == selectedID, hostChanged { select(printer.id) }
     }
 
+    /// Puts printer `id` where `target` is now (the order of Printer settings and the header's printer menu).
+    func move(_ id: UUID, to target: UUID) {
+        guard id != target, let from = printers.firstIndex(where: { $0.id == id }),
+              let to = printers.firstIndex(where: { $0.id == target }) else { return }
+        printers.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to); save()
+    }
+
     func remove(_ id: UUID) {
         printers.removeAll { $0.id == id }; save()
         if selectedID == id { select(printers.first?.id) }

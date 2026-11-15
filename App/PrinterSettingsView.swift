@@ -7,6 +7,8 @@ struct PrinterSettingsView: View {
     @State private var sheet: PrinterSheet.Mode?
     @State private var removing: PrinterConfig?
     @State private var confirmingRemoval = false
+    /// The printer being dragged by its handle, to reorder the list.
+    @State private var dragging: UUID?
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
@@ -28,7 +30,10 @@ struct PrinterSettingsView: View {
             } else {
                 ScrollView {
                     VStack(spacing:10) {
-                        ForEach(store.printers) { config in printerRow(config) }
+                        ForEach(store.printers) { config in
+                            printerRow(config)
+                                .onDrop(of: [.text], delegate: PrinterReorder(target: config.id, store: store, dragging: $dragging))
+                        }
                     }
                 }
             }
@@ -48,6 +53,12 @@ struct PrinterSettingsView: View {
     private func printerRow(_ config: PrinterConfig) -> some View {
         VStack(alignment:.leading,spacing:12) {
             HStack(alignment:.top,spacing:12) {
+                // Drag here to reorder.
+                Image(systemName:"line.3.horizontal").interfaceFont(12).foregroundStyle(.tertiary)
+                    .frame(width:16,height:28).contentShape(Rectangle())
+                    .onDrag { dragging = config.id; return NSItemProvider(object: config.id.uuidString as NSString) }
+                    .help("Drag to reorder")
+                    .onHover { inside in if inside { NSCursor.openHand.push() } else { NSCursor.pop() } }
                 ResinPrinterIcon(size: 28).foregroundStyle(.secondary)
                 VStack(alignment:.leading,spacing:5) {
                     HStack(spacing:8) {
@@ -92,6 +103,20 @@ struct PrinterSettingsView: View {
             }.interfaceFont(12)
         }.padding(16).background(AppTheme.panelBackground,in:RoundedRectangle(cornerRadius:12))
     }
+}
+
+/// Reorders the printer list as a dragged card passes over another.
+private struct PrinterReorder: DropDelegate {
+    let target: UUID
+    let store: PrinterStore
+    @Binding var dragging: UUID?
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != target else { return }
+        withAnimation(.easeInOut(duration: 0.15)) { store.move(dragging, to: target) }
+    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool { dragging = nil; return true }
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
 }
 
 enum HeaderControlMetrics {

@@ -22,7 +22,6 @@ struct AddPrinterSheet: View {
     }
     @State private var page = Page.find
     @State private var waitedLong = false
-    @State private var tipsOpen = false
     @State private var name = ""
 
     var body: some View {
@@ -75,8 +74,8 @@ struct AddPrinterSheet: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if found.isEmpty {
-                        SearchRings(size: waitedLong ? 72 : 96).frame(maxWidth: .infinity).padding(.top, 6)
-                        if !(waitedLong && tipsOpen) {
+                        SearchRings(size: 96).frame(maxWidth: .infinity).padding(.top, 6)
+                        if !waitedLong {
                             Text("Turn your printer on and connect it to the\nsame network as this Mac.")
                                 .multilineTextAlignment(.center).foregroundStyle(AppTheme.secondaryLabel).interfaceFont(12)
                                 .frame(maxWidth: .infinity).padding(.bottom, 6)
@@ -139,18 +138,12 @@ struct AddPrinterSheet: View {
 
     private var tipsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeInOut(duration: 0.2)) { tipsOpen.toggle() } } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "questionmark.circle")
-                    Text("Can’t find your printer?")
-                    Spacer()
-                    Image(systemName: tipsOpen ? "chevron.up" : "chevron.down").interfaceFont(10, weight: .semibold)
-                        .foregroundStyle(AppTheme.secondaryLabel)
-                }
-                .padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
+            HStack(spacing: 10) {
+                Image(systemName: "questionmark.circle")
+                Text("Can’t find your printer?")
             }
-            .buttonStyle(.plain)
-            if tipsOpen {
+            .padding(.horizontal, 12).frame(height: 40)
+            do {
                 VStack(alignment: .leading, spacing: 8) {
                     tip("power", "It’s on and its screen shows Wi-Fi connected.")
                     tip("wifi", "It’s on the same network as this Mac, not a guest one.")
@@ -282,7 +275,7 @@ private struct AddressPage: View {
             case .message(let text):
                 Text(text).interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
             default:
-                Text("Press Return to look for a printer there.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 10)
+                Text("Resinroom looks for a printer there as soon as the address is complete.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel).padding(.top, 10)
             }
             Spacer()
             HStack {
@@ -291,7 +284,17 @@ private struct AddressPage: View {
             }
         }
         .onAppear { focused = true }
-        .onChange(of: host) { _, _ in lookup?.cancel(); state = .idle }
+        // Looks as soon as it's a whole address, after a moment's pause in typing (so 192.168.1.1 on the way to
+        // 192.168.1.195 isn't asked).
+        .onChange(of: host) { _, _ in
+            lookup?.cancel(); state = .idle
+            let address = host.trimmingCharacters(in: .whitespaces)
+            guard !address.isEmpty, PrinterStore.validate(host: address) == nil else { return }
+            lookup = Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { check() }
+            }
+        }
         .onDisappear { lookup?.cancel() }
     }
 
@@ -391,9 +394,13 @@ private struct PageTitle: View {
     let back: () -> Void
     init(_ title: String, back: @escaping () -> Void) { self.title = title; self.back = back }
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: back) { Image(systemName: "chevron.left").interfaceFont(15, weight: .semibold) }
-                .buttonStyle(.plain).help("Back")
+        HStack(spacing: 4) {
+            Button(action: back) {
+                Image(systemName: "chevron.left").interfaceFont(15, weight: .semibold)
+                    .frame(width: 32, height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(SurfaceButtonStyle(cornerRadius: 8)).help("Back")
+            .padding(.leading, -8) // The arrow lines up with the text below; its target reaches past it.
             Text(title).interfaceFont(20, weight: .semibold)
         }
     }
