@@ -2862,7 +2862,7 @@ private struct EditPrinterSheet: View {
     private var passwordOK: Bool { !model.needsPassword || password.count <= 8 }
     /// Found printers of this model at another address.
     private var nearby: [PrinterDiscovery.Found] {
-        discovery.found.filter { ($0.model == model || $0.halot && model.needsPassword) && $0.host != host }
+        discovery.found.filter { $0.matches(model) && $0.host != host }
     }
 
     var body: some View {

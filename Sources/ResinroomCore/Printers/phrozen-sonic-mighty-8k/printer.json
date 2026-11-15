@@ -1,0 +1,49 @@
+{
+  "name": "Phrozen Sonic Mighty 8K",
+  "shortName": "Sonic Mighty 8K",
+  "details": "Single vat · 8K mono LCD · 219 × 123 × 235 mm",
+  "plate": [
+    218.88,
+    123.12,
+    235.0
+  ],
+  "rank": 1,
+  "file": {
+    "format": "chitubox-ctb",
+    "extension": "ctb",
+    "ctb": {
+      "model": "Phrozen Sonic Mighty 8K",
+      "resolutionX": 7680,
+      "resolutionY": 4320,
+      "size": [
+        218.88,
+        123.12,
+        235.0
+      ],
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.0,
+      "bottomExposure": 30.0,
+      "bottomLayers": 6,
+      "transitionLayers": 6,
+      "bottomLiftHeight": 8,
+      "bottomLiftSpeed": 60,
+      "liftHeight": 8,
+      "liftSpeed": 60,
+      "bottomRetractSpeed": 150,
+      "retractSpeed": 150,
+      "restAfterRetract": 2
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "Phrozen's presets in CHITUBOX, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "chitu-network"
+  }
+}

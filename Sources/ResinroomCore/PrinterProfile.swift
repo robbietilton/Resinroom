@@ -4,7 +4,7 @@ import Foundation
 /// that are copied into every print. Made from a `PrinterDefinition`; nothing here is user-specific.
 public struct PrinterProfile: Sendable {
     /// Which print file this printer takes.
-    public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings), cxdlp(CXDLPWriter.Printer, CXDLPWriter.Settings) }
+    public enum Format: Sendable { case pp1, goo(GooWriter.Printer, GooWriter.Settings), cxdlp(CXDLPWriter.Printer, CXDLPWriter.Settings), ctb(CTBWriter.Printer, CTBWriter.Settings) }
     public let format: Format
     public let definition: PrinterDefinition
     /// The printer name resins are kept under (`MaterialProfile.printer`).
@@ -57,6 +57,13 @@ public struct PrinterProfile: Sendable {
             self.init(definition: definition, format: .cxdlp(printer, settings), machine: printer.machine, thickness: settings.thickness,
                       layerCount: settings.bottomLayers + settings.transitionLayers, exposure: settings.exposure(layer:),
                       lift: (settings.liftHeight, settings.liftSpeed))
+        case .chituboxCTB:
+            guard let printer = definition.file.ctb, let settings = definition.file.ctbDefaults else {
+                throw ModelError.invalid("\(definition.name): its print file settings are incomplete.")
+            }
+            self.init(definition: definition, format: .ctb(printer, settings), machine: printer.machine, thickness: settings.thickness,
+                      layerCount: settings.bottomLayers + settings.transitionLayers, exposure: settings.exposure(layer:),
+                      lift: (settings.liftHeight, settings.liftSpeed))
         }
     }
 
@@ -77,6 +84,7 @@ public struct PrinterProfile: Sendable {
         case .pp1: return nil
         case .goo(_, let s): return s.transitionLayers
         case .cxdlp(let p, let s): return p.version == 4 ? s.transitionLayers : nil
+        case .ctb(_, let s): return s.transitionLayers
         }
     }
 
@@ -137,6 +145,7 @@ public struct PrinterProfile: Sendable {
             switch format {
             case .goo(_, let s): bottomLayers = s.bottomLayers
             case .cxdlp(_, let s): bottomLayers = s.bottomLayers
+            case .ctb(_, let s): bottomLayers = s.bottomLayers
             case .pp1: throw ModelError.invalid("\(definition.name): a resin table needs the printer's defaults.")
             }
             return try ResinTable.read(definition.data(definition.resins.file), printer: definition.name,
@@ -165,6 +174,13 @@ public struct PrinterProfile: Sendable {
                 settings.transitionLayers = printer.version == 4 ? m.transitionLayers : 0
             }
             return try CXDLPWriter.write(layers: job.layers, preview: job.preview, printer: printer, settings: settings)
+        case .ctb(let printer, var settings):
+            if let m = job.material {
+                settings.thickness = m.layerHeight; settings.exposure = m.exposure
+                settings.bottomExposure = m.bottomExposure; settings.bottomLayers = m.bottomLayers
+                settings.transitionLayers = m.transitionLayers
+            }
+            return try CTBWriter.write(layers: job.layers, preview: job.preview, printer: printer, settings: settings)
         }
     }
 }

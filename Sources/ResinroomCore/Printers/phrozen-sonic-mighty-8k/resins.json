@@ -1,0 +1,488 @@
+{
+  "source": "Phrozen's presets in CHITUBOX, 15 Nov 2026",
+  "maker": "Phrozen",
+  "about": "Phrozen's resin presets for the Sonic Mighty 8K as CHITUBOX ships them (read 15 Nov 2026), including the third-party resins Phrozen lists. Bottom-layer and transition counts and the lift motion are the printer's defaults (printer.json); presets differ a little in lift and rest times.",
+  "idPrefix": "phrozen:",
+  "resins": [
+    {
+      "resin": "Castable Resin",
+      "colours": "Violet, 50 µm",
+      "bottomExposure": "40",
+      "exposure": "5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 6.0
+    },
+    {
+      "resin": "HARZ Labs_Dental Sand",
+      "colours": "50 µm",
+      "bottomExposure": "20",
+      "exposure": "1.7",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Water-Washable Resin",
+      "colours": "Rapid Black, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "2.9",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "NextDent_Tray Blue",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "ABS-like Resin",
+      "colours": "Gray / White, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "1.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "Aqua Resin",
+      "colours": "Green / Blue / Gray-4k / Ivory-4K, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "Rock-Black Stiff Resin",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "Nextdent_Ortho IBT Clear",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "5.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "HARZ Labs_Dental Yellow Clear",
+      "colours": "50 µm",
+      "bottomExposure": "20",
+      "exposure": "13.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "NextDent_SG Orange",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Enlighten_DD Guide",
+      "colours": "100 µm",
+      "bottomExposure": "20",
+      "exposure": "4.6",
+      "layerHeight": 0.1,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Beige-Basic Resin",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "HARZ Labs_Dental Model Black",
+      "colours": "50 µm",
+      "bottomExposure": "20",
+      "exposure": "1.9",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "HARZ Labs_Dental Model Grey",
+      "colours": "50 µm",
+      "bottomExposure": "20",
+      "exposure": "1.9",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "NextDent_Cast Purple",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Nylon-Green Tough Resin",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "NextDent_C&B MFH N1",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "4.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Beige-Flex Resin",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "TR250 High Temp Resin",
+      "colours": "Deep Gray, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "TR300 Ultra-High Temp Resin",
+      "colours": "50 µm",
+      "bottomExposure": "15",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "NextDent_Denture Opaque Pink",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Enlighten_AA Temp",
+      "colours": "50 µm",
+      "bottomExposure": "20",
+      "exposure": "4",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "NextDent_Model 2.0 White",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Speed Resin",
+      "colours": "150 µm",
+      "bottomExposure": "20",
+      "exposure": "3",
+      "layerHeight": 0.15,
+      "restAfterRetract": 1.0
+    },
+    {
+      "resin": "HARZ Labs_Dental Cast",
+      "colours": "50 µm",
+      "bottomExposure": "25",
+      "exposure": "3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Mud-like Resin",
+      "colours": "Coral, 50 µm",
+      "bottomExposure": "40",
+      "exposure": "5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "Protowhite Rigid",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "9",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "SC-801 Clear Resin",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "4",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "NextDent_Ortho Rigid Blue",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "6",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "TR250LV High Temp Resin",
+      "colours": "Gray, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "1.4",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "ONYX PRO 410",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "11",
+      "layerHeight": 0.05,
+      "restAfterRetract": 6.0
+    },
+    {
+      "resin": "Aqua Resin",
+      "colours": "Clear, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "10.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Water-Washable Resin",
+      "colours": "Model Gray, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "2.3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "Castable Resin",
+      "colours": "Dental Green, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "2.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Castable Resin",
+      "colours": "W20 / W40, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "16",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Aqua Resin",
+      "colours": "Gray-8K, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Beige Low-Irritation Resin",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Water-Washable Resin",
+      "colours": "Dental Model, 50 µm",
+      "bottomExposure": "30",
+      "exposure": "6",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "NextDent_Ortho Clear",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "4.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 5.0
+    },
+    {
+      "resin": "PORTUX 3D TRY-IN_100um",
+      "colours": "100 µm",
+      "bottomExposure": "70",
+      "exposure": "8.5",
+      "layerHeight": 0.1,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "PORTUX 3D TEMP_100um",
+      "colours": "100 µm",
+      "bottomExposure": "70",
+      "exposure": "8.5",
+      "layerHeight": 0.1,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "PORTUX 3D MODEL",
+      "colours": "50 µm",
+      "bottomExposure": "55",
+      "exposure": "5.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "PORTUX 3D MODEL ORTHO",
+      "colours": "100 µm",
+      "bottomExposure": "45",
+      "exposure": "4.5",
+      "layerHeight": 0.1,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "PORTUX 3D TRY-IN_50um",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "PORTUX 3D TEMP_50um",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "PORTUX 3D CAST",
+      "colours": "50 µm",
+      "bottomExposure": "60",
+      "exposure": "10",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "PORTUX 3D SG",
+      "colours": "50 µm",
+      "bottomExposure": "95",
+      "exposure": "6.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "Model_Brown_005",
+      "colours": "50 µm",
+      "bottomExposure": "40",
+      "exposure": "3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Model_Gray_005",
+      "colours": "50 µm",
+      "bottomExposure": "40",
+      "exposure": "2.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Ortho Model_Gray_005",
+      "colours": "50 µm",
+      "bottomExposure": "40",
+      "exposure": "3",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Ortho Model_Brown_005",
+      "colours": "50 µm",
+      "bottomExposure": "40",
+      "exposure": "3.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Gingiva Mask_Pink_005",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "4.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Temp C&B_A1_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "5.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Temp C&B_A2_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "5.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Temp C&B_A3_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "5.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "Denture_Pink_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "5.2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 4.0
+    },
+    {
+      "resin": "SG_Transparent_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "7",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Try-In_A2_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "6",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    },
+    {
+      "resin": "Washable Model_Light Blue_005",
+      "colours": "50 µm",
+      "bottomExposure": "30",
+      "exposure": "2",
+      "layerHeight": 0.05,
+      "restAfterRetract": 2.0
+    },
+    {
+      "resin": "Casting Wax_Dark Green_005",
+      "colours": "50 µm",
+      "bottomExposure": "50",
+      "exposure": "6",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    }
+  ]
+}

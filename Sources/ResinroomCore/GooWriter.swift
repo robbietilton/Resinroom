@@ -70,8 +70,8 @@ public enum GooWriter {
         out.text(stamp.string(from: created), 24)
         out.text(printer.name, 32); out.text(printer.name, 32); out.text(settings.profileName, 32)
         out.be16(4); out.be16(3); out.be16(0) // Antialiasing, grey and blur levels: informational.
-        out.append(preview565(preview, plate: printer.size, side: 116)); out.append(delimiter)
-        out.append(preview565(preview, plate: printer.size, side: 290)); out.append(delimiter)
+        out.append(preview565(preview, plate: printer.size, width: 116, height: 116)); out.append(delimiter)
+        out.append(preview565(preview, plate: printer.size, width: 290, height: 290)); out.append(delimiter)
         out.be32(UInt32(layers.count)); out.be16(UInt16(printer.resolutionX)); out.be16(UInt16(printer.resolutionY))
         out.append(printer.mirrorX ? 1 : 0); out.append(0)
         for v in [Double(printer.size.x), Double(printer.size.y), Double(printer.size.z), settings.thickness, settings.exposure] { out.beFloat(v) }
@@ -201,23 +201,24 @@ public enum GooWriter {
     }
 
     /// Top view of the plate with the parts' outlines, as 16-bit RGB565 (big-endian).
-    static func preview565(_ rects: [PlateRect], plate: SIMD3<Float>, side: Int) -> Data {
-        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+    static func preview565(_ rects: [PlateRect], plate: SIMD3<Float>, width: Int, height: Int) -> Data {
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            return Data(count: 2 * side * side)
+            return Data(count: 2 * width * height)
         }
-        let plateX = Double(plate.x), plateY = Double(plate.y), scale = Double(side) * 0.9 / max(plateX, plateY)
-        context.setFillColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: side, height: side))
-        context.translateBy(x: CGFloat(side) / 2, y: CGFloat(side) / 2); context.scaleBy(x: scale, y: scale)
+        let plateX = Double(plate.x), plateY = Double(plate.y)
+        let scale = 0.9 * min(Double(width) / plateX, Double(height) / plateY)
+        context.setFillColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1); context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.translateBy(x: CGFloat(width) / 2, y: CGFloat(height) / 2); context.scaleBy(x: scale, y: scale)
         context.setFillColor(red: 0.25, green: 0.26, blue: 0.28, alpha: 1)
         context.fill(CGRect(x: -plateX / 2, y: -plateY / 2, width: plateX, height: plateY))
         context.setFillColor(red: 0.85, green: 0.86, blue: 0.88, alpha: 1)
         for r in rects { context.fill(CGRect(x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0)) }
-        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return Data(count: 2 * side * side) }
-        var out = Data(capacity: 2 * side * side)
-        for y in 0..<side { // CGContext row 0 is the top of the picture.
-            for x in 0..<side {
-                let p = pixels + (y * side + x) * 4
+        guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return Data(count: 2 * width * height) }
+        var out = Data(capacity: 2 * width * height)
+        for y in 0..<height { // CGContext row 0 is the top of the picture.
+            for x in 0..<width {
+                let p = pixels + (y * width + x) * 4
                 let v = UInt16(p[0] >> 3) << 11 | UInt16(p[1] >> 2) << 5 | UInt16(p[2] >> 3)
                 out.be16(v)
             }

@@ -5,6 +5,7 @@ let retryPolicy = try String(contentsOfFile:"Sources/ResinroomCore/ConnectionRet
 let device = try String(contentsOfFile:"Sources/ResinroomCore/PrinterDevice.swift",encoding:.utf8)
 let elegoo = try String(contentsOfFile:"Sources/ResinroomCore/ElegooSDCP.swift",encoding:.utf8)
 let halot = try String(contentsOfFile:"Sources/ResinroomCore/CrealityHalot.swift",encoding:.utf8)
+let chitu = try String(contentsOfFile:"Sources/ResinroomCore/ChituNetwork.swift",encoding:.utf8)
 var link = try String(contentsOfFile:"App/PrinterLink.swift",encoding:.utf8)
 link = link.replacingOccurrences(of:"import ResinroomCore",with:"import Combine")
     .replacingOccurrences(of:"private(set) ",with:"").replacingOccurrences(of:"private ",with:"")
@@ -18,6 +19,8 @@ link = link.replacingOccurrences(of:"""
         guard let elegooSocket, let mainboardID else { return }
 """)
 link = link.replacingOccurrences(of:"    var mainboardID: String?",with:"    var mainboardID: String?\n    var elegooSent: [Int] = []\n    var halotSent: [String] = []")
+link = link.replacingOccurrences(of:"    var mainboardID: String?\n",with:"    var mainboardID: String?\n    var chituSent: [String] = []\n")
+link = link.replacingOccurrences(of:"func sendChitu(_ text: String) { chituConnection?.send(content: Data(text.utf8), completion: .idempotent) }",with:"func sendChitu(_ text: String) { chituSent.append(text) }")
 // Capture HALOT frames too.
 link = link.replacingOccurrences(of:"func sendHalot(_ text: String) { halotSocket?.send(.string(text)) { _ in } }",with:"func sendHalot(_ text: String) { halotSent.append(CrealityHalot.message(text)?.command ?? \"?\") }")
 let checks = #"""
@@ -144,6 +147,22 @@ MainActor.assumeIsolated {
         locked.handleHalot(#"{"cmd":"GET_PRINT_STATUS","printStatus":"TOKEN_ERROR"}"#, revision: locked.generation)
         precondition(locked.phase != .online, "A wrong password never counts as connected")
         print("PASS: HALOT status mapping, one-command pause and resume, stop, idle, wrong password.")
+
+        // ChiTu board (Phrozen): M4000 reports drive the job; M25, M24 and M33 control it.
+        let mighty = PrinterLink(); mighty.model = .mighty8K
+        let going = "ok B:0/0 X:0.000 Y:0.000 Z:1.500 F:256/256 D:2000/10000/0 T:300\r\n"
+        mighty.handleChitu(going, revision: mighty.generation)
+        precondition(mighty.phase == .online && mighty.job.isPrinting && mighty.chituSent.contains("M4006"))
+        mighty.handleChitu("ok ':part.ctb'\r\n", revision: mighty.generation); precondition(mighty.job.name == "part.ctb")
+        mighty.control(.pause); precondition(mighty.chituSent.last == "M25" && mighty.pendingControl == "pause")
+        mighty.handleChitu(going.replacingOccurrences(of:"/10000/0",with:"/10000/1"), revision: mighty.generation)
+        precondition(mighty.job.isPaused && mighty.pendingControl == nil && mighty.job.name == "part.ctb")
+        mighty.control(.resume); precondition(mighty.chituSent.last == "M24")
+        mighty.handleChitu(going, revision: mighty.generation)
+        mighty.control(.stop); precondition(mighty.chituSent.last == "M33 I5")
+        mighty.handleChitu("ok B:0/0 D:0/0/0 T:0\r\n", revision: mighty.generation)
+        precondition(mighty.pendingControl == nil && mighty.printFields.isEmpty)
+        print("PASS: ChiTu status mapping, file name, pause, resume and stop.")
     } catch { fatalError(error.localizedDescription) }
 }
 """#
@@ -152,7 +171,7 @@ defer { try? FileManager.default.removeItem(at:file) }
 let stub = """
 enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
 struct PrinterModel: Codable, Equatable {
-    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, crealityHalot, none }
+    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, crealityHalot, chituNetwork, none }
     var connection: Kind; var hasCamera = true; var hasLight = true
     struct Definition: Codable, Equatable { struct File: Codable, Equatable { var `extension` = "pp1" }; var file = File() }
     var definition = Definition()
@@ -160,15 +179,17 @@ struct PrinterModel: Codable, Equatable {
     static let fallback = PrinterModel(connection: .anycubicLAN), photonP1 = fallback
     static let saturn4Ultra16K = PrinterModel(connection: .elegooSDCP, hasCamera: false, hasLight: false)
     static let halotX1 = PrinterModel(connection: .crealityHalot, hasCamera: false, hasLight: false)
+    static let mighty8K = PrinterModel(connection: .chituNetwork, hasCamera: false, hasLight: false)
 }
 enum ZipWriter { static func deflate(_ data: Data) -> Data? { nil } }
 extension Data {
     mutating func be32(_ v: UInt32) { for s in [24, 16, 8, 0] { append(UInt8((v >> UInt32(s)) & 0xFF)) } }
     mutating func le16(_ v: UInt16) { append(UInt8(v & 0xff)); append(UInt8(v >> 8)) }
+    mutating func le32(_ v: UInt32) { le16(UInt16(v & 0xffff)); le16(UInt16(v >> 16)) }
 }
 enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
 
 """
-try (lan+device+retryPolicy+elegoo+halot+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
+try (lan+device+retryPolicy+elegoo+halot+chitu+link+stub+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

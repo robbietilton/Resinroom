@@ -24,7 +24,7 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
 
     public struct File: Decodable, Sendable, Hashable {
         public enum Format: String, Decodable, Sendable {
-            case anycubicPP1 = "anycubic-pp1", elegooGoo = "elegoo-goo", crealityCXDLP = "creality-cxdlp"
+            case anycubicPP1 = "anycubic-pp1", elegooGoo = "elegoo-goo", crealityCXDLP = "creality-cxdlp", chituboxCTB = "chitubox-ctb"
         }
         public let format: Format
         /// The print file's extension.
@@ -41,8 +41,11 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
         /// Creality: the header's fixed facts and image encoding, and CHITUBOX's default exposure and motion (`defaults`).
         public let cxdlp: CXDLPWriter.Printer?
         public let cxdlpDefaults: CXDLPWriter.Settings?
+        /// CHITUBOX `.ctb` (Phrozen): the header's fixed facts, and the starting exposure and motion (`defaults`).
+        public let ctb: CTBWriter.Printer?
+        public let ctbDefaults: CTBWriter.Settings?
 
-        enum CodingKeys: String, CodingKey { case format, `extension`, template, layers, goo, defaults, cxdlp }
+        enum CodingKeys: String, CodingKey { case format, `extension`, template, layers, goo, defaults, cxdlp, ctb }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             format = try c.decode(Format.self, forKey: .format); `extension` = try c.decode(String.self, forKey: .extension)
@@ -51,6 +54,8 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
             // `defaults` holds the settings of whichever file the printer takes.
             defaults = format == .elegooGoo ? try c.decodeIfPresent(GooWriter.Settings.self, forKey: .defaults) : nil
             cxdlpDefaults = format == .crealityCXDLP ? try c.decodeIfPresent(CXDLPWriter.Settings.self, forKey: .defaults) : nil
+            ctb = try c.decodeIfPresent(CTBWriter.Printer.self, forKey: .ctb)
+            ctbDefaults = format == .chituboxCTB ? try c.decodeIfPresent(CTBWriter.Settings.self, forKey: .defaults) : nil
         }
     }
 
@@ -75,6 +80,8 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
             case elegooSDCP = "elegoo-sdcp"
             /// Creality HALOT: JSON over WebSocket on port 18188, with a password-derived token.
             case crealityHalot = "creality-halot"
+            /// A ChiTu mainboard's network sending (CHITUBOX's "Network Sending"): G-code over UDP port 3000.
+            case chituNetwork = "chitu-network"
             /// No network: print files are exported.
             case none
         }
@@ -117,7 +124,8 @@ public struct PrinterDefinition: Decodable, Sendable, Identifiable, Hashable {
         switch definition.file.format {
         case .anycubicPP1 where definition.file.template?.isEmpty != false,
              .elegooGoo where definition.file.goo == nil || definition.file.defaults == nil,
-             .crealityCXDLP where definition.file.cxdlp == nil || definition.file.cxdlpDefaults == nil:
+             .crealityCXDLP where definition.file.cxdlp == nil || definition.file.cxdlpDefaults == nil,
+             .chituboxCTB where definition.file.ctb == nil || definition.file.ctbDefaults == nil:
             throw ModelError.invalid("\(definition.name): its print file settings are incomplete.")
         default: return definition
         }

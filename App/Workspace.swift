@@ -1159,6 +1159,7 @@ final class Workspace: ObservableObject {
                     switch file.format {
                     case .goo(let printer, _): try GooWriter.verify(written, printer: printer)
                     case .cxdlp(let printer, _): try CXDLPWriter.verify(written, printer: printer)
+                    case .ctb(let printer, _): try CTBWriter.verify(written, printer: printer)
                     case .pp1:
                         let pp1 = try PP1File(archive: ZipArchive(data: written))
                         for i in pp1.layers.indices { guard !cancel.isSet() else { throw CancellationError() }; _ = try pp1.layer(i) }

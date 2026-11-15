@@ -6,6 +6,7 @@ let retryPolicy = try String(contentsOfFile:"Sources/ResinroomCore/ConnectionRet
 let device = try String(contentsOfFile:"Sources/ResinroomCore/PrinterDevice.swift",encoding:.utf8)
 let elegoo = try String(contentsOfFile:"Sources/ResinroomCore/ElegooSDCP.swift",encoding:.utf8)
 let halot = try String(contentsOfFile:"Sources/ResinroomCore/CrealityHalot.swift",encoding:.utf8)
+let chitu = try String(contentsOfFile:"Sources/ResinroomCore/ChituNetwork.swift",encoding:.utf8)
 func appSource(_ path: String) throws -> String {
     try String(contentsOfFile:path,encoding:.utf8).replacingOccurrences(of:"import ResinroomCore",with:"import Combine")
         .replacingOccurrences(of:"private(set) ",with:"").replacingOccurrences(of:"private ",with:"")
@@ -54,7 +55,7 @@ MainActor.assumeIsolated {
 let stub = """
 enum ModelError: LocalizedError { case invalid(String); var errorDescription: String? { switch self { case .invalid(let s): return s } } }
 struct PrinterModel: Codable, Equatable {
-    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, crealityHalot, none }
+    enum Kind: String, Codable { case anycubicLAN, elegooSDCP, crealityHalot, chituNetwork, none }
     var connection: Kind; var hasCamera = true; var hasLight = true
     struct Definition: Codable, Equatable { struct File: Codable, Equatable { var `extension` = "pp1" }; var file = File() }
     var definition = Definition()
@@ -67,6 +68,7 @@ enum ZipWriter { static func deflate(_ data: Data) -> Data? { nil } }
 extension Data {
     mutating func be32(_ v: UInt32) { for s in [24, 16, 8, 0] { append(UInt8((v >> UInt32(s)) & 0xFF)) } }
     mutating func le16(_ v: UInt16) { append(UInt8(v & 0xff)); append(UInt8(v >> 8)) }
+    mutating func le32(_ v: UInt32) { le16(UInt16(v & 0xffff)); le16(UInt16(v >> 16)) }
 }
 enum PrinterDiscovery { static func askElegoo(host: String) async throws -> ElegooSDCP.Printer { throw ModelError.invalid("not in checks") } }
 enum PrinterStatusPopover { static func duration(_ t: Double) -> String { "" } }
@@ -75,6 +77,6 @@ enum PrinterStatusPopover { static func duration(_ t: Double) -> String { "" } }
 """
 let file = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-outcome-check-\(UUID()).swift")
 defer { try? FileManager.default.removeItem(at:file) }
-try (lan+device+retryPolicy+elegoo+halot+link+status+stub+checks).write(to:file,atomically:true,encoding:.utf8)
+try (lan+device+retryPolicy+elegoo+halot+chitu+link+status+stub+checks).write(to:file,atomically:true,encoding:.utf8)
 let process = Process(); process.executableURL = URL(fileURLWithPath:"/usr/bin/swift"); process.arguments = [file.path]
 try process.run(); process.waitUntilExit(); exit(process.terminationStatus)

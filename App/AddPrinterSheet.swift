@@ -12,7 +12,7 @@ struct AddPrinterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var discovery = PrinterDiscovery()
 
-    enum Page: Equatable { case find, address, manual, halotModel(host: String, source: String), name(Candidate) }
+    enum Page: Equatable { case find, address, manual, chooseModel(host: String, kind: PrinterDefinition.Connection.Kind, source: String), name(Candidate) }
     struct Candidate: Equatable {
         let model: PrinterModel
         let host: String
@@ -33,8 +33,8 @@ struct AddPrinterSheet: View {
             case .manual: ManualPage(back: { page = .find }) { model in
                 store.add(model: model, name: model.defaultName, host: ""); dismiss()
             }
-            case .halotModel(let host, let source):
-                HalotModelPage(host: host, back: { page = .find }) { model in
+            case .chooseModel(let host, let kind, let source):
+                ModelPickPage(host: host, kind: kind, back: { page = .find }) { model in
                     name = model.defaultName
                     page = .name(Candidate(model: model, host: host, note: nil, source: source))
                 }
@@ -59,7 +59,7 @@ struct AddPrinterSheet: View {
     /// Printers found, without ones already added (unless they're the model being connected) or of another model.
     private var found: [PrinterDiscovery.Found] {
         discovery.found.filter { printer in
-            if let connecting { return printer.model == connecting.model || printer.halot && connecting.model.needsPassword }
+            if let connecting { return printer.matches(connecting.model) }
             return true
         }
     }
@@ -170,9 +170,9 @@ struct AddPrinterSheet: View {
     }
 
     private func choose(_ printer: PrinterDiscovery.Found, source: String) {
-        // A HALOT doesn't say which model it is: the one being connected, or chosen next.
-        if printer.halot, connecting == nil { page = .halotModel(host: printer.host, source: source); return }
-        guard let model = printer.model ?? (printer.halot ? connecting?.model : nil) else { return }
+        // A Halot or ChiTu board doesn't say which model it is: the one being connected, or chosen next.
+        if let kind = printer.choose, connecting == nil { page = .chooseModel(host: printer.host, kind: kind, source: source); return }
+        guard let model = printer.model ?? connecting.flatMap({ printer.matches($0.model) ? $0.model : nil }) else { return }
         name = connecting?.name ?? model.defaultName
         page = .name(Candidate(model: model, host: printer.host, note: printer.note, source: source))
     }
@@ -260,21 +260,24 @@ private struct NamePage: View {
     private var passwordOK: Bool { !candidate.model.needsPassword || (1...8).contains(password.count) }
 }
 
-/// A HALOT found on the network doesn't say which model it is: pick it from Creality's.
-private struct HalotModelPage: View {
+/// A Halot or ChiTu board found on the network doesn't say which model it is: pick it from the maker's.
+private struct ModelPickPage: View {
     let host: String
+    let kind: PrinterDefinition.Connection.Kind
     let back: () -> Void
     let next: (PrinterModel) -> Void
     @State private var selection: PrinterModel?
+    private var models: [PrinterModel] { PrinterModel.allCases.filter { $0.connection == kind } }
+    private var maker: String { models.first?.brand ?? "printer" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitle("Which Halot is it?", back: back)
-            Text("Found a Creality Halot at \(host). Choose its model.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
+            PageTitle("Which \(maker) is it?", back: back)
+            Text("Found a \(maker) printer at \(host). Choose its model.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 3).padding(.bottom, 14)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(PrinterModel.allCases.filter(\.needsPassword)) { model in
+                    ForEach(models) { model in
                         Button { selection = model } label: {
                             HStack(spacing: 8) {
                                 Text(model.modelName).lineLimit(1)
@@ -370,7 +373,7 @@ private struct AddressPage: View {
             let printer = await PrinterDiscovery.lookUp(host: address)
             guard !Task.isCancelled else { return }
             guard let printer else { state = .message("No supported printer answered at that address. Check it’s on and the address is right."); return }
-            if let model, printer.model != model, !(printer.halot && model.needsPassword) {
+            if let model, !printer.matches(model) {
                 state = .message("That’s \(printer.model?.rawValue ?? printer.name), not \(model.rawValue).")
             } else { state = .found(printer) }
         }

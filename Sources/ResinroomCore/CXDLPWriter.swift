@@ -139,7 +139,7 @@ public enum CXDLPWriter {
         out.be16(UInt16(images.count)); out.be16(UInt16(printer.resolutionX)); out.be16(UInt16(printer.resolutionY))
         out.append(Data(count: 64))
         for side in [116, 290, 290] {
-            out.append(GooWriter.preview565(preview, plate: printer.size, side: side)); out.append(newline)
+            out.append(GooWriter.preview565(preview, plate: printer.size, width: side, height: side)); out.append(newline)
         }
         for v in [printer.size.x, printer.size.y, Float(s.thickness)] {
             let text = Data(String(format: "%.6f", Double(v)).utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
@@ -163,7 +163,7 @@ public enum CXDLPWriter {
 
     /// Version 4 preview: width, height, where the image starts and its length, four zeros, then the image.
     static func previewBlock(_ rects: [PlateRect], printer: Printer, side: Int, at offset: Int) -> Data {
-        let image = rgb15Runs(GooWriter.preview565(rects, plate: printer.size, side: side))
+        let image = rgb15Runs(GooWriter.preview565(rects, plate: printer.size, width: side, height: side))
         var out = Data()
         for v in [side, side, offset + 32, image.count, 0, 0, 0, 0] { out.le32(UInt32(v)) }
         out.append(image)

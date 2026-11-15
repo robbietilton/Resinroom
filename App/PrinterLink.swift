@@ -10,6 +10,7 @@ import ResinroomCore
 /// Elegoo Saturn: SDCP over a plain WebSocket, no credentials.
 /// Creality HALOT: JSON over a plain WebSocket, with a token from the printer's network password (from the Keychain,
 /// held only while connected); files go up over the same socket.
+/// Phrozen (ChiTu board): G-code over UDP port 3000, no credentials; files go up in small numbered parts.
 @MainActor
 final class PrinterLink: ObservableObject {
     enum Phase: Equatable { case off, connecting, online, failed(String) }
@@ -71,6 +72,7 @@ final class PrinterLink: ObservableObject {
         switch model.connection {
         case .elegooSDCP: sendElegoo(.status)
         case .crealityHalot: sendHalotStatus()
+        case .chituNetwork: sendChitu(ChituNetwork.status)
         default: _ = command(.query)
         }
     }
@@ -99,6 +101,11 @@ final class PrinterLink: ObservableObject {
             sendElegoo(action == .pause ? .pause : action == .resume ? .resume : .stop)
             notice("\(action.rawValue.capitalized) requested")
             // A resin printer finishes the layer under way before it pauses or stops, so it gets longer to confirm.
+            controlTimeout(revision, after: 60); return
+        }
+        if model.connection == .chituNetwork {
+            sendChitu(action == .pause ? ChituNetwork.pause : action == .resume ? ChituNetwork.resume : ChituNetwork.stop)
+            notice("\(action.rawValue.capitalized) requested")
             controlTimeout(revision, after: 60); return
         }
         if model.connection == .crealityHalot {
@@ -181,6 +188,7 @@ final class PrinterLink: ObservableObject {
     func sendPrint(_ file: Data, name: String, preview: Data?, options: AnycubicLAN.PrintOptions, done: @escaping (String?) -> Void) {
         if model.connection == .elegooSDCP { sendElegooPrint(file, name: name, preview: preview, done: done); return }
         if model.connection == .crealityHalot { sendHalotPrint(file, name: name, preview: preview, done: done); return }
+        if model.connection == .chituNetwork { sendChituPrint(file, name: name, preview: preview, done: done); return }
         let fileName = AnycubicLAN.printFileName(name, extension: model.definition.file.extension)
         if let preview { PrintPreviews.save(preview, for: fileName) }
         guard canSend, let request = AnycubicLAN.uploadRequest(host: host, fileName: fileName) else {
@@ -349,6 +357,76 @@ final class PrinterLink: ObservableObject {
         throw ModelError.invalid("The printer stopped answering.")
     }
 
+    /// A ChiTu board: open the file by name, send it in 1280-byte parts (each answered "ok", sent again if not), close it,
+    /// then start it by name; the status poll confirms it printing. Status polling pauses while the parts go up, so
+    /// every answer then is the upload's.
+    private func sendChituPrint(_ file: Data, name: String, preview: Data?, done: @escaping (String?) -> Void) {
+        let fileName = ChituNetwork.printFileName(name, extension: model.definition.file.extension)
+        if let preview { PrintPreviews.save(preview, for: fileName) }
+        guard canSend, chituConnection != nil else { done("The printer isn’t ready for a new print."); return }
+        sending = Sending(name: fileName, sent: 0, total: Int64(file.count)); sendDone = done
+        chituInbox = []
+        sendTask = Task {
+            var open = false
+            do {
+                sendChitu(ChituNetwork.closeFile); _ = await chituReply(timeout: 2) // Closes a file left open by an earlier try.
+                chituInbox = []
+                sendChitu(ChituNetwork.beginUpload(fileName)); open = true
+                guard let begin = await chituReply(timeout: 10), begin.hasPrefix("ok") else {
+                    throw ModelError.invalid("The printer didn’t open the file for writing.")
+                }
+                var offset = 0, sentParts = 0
+                while offset < file.count {
+                    let end = min(file.count, offset + ChituNetwork.chunk)
+                    let part = ChituNetwork.part(file.subdata(in: offset..<end), offset: offset)
+                    var tries = 0
+                    while true {
+                        try Task.checkCancellation()
+                        chituInbox = []
+                        chituConnection?.send(content: part, completion: .idempotent)
+                        if let reply = await chituReply(timeout: 2), reply.hasPrefix("ok") { break }
+                        tries += 1
+                        guard tries < 5 else { throw ModelError.invalid("The printer stopped answering during the upload.") }
+                    }
+                    offset = end; sentParts += 1
+                    if sentParts % 32 == 0 || offset == file.count { sending?.sent = Int64(offset) }
+                }
+                chituInbox = []
+                sendChitu(ChituNetwork.endUpload); open = false
+                var saved = false
+                for _ in 0..<3 where !saved {
+                    guard let reply = await chituReply(timeout: 20) else { break }
+                    saved = reply.contains("Done saving") || reply.hasPrefix("ok")
+                }
+                guard saved else { finishSending(failure: "The printer didn’t confirm it saved the file. Check its screen."); return }
+                guard phase == .online else { finishSending(failure: "The printer disconnected before the print could start. The file is on the printer."); return }
+                sending?.started = true
+                sendChitu(ChituNetwork.start(fileName))
+                try await Task.sleep(for: .seconds(120))
+                finishSending(failure: "The printer didn’t confirm the print started. Check its screen.")
+            } catch {
+                if open { sendChitu(ChituNetwork.endUpload) } // Also ends an upload half done.
+                if error is CancellationError { return }
+                finishSending(failure: "Sending failed. " + Self.explain(error))
+            }
+        }
+    }
+
+    /// The board's next answer during an upload, or nil after `timeout` seconds.
+    private func chituReply(timeout: Double) async -> String? {
+        if !chituInbox.isEmpty { return chituInbox.removeFirst() }
+        return await withCheckedContinuation { continuation in
+            let id = UUID(); chituWaiterID = id
+            chituWaiter = continuation
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.chituWaiterID == id, let waiter = self.chituWaiter else { return }
+                    self.chituWaiter = nil; waiter.resume(returning: nil)
+                }
+            }
+        }
+    }
+
     /// The Saturn's last file list and its answer to a start, while sending.
     private var elegooFiles: [String]?, elegooStartAck: Int?
 
@@ -380,6 +458,11 @@ final class PrinterLink: ObservableObject {
     /// The token form the printer accepted (see `CrealityHalot.token`), and answers to upload commands.
     private var halotExtended = true, halotTriedBoth = false, halotToken: String?
     private var halotInbox: [CrealityHalot.Message] = []
+    private var chituConnection: NWConnection?
+    /// Answers during an upload, and the upload waiting for the next one.
+    private var chituInbox: [String] = [], chituWaiter: CheckedContinuation<String?, Never>?, chituWaiterID = UUID()
+    /// The file the printer says it has selected (`M4006`), for the print's name.
+    private var chituName: String?
     private var timer: Timer?
     private var retryPolicy = ConnectionRetry()
     private var connectionDeadline: DispatchWorkItem?
@@ -442,6 +525,7 @@ final class PrinterLink: ObservableObject {
         connectionDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline:.now()+ConnectionRetry.attemptTimeout,execute:deadline)
         if model.connection == .crealityHalot { openHalot(host: host, revision: revision); return }
+        if model.connection == .chituNetwork { openChitu(address: address, revision: revision); return }
         if model.connection == .elegooSDCP {
             handshake = Task {
                 do {
@@ -481,6 +565,8 @@ final class PrinterLink: ObservableObject {
         elegooSession?.invalidateAndCancel(); elegooSession = nil; mainboardID = nil
         halotSocket?.cancel(with: .goingAway, reason: nil); halotSocket = nil
         halotSession?.invalidateAndCancel(); halotSession = nil; halotToken = nil; halotInbox = []
+        chituConnection?.cancel(); chituConnection = nil; chituInbox = []; chituName = nil
+        if let waiter = chituWaiter { chituWaiter = nil; waiter.resume(returning: nil) }
         connection = nil; credentials = nil; parser = MQTT.Parser()
         workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil; lightOn = nil; preprintChecks = [:]
         cameraRequested = false; cameraURL = nil; cameraError = nil; cameraRevision = UUID()
@@ -807,6 +893,76 @@ final class PrinterLink: ObservableObject {
                 notice("Printer refused the request (code \(ack)).", warning: true)
             }
         case .other: break
+        }
+    }
+
+    // MARK: ChiTu board (Phrozen)
+
+    private func openChitu(address: IPv4Address, revision: UUID) {
+        let connection = NWConnection(host: .ipv4(address), port: NWEndpoint.Port(rawValue: ChituNetwork.port)!, using: .udp)
+        chituConnection = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == revision else { return }
+                switch state {
+                case .ready: self.receiveChitu(revision: revision); self.sendChitu(ChituNetwork.status) // Online on its answer.
+                case .failed(let error): self.fail(Self.explain(error), revision: revision)
+                default: break
+                }
+            }
+        }
+        connection.start(queue: .main)
+    }
+
+    private func sendChitu(_ text: String) { chituConnection?.send(content: Data(text.utf8), completion: .idempotent) }
+
+    private func receiveChitu(revision: UUID) {
+        chituConnection?.receiveMessage { [weak self] data, _, _, error in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == revision else { return }
+                if let data, !data.isEmpty { self.handleChitu(String(decoding: data, as: UTF8.self), revision: revision) }
+                // A UDP error is usually "port unreachable" from a printer that's off; the silence check handles that.
+                if error == nil { self.receiveChitu(revision: revision) }
+            }
+        }
+    }
+
+    private var chituUploading: Bool { sending.map { !$0.started } ?? false }
+
+    private func handleChitu(_ text: String, revision: UUID) {
+        lastUpdate = Date()
+        if phase != .online {
+            connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
+            phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == revision else { return }
+                    if self.chituUploading { self.lastUpdate = Date(); return } // The upload's own answers keep it alive.
+                    if let last = self.lastUpdate, Date().timeIntervalSince(last) > 45 { self.fail("Printer stopped responding.", revision: revision); return }
+                    self.sendChitu(ChituNetwork.status)
+                    if self.job.isPrinting || self.job.isPaused { self.sendChitu(ChituNetwork.selectedFile) }
+                }
+            }
+        }
+        if chituUploading {
+            if let waiter = chituWaiter { chituWaiter = nil; waiter.resume(returning: text) }
+            else { chituInbox.append(text); if chituInbox.count > 50 { chituInbox.removeFirst() } }
+            return
+        }
+        if let name = ChituNetwork.selectedName(text) { chituName = name; printFields["filename"] = name; return }
+        guard var fields = ChituNetwork.printFields(text) else { return }
+        let oldState = job.state
+        if fields["state"] != "idle", let chituName { fields["filename"] = chituName }
+        workState = fields["state"]
+        printFields = fields["state"] == "idle" ? [:] : fields; printUpdated = Date()
+        if fields["state"] == "idle" { chituName = nil }
+        if oldState != job.state, job.isPrinting || job.isPaused { sendChitu(ChituNetwork.selectedFile) }
+        if oldState != job.state, oldState != "unknown" { notice("Print status: \(job.state.capitalized)") }
+        if let sending, sending.started, job.isPrinting { finishSending(failure: nil) }
+        if let pendingControl,
+           (pendingControl == "pause" && job.isPaused) || (pendingControl == "resume" && job.isPrinting)
+            || (pendingControl == "stop" && !job.isPrinting && !job.isPaused) {
+            self.pendingControl = nil; controlRevision = UUID(); notice("Printer confirmed \(pendingControl)")
         }
     }
 

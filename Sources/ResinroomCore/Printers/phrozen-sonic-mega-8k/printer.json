@@ -1,0 +1,49 @@
+{
+  "name": "Phrozen Sonic Mega 8K",
+  "shortName": "Sonic Mega 8K",
+  "details": "Single vat · 8K mono LCD · 330 × 186 × 400 mm",
+  "plate": [
+    330.24,
+    185.76,
+    400.0
+  ],
+  "rank": 2,
+  "file": {
+    "format": "chitubox-ctb",
+    "extension": "ctb",
+    "ctb": {
+      "model": "Phrozen Sonic Mega 8K",
+      "resolutionX": 7680,
+      "resolutionY": 4320,
+      "size": [
+        330.24,
+        185.76,
+        400.0
+      ],
+      "mirrorX": false,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 3.0,
+      "bottomExposure": 40.0,
+      "bottomLayers": 8,
+      "transitionLayers": 6,
+      "bottomLiftHeight": 8,
+      "bottomLiftSpeed": 45,
+      "liftHeight": 7,
+      "liftSpeed": 45,
+      "bottomRetractSpeed": 150,
+      "retractSpeed": 150,
+      "restAfterRetract": 4
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "Phrozen's presets in CHITUBOX, 15 Nov 2026"
+  },
+  "connection": {
+    "kind": "chitu-network"
+  }
+}
