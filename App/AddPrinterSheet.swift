@@ -269,8 +269,8 @@ private struct HalotModelPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageTitle("Which HALOT is it?", back: back)
-            Text("Found a Creality HALOT at \(host). Choose its model.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
+            PageTitle("Which Halot is it?", back: back)
+            Text("Found a Creality Halot at \(host). Choose its model.").interfaceFont(12).foregroundStyle(AppTheme.secondaryLabel)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 3).padding(.bottom, 14)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

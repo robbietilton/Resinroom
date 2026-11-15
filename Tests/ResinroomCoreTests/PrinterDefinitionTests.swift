@@ -7,8 +7,8 @@ final class PrinterDefinitionTests: XCTestCase {
         let all = PrinterDefinition.all
         // By maker, newer and higher-end printers first.
         XCTAssertEqual(all.map(\.name), ["Anycubic Photon P1", "Anycubic Photon P1 Max", "Anycubic Photon Mono 4 Ultra",
-                                          "Creality HALOT-X1 Max", "Creality HALOT-X1", "Creality HALOT-X1 Neo", "Creality HALOT-Mage S",
-                                          "Creality HALOT-Mage Pro", "Creality HALOT-Mage", "Creality HALOT-ONE Plus", "Creality HALOT-ONE Pro",
+                                          "Creality Halot-X1 Max", "Creality Halot-X1", "Creality Halot-X1 Neo", "Creality Halot-Mage S",
+                                          "Creality Halot-Mage Pro", "Creality Halot-Mage", "Creality Halot-One Plus", "Creality Halot-One Pro",
                                           "Elegoo Saturn 4 Ultra 16K", "Elegoo Saturn 4 Ultra", "Elegoo Saturn 3 Ultra",
                                           "Elegoo Mars 5 Ultra", "Elegoo Mars 4 Ultra"])
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)

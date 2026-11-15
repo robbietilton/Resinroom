@@ -81,7 +81,7 @@ final class PrinterDiscovery: ObservableObject {
     // MARK: Creality HALOT
 
     nonisolated static func halotFound(_ host: String) -> Found {
-        Found(host: host, model: nil, name: "Creality HALOT", note: "Choose its model next", halot: true)
+        Found(host: host, model: nil, name: "Creality Halot", note: "Choose its model next", halot: true)
     }
 
     /// Whether a HALOT answers `VERSION_CHECK` on its WebSocket within `wait` seconds.

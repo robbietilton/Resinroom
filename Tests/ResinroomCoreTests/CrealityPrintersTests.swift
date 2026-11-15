@@ -4,10 +4,10 @@ import XCTest
 /// Creality HALOT print files, against CHITUBOX exports for all eight printers when they're on this Mac.
 final class CrealityPrintersTests: XCTestCase {
     static let folder = NSHomeDirectory() + "/Downloads/creality/"
-    static let exports = ["Creality HALOT-X1 Max": "halot-x1-max.cxdlpv4", "Creality HALOT-X1": "halot-x1.cxdlpv4",
-                          "Creality HALOT-X1 Neo": "halot-x1-neo.cxdlpv4", "Creality HALOT-Mage S": "halot-mage-s.cxdlpv4",
-                          "Creality HALOT-Mage Pro": "halot-mage-pro.cxdlpv4", "Creality HALOT-Mage": "halot-mage.cxdlpv4",
-                          "Creality HALOT-ONE Plus": "halot-one-plus.cxdlp", "Creality HALOT-ONE Pro": "halot-one-pro.cxdlp"]
+    static let exports = ["Creality Halot-X1 Max": "halot-x1-max.cxdlpv4", "Creality Halot-X1": "halot-x1.cxdlpv4",
+                          "Creality Halot-X1 Neo": "halot-x1-neo.cxdlpv4", "Creality Halot-Mage S": "halot-mage-s.cxdlpv4",
+                          "Creality Halot-Mage Pro": "halot-mage-pro.cxdlpv4", "Creality Halot-Mage": "halot-mage.cxdlpv4",
+                          "Creality Halot-One Plus": "halot-one-plus.cxdlp", "Creality Halot-One Pro": "halot-one-pro.cxdlp"]
 
     private func part() throws -> SceneObject {
         let unit = Mesh.calibrationBlock()
@@ -22,8 +22,8 @@ final class CrealityPrintersTests: XCTestCase {
 
     func testAllEightPrintersAreListed() {
         let names = PrinterDefinition.all.filter { $0.file.format == .crealityCXDLP }.map(\.name)
-        XCTAssertEqual(names, ["Creality HALOT-X1 Max", "Creality HALOT-X1", "Creality HALOT-X1 Neo", "Creality HALOT-Mage S",
-                               "Creality HALOT-Mage Pro", "Creality HALOT-Mage", "Creality HALOT-ONE Plus", "Creality HALOT-ONE Pro"])
+        XCTAssertEqual(names, ["Creality Halot-X1 Max", "Creality Halot-X1", "Creality Halot-X1 Neo", "Creality Halot-Mage S",
+                               "Creality Halot-Mage Pro", "Creality Halot-Mage", "Creality Halot-One Plus", "Creality Halot-One Pro"])
         for name in names { XCTAssertFalse((try? PrinterProfile.named(name).materials())?.isEmpty ?? true, name) }
     }
 

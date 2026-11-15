@@ -1,7 +1,7 @@
 {
   "source": "CHITUBOX default for this printer, 15 Nov 2026",
   "maker": "CHITUBOX",
-  "about": "CHITUBOX's default resin settings for the Creality HALOT-ONE Plus, read from a CHITUBOX export on 15 Nov 2026. Creality doesn't publish a table of resin settings for this printer, so this is the one preset; add custom resins for others.",
+  "about": "CHITUBOX's default resin settings for the Creality Halot-One Plus, read from a CHITUBOX export on 15 Nov 2026. Creality doesn't publish a table of resin settings for this printer, so this is the one preset; add custom resins for others.",
   "idPrefix": "creality:",
   "resins": [
     {
