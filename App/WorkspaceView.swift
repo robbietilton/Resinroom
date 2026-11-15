@@ -2987,6 +2987,7 @@ struct SupportSettingsView: View {
         } content: {
             VStack(alignment: .leading, spacing: 8) {
                 presetPicker.modifier(DimWhenDisabled()).disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
+                structurePicker.modifier(DimWhenDisabled()).disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
                 groupDivider
                 // With Supports off there's nothing here to change, so the section folds away and fades. It opens again as
                 // it was once Supports is back on.
@@ -3050,18 +3051,6 @@ struct SupportSettingsView: View {
                 Text("Mixed settings · Edits apply to the selected objects.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Text("Structure")
-                Spacer()
-                NeutralDropdown(selection: Binding(get: { workspace.editedSupportSettings.structure.label }, set: { value in
-                    guard let structure = SLASupports.Settings.Structure.allCases.first(where: { $0.label == value }) else { return }
-                    NSApp.keyWindow?.focusViewport()
-                    workspace.editSupportSettings { $0.structure = structure }
-                }), options: SLASupports.Settings.Structure.allCases.map { DropdownOption($0.label) }, label: "Support structure",
-                fontSize: 12, singleChevron: true)
-                .frame(width: 104)
-            }
-            .help("Classic: a pillar for each tip. Branched: fewer, thicker pillars that fork out to the tips, for less resin. Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
             field("Tip diameter", \.tipRadius, unit: "mm", scale: 2, range: 0.2...0.8, step: 0.05)
                 .help("How wide each tip is where it touches the part.")
             field("Pillar diameter", \.pillarRadius, unit: "mm", scale: 2, range: 0.9...2.5, step: 0.1)
@@ -3138,6 +3127,27 @@ struct SupportSettingsView: View {
         .interfaceFont(12)
         // Lined up with the section headings below (Advanced settings, Edit Supports).
         .padding(.leading, 4)
+    }
+
+    /// How the supports are arranged, whatever the preset: beside it, since it changes the whole result as much.
+    private var structurePicker: some View {
+        let structures = Set(workspace.selectedObjects.compactMap { $0.supports?.settings.structure.label })
+        let label = structures.count > 1 ? "Mixed" : workspace.editedSupportSettings.structure.label
+        let options = SLASupports.Settings.Structure.allCases.map { DropdownOption($0.label) }
+        return HStack {
+            Text("Structure")
+            Spacer()
+            NeutralDropdown(selection: Binding(get: { label }, set: { value in
+                guard let structure = SLASupports.Settings.Structure.allCases.first(where: { $0.label == value }) else { return }
+                NSApp.keyWindow?.focusViewport()
+                workspace.editSupportSettings { $0.structure = structure }
+            }), options: label == "Mixed" ? [DropdownOption(label)] + options : options, label: "Support structure",
+            fontSize: 12, singleChevron: true)
+            .frame(width: 88)
+        }
+        .interfaceFont(12)
+        .padding(.leading, 4)
+        .help("Classic: a pillar for each tip. Branched: fewer, thicker pillars that fork out to the tips, for less resin. Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
     }
 
     private var presetLabel: String {
