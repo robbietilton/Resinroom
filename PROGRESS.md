@@ -2648,3 +2648,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
   - Release build: `bash Scripts/build.sh` succeeded; `bash Scripts/relaunch.sh` installed/launched the updated app, verified running from ~/Applications/Resinroom.app.
 
 - 2026-11-14 (Claude): Structure moved out of Advanced to a dropdown right under Preset (same width and style; shows Mixed when selected parts differ). Lattice size and Share pillars stay in Advanced.
+- 2026-11-14 (Claude): New parts (new imports, and in new projects) start with the preset and structure last chosen (UserDefaults newPartSupports.v1, Workspace.newPartSettings / rememberForNewParts). Saved on each support edit only while the preset is a named one, not Custom; other values start from that preset. Defaults to Light, Classic. Saved projects keep their own settings.

@@ -40,7 +40,7 @@ enum OpenPanels {
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] {
         didSet {
-            // Each newly imported object starts with its own Light supports.
+            // Each newly imported object starts with its own supports: the preset and structure last chosen.
             if objects.contains(where: { $0.supports == nil }) { objects = SupportScene.materialized(objects, template: newObjectSupports) }
             syncShells()
             if oldValue.count != objects.count || zip(oldValue, objects).contains(where: { $0.transform != $1.transform }) { cutMoved = true }
@@ -199,8 +199,21 @@ final class Workspace: ObservableObject {
     }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: Self.lastUsedSupportsKey) } }
     /// Change the version when presets gain fields, so values saved by an older build can't read as Custom.
     private static let lastUsedSupportsKey = "lastUsedSupportSettings.v1"
+    /// New parts, in this project or the next, start with the preset and structure last chosen. Saved only while the
+    /// preset is a named one (not Custom), so a one-off tweak doesn't become everyone's starting point.
+    private static let newPartSupportsKey = "newPartSupports.v1"
     private var newObjectSupports: ObjectSupports {
-        ObjectSupports(enabled: true, settings: .init(preset: .light))
+        ObjectSupports(enabled: true, settings: Self.newPartSettings())
+    }
+    static func newPartSettings(_ defaults: UserDefaults = .standard) -> SLASupports.Settings {
+        let saved = defaults.dictionary(forKey: newPartSupportsKey) as? [String: String] ?? [:]
+        var settings = SLASupports.Settings(preset: saved["preset"].flatMap(SLASupports.Settings.Preset.init(rawValue:)) ?? .light)
+        if let structure = saved["structure"].flatMap(SLASupports.Settings.Structure.init(rawValue:)) { settings.structure = structure }
+        return settings
+    }
+    static func rememberForNewParts(_ settings: SLASupports.Settings, _ defaults: UserDefaults = .standard) {
+        guard let preset = settings.preset else { return }
+        defaults.set(["preset": preset.rawValue, "structure": settings.structure.rawValue], forKey: newPartSupportsKey)
     }
     var displayObjects: [SceneObject] { SupportScene.displayObjects(visibleObjects, defaults: nil) }
     var displaySelectedObjects: [SceneObject] { displayObjects.filter { selection.contains($0.id) } }
@@ -226,6 +239,7 @@ final class Workspace: ObservableObject {
         guard let edited, zip(next, objects).contains(where: { $0.supports != $1.supports }) else { return }
         change { $0 = next }
         if edited.settings.isValid { lastUsedSupportSettings = edited.settings }
+        Self.rememberForNewParts(edited.settings)
     }
     func rename(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
