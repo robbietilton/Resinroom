@@ -601,14 +601,14 @@ struct ResinroomApp: App {
                     Button("Clear Menu", action: workspace.clearRecentProjects).disabled(workspace.recentProjects.isEmpty)
                 }
                 Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
-                // Here, not in PrintPreviewCommands: replacing the New group above drops anything placed after it.
-                Button("Open Print File…") { if preview.choose() { workspace.showExternalPrint = true } }
-                    .configuredShortcut(.openPrint)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save Project") { workspace.save() }.configuredShortcut(.saveProject)
                 Button("Save Project As…") { workspace.save(asNew: true) }.configuredShortcut(.saveAs)
                 Divider()
+                // Opens a print file read-only to look through its layers.
+                Button("Import Print File…") { if preview.choose() { workspace.showExternalPrint = true } }
+                    .configuredShortcut(.openPrint)
                 Button("Export Print File…", action: workspace.requestExport).configuredShortcut(.exportPrint)
                     .disabled(workspace.visibleObjects.isEmpty || workspace.busyMessage != nil)
             }

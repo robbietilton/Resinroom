@@ -24,7 +24,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
         case .duplicate: "Duplicate selected"; case .newFolder: "New folder"; case .deleteSelection: "Delete selected"; case .previousLayer: "Layer down"; case .nextLayer: "Layer up"
         case .previousIssue: "Issue below"; case .nextIssue: "Issue above"; case .toggleIssueMarks: "Show / hide issue marks"
         case .newProject: "New project"; case .importModel: "Import model"; case .openProject: "Open project"; case .saveProject: "Save project"; case .saveAs: "Save project as"
-        case .exportPrint: "Export print file"; case .openPrint: "Open print file"; case .undo: "Undo"; case .redo: "Redo"
+        case .exportPrint: "Export print file"; case .openPrint: "Import print file"; case .undo: "Undo"; case .redo: "Redo"
         }
     }
     public var group: String {
