@@ -241,6 +241,8 @@ private struct ColorModeChoice: View {
                            cubeTop: color(0xC4C4C4), cubeLeft: color(0xA2A2A2), cubeRight: color(0x818181))
         case .nerv: .init(top: color(0x000000), bottom: color(0x170A03), plate: color(0x080401), grid: color(0x1F9E4D), edge: color(0xFF8014), front: color(0xFFCC00),
                           cubeTop: color(0xDD9824), cubeLeft: color(0xC76A13), cubeRight: color(0xAB4A0D))
+        case .eink: .init(top: color(0x101010), bottom: color(0x1A1A19), plate: color(0x1E1E1D), grid: color(0x3C3C3A), edge: color(0x66655F), front: color(0xB3B1AA),
+                          cubeTop: color(0xB3B1AA), cubeLeft: color(0x86857F), cubeRight: color(0x5C5B56))
         }
     }
 

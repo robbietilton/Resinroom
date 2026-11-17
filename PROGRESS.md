@@ -2677,3 +2677,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-15 (Claude): Set up manually list: option D instead of C, no panels or lines, more space above each maker, no counts.
 
 - 2026-11-15 (Claude): Add a printer: spinner beside the subtitle whenever searching; "up to 30 seconds" removed; tips card full width.
+
+- 2026-11-16 (Claude): E-ink colour mode (Settings > Appearance, trial): dull light-grey ink on near-black for the interface (Dark greys compressed and warmed), seeded grain overlay over the main and Settings windows, and a 3D view finishing pass (einkFragment) with 16 greys, pale ink outlines on strong edges and a 7% trace of the previous frame. X-ray, menus, popovers and sheets are not filtered.

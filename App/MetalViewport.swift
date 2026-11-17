@@ -1786,6 +1786,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let outlinePipeline: MTLRenderPipelineState
     private let cavityPipeline: MTLRenderPipelineState
     private let antialiasPipeline: MTLRenderPipelineState
+    /// E-ink's finishing pass (einkFragment), used instead of the antialias pass in that mode.
+    private let einkPipeline: MTLRenderPipelineState
+    /// The last frame's scene, for E-ink's faint trace of the previous view.
+    private var einkPrevious: MTLTexture?
     private var shadedScene: MTLTexture?
     private var frameScene: MTLTexture?
     private let backgroundPipeline: MTLRenderPipelineState
@@ -1892,6 +1896,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         aa.fragmentFunction = library.makeFunction(name:"antialiasFragment")
         aa.colorAttachments[0].pixelFormat = view.colorPixelFormat
         antialiasPipeline = try device.makeRenderPipelineState(descriptor:aa)
+        aa.fragmentFunction = library.makeFunction(name:"einkFragment")
+        einkPipeline = try device.makeRenderPipelineState(descriptor:aa)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -2457,10 +2463,20 @@ final class Renderer: NSObject, MTKViewDelegate {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
             pass.colorAttachments[0].loadAction = .dontCare; pass.colorAttachments[0].storeAction = .store
+            let eink = AppTheme.isEink
+            if eink, einkPrevious?.width != scene.width || einkPrevious?.height != scene.height {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:scene.pixelFormat,width:scene.width,height:scene.height,mipmapped:false)
+                d.storageMode = .private; d.usage = [.shaderRead]
+                einkPrevious = device.makeTexture(descriptor:d)
+                if let einkPrevious, let blit = command.makeBlitCommandEncoder() { blit.copy(from:scene,to:einkPrevious); blit.endEncoding() }
+            }
             if let e = command.makeRenderCommandEncoder(descriptor:pass) {
-                e.setRenderPipelineState(antialiasPipeline); e.setFragmentTexture(scene,index:0)
+                e.setRenderPipelineState(eink ? einkPipeline : antialiasPipeline); e.setFragmentTexture(scene,index:0)
+                e.setFragmentTexture(einkPrevious ?? scene,index:1)
                 e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
             }
+            if eink, let einkPrevious, let blit = command.makeBlitCommandEncoder() { blit.copy(from:scene,to:einkPrevious); blit.endEncoding() }
+            if !eink { einkPrevious = nil }
         }
         if let viewport = self.view {
             viewport.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
@@ -2849,6 +2865,30 @@ final class Renderer: NSObject, MTKViewDelegate {
         float3 b=a*0.5+0.25*(scene.sample(s,uv-dir*0.5).rgb+scene.sample(s,uv+dir*0.5).rgb);
         float lb=dot(b,luma);
         return float4(lb<low || lb>high ? a:b,1);
+    }
+    // E-ink: a pixel's lightness as the display shows it (0 to 1), from the linear scene.
+    static float einkLightness(texture2d<float> t, float2 p) {
+        constexpr sampler s(coord::pixel,address::clamp_to_edge,filter::linear);
+        float y = dot(t.sample(s,p).rgb,float3(0.2126,0.7152,0.0722));
+        return y <= 0.0031308 ? y*12.92 : 1.055*pow(y,1.0/2.4)-0.055;
+    }
+    // E-ink's finishing pass: slightly soft, a 7 % trace of the previous frame, 16 greys between the screen's dull
+    // black and its pale ink, and pale ink lines along strong edges (silhouettes, creases).
+    fragment float4 einkFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]],texture2d<float> previous [[texture(1)]]) {
+        float2 p = in.position.xy;
+        float c = einkLightness(scene,p);
+        float n = einkLightness(scene,p+float2(0,-1.5)), so = einkLightness(scene,p+float2(0,1.5));
+        float e = einkLightness(scene,p+float2(1.5,0)), w = einkLightness(scene,p+float2(-1.5,0));
+        float ne = einkLightness(scene,p+float2(1.5,-1.5)), nw = einkLightness(scene,p+float2(-1.5,-1.5));
+        float se = einkLightness(scene,p+float2(1.5,1.5)), sw = einkLightness(scene,p+float2(-1.5,1.5));
+        float gx = (ne+2*e+se)-(nw+2*w+sw), gy = (sw+2*so+se)-(nw+2*n+ne);
+        float edge = sqrt(gx*gx+gy*gy);
+        float v = c*0.6+(n+so+e+w)*0.1;
+        v = v*0.93+einkLightness(previous,p)*0.07;
+        v = mix(v,max(v,0.78),smoothstep(0.35,0.7,edge));
+        v = round(clamp(v,0.0,1.0)*15)/15;
+        float3 shown = mix(float3(0x12,0x12,0x11)/255.0,float3(0xCF,0xCD,0xC5)/255.0,v);
+        return float4(select(pow((shown+0.055)/1.055,float3(2.4)),shown/12.92,shown<=0.04045),1);
     }
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
