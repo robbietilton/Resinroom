@@ -2872,20 +2872,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         float y = dot(t.sample(s,p).rgb,float3(0.2126,0.7152,0.0722));
         return y <= 0.0031308 ? y*12.92 : 1.055*pow(y,1.0/2.4)-0.055;
     }
-    // E-ink's finishing pass: slightly soft, a 7 % trace of the previous frame, 16 greys between the screen's dull
-    // black and its pale ink, and pale ink lines along strong edges (silhouettes, creases).
+    // E-ink's finishing pass: slightly soft, a 7 % trace of the previous frame, and 16 greys between the screen's dull
+    // black and its pale ink.
     fragment float4 einkFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]],texture2d<float> previous [[texture(1)]]) {
         float2 p = in.position.xy;
-        float c = einkLightness(scene,p);
-        float n = einkLightness(scene,p+float2(0,-1.5)), so = einkLightness(scene,p+float2(0,1.5));
-        float e = einkLightness(scene,p+float2(1.5,0)), w = einkLightness(scene,p+float2(-1.5,0));
-        float ne = einkLightness(scene,p+float2(1.5,-1.5)), nw = einkLightness(scene,p+float2(-1.5,-1.5));
-        float se = einkLightness(scene,p+float2(1.5,1.5)), sw = einkLightness(scene,p+float2(-1.5,1.5));
-        float gx = (ne+2*e+se)-(nw+2*w+sw), gy = (sw+2*so+se)-(nw+2*n+ne);
-        float edge = sqrt(gx*gx+gy*gy);
-        float v = c*0.6+(n+so+e+w)*0.1;
+        float v = einkLightness(scene,p)*0.6+(einkLightness(scene,p+float2(0,-1.5))+einkLightness(scene,p+float2(0,1.5))
+                  +einkLightness(scene,p+float2(1.5,0))+einkLightness(scene,p+float2(-1.5,0)))*0.1;
         v = v*0.93+einkLightness(previous,p)*0.07;
-        v = mix(v,max(v,0.78),smoothstep(0.35,0.7,edge));
         v = round(clamp(v,0.0,1.0)*15)/15;
         float3 shown = mix(float3(0x12,0x12,0x11)/255.0,float3(0xCF,0xCD,0xC5)/255.0,v);
         return float4(select(pow((shown+0.055)/1.055,float3(2.4)),shown/12.92,shown<=0.04045),1);
