@@ -1788,6 +1788,11 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let antialiasPipeline: MTLRenderPipelineState
     /// 405 nm's finishing pass (uvFragment): antialiasing plus a violet bloom, used instead of the antialias pass there.
     private let uvPipeline: MTLRenderPipelineState
+    /// 405 nm's bloom: the scene's bright parts at half size (bloomBrightFragment), then blurred across and down
+    /// (bloomBlurFragment) between two half-size textures.
+    private let bloomBrightPipeline: MTLRenderPipelineState
+    private let bloomBlurPipeline: MTLRenderPipelineState
+    private var bloomTextures: [MTLTexture] = []
     private var shadedScene: MTLTexture?
     private var frameScene: MTLTexture?
     private let backgroundPipeline: MTLRenderPipelineState
@@ -1896,6 +1901,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         antialiasPipeline = try device.makeRenderPipelineState(descriptor:aa)
         aa.fragmentFunction = library.makeFunction(name:"uvFragment")
         uvPipeline = try device.makeRenderPipelineState(descriptor:aa)
+        aa.colorAttachments[0].pixelFormat = .rgba16Float
+        aa.fragmentFunction = library.makeFunction(name:"bloomBrightFragment")
+        bloomBrightPipeline = try device.makeRenderPipelineState(descriptor:aa)
+        aa.fragmentFunction = library.makeFunction(name:"bloomBlurFragment")
+        bloomBlurPipeline = try device.makeRenderPipelineState(descriptor:aa)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -2455,6 +2465,31 @@ final class Renderer: NSObject, MTKViewDelegate {
         e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:6); e.endEncoding()
     }
 
+    /// 405 nm's bloom: the scene's bright parts at half size, blurred across then down. Returns the blurred texture.
+    private func encodeBloom(command: MTLCommandBuffer, scene: MTLTexture) -> MTLTexture? {
+        let width = max(scene.width/2,1), height = max(scene.height/2,1)
+        if bloomTextures.first?.width != width || bloomTextures.first?.height != height {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:width,height:height,mipmapped:false)
+            d.storageMode = .private; d.usage = [.renderTarget,.shaderRead]
+            bloomTextures = (0..<2).compactMap { _ in device.makeTexture(descriptor:d) }
+        }
+        guard bloomTextures.count == 2 else { return nil }
+        func pass(_ pipeline: MTLRenderPipelineState, from source: MTLTexture, to target: MTLTexture, direction: SIMD2<Float>) -> Bool {
+            let p = MTLRenderPassDescriptor()
+            p.colorAttachments[0].texture = target; p.colorAttachments[0].loadAction = .dontCare; p.colorAttachments[0].storeAction = .store
+            guard let e = command.makeRenderCommandEncoder(descriptor:p) else { return false }
+            var direction = direction
+            e.setRenderPipelineState(pipeline); e.setFragmentTexture(source,index:0)
+            e.setFragmentBytes(&direction,length:MemoryLayout<SIMD2<Float>>.stride,index:0)
+            e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
+            return true
+        }
+        guard pass(bloomBrightPipeline,from:scene,to:bloomTextures[0],direction:.zero),
+              pass(bloomBlurPipeline,from:bloomTextures[0],to:bloomTextures[1],direction:SIMD2(1,0)),
+              pass(bloomBlurPipeline,from:bloomTextures[1],to:bloomTextures[0],direction:SIMD2(0,1)) else { return nil }
+        return bloomTextures[0]
+    }
+
     /// Native path rasterization and the Metal drawable must become visible together.
     /// Waiting for scheduling (not GPU completion) is required by transactional presentation.
     private func present(_ command: MTLCommandBuffer,drawable: CAMetalDrawable,in view: MTKView) {
@@ -2462,8 +2497,11 @@ final class Renderer: NSObject, MTKViewDelegate {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
             pass.colorAttachments[0].loadAction = .dontCare; pass.colorAttachments[0].storeAction = .store
+            let bloom = AppTheme.isUV ? encodeBloom(command:command,scene:scene) : nil
+            if !AppTheme.isUV { bloomTextures = [] }
             if let e = command.makeRenderCommandEncoder(descriptor:pass) {
-                e.setRenderPipelineState(AppTheme.isUV ? uvPipeline : antialiasPipeline); e.setFragmentTexture(scene,index:0)
+                e.setRenderPipelineState(bloom != nil ? uvPipeline : antialiasPipeline); e.setFragmentTexture(scene,index:0)
+                e.setFragmentTexture(bloom,index:1)
                 e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
             }
         }
@@ -2859,18 +2897,28 @@ final class Renderer: NSObject, MTKViewDelegate {
     fragment float4 antialiasFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
         return float4(antialiased(scene,in.position.xy),1);
     }
-    // 405 nm: the antialiased scene plus a soft violet bloom from its brightest parts (the glowing edges, the layer cut,
-    // the selection), gathered from two rings of samples.
-    fragment float4 uvFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
+    // 405 nm's bloom, first step: the scene's light above a threshold, at half size (four scene pixels averaged).
+    fragment float4 bloomBrightFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 uv = in.position.xy*2.0/float2(scene.get_width(),scene.get_height());
+        return float4(max(scene.sample(s,uv).rgb-0.22,0.0),1);
+    }
+    // Then a Gaussian blur (sigma 4 half-size pixels, about 8 on screen) along one direction; run across, then down.
+    fragment float4 bloomBlurFragment(OutlineOut in [[stage_in]],texture2d<float> source [[texture(0)]],constant float2 &direction [[buffer(0)]]) {
         constexpr sampler s(coord::pixel,address::clamp_to_edge,filter::linear);
-        float2 p = in.position.xy;
-        float3 glow = float3(0);
-        for (int i = 0; i < 12; i++) {
-            float a = float(i)*0.5236, b = a+0.2618;
-            glow += max(scene.sample(s,p+float2(cos(a),sin(a))*7.0).rgb-0.22,0.0);
-            glow += max(scene.sample(s,p+float2(cos(b),sin(b))*18.0).rgb-0.22,0.0)*0.6;
+        float3 sum = float3(0); float total = 0;
+        for (int i = -12; i <= 12; i++) {
+            float w = exp(-float(i*i)/32.0);
+            sum += source.sample(s,in.position.xy+direction*float(i)).rgb*w; total += w;
         }
-        return float4(antialiased(scene,p)+glow*float3(0.75,0.55,1.0)*0.11,1);
+        return float4(sum/total,1);
+    }
+    // 405 nm: the antialiased scene plus the blurred bloom, tinted violet.
+    fragment float4 uvFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]],texture2d<float> bloom [[texture(1)]]) {
+        constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
+        float2 p = in.position.xy;
+        float3 glow = bloom.sample(s,p/float2(scene.get_width(),scene.get_height())).rgb;
+        return float4(antialiased(scene,p)+glow*float3(0.75,0.55,1.0)*2.0,1);
     }
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
