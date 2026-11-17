@@ -80,7 +80,7 @@ struct MetalViewport: NSViewRepresentable {
                               plateDrop: slicedSupports ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
         view.updateCameraControls()
-        view.orientationCube.warmLighting = AppTheme.isNerv
+        view.orientationCube.tint = AppTheme.isNerv ? .warm : AppTheme.isUV ? .violet : nil
         view.orientationCube.lightMode = colorScheme == .light && !AppTheme.isNerv
         RenderTrace.write("scene update objects=\(workspace.visibleObjects.count)")
         view.requestFrame()
@@ -3091,8 +3091,20 @@ final class Renderer: NSObject, MTKViewDelegate {
 @MainActor
 final class OrientationCubeView: NSView {
     weak var viewport: ViewportView?
-    var warmLighting = false {
-        didSet { if oldValue != warmLighting { needsDisplay = true } }
+    /// The colour mode's tint for the faces: NERV's warm ramp or 405 nm's violet; nil keeps them grey.
+    enum Tint { case warm, violet }
+    var tint: Tint? {
+        didSet { if oldValue != tint { needsDisplay = true } }
+    }
+    private func tinted(_ color: NSColor) -> NSColor {
+        switch tint { case .warm: Self.warm(color); case .violet: Self.violet(color); case nil: color }
+    }
+    /// 405 nm: each face's brightness picks a violet, from deep (#2A0A62) on the darkest faces to lilac (#B67BFF) on
+    /// the brightest, like the parts.
+    static func violet(_ color: NSColor) -> NSColor {
+        let t = min(1, max(0, ((color.usingColorSpace(.sRGB)?.redComponent ?? 0.4) - 0.2) / 0.45))
+        return NSColor(srgbRed: (0x2A + (0xB6 - 0x2A) * t) / 255, green: (0x0A + (0x7B - 0x0A) * t) / 255,
+                       blue: (0x62 + (0xFF - 0x62) * t) / 255, alpha: color.alphaComponent)
     }
     var lightMode = false {
         didSet { if oldValue != lightMode { needsDisplay = true } }
@@ -3170,7 +3182,7 @@ final class OrientationCubeView: NSView {
             case .right: shade = lightMode ? 0.60 : 0.22
             }
             let color = NSColor(calibratedWhite: shade, alpha: 1)
-            (warmLighting ? Self.warm(color) : color).setFill(); path.fill()
+            tinted(color).setFill(); path.fill()
             let center = projection.points.reduce(SIMD2<Float>.zero,+)/Float(projection.points.count)
             if projection.face == hovered {
                 let inset = NSBezierPath()
@@ -3180,7 +3192,7 @@ final class OrientationCubeView: NSView {
                 inset.close()
                 // Hovered face: a step lighter in Dark; in Light, where faces are already near white, a step darker.
                 let highlight = NSColor(calibratedWhite: lightMode ? max(0.45, shade - 0.18) : 0.65, alpha: 1)
-                (warmLighting ? Self.warm(highlight) : highlight).setFill(); inset.fill()
+                tinted(highlight).setFill(); inset.fill()
             }
         }
         for marker in markers where marker.3 >= 0 { drawMarker(marker) }
