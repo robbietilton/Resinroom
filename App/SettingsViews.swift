@@ -174,7 +174,7 @@ struct AppearanceSettingsView: View {
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 16) {
             Text("Appearance").interfaceFont(20, weight: .semibold)
-            SettingsSection(title: "Color mode") {
+            SettingsSection(title: "Theme") {
                 HStack(alignment: .top, spacing: 10) {
                     ColorModeChoice(mode: nil, selected: settings.automatic) { settings.choose(nil) }
                     ForEach(AppAppearance.allCases) { mode in
