@@ -2687,3 +2687,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-16 (Claude): 405 nm bloom: the ring-sampled glow left offset copies of small bright shapes (FRONT label). Now a real bloom: bright parts at half size (bloomBrightFragment, rgba16Float), Gaussian blur across then down (bloomBlurFragment, sigma 4 half-size px), added in uvFragment.
 
 - 2026-11-16 (Claude): 405 nm: the camera cube is violet (OrientationCubeView.tint .violet; warmLighting replaced by tint).
+
+- 2026-11-16 (Claude): Settings > Appearance: Units and Grid spacing use SettingsSegments (drawn like the Size control) instead of the system segmented picker, whose text stayed white in Nerv and 405 nm.

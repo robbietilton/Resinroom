@@ -187,10 +187,7 @@ struct AppearanceSettingsView: View {
                     SettingsRow("Size") { InterfaceSizeControl(selection: $settings.interfaceSize) }
                     SettingsDivider()
                     SettingsRow("Units") {
-                        Picker("", selection: $interfaceUnit) {
-                            ForEach(InterfaceUnit.allCases) { Text($0.title).tag($0.rawValue) }
-                        }
-                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                        SettingsSegments(selection: $interfaceUnit, options: InterfaceUnit.allCases.map { ($0.rawValue, $0.title) })
                     }
                 }
                 .padding(.bottom, -8)
@@ -202,10 +199,7 @@ struct AppearanceSettingsView: View {
                     }
                     SettingsDivider()
                     SettingsRow("Grid spacing") {
-                        Picker("", selection: $gridSpacing) {
-                            Text("5 mm").tag(5.0); Text("10 mm").tag(10.0); Text("20 mm").tag(20.0)
-                        }
-                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                        SettingsSegments(selection: $gridSpacing, options: [(5.0, "5 mm"), (10.0, "10 mm"), (20.0, "20 mm")])
                     }
                     .disabled(!showGrid).modifier(DimWhenDisabled())
                 }
@@ -295,6 +289,32 @@ private struct ColorModeChoice: View {
                     context.fill(polygon([at(-r, r), at(r, r), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeLeft))
                     context.fill(polygon([at(r, -r), at(r, r), at(r, r, lift: tall), at(r, -r, lift: tall)]), with: .color(colors.cubeRight))
                     context.fill(polygon([at(-r, -r, lift: tall), at(r, -r, lift: tall), at(r, r, lift: tall), at(-r, r, lift: tall)]), with: .color(colors.cubeTop))
+    }
+}
+
+/// A row of choices drawn like the Size control, so its text takes the colour mode's colours (the system's segmented
+/// picker always draws white text in Dark, Nerv and 405 nm).
+private struct SettingsSegments<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(Value, String)]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.0) { value, title in
+                Button { selection = value } label: {
+                    Text(title)
+                        .foregroundStyle(selection == value ? AppTheme.label : AppTheme.secondaryLabel)
+                        .padding(.horizontal, 12).frame(height: 26)
+                        .background(selection == value ? AppTheme.controlSelection : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(AppTheme.controlBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .fixedSize()
     }
 }
 
