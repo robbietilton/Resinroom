@@ -26,11 +26,13 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     /// Dark, in the deep violet of a resin printer's 405 nm UV light: violet surfaces and lilac text, parts glowing
     /// like uncured resin, the layer cut bright like an exposed layer.
     case uv
+    /// Dark, like an old green terminal: green on black, monospaced text, parts drawn as glowing dot matrices.
+    case mainframe
 
     var id: String { rawValue }
-    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "Nerv"; case .uv: "405 nm" } }
+    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "Nerv"; case .uv: "405 nm"; case .mainframe: "Mainframe" } }
     var colorScheme: ColorScheme { self == .light ? .light : .dark }
-    /// Nerv and 405 nm share Dark's system appearance, so views drawn in another mode keep its greys until rebuilt:
+    /// Nerv, 405 nm and Mainframe share Dark's system appearance, so views drawn in another mode keep its greys until rebuilt:
     /// the windows are rebuilt whenever this changes.
     var rebuildKey: Self { self == .light ? .dark : self }
     /// Each mode's colour for the 3D view's selection (orange in Dark, blue in Light, yellow in NERV). It's the only
@@ -41,6 +43,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .light: SIMD4(0.0, 0.48, 1.0, 1)
         case .nerv: SIMD4(1.0, 0.8, 0.0, 1)
         case .uv: SIMD4(0.72, 0.48, 1.0, 1)
+        case .mainframe: SIMD4(0.2, 1.0, 0.4, 1)
         }
     }
 }
@@ -79,7 +82,7 @@ private struct InterfaceFont: ViewModifier {
     let weight: Font.Weight?
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size + interfaceSize.extra, weight: weight))
+        content.font(.system(size: size + interfaceSize.extra, weight: weight, design: AppTheme.isMainframe ? .monospaced : nil))
     }
 }
 
@@ -172,13 +175,13 @@ enum AppTheme {
     /// Light mode lights its parts and supports brighter (1.6×) so they read like their colours on the pale backdrop,
     /// with a faint, tight highlight (shine 0.46, width 1) so the bright faces don't glare.
     /// NERV (chosen live): exposure 1.25, shine 1.15, highlight width 2.
-    static var viewportExposure: Float { switch mode { case .light: lightLighting.exposure; case .nerv: 1.25; case .dark, .uv: 0 } }
-    static var viewportShine: Float? { switch mode { case .light: lightLighting.shine; case .nerv: 1.15; case .dark, .uv: nil } }
-    static var viewportHighlightWidth: Float? { switch mode { case .light: lightLighting.width; case .nerv: 2; case .dark, .uv: nil } }
+    static var viewportExposure: Float { switch mode { case .light: lightLighting.exposure; case .nerv: 1.25; case .dark, .uv, .mainframe: 0 } }
+    static var viewportShine: Float? { switch mode { case .light: lightLighting.shine; case .nerv: 1.15; case .dark, .uv, .mainframe: nil } }
+    static var viewportHighlightWidth: Float? { switch mode { case .light: lightLighting.width; case .nerv: 2; case .dark, .uv, .mainframe: nil } }
     static let lightLighting = (exposure: Float(1.6), shine: Float(0.46), width: Float(1))
     /// A selected part's rim: faces turned away from the view lean toward the mode's rim colour, so its shape stands out
     /// without an outline. The colour is the palette's "selectionRim", else a deeper shade of the selection colour.
-    static var selectionRim: Float { switch mode { case .dark: 1.6; case .light: 1.1; case .nerv, .uv: 1.0 } }
+    static var selectionRim: Float { switch mode { case .dark: 1.6; case .light: 1.1; case .nerv, .uv, .mainframe: 1.0 } }
     /// The white highlight on a selected part, in every mode: a little gloss without greying the colour.
     static let selectionShine: Float = 0.6
     /// Dark draws a selected part's supports exactly as Light does: Light's colour under Light's lighting.
@@ -188,6 +191,7 @@ enum AppTheme {
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
     static var isNerv: Bool { mode == .nerv }
     static var isUV: Bool { mode == .uv }
+    static var isMainframe: Bool { mode == .mainframe }
     static func setMode(_ newMode: AppAppearance) {
         mode = newMode
         viewportPalette = makeViewportPalette(newMode)
@@ -227,6 +231,14 @@ enum AppTheme {
             return ["top": hex(0x06010F), "bottom": hex(0x1C0740), "plate": hex(0x12052A), "grid": hex(0x4A23A8), "outline": hex(0x7A4CF0),
                     "front": hex(0xC9A8FF), "part": hex(0x6A34D0), "selectedPart": hex(0xE2CCFF), "selectedSupports": hex(0xA57CF0),
                     "selectionRim": hex(0x7A3FFF), "cut": hex(0xF4EAFF), "xrayCut": hex(0xB98CFF), "marquee": hex(0xC9A8FF)]
+        case .mainframe:
+            // Only brightness counts: the 3D view's dot-matrix pass (MetalViewport's mainframeFragment) turns each cell's
+            // brightness into the size of a green dot. Black sky and plate, a dim grid, mid-grey parts, a near-white
+            // selection and cut so they draw as the biggest, brightest dots.
+            func grey(_ n: Float) -> SIMD4<Float> { rgb(n/255, n/255, n/255) }
+            return ["top": grey(0x00), "bottom": grey(0x06), "plate": grey(0x08), "grid": grey(0x50), "outline": grey(0x80),
+                    "front": grey(0xE0), "part": grey(0x8A), "selectedPart": grey(0xF4), "selectedSupports": grey(0xC8),
+                    "selectionRim": grey(0x60), "cut": grey(0xFF), "xrayCut": grey(0xC0), "marquee": grey(0xE0)]
         case .dark:
             // Keep the previously chosen background gradient when retiring the palette UI.
             let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]
@@ -313,11 +325,16 @@ enum AppTheme {
     static let uvText = NSColor(srgbRed: 0xC9/255, green: 0xA8/255, blue: 0xFF/255, alpha: 1)
     static let uvSecondaryText = NSColor(srgbRed: 0x8E/255, green: 0x6B/255, blue: 0xC8/255, alpha: 1)
     static let uvTertiaryText = NSColor(srgbRed: 0x5E/255, green: 0x45/255, blue: 0x90/255, alpha: 1)
+    /// Mainframe's phosphor green, with dimmer greens for supporting text.
+    static let mainframeText = NSColor(srgbRed: 0x33/255, green: 0xFF/255, blue: 0x66/255, alpha: 1)
+    static let mainframeSecondaryText = NSColor(srgbRed: 0x22/255, green: 0xA8/255, blue: 0x46/255, alpha: 1)
+    static let mainframeTertiaryText = NSColor(srgbRed: 0x15/255, green: 0x6B/255, blue: 0x2D/255, alpha: 1)
     /// The mode's own primary, secondary and tertiary text colours, or nil where the system's are used.
     static var modeText: (NSColor, NSColor, NSColor)? {
         switch mode {
         case .nerv: (nervText, nervSecondaryText, nervTertiaryText)
         case .uv: (uvText, uvSecondaryText, uvTertiaryText)
+        case .mainframe: (mainframeText, mainframeSecondaryText, mainframeTertiaryText)
         case .dark, .light: nil
         }
     }
@@ -334,11 +351,19 @@ enum AppTheme {
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkGrey(dark) : NSColor(calibratedWhite: light / 255, alpha: 1)
         })
     }
-    /// A Dark grey (0–255), or in 405 nm the same step as a violet: near-black #06040F up to #9166FF for the brightest fills.
+    /// A Dark grey (0–255), or the same step in the mode's hue: in 405 nm a violet (near-black #06040F up to #9166FF
+    /// for the brightest fills), in Mainframe a green (near-black up to #44DB57).
     static func darkGrey(_ value: CGFloat) -> NSColor {
-        guard isUV else { return NSColor(calibratedWhite: value / 255, alpha: 1) }
-        let v = (8 + value * 0.85) / 255
-        return NSColor(srgbRed: v * 0.7, green: v * 0.5, blue: min(1, v * 1.25 + 0.02), alpha: 1)
+        switch mode {
+        case .uv:
+            let v = (8 + value * 0.85) / 255
+            return NSColor(srgbRed: v * 0.7, green: v * 0.5, blue: min(1, v * 1.25 + 0.02), alpha: 1)
+        case .mainframe:
+            let v = (4 + value * 0.8) / 255
+            return NSColor(srgbRed: v * 0.35, green: min(1, v * 1.15), blue: v * 0.45, alpha: 1)
+        case .dark, .light, .nerv:
+            return NSColor(calibratedWhite: value / 255, alpha: 1)
+        }
     }
     // Metal's sRGB render target encodes linear shader/clear values back to display RGB.
     static let viewportBackgroundLinear = linearChannel(29.0/255) // Gradient bottom #1D1D1D; top is black.
@@ -610,6 +635,7 @@ struct ResinroomApp: App {
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .font(appearance.interfaceSize == .small ? nil : .system(size: 13 + appearance.interfaceSize.extra))
+                .fontDesign(appearance.mode == .mainframe ? .monospaced : nil)
                 .tint(AppTheme.controlTint)
                 .accentColor(AppTheme.controlTint)
                 .buttonStyle(NeutralButtonStyle())
@@ -677,6 +703,7 @@ struct ResinroomApp: App {
             SettingsRootView(printers: printers, appearance: appearance)
                 .frame(width:760,height:560)
                 .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode.rebuildKey).tint(AppTheme.controlTint)
+                .fontDesign(appearance.mode == .mainframe ? .monospaced : nil)
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .buttonStyle(NeutralButtonStyle())
         }

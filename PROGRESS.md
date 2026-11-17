@@ -2689,3 +2689,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-16 (Claude): 405 nm: the camera cube is violet (OrientationCubeView.tint .violet; warmLighting replaced by tint).
 
 - 2026-11-16 (Claude): Settings > Appearance: Units and Grid spacing use SettingsSegments (drawn like the Size control) instead of the system segmented picker, whose text stayed white in Nerv and 405 nm.
+
+- 2026-11-16 (Claude): Mainframe colour mode: green-on-black interface (AppTheme.darkGrey green steps, phosphor text), monospaced type (InterfaceFont design and root fontDesign), green camera cube, and mainframeFragment: the 3D view as 5 px phosphor dots sized by brightness, scanline dimming, with the 405 nm bloom. Palette is brightness only, so support-paint colours show as brightness. Not yet seen on screen.
