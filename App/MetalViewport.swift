@@ -1786,10 +1786,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let outlinePipeline: MTLRenderPipelineState
     private let cavityPipeline: MTLRenderPipelineState
     private let antialiasPipeline: MTLRenderPipelineState
-    /// E-ink's finishing pass (einkFragment), used instead of the antialias pass in that mode.
-    private let einkPipeline: MTLRenderPipelineState
-    /// The last frame's scene, for E-ink's faint trace of the previous view.
-    private var einkPrevious: MTLTexture?
+    /// 405 nm's finishing pass (uvFragment): antialiasing plus a violet bloom, used instead of the antialias pass there.
+    private let uvPipeline: MTLRenderPipelineState
     private var shadedScene: MTLTexture?
     private var frameScene: MTLTexture?
     private let backgroundPipeline: MTLRenderPipelineState
@@ -1896,8 +1894,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         aa.fragmentFunction = library.makeFunction(name:"antialiasFragment")
         aa.colorAttachments[0].pixelFormat = view.colorPixelFormat
         antialiasPipeline = try device.makeRenderPipelineState(descriptor:aa)
-        aa.fragmentFunction = library.makeFunction(name:"einkFragment")
-        einkPipeline = try device.makeRenderPipelineState(descriptor:aa)
+        aa.fragmentFunction = library.makeFunction(name:"uvFragment")
+        uvPipeline = try device.makeRenderPipelineState(descriptor:aa)
         let readDepth = MTLDepthStencilDescriptor()
         readDepth.depthCompareFunction = .lessEqual; readDepth.isDepthWriteEnabled = false
         guard let selectionDepth = device.makeDepthStencilState(descriptor: readDepth) else { throw ModelError.invalid("Could not create selection depth state.") }
@@ -2074,6 +2072,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             // the theme's yellow in NERV.
             u.accent = mode == 2 || mode == 4 ? AppTheme.plateFrontLinear ?? linearAccent : linearAccent
             u.holes.y = warm ? 1 : 0 // NERV: warm lighting for parts and supports.
+            if AppTheme.isUV && mode == 0 && rim == 0 { u.holes.y = 2 } // 405 nm: parts and supports glow at their edges.
             u.holes.z = rim // A selected part's rim (AppTheme.selectionRim), toward the colour in accent.
             if rim > 0 { u.accent = AppTheme.viewportPalette["selectionRim"] ?? SIMD4(color.x*0.35,color.y*0.35,color.z*0.35,1) }
             if !holes.isEmpty {
@@ -2463,20 +2462,10 @@ final class Renderer: NSObject, MTKViewDelegate {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
             pass.colorAttachments[0].loadAction = .dontCare; pass.colorAttachments[0].storeAction = .store
-            let eink = AppTheme.isEink
-            if eink, einkPrevious?.width != scene.width || einkPrevious?.height != scene.height {
-                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:scene.pixelFormat,width:scene.width,height:scene.height,mipmapped:false)
-                d.storageMode = .private; d.usage = [.shaderRead]
-                einkPrevious = device.makeTexture(descriptor:d)
-                if let einkPrevious, let blit = command.makeBlitCommandEncoder() { blit.copy(from:scene,to:einkPrevious); blit.endEncoding() }
-            }
             if let e = command.makeRenderCommandEncoder(descriptor:pass) {
-                e.setRenderPipelineState(eink ? einkPipeline : antialiasPipeline); e.setFragmentTexture(scene,index:0)
-                e.setFragmentTexture(einkPrevious ?? scene,index:1)
+                e.setRenderPipelineState(AppTheme.isUV ? uvPipeline : antialiasPipeline); e.setFragmentTexture(scene,index:0)
                 e.drawPrimitives(type:.triangle,vertexStart:0,vertexCount:3); e.endEncoding()
             }
-            if eink, let einkPrevious, let blit = command.makeBlitCommandEncoder() { blit.copy(from:scene,to:einkPrevious); blit.endEncoding() }
-            if !eink { einkPrevious = nil }
         }
         if let viewport = self.view {
             viewport.transformOverlay.drawings = gizmoDrawings(size: view.bounds.size)
@@ -2844,10 +2833,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         // darkening in alpha and a restrained additive lift for convex ridges.
         return float4(float3(max(factor-1,0.0)*0.35),min(factor,1.0));
     }
-    fragment float4 antialiasFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
+    // FXAA-style smoothing of the scene at one pixel.
+    static float3 antialiased(texture2d<float> scene, float2 pixel) {
         constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
         float2 texel=1.0/float2(scene.get_width(),scene.get_height());
-        float2 uv=in.position.xy*texel;
+        float2 uv=pixel*texel;
         float3 m=scene.sample(s,uv).rgb;
         float3 nw=scene.sample(s,uv+float2(-1,-1)*texel).rgb;
         float3 ne=scene.sample(s,uv+float2(1,-1)*texel).rgb;
@@ -2857,31 +2847,30 @@ final class Renderer: NSObject, MTKViewDelegate {
         float lm=dot(m,luma),lnw=dot(nw,luma),lne=dot(ne,luma),lsw=dot(sw,luma),lse=dot(se,luma);
         float low=min(lm,min(min(lnw,lne),min(lsw,lse)));
         float high=max(lm,max(max(lnw,lne),max(lsw,lse)));
-        if(high-low<max(0.015,high*0.12)) return float4(m,1);
+        if(high-low<max(0.015,high*0.12)) return m;
         float2 dir=float2(-((lnw+lne)-(lsw+lse)),(lnw+lsw)-(lne+lse));
         float reduce=max((lnw+lne+lsw+lse)*0.03125,0.0078125);
         dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),float2(-6),float2(6))*texel;
         float3 a=0.5*(scene.sample(s,uv+dir*(-1.0/6)).rgb+scene.sample(s,uv+dir*(1.0/6)).rgb);
         float3 b=a*0.5+0.25*(scene.sample(s,uv-dir*0.5).rgb+scene.sample(s,uv+dir*0.5).rgb);
         float lb=dot(b,luma);
-        return float4(lb<low || lb>high ? a:b,1);
+        return lb<low || lb>high ? a:b;
     }
-    // E-ink: a pixel's lightness as the display shows it (0 to 1), from the linear scene.
-    static float einkLightness(texture2d<float> t, float2 p) {
+    fragment float4 antialiasFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
+        return float4(antialiased(scene,in.position.xy),1);
+    }
+    // 405 nm: the antialiased scene plus a soft violet bloom from its brightest parts (the glowing edges, the layer cut,
+    // the selection), gathered from two rings of samples.
+    fragment float4 uvFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]]) {
         constexpr sampler s(coord::pixel,address::clamp_to_edge,filter::linear);
-        float y = dot(t.sample(s,p).rgb,float3(0.2126,0.7152,0.0722));
-        return y <= 0.0031308 ? y*12.92 : 1.055*pow(y,1.0/2.4)-0.055;
-    }
-    // E-ink's finishing pass: slightly soft, a 7 % trace of the previous frame, and 16 greys between the screen's dull
-    // black and its pale ink.
-    fragment float4 einkFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]],texture2d<float> previous [[texture(1)]]) {
         float2 p = in.position.xy;
-        float v = einkLightness(scene,p)*0.6+(einkLightness(scene,p+float2(0,-1.5))+einkLightness(scene,p+float2(0,1.5))
-                  +einkLightness(scene,p+float2(1.5,0))+einkLightness(scene,p+float2(-1.5,0)))*0.1;
-        v = v*0.93+einkLightness(previous,p)*0.07;
-        v = round(clamp(v,0.0,1.0)*15)/15;
-        float3 shown = mix(float3(0x12,0x12,0x11)/255.0,float3(0xCF,0xCD,0xC5)/255.0,v);
-        return float4(select(pow((shown+0.055)/1.055,float3(2.4)),shown/12.92,shown<=0.04045),1);
+        float3 glow = float3(0);
+        for (int i = 0; i < 12; i++) {
+            float a = float(i)*0.5236, b = a+0.2618;
+            glow += max(scene.sample(s,p+float2(cos(a),sin(a))*7.0).rgb-0.22,0.0);
+            glow += max(scene.sample(s,p+float2(cos(b),sin(b))*18.0).rgb-0.22,0.0)*0.6;
+        }
+        return float4(antialiased(scene,p)+glow*float3(0.75,0.55,1.0)*0.11,1);
     }
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
@@ -3026,7 +3015,10 @@ final class Renderer: NSObject, MTKViewDelegate {
             float rim = pow(1.0-abs(dot(normal,viewDir)),3.0)*u.holes.z;
             lit = mix(lit,u.accent.rgb,clamp(rim,0.0,1.0));
         }
-        if (u.holes.y > 0.5 && !more && !none) {
+        if (u.holes.y > 1.5 && !more && !none) {
+            // 405 nm: a violet glow toward the edges, like light caught inside uncured resin.
+            lit += pow(1.0-abs(dot(normal,viewDir)),2.0)*float3(0.42,0.12,1.0)*0.85;
+        } else if (u.holes.y > 0.5 && !more && !none) {
             // NERV: keep the studio light's contrast with a deeper orange ramp.
             float3 w = float3(0.2126,0.7152,0.0722);
             float g = dot(lit,w), t = clamp(g/0.42,0.0,1.0);

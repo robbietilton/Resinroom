@@ -23,14 +23,14 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     case light
     /// Dark, recoloured like the NERV screens in Evangelion: black with an amber cast, orange edges, green grid. Colours only.
     case nerv
-    /// Dark, like an e-ink reader in dark mode: dull light-grey ink on near-black, a 3D view in 16 greys with ink
-    /// outlines and a faint trace of the last view, and grain over the whole window.
-    case eink
+    /// Dark, in the deep violet of a resin printer's 405 nm UV light: violet surfaces and lilac text, parts glowing
+    /// like uncured resin, the layer cut bright like an exposed layer.
+    case uv
 
     var id: String { rawValue }
-    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "Nerv"; case .eink: "E-ink" } }
+    var title: String { switch self { case .dark: "Dark"; case .light: "Light"; case .nerv: "Nerv"; case .uv: "405 nm" } }
     var colorScheme: ColorScheme { self == .light ? .light : .dark }
-    /// Nerv and E-ink share Dark's system appearance, so views drawn in another mode keep its greys until rebuilt:
+    /// Nerv and 405 nm share Dark's system appearance, so views drawn in another mode keep its greys until rebuilt:
     /// the windows are rebuilt whenever this changes.
     var rebuildKey: Self { self == .light ? .dark : self }
     /// Each mode's colour for the 3D view's selection (orange in Dark, blue in Light, yellow in NERV). It's the only
@@ -40,7 +40,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .dark: AppTheme.defaultAccent
         case .light: SIMD4(0.0, 0.48, 1.0, 1)
         case .nerv: SIMD4(1.0, 0.8, 0.0, 1)
-        case .eink: SIMD4(0.85, 0.84, 0.81, 1)
+        case .uv: SIMD4(0.72, 0.48, 1.0, 1)
         }
     }
 }
@@ -93,44 +93,9 @@ extension View {
             self // Dark and Light keep the system's own text styles untouched.
         }
     }
-    /// E-ink's grain: fine pale specks over everything, the 3D view included, like an e-ink screen's surface. It
-    /// takes no clicks. Other modes are untouched.
-    @ViewBuilder func einkGrain() -> some View {
-        if AppTheme.isEink {
-            overlay { Image(nsImage: EinkGrain.tile).resizable(resizingMode: .tile).allowsHitTesting(false).accessibilityHidden(true) }
-        } else {
-            self
-        }
-    }
     func interfaceFont(_ size: CGFloat, weight: Font.Weight? = nil) -> some View {
         modifier(InterfaceFont(size: size, weight: weight))
     }
-}
-
-/// A tile of E-ink's grain: about one pixel in five a pale speck, a few a dark one, at random strengths. Seeded, so
-/// it's the same every launch.
-enum EinkGrain {
-    static let tile: NSImage = {
-        let size = 256
-        var pixels = [UInt8](repeating: 0, count: size * size * 4)
-        var seed: UInt64 = 0x9E3779B97F4A7C15
-        func next() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
-        for i in 0..<(size * size) {
-            let r = next()
-            guard r < 0.24 else { continue }
-            let pale = r < 0.19, strength = next()
-            // Premultiplied: a pale speck is ink-grey at low alpha; a dark one is black.
-            let alpha = pale ? 6 + strength * 30 : 20 + strength * 50
-            let grey = pale ? alpha * 0.78 : 0
-            pixels[i*4] = UInt8(grey); pixels[i*4+1] = UInt8(grey * 0.99); pixels[i*4+2] = UInt8(grey * 0.95); pixels[i*4+3] = UInt8(alpha)
-        }
-        let provider = CGDataProvider(data: Data(pixels) as CFData)!
-        let image = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-        // One image pixel per screen point: specks a little coarser than the display's pixels, like microcapsules.
-        return NSImage(cgImage: image, size: NSSize(width: size, height: size))
-    }()
 }
 
 @MainActor
@@ -207,13 +172,13 @@ enum AppTheme {
     /// Light mode lights its parts and supports brighter (1.6×) so they read like their colours on the pale backdrop,
     /// with a faint, tight highlight (shine 0.46, width 1) so the bright faces don't glare.
     /// NERV (chosen live): exposure 1.25, shine 1.15, highlight width 2.
-    static var viewportExposure: Float { switch mode { case .light: lightLighting.exposure; case .nerv: 1.25; case .dark, .eink: 0 } }
-    static var viewportShine: Float? { switch mode { case .light: lightLighting.shine; case .nerv: 1.15; case .dark, .eink: nil } }
-    static var viewportHighlightWidth: Float? { switch mode { case .light: lightLighting.width; case .nerv: 2; case .dark, .eink: nil } }
+    static var viewportExposure: Float { switch mode { case .light: lightLighting.exposure; case .nerv: 1.25; case .dark, .uv: 0 } }
+    static var viewportShine: Float? { switch mode { case .light: lightLighting.shine; case .nerv: 1.15; case .dark, .uv: nil } }
+    static var viewportHighlightWidth: Float? { switch mode { case .light: lightLighting.width; case .nerv: 2; case .dark, .uv: nil } }
     static let lightLighting = (exposure: Float(1.6), shine: Float(0.46), width: Float(1))
     /// A selected part's rim: faces turned away from the view lean toward the mode's rim colour, so its shape stands out
     /// without an outline. The colour is the palette's "selectionRim", else a deeper shade of the selection colour.
-    static var selectionRim: Float { switch mode { case .dark: 1.6; case .light: 1.1; case .nerv, .eink: 1.0 } }
+    static var selectionRim: Float { switch mode { case .dark: 1.6; case .light: 1.1; case .nerv, .uv: 1.0 } }
     /// The white highlight on a selected part, in every mode: a little gloss without greying the colour.
     static let selectionShine: Float = 0.6
     /// Dark draws a selected part's supports exactly as Light does: Light's colour under Light's lighting.
@@ -222,7 +187,7 @@ enum AppTheme {
     /// The drag-select box: the mode's own, else its selection colour.
     static var marqueeLinear: SIMD4<Float>? { viewportPalette["marquee"] ?? viewportPalette["selection"] }
     static var isNerv: Bool { mode == .nerv }
-    static var isEink: Bool { mode == .eink }
+    static var isUV: Bool { mode == .uv }
     static func setMode(_ newMode: AppAppearance) {
         mode = newMode
         viewportPalette = makeViewportPalette(newMode)
@@ -255,13 +220,13 @@ enum AppTheme {
                     "selectionRim": rgb(0xC8/255.0, 0xA3/255.0, 0xF6/255.0),
                     // The X-ray cut face: a yellow-green (#B3C700).
                     "xrayCut": rgb(0xB3/255.0, 0xC7/255.0, 0x00/255.0)]
-        case .eink:
-            // Near-black sky and plate, a dim grid, mid-grey parts. Selection is a near-white part, not a colour: the
-            // 3D view's e-ink pass (MetalViewport's einkFragment) turns everything into 16 greys anyway.
-            func grey(_ n: Float) -> SIMD4<Float> { rgb(n/255, n/255, n/255) }
-            return ["top": grey(0x10), "bottom": grey(0x1A), "plate": grey(0x1E), "grid": grey(0x3C), "outline": grey(0x66),
-                    "front": grey(0xB3), "part": grey(0x86), "selectedPart": grey(0xE2), "selectedSupports": grey(0xB0),
-                    "selectionRim": grey(0x50), "cut": grey(0xF0), "xrayCut": grey(0x9A), "marquee": grey(0xC8)]
+        case .uv:
+            // A violet-black sky over a deep violet floor, a violet grid. Parts are violet and glow at their edges (the
+            // shader's 405 nm glow); a selected part is pale lilac; the layer cut is near-white, like an exposed layer.
+            func hex(_ n: UInt32) -> SIMD4<Float> { rgb(Float((n>>16)&255)/255, Float((n>>8)&255)/255, Float(n&255)/255) }
+            return ["top": hex(0x06010F), "bottom": hex(0x1C0740), "plate": hex(0x12052A), "grid": hex(0x4A23A8), "outline": hex(0x7A4CF0),
+                    "front": hex(0xC9A8FF), "part": hex(0x6A34D0), "selectedPart": hex(0xE2CCFF), "selectedSupports": hex(0xA57CF0),
+                    "selectionRim": hex(0x7A3FFF), "cut": hex(0xF4EAFF), "xrayCut": hex(0xB98CFF), "marquee": hex(0xC9A8FF)]
         case .dark:
             // Keep the previously chosen background gradient when retiring the palette UI.
             let saved = UserDefaults.standard.dictionary(forKey:"viewportColors") as? [String:String]
@@ -344,15 +309,15 @@ enum AppTheme {
     static let nervText = NSColor(srgbRed: 1, green: 0.6, blue: 0.18, alpha: 1)
     static let nervSecondaryText = NSColor(srgbRed: 0.8, green: 0.45, blue: 0.13, alpha: 1)
     static let nervTertiaryText = NSColor(srgbRed: 0.55, green: 0.3, blue: 0.09, alpha: 1)
-    /// E-ink's ink: a dull light grey, never white, with dimmer greys for supporting text.
-    static let einkText = NSColor(srgbRed: 0xB3/255, green: 0xB1/255, blue: 0xAA/255, alpha: 1)
-    static let einkSecondaryText = NSColor(srgbRed: 0x86/255, green: 0x85/255, blue: 0x7F/255, alpha: 1)
-    static let einkTertiaryText = NSColor(srgbRed: 0x5C/255, green: 0x5B/255, blue: 0x56/255, alpha: 1)
+    /// 405 nm's lilac text, with dimmer violets for supporting text.
+    static let uvText = NSColor(srgbRed: 0xC9/255, green: 0xA8/255, blue: 0xFF/255, alpha: 1)
+    static let uvSecondaryText = NSColor(srgbRed: 0x8E/255, green: 0x6B/255, blue: 0xC8/255, alpha: 1)
+    static let uvTertiaryText = NSColor(srgbRed: 0x5E/255, green: 0x45/255, blue: 0x90/255, alpha: 1)
     /// The mode's own primary, secondary and tertiary text colours, or nil where the system's are used.
     static var modeText: (NSColor, NSColor, NSColor)? {
         switch mode {
         case .nerv: (nervText, nervSecondaryText, nervTertiaryText)
-        case .eink: (einkText, einkSecondaryText, einkTertiaryText)
+        case .uv: (uvText, uvSecondaryText, uvTertiaryText)
         case .dark, .light: nil
         }
     }
@@ -369,12 +334,11 @@ enum AppTheme {
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkGrey(dark) : NSColor(calibratedWhite: light / 255, alpha: 1)
         })
     }
-    /// A Dark grey (0–255). E-ink lifts black and dims white into its narrower, slightly warm range (#121211 to about
-    /// #CAC7BE), as an e-ink screen can show neither.
+    /// A Dark grey (0–255), or in 405 nm the same step as a violet: near-black #06040F up to #9166FF for the brightest fills.
     static func darkGrey(_ value: CGFloat) -> NSColor {
-        guard isEink else { return NSColor(calibratedWhite: value / 255, alpha: 1) }
-        let v = (18 + value * 0.72) / 255
-        return NSColor(srgbRed: v, green: v * 0.995, blue: v * 0.965, alpha: 1)
+        guard isUV else { return NSColor(calibratedWhite: value / 255, alpha: 1) }
+        let v = (8 + value * 0.85) / 255
+        return NSColor(srgbRed: v * 0.7, green: v * 0.5, blue: min(1, v * 1.25 + 0.02), alpha: 1)
     }
     // Metal's sRGB render target encodes linear shader/clear values back to display RGB.
     static let viewportBackgroundLinear = linearChannel(29.0/255) // Gradient bottom #1D1D1D; top is black.
@@ -643,7 +607,6 @@ struct ResinroomApp: App {
                 .preferredColorScheme(appearance.mode.colorScheme)
                 .id(appearance.mode.rebuildKey)
                 .themedText()
-                .einkGrain()
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .environment(\.interfaceAccent, appearance.accent)
                 .font(appearance.interfaceSize == .small ? nil : .system(size: 13 + appearance.interfaceSize.extra))
@@ -714,7 +677,6 @@ struct ResinroomApp: App {
             SettingsRootView(printers: printers, appearance: appearance)
                 .frame(width:760,height:560)
                 .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode.rebuildKey).tint(AppTheme.controlTint)
-                .einkGrain()
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .buttonStyle(NeutralButtonStyle())
         }

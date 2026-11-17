@@ -2681,3 +2681,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-16 (Claude): E-ink colour mode (Settings > Appearance, trial): dull light-grey ink on near-black for the interface (Dark greys compressed and warmed), seeded grain overlay over the main and Settings windows, and a 3D view finishing pass (einkFragment) with 16 greys and a 7% trace of the previous frame. X-ray, menus, popovers and sheets are not filtered.
 
 - 2026-11-16 (Claude): E-ink: ink outlines removed from the 3D view (user did not like them).
+
+- 2026-11-16 (Claude): E-ink colour mode removed and replaced by 405 nm (rawValue "uv"): violet surfaces (AppTheme.darkGrey), lilac text, violet viewport palette, a violet edge glow on parts and supports (holes.y = 2 in fragmentMain), and uvFragment (antialias plus a two-ring violet bloom) instead of the antialias pass. Not yet seen on screen.
