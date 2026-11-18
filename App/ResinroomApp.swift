@@ -749,7 +749,7 @@ struct SettingsRootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(AppTheme.background)
-        .navigationTitle(tab.rawValue)
+        .navigationTitle("Settings")
     }
 
     private func tabButton(_ item: Tab) -> some View {
