@@ -3272,7 +3272,17 @@ final class OrientationCubeView: NSView {
 /// X-ray glow colours, linear: black on Light, white on Dark, NERV green #18EC00 for parts and supports alike.
 @MainActor
 enum XRayInk {
-    static var part: SIMD3<Float> { AppTheme.isNerv ? linear(24/255, 236/255, 0) : SIMD3(repeating: AppTheme.isLight ? 0 : 1) }
+    /// The X-ray ghost's colour: NERV green, a light purple (#D2B4FF) in 405 nm, phosphor green in Mainframe, else
+    /// black on Light and white on Dark.
+    static var part: SIMD3<Float> {
+        switch AppTheme.mode {
+        case .nerv: linear(24/255, 236/255, 0)
+        case .uv: linear(0xD2/255, 0xB4/255, 1)
+        case .mainframe: linear(0x33/255, 1, 0x66/255)
+        case .light: SIMD3(repeating: 0)
+        case .dark: SIMD3(repeating: 1)
+        }
+    }
     static var supports: SIMD3<Float> { part }
     private static func linear(_ r: Double, _ g: Double, _ b: Double) -> SIMD3<Float> {
         SIMD3(Float(AppTheme.linearChannel(r)), Float(AppTheme.linearChannel(g)), Float(AppTheme.linearChannel(b)))

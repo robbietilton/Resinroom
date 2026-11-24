@@ -2695,3 +2695,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-16 (Claude): Settings > Appearance: "Color mode" section renamed "Theme".
 
 - 2026-11-18 (Claude): Settings window title is always "Settings", not the open tab.
+
+- 2026-11-23 (Claude): X-ray ghost colour per theme (XRayInk.part): light purple #D2B4FF in 405 nm, phosphor green in Mainframe.
