@@ -2699,3 +2699,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-23 (Claude): X-ray ghost colour per theme (XRayInk.part): light purple #D2B4FF in 405 nm, phosphor green in Mainframe.
 
 - 2026-11-25 (Claude): Mainframe theme removed (dot-matrix pass, monospace, phosphor tints) and replaced by Clay (rawValue "clay", Light system appearance): warm sand surfaces (AppTheme.lightGrey), brown text, terracotta primary buttons, terracotta parts with a sage selection, matte lighting (exposure 1.35, shine 0.12), terracotta camera cube, brown X-ray ghost. AppTheme.isLight now means a light background (Light and Clay). Not yet seen on screen.
+
+- 2026-11-25 (Claude): Settings > Appearance: theme thumbnails share the panel width (flush left and right), each scene drawn at 96x64 and scaled.

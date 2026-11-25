@@ -246,7 +246,11 @@ private struct ColorModeChoice: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button(action: action) {
             VStack(spacing: 0) {
-                Canvas { context, size in
+                Canvas { context, actual in
+                    // Drawn at 96 × 64 and scaled to fill the thumbnail, which shares the panel's width with the others.
+                    var context = context
+                    context.scaleBy(x: actual.width / 96, y: actual.height / 64)
+                    let size = CGSize(width: 96, height: 64)
                     if let mode { draw(context, size, palette(mode)); return }
                     // Automatic: Dark, with Light over the lower-right half.
                     draw(context, size, palette(.dark))
@@ -255,7 +259,8 @@ private struct ColorModeChoice: View {
                     light.clip(to: half)
                     draw(light, size, palette(.light))
                 }
-                .frame(width: 96, height: 64)
+                .aspectRatio(96 / 64, contentMode: .fit)
+                .frame(maxWidth: .infinity)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
                 Text(mode?.title ?? "Automatic").interfaceFont(11, weight: selected ? .medium : nil)
