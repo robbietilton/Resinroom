@@ -1,6 +1,14 @@
 #!/bin/zsh
 # Builds a signed, notarized Resinroom DMG that opens without warnings on any Mac. Output: dist/Resinroom-<version>.dmg
 #
+#   bash Scripts/release.sh            the real thing: archive, sign, notarize, DMG, notarize the DMG
+#   bash Scripts/release.sh --preview  just the DMG window, from a quick local build, unsigned and not notarized,
+#                                      opened when done: for trying the window art. Output: dist/Resinroom-<version>-preview.dmg
+#
+# The DMG window's art lives in Packaging/DMG (see its README): background.png and background@2x.png, and optionally
+# volume.icns for the mounted disk's icon (the app's icon otherwise). Without a background the window is plain.
+# The window's size and where the two icons sit are set just below and must match the art.
+#
 # Needs, all kept out of this repository:
 #   - a "Developer ID Application" certificate in the login keychain (its team is read from it)
 #   - notarization credentials saved in the keychain once, for that team:
@@ -11,10 +19,71 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP=Resinroom
+PREVIEW=0
+[[ "${1:-}" == "--preview" ]] && PREVIEW=1
+
+# The DMG window, in points. Icon positions are the icons' centres, from the window's top-left (below the title bar).
+WINDOW_W=660 WINDOW_H=400
+ICON_SIZE=128 TEXT_SIZE=13
+APP_X=180 APP_Y=190
+APPLICATIONS_X=480 APPLICATIONS_Y=190
+ART="$PROJECT_DIR/Packaging/DMG"
+
+# Makes the DMG at $2 from the app at $1, laid out with the art in Packaging/DMG.
+make_dmg() {
+  local app_path="$1" dmg="$2" stage="$WORK/dmg"
+  rm -rf "$stage" "$dmg"; mkdir -p "$stage"
+  cp -R "$app_path" "$stage/"
+  local options=(
+    --volname "$APP"
+    --window-pos 200 120 --window-size $WINDOW_W $WINDOW_H
+    --icon-size $ICON_SIZE --text-size $TEXT_SIZE
+    --icon "$APP.app" $APP_X $APP_Y --hide-extension "$APP.app"
+    --app-drop-link $APPLICATIONS_X $APPLICATIONS_Y
+  )
+  if [[ -f "$ART/background.png" ]]; then
+    local background="$ART/background.png"
+    if [[ -f "$ART/background@2x.png" ]]; then
+      # One TIFF holding both sizes, so the window is sharp on Retina screens.
+      background="$WORK/background.tiff"
+      tiffutil -cathidpicheck "$ART/background.png" "$ART/background@2x.png" -out "$background" >/dev/null 2>&1
+    else
+      echo "    (no background@2x.png: the window will look soft on Retina screens)"
+    fi
+    local size=$(sips -g pixelWidth -g pixelHeight "$ART/background.png" | awk '/pixelWidth/ {w=$2} /pixelHeight/ {h=$2} END {print w "x" h}')
+    [[ "$size" == "${WINDOW_W}x${WINDOW_H}" ]] || echo "    (background.png is $size; the window is ${WINDOW_W}x${WINDOW_H})"
+    options+=(--background "$background")
+  else
+    echo "    (no Packaging/DMG/background.png yet: plain window)"
+  fi
+  local volume_icon="$ART/volume.icns"
+  [[ -f "$volume_icon" ]] || volume_icon="$app_path/Contents/Resources/AppIcon.icns"
+  [[ -f "$volume_icon" ]] && options+=(--volicon "$volume_icon")
+  create-dmg "${options[@]}" "$dmg" "$stage" >/dev/null
+}
 NOTARY_PROFILE="${RESINROOM_NOTARY_PROFILE:-compositor-notary}"
 # Built outside Dropbox: the extended attributes it adds to files make code signing fail.
 WORK="$HOME/Library/Caches/ResinroomRelease"
 DIST="$PROJECT_DIR/dist"
+
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PROJECT_DIR/App/Info.plist")
+BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PROJECT_DIR/App/Info.plist")
+command -v create-dmg >/dev/null || { echo "create-dmg is missing: brew install create-dmg"; exit 1; }
+
+if (( PREVIEW )); then
+  WORK="$HOME/Library/Caches/ResinroomDMGPreview"
+  rm -rf "$WORK"; mkdir -p "$WORK" "$DIST"
+  echo "==> Building $APP $VERSION ($BUILD) for a DMG preview"
+  built=$(bash "$PROJECT_DIR/Scripts/build.sh" 2>&1 | awk '/^App: / {print $2}')
+  [[ -d "$built" ]] || { echo "The build failed: run Scripts/build.sh to see why."; exit 1; }
+  DMG="$DIST/$APP-$VERSION-preview.dmg"
+  echo "==> Laying out the DMG window"
+  make_dmg "$built" "$DMG"
+  rm -rf "$WORK"
+  echo "==> Done: $DMG (unsigned, for looking at only)"
+  [[ -n "${RESINROOM_DMG_NO_OPEN:-}" ]] || open "$DMG"
+  exit 0
+fi
 
 identity_line=$(security find-identity -v -p codesigning | grep -m1 '"Developer ID Application:' || true)
 [[ -n "$identity_line" ]] || { echo "No Developer ID Application certificate in the keychain."; exit 1; }
@@ -22,10 +91,6 @@ IDENTITY=$(print -r -- "$identity_line" | awk '{print $2}')
 TEAM=$(print -r -- "$identity_line" | sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/')
 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
   || { echo "No notarization credentials saved as \"$NOTARY_PROFILE\". See the top of this script."; exit 1; }
-command -v create-dmg >/dev/null || { echo "create-dmg is missing: brew install create-dmg"; exit 1; }
-
-VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PROJECT_DIR/App/Info.plist")
-BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PROJECT_DIR/App/Info.plist")
 echo "==> $APP $VERSION ($BUILD)"
 
 rm -rf "$WORK"
@@ -64,18 +129,8 @@ xcrun notarytool submit "$WORK/$APP.zip" --keychain-profile "$NOTARY_PROFILE" --
 xcrun stapler staple "$APP_PATH"
 
 echo "==> Building the DMG"
-STAGE="$WORK/dmg"
-mkdir -p "$STAGE"
-cp -R "$APP_PATH" "$STAGE/"
 DMG="$DIST/$APP-$VERSION.dmg"
-rm -f "$DMG"
-create-dmg \
-  --volname "$APP" \
-  --window-pos 200 120 --window-size 600 380 \
-  --icon-size 128 --text-size 13 \
-  --icon "$APP.app" 160 180 --hide-extension "$APP.app" \
-  --app-drop-link 440 180 \
-  "$DMG" "$STAGE"
+make_dmg "$APP_PATH" "$DMG"
 
 echo "==> Signing and notarizing the DMG"
 codesign --sign "$IDENTITY" --timestamp "$DMG"

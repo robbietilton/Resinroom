@@ -2701,3 +2701,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-25 (Claude): Mainframe theme removed (dot-matrix pass, monospace, phosphor tints) and replaced by Clay (rawValue "clay", Light system appearance): warm sand surfaces (AppTheme.lightGrey), brown text, terracotta primary buttons, terracotta parts with a sage selection, matte lighting (exposure 1.35, shine 0.12), terracotta camera cube, brown X-ray ghost. AppTheme.isLight now means a light background (Light and Clay). Not yet seen on screen.
 
 - 2026-11-25 (Claude): Settings > Appearance: theme thumbnails share the panel width (flush left and right), each scene drawn at 96x64 and scaled.
+
+- 2026-11-25 (Claude): DMG window art: Scripts/release.sh lays out the DMG with Packaging/DMG art (background.png 660x400 + @2x, optional volume.icns; spec in Packaging/DMG/README.md), and --preview makes an unsigned preview DMG from a local build to try the art. Preview tested with throwaway placeholder art (background TIFF, layout, volume icon, Applications link all present). The full signed/notarized run was not re-run; signing identity and notary profile were confirmed present.
