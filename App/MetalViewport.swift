@@ -80,7 +80,7 @@ struct MetalViewport: NSViewRepresentable {
                               plateDrop: slicedSupports ? previewLift : workspace.supportPreviewLift, reviewedObjects: reviewedObjects)
         view.refreshSupportPaint()
         view.updateCameraControls()
-        view.orientationCube.tint = AppTheme.isNerv ? .warm : AppTheme.isUV ? .violet : AppTheme.isMainframe ? .phosphor : nil
+        view.orientationCube.tint = AppTheme.isNerv ? .warm : AppTheme.isUV ? .violet : AppTheme.isClay ? .clay : nil
         view.orientationCube.lightMode = colorScheme == .light && !AppTheme.isNerv
         RenderTrace.write("scene update objects=\(workspace.visibleObjects.count)")
         view.requestFrame()
@@ -1788,8 +1788,6 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let antialiasPipeline: MTLRenderPipelineState
     /// 405 nm's finishing pass (uvFragment): antialiasing plus a violet bloom, used instead of the antialias pass there.
     private let uvPipeline: MTLRenderPipelineState
-    /// Mainframe's finishing pass (mainframeFragment): the scene as green dots, with the same bloom.
-    private let mainframePipeline: MTLRenderPipelineState
     /// 405 nm's bloom: the scene's bright parts at half size (bloomBrightFragment), then blurred across and down
     /// (bloomBlurFragment) between two half-size textures.
     private let bloomBrightPipeline: MTLRenderPipelineState
@@ -1903,8 +1901,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         antialiasPipeline = try device.makeRenderPipelineState(descriptor:aa)
         aa.fragmentFunction = library.makeFunction(name:"uvFragment")
         uvPipeline = try device.makeRenderPipelineState(descriptor:aa)
-        aa.fragmentFunction = library.makeFunction(name:"mainframeFragment")
-        mainframePipeline = try device.makeRenderPipelineState(descriptor:aa)
         aa.colorAttachments[0].pixelFormat = .rgba16Float
         aa.fragmentFunction = library.makeFunction(name:"bloomBrightFragment")
         bloomBrightPipeline = try device.makeRenderPipelineState(descriptor:aa)
@@ -2501,10 +2497,9 @@ final class Renderer: NSObject, MTKViewDelegate {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
             pass.colorAttachments[0].loadAction = .dontCare; pass.colorAttachments[0].storeAction = .store
-            let glows = AppTheme.isUV || AppTheme.isMainframe
-            let bloom = glows ? encodeBloom(command:command,scene:scene) : nil
-            if !glows { bloomTextures = [] }
-            let finish = bloom == nil ? antialiasPipeline : AppTheme.isMainframe ? mainframePipeline : uvPipeline
+            let bloom = AppTheme.isUV ? encodeBloom(command:command,scene:scene) : nil
+            if !AppTheme.isUV { bloomTextures = [] }
+            let finish = bloom == nil ? antialiasPipeline : uvPipeline
             if let e = command.makeRenderCommandEncoder(descriptor:pass) {
                 e.setRenderPipelineState(finish); e.setFragmentTexture(scene,index:0)
                 e.setFragmentTexture(bloom,index:1)
@@ -2926,26 +2921,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         float3 glow = bloom.sample(s,p/float2(scene.get_width(),scene.get_height())).rgb;
         return float4(antialiased(scene,p)+glow*float3(0.75,0.55,1.0)*2.0,1);
     }
-    // Mainframe: the scene as a matrix of phosphor-green dots, 5 pixels apart. Each dot's size follows its cell's
-    // brightness (a box average, so thin lines still light their cells), over a faint green wash of the same
-    // brightness, with the bloom as glow and every third row a little dimmer, like scanlines.
-    fragment float4 mainframeFragment(OutlineOut in [[stage_in]],texture2d<float> scene [[texture(0)]],texture2d<float> bloom [[texture(1)]]) {
-        constexpr sampler s(coord::pixel,address::clamp_to_edge,filter::linear);
-        constexpr sampler n(coord::normalized,address::clamp_to_edge,filter::linear);
-        const float cell = 5.0;
-        float2 p = in.position.xy, center = (floor(p/cell)+0.5)*cell;
-        float3 sum = float3(0);
-        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) sum += scene.sample(s,center+float2(x,y)*1.6).rgb;
-        float y = dot(sum/9.0,float3(0.2126,0.7152,0.0722));
-        float v = y <= 0.0031308 ? y*12.92 : 1.055*pow(y,1.0/2.4)-0.055;
-        float radius = cell*0.5*sqrt(v)*1.15;
-        float spot = 1.0-smoothstep(radius-0.6,radius+0.6,distance(p,center));
-        float level = max(spot*(0.35+0.65*v),v*0.08);
-        if (int(p.y)%3 == 0) level *= 0.82;
-        float3 green = float3(0.033,1.0,0.133); // #33FF66, linear
-        float3 glow = bloom.sample(n,p/float2(scene.get_width(),scene.get_height())).rgb;
-        return float4(green*level+green*dot(glow,float3(0.2126,0.7152,0.0722))*1.4,1);
-    }
     fragment float4 backgroundFragment(OutlineOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
         // Metal pixel Y starts at the top of the drawable.
         float t = clamp(in.position.y/max(u.options.w,1.0),0.0,1.0);
@@ -3118,20 +3093,21 @@ final class Renderer: NSObject, MTKViewDelegate {
 final class OrientationCubeView: NSView {
     weak var viewport: ViewportView?
     /// The colour mode's tint for the faces: NERV's warm ramp or 405 nm's violet; nil keeps them grey.
-    enum Tint { case warm, violet, phosphor }
+    enum Tint { case warm, violet, clay }
     var tint: Tint? {
         didSet { if oldValue != tint { needsDisplay = true } }
     }
     private func tinted(_ color: NSColor) -> NSColor {
-        switch tint { case .warm: Self.warm(color); case .violet: Self.violet(color); case .phosphor: Self.phosphor(color); case nil: color }
+        switch tint { case .warm: Self.warm(color); case .violet: Self.violet(color); case .clay: Self.clay(color); case nil: color }
     }
     /// 405 nm: each face's brightness picks a violet, from deep (#2A0A62) on the darkest faces to lilac (#B67BFF) on
     /// the brightest, like the parts.
-    /// Mainframe: each face's brightness picks a phosphor green, from deep (#0B3A16) to bright (#33FF66).
-    static func phosphor(_ color: NSColor) -> NSColor {
-        let t = min(1, max(0, ((color.usingColorSpace(.sRGB)?.redComponent ?? 0.4) - 0.2) / 0.45))
-        return NSColor(srgbRed: (0x0B + (0x33 - 0x0B) * t) / 255, green: (0x3A + (0xFF - 0x3A) * t) / 255,
-                       blue: (0x16 + (0x66 - 0x16) * t) / 255, alpha: color.alphaComponent)
+    /// Clay: each face's brightness picks a terracotta, from deep (#7A3A22) on the darkest faces to pale (#EBA684) on
+    /// the brightest (Light's shades, 0.55 to 0.97).
+    static func clay(_ color: NSColor) -> NSColor {
+        let t = min(1, max(0, ((color.usingColorSpace(.sRGB)?.redComponent ?? 0.75) - 0.5) / 0.47))
+        return NSColor(srgbRed: (0x7A + (0xEB - 0x7A) * t) / 255, green: (0x3A + (0xA6 - 0x3A) * t) / 255,
+                       blue: (0x22 + (0x84 - 0x22) * t) / 255, alpha: color.alphaComponent)
     }
     static func violet(_ color: NSColor) -> NSColor {
         let t = min(1, max(0, ((color.usingColorSpace(.sRGB)?.redComponent ?? 0.4) - 0.2) / 0.45))
@@ -3272,13 +3248,13 @@ final class OrientationCubeView: NSView {
 /// X-ray glow colours, linear: black on Light, white on Dark, NERV green #18EC00 for parts and supports alike.
 @MainActor
 enum XRayInk {
-    /// The X-ray ghost's colour: NERV green, a light purple (#D2B4FF) in 405 nm, phosphor green in Mainframe, else
-    /// black on Light and white on Dark.
+    /// The X-ray ghost's colour: NERV green, a light purple (#D2B4FF) in 405 nm, a deep brown (#5A3424) in Clay,
+    /// else black on Light and white on Dark.
     static var part: SIMD3<Float> {
         switch AppTheme.mode {
         case .nerv: linear(24/255, 236/255, 0)
         case .uv: linear(0xD2/255, 0xB4/255, 1)
-        case .mainframe: linear(0x33/255, 1, 0x66/255)
+        case .clay: linear(0x5A/255, 0x34/255, 0x24/255)
         case .light: SIMD3(repeating: 0)
         case .dark: SIMD3(repeating: 1)
         }
