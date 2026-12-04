@@ -247,20 +247,24 @@ private struct ColorModeChoice: View {
         Button(action: action) {
             VStack(spacing: 0) {
                 Canvas { context, actual in
-                    // Drawn at 96 × 64 and scaled to fill the thumbnail, which shares the panel's width with the others.
+                    // A fixed height, so the thumbnail never sizes itself from the panel's width: a height that
+                    // follows the width can make the scroll bar come and go forever and freeze the window.
+                    // The 96 × 64 scene is scaled to the height and centred; the sky fills the full width.
+                    let scale = actual.height / 64
                     var context = context
-                    context.scaleBy(x: actual.width / 96, y: actual.height / 64)
-                    let size = CGSize(width: 96, height: 64)
-                    if let mode { draw(context, size, palette(mode)); return }
+                    context.translateBy(x: (actual.width - 96 * scale) / 2, y: 0)
+                    context.scaleBy(x: scale, y: scale)
+                    let bounds = CGRect(x: -(actual.width / scale - 96) / 2, y: 0, width: actual.width / scale, height: 64)
+                    if let mode { draw(context, bounds, palette(mode)); return }
                     // Automatic: Dark, with Light over the lower-right half.
-                    draw(context, size, palette(.dark))
+                    draw(context, bounds, palette(.dark))
                     var light = context
-                    var half = Path(); half.addLines([CGPoint(x: size.width, y: 0), CGPoint(x: size.width, y: size.height), CGPoint(x: 0, y: size.height)]); half.closeSubpath()
+                    var half = Path(); half.addLines([CGPoint(x: bounds.maxX, y: 0), CGPoint(x: bounds.maxX, y: 64), CGPoint(x: bounds.minX, y: 64)]); half.closeSubpath()
                     light.clip(to: half)
-                    draw(light, size, palette(.light))
+                    draw(light, bounds, palette(.light))
                 }
-                .aspectRatio(96 / 64, contentMode: .fit)
                 .frame(maxWidth: .infinity)
+                .frame(height: 60)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(selected ? AppTheme.label : hovering ? AppTheme.secondaryLabel : AppTheme.propertySeparator, lineWidth: selected ? 2 : 1))
                 Text(mode?.title ?? "Automatic").interfaceFont(11, weight: selected ? .medium : nil)
@@ -276,11 +280,11 @@ private struct ColorModeChoice: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func draw(_ context: GraphicsContext, _ size: CGSize, _ colors: Palette) {
+    private func draw(_ context: GraphicsContext, _ bounds: CGRect, _ colors: Palette) {
                     func at(_ u: CGFloat, _ v: CGFloat, lift: CGFloat = 0) -> CGPoint { CGPoint(x: 48 + (u - v) * 19, y: 34 + (u + v) * 9.5 - lift) }
                     func polygon(_ points: [CGPoint]) -> Path { var path = Path(); path.addLines(points); path.closeSubpath(); return path }
-                    context.fill(Path(CGRect(origin: .zero, size: size)),
-                                 with: .linearGradient(Gradient(colors: [colors.top, colors.bottom]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                    context.fill(Path(bounds),
+                                 with: .linearGradient(Gradient(colors: [colors.top, colors.bottom]), startPoint: .zero, endPoint: CGPoint(x: 0, y: bounds.height)))
                     let plate = polygon([at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)])
                     context.fill(plate, with: .color(colors.plate))
                     for step in stride(from: CGFloat(-1), through: 1, by: 0.25) {
