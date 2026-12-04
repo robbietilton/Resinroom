@@ -2703,3 +2703,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-11-25 (Claude): Settings > Appearance: theme thumbnails share the panel width (flush left and right), each scene drawn at 96x64 and scaled.
 
 - 2026-11-25 (Claude): DMG window art: Scripts/release.sh lays out the DMG with Packaging/DMG art (background.png 660x400 + @2x, optional volume.icns; spec in Packaging/DMG/README.md), and --preview makes an unsigned preview DMG from a local build to try the art. Preview tested with throwaway placeholder art (background TIFF, layout, volume icon, Applications link all present). The full signed/notarized run was not re-run; signing identity and notary profile were confirmed present.
+
+- 2026-12-04 (Claude): Scripts/release.sh works under bash as well as zsh (print -r replaced by printf). Built a test DMG (not released): dist/Resinroom-0.1.0.dmg, version 0.1.0 (4), app and DMG notarized (Accepted), Gatekeeper: Notarized Developer ID. Plain window: no DMG art yet.

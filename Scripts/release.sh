@@ -87,8 +87,8 @@ fi
 
 identity_line=$(security find-identity -v -p codesigning | grep -m1 '"Developer ID Application:' || true)
 [[ -n "$identity_line" ]] || { echo "No Developer ID Application certificate in the keychain."; exit 1; }
-IDENTITY=$(print -r -- "$identity_line" | awk '{print $2}')
-TEAM=$(print -r -- "$identity_line" | sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/')
+IDENTITY=$(printf "%s\n" "$identity_line" | awk '{print $2}')
+TEAM=$(printf "%s\n" "$identity_line" | sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/')
 xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1 \
   || { echo "No notarization credentials saved as \"$NOTARY_PROFILE\". See the top of this script."; exit 1; }
 echo "==> $APP $VERSION ($BUILD)"
