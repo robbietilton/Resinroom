@@ -346,7 +346,7 @@ final class ViewportView: MTKView {
         switch navigationAction {
         case .orbit: renderer.camera.orbit(dx:dx,dy:dy,around:orbitPivot)
         case .pan: renderer.camera.pan(dx:dx,dy:dy,height:Float(interactionRect.height))
-        case .zoom: renderer.camera.zoom(dy*0.025)
+        case .zoom: renderer.camera.zoom(dy*0.0125)
         case nil: break
         }
         requestFrame()
@@ -1016,7 +1016,7 @@ final class ViewportView: MTKView {
         guard let renderer else { return }
         let motion = PointerMotion.delta(event)
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: motion.x, dy: motion.y, height: Float(interactionRect.height)) }
-        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(motion.y*0.025) }
+        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(motion.y*0.0125) }
         else { renderer.camera.orbit(dx: motion.x, dy: motion.y, around: orbitPivot) }
         needsDisplay = true
     }
@@ -1363,7 +1363,7 @@ private final class CameraNavigationButton: NSButton {
               let viewport, let renderer = viewport.renderer,
               let delta = viewport.cameraDrag.delta(PointerMotion.delta(event)) else { return }
         switch navigationAction {
-        case .zoom: renderer.camera.zoom(delta.y*0.015)
+        case .zoom: renderer.camera.zoom(delta.y*0.0075)
         case .pan: renderer.camera.pan(dx: delta.x,dy: delta.y,height: Float(viewport.interactionRect.height))
         default: return
         }
