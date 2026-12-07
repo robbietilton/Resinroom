@@ -123,6 +123,9 @@ final class ViewportView: MTKView {
                height: max(1,bounds.height-contentInsets.top-contentInsets.bottom))
     }
     fileprivate let cameraDrag = RelativeMouseDrag()
+    /// A left press that came while the middle or right button was navigating (a pen tip touching down mid-turn):
+    /// it never selects or edits, and its drags keep navigating until it's released.
+    private var leftLockedOut = false
     let orientationCube = OrientationCubeView(frame: .zero)
     fileprivate let transformOverlay = TransformGizmoOverlay(frame: .zero)
     let issueOverlay = IssueMarksOverlay(frame: .zero)
@@ -329,7 +332,8 @@ final class ViewportView: MTKView {
     }
     private func navigationDragged(_ event: NSEvent, button: NavigationButton) {
         guard navigationButton == button else { return }
-        let motion = PointerMotion.delta(event)
+        // With two buttons down, both kinds of drag event can arrive: measuring from the pointer counts movement once.
+        let motion = PointerMotion.delta(event, fromLocation: leftLockedOut)
         var dx = motion.x, dy = motion.y
         if cameraDrag.isActive {
             guard let delta = cameraDrag.delta(SIMD2(dx,dy)) else { return }
@@ -388,6 +392,7 @@ final class ViewportView: MTKView {
     }
     override func mouseDown(with event: NSEvent) {
         PointerMotion.pressed(event)
+        if let navigationButton, navigationButton != .left { leftLockedOut = true; return }
         let point = convert(event.locationInWindow,from: nil)
         guard interactionRect.contains(point) else { return }
         window?.makeFirstResponder(self)
@@ -442,6 +447,7 @@ final class ViewportView: MTKView {
         }
     }
     override func mouseDragged(with event: NSEvent) {
+        if leftLockedOut { if let navigationButton { navigationDragged(event, button: navigationButton) }; return }
         if navigationButton == .left { navigationDragged(event, button: .left); return }
         if stroke != nil { updateSupportHover(convert(event.locationInWindow, from: nil)) }
         else if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.shift)) }
@@ -456,6 +462,7 @@ final class ViewportView: MTKView {
         }
     }
     override func mouseUp(with event: NSEvent) {
+        if leftLockedOut { leftLockedOut = false; return }
         if finishNavigation(button: .left) { return }
         if backgroundNavigationActive { endNavigation() }
         backgroundNavigationActive = false
@@ -1075,8 +1082,8 @@ enum PointerMotion {
     private static var last: NSPoint?
     /// Call on each press, so a drag measures from where it started.
     static func pressed(_ event: NSEvent) { last = NSEvent.mouseLocation }
-    static func delta(_ event: NSEvent) -> SIMD2<Float> {
-        guard isTablet(event) else { return SIMD2(Float(event.deltaX), Float(event.deltaY)) }
+    static func delta(_ event: NSEvent, fromLocation: Bool = false) -> SIMD2<Float> {
+        guard fromLocation || isTablet(event) else { return SIMD2(Float(event.deltaX), Float(event.deltaY)) }
         let now = NSEvent.mouseLocation
         defer { last = now }
         guard let last else { return .zero }
