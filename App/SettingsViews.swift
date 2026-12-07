@@ -414,7 +414,7 @@ final class NavigationSettings: ObservableObject {
     private init() {
         let defaults = UserDefaults.standard
         preset = defaults.string(forKey: "navigationPreset").flatMap(NavigationPreset.init(rawValue:)) ?? .default
-        aroundCursor = defaults.bool(forKey: "navigationRotateAroundCursor")
+        aroundCursor = defaults.object(forKey: "navigationRotateAroundCursor") as? Bool ?? true // On for a new install.
         invertScrollZoom = defaults.bool(forKey: "navigationInvertScrollZoom")
     }
 }
