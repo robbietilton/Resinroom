@@ -304,13 +304,20 @@ final class ViewportView: MTKView {
         let flags = event.modifierFlags
         return (flags.contains(.command) ? 1 : 0) + (flags.contains(.control) ? 2 : 0) + (flags.contains(.option) ? 4 : 0) + (flags.contains(.shift) ? 8 : 0)
     }
-    /// With "Rotate around cursor" on: the point under the pointer at the depth of the view centre straight away, then the
-    /// surface there once it's found. Changing the pivot mid-drag doesn't move the view.
-    private func prepareOrbitPivot(at point: NSPoint) {
-        guard NavigationSettings.shared.rotateAroundCursor, let renderer, let workspace else { return }
+    /// With "Zoom and rotate around cursor" on: the point under the pointer at the depth of the view centre.
+    private func cursorPoint(_ point: NSPoint) -> SIMD3<Float>? {
+        guard NavigationSettings.shared.aroundCursor, let renderer else { return nil }
         let (origin, direction) = renderer.ray(point: point, size: bounds.size), camera = renderer.camera
         let facing = simd_dot(direction, camera.back)
-        if abs(facing) > 1e-5 { orbitPivot = origin + direction * (simd_dot(camera.target - origin, camera.back) / facing) }
+        guard abs(facing) > 1e-5 else { return nil }
+        return origin + direction * (simd_dot(camera.target - origin, camera.back) / facing)
+    }
+    /// With "Zoom and rotate around cursor" on, what a drag turns and zooms around: the cursor point straight away, then
+    /// the surface there once it's found. Changing the pivot mid-drag doesn't move the view.
+    private func prepareOrbitPivot(at point: NSPoint) {
+        guard NavigationSettings.shared.aroundCursor, let renderer, let workspace else { return }
+        orbitPivot = cursorPoint(point)
+        let (origin, direction) = renderer.ray(point: point, size: bounds.size)
         let objects = workspace.displayObjects
         orbitPivotPick?.cancel()
         orbitPivotPick = Task { [weak self] in
@@ -346,7 +353,7 @@ final class ViewportView: MTKView {
         switch navigationAction {
         case .orbit: renderer.camera.orbit(dx:dx,dy:dy,around:orbitPivot)
         case .pan: renderer.camera.pan(dx:dx,dy:dy,height:Float(interactionRect.height))
-        case .zoom: renderer.camera.zoom(dy*0.0125)
+        case .zoom: renderer.camera.zoom(dy*0.00625, toward: orbitPivot)
         case nil: break
         }
         requestFrame()
@@ -1016,7 +1023,7 @@ final class ViewportView: MTKView {
         guard let renderer else { return }
         let motion = PointerMotion.delta(event)
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: motion.x, dy: motion.y, height: Float(interactionRect.height)) }
-        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(motion.y*0.0125) }
+        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(motion.y*0.00625, toward: orbitPivot) }
         else { renderer.camera.orbit(dx: motion.x, dy: motion.y, around: orbitPivot) }
         needsDisplay = true
     }
@@ -1024,11 +1031,12 @@ final class ViewportView: MTKView {
     override func scrollWheel(with event: NSEvent) {
         guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
         let direction: Float = NavigationSettings.shared.invertScrollZoom ? 1 : -1
-        renderer?.camera.zoom(direction*Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08)); needsDisplay = true
+        renderer?.camera.zoom(direction*Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08),
+                              toward: cursorPoint(convert(event.locationInWindow,from: nil))); needsDisplay = true
     }
     override func magnify(with event: NSEvent) {
         guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
-        renderer?.camera.zoom(-Float(event.magnification)); needsDisplay = true
+        renderer?.camera.zoom(-Float(event.magnification), toward: cursorPoint(convert(event.locationInWindow,from: nil))); needsDisplay = true
     }
     override func keyDown(with event: NSEvent) {
         if modal != nil { _ = handleModal(event); return }
@@ -1363,7 +1371,7 @@ private final class CameraNavigationButton: NSButton {
               let viewport, let renderer = viewport.renderer,
               let delta = viewport.cameraDrag.delta(PointerMotion.delta(event)) else { return }
         switch navigationAction {
-        case .zoom: renderer.camera.zoom(delta.y*0.0075)
+        case .zoom: renderer.camera.zoom(delta.y*0.00375)
         case .pan: renderer.camera.pan(dx: delta.x,dy: delta.y,height: Float(viewport.interactionRect.height))
         default: return
         }
@@ -1725,8 +1733,11 @@ struct Camera {
     /// As far as zooming out goes: the whole plate stays comfortably in view, whatever size the printer is.
     static var maximumZoomDistance: Float { simd_length(BuildPlate.size)*3 }
     /// Framing an oversized part can start beyond the limit; zooming just can't go further out from there.
-    mutating func zoom(_ delta: Float) {
+    /// Toward a point, that point keeps its place on screen.
+    mutating func zoom(_ delta: Float, toward point: SIMD3<Float>? = nil) {
+        let before = distance
         distance = min(max(Self.maximumZoomDistance,distance),max(1,distance*exp(delta)))
+        if let point { target = point+(target-point)*(distance/before) }
     }
     mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
     /// Fit the selection in camera space, with 9% margin on each viewport edge (`fill` 0.82).

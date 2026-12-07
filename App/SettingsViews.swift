@@ -107,7 +107,7 @@ struct NavigationSettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Navigation").interfaceFont(20, weight: .semibold)
                 SettingsSection(title: "Options") {
-                    option("Rotate around cursor", isOn: $settings.rotateAroundCursor)
+                    option("Zoom and rotate around cursor", isOn: $settings.aroundCursor)
                     option("Invert scroll zoom", isOn: $settings.invertScrollZoom)
                 }
                 SettingsSection(title: "Mouse controls") {
@@ -409,12 +409,12 @@ final class NavigationSettings: ObservableObject {
             if preset != oldValue { ShortcutSettings.shared.useFocusKey(preset.focusKey) }
         }
     }
-    @Published var rotateAroundCursor: Bool { didSet { UserDefaults.standard.set(rotateAroundCursor, forKey: "navigationRotateAroundCursor") } }
+    @Published var aroundCursor: Bool { didSet { UserDefaults.standard.set(aroundCursor, forKey: "navigationRotateAroundCursor") } }
     @Published var invertScrollZoom: Bool { didSet { UserDefaults.standard.set(invertScrollZoom, forKey: "navigationInvertScrollZoom") } }
     private init() {
         let defaults = UserDefaults.standard
         preset = defaults.string(forKey: "navigationPreset").flatMap(NavigationPreset.init(rawValue:)) ?? .default
-        rotateAroundCursor = defaults.bool(forKey: "navigationRotateAroundCursor")
+        aroundCursor = defaults.bool(forKey: "navigationRotateAroundCursor")
         invertScrollZoom = defaults.bool(forKey: "navigationInvertScrollZoom")
     }
 }
