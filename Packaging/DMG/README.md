@@ -6,19 +6,23 @@ uses the app's icon.
 
 | File | Size | Notes |
 | --- | --- | --- |
-| `background.png` | 660 × 400 px | The window's content area (the title bar is not part of it). sRGB. |
-| `background@2x.png` | 1320 × 800 px | The same art at double size, for Retina screens. |
+| `background.png` | 600 × 380 px | The window's content area (the 32-point title bar is added on top). sRGB. |
+| `background@2x.png` | 1200 × 760 px | The same art at double size, for Retina screens. |
 | `volume.icns` | 1024 px icon set | Optional: the disk's icon on the desktop and in Finder's sidebar. |
 
 ## Layout
 
-Finder draws two 128-point icons on top of the background, each with its name underneath in 13-point text:
+Finder draws two 148-point icons on top of the background, each with its name underneath in 13-point text (sized
+as in Editroom's and Compositor's DMGs, placed on this art):
 
-- **Resinroom** centred at x 180, y 190 (points from the top-left of the content area)
-- **Applications** centred at x 480, y 190
+- **Resinroom** centred at x 157, y 189 (points from the top-left of the content area), on the rounded square
+- **Applications** centred at x 436, y 189, on the folder
 
-Leave about 160 × 170 points clear around each centre for the icon and its name, and keep the area behind the names
-plain enough to read them. Finder chooses the name colour, so check the window in both Light and Dark mode.
+Each name lands on the soft glow under its outline. New art should keep those centres, or the values in
+`Scripts/release.sh` should be measured from it.
+
+The current art is a resin vat with the two printed outlines and an arrow between them; each icon and its name sit
+inside its outline. Finder chooses the name colour, so check the window in both Light and Dark mode.
 
 To change the window size or the icon positions, edit the values at the top of `Scripts/release.sh`; they must match
 the art.

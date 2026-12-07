@@ -23,10 +23,10 @@ PREVIEW=0
 [[ "${1:-}" == "--preview" ]] && PREVIEW=1
 
 # The DMG window, in points. Icon positions are the icons' centres, from the window's top-left (below the title bar).
-WINDOW_W=660 WINDOW_H=400
-ICON_SIZE=128 TEXT_SIZE=13
-APP_X=180 APP_Y=190
-APPLICATIONS_X=480 APPLICATIONS_Y=190
+WINDOW_W=600 WINDOW_H=380 TITLE_BAR=32
+ICON_SIZE=148 TEXT_SIZE=13
+APP_X=157 APP_Y=189
+APPLICATIONS_X=436 APPLICATIONS_Y=189
 ART="$PROJECT_DIR/Packaging/DMG"
 
 # Makes the DMG at $2 from the app at $1, laid out with the art in Packaging/DMG.
@@ -36,7 +36,7 @@ make_dmg() {
   cp -R "$app_path" "$stage/"
   local options=(
     --volname "$APP"
-    --window-pos 200 120 --window-size $WINDOW_W $WINDOW_H
+    --window-pos 200 120 --window-size $WINDOW_W $((WINDOW_H + TITLE_BAR))
     --icon-size $ICON_SIZE --text-size $TEXT_SIZE
     --icon "$APP.app" $APP_X $APP_Y --hide-extension "$APP.app"
     --app-drop-link $APPLICATIONS_X $APPLICATIONS_Y
@@ -44,9 +44,12 @@ make_dmg() {
   if [[ -f "$ART/background.png" ]]; then
     local background="$ART/background.png"
     if [[ -f "$ART/background@2x.png" ]]; then
-      # One TIFF holding both sizes, so the window is sharp on Retina screens.
+      # One TIFF holding both sizes, so the window is sharp on Retina screens. Each is stamped with its density
+      # (72 and 144 dpi) so Finder draws both at the window's size in points.
       background="$WORK/background.tiff"
-      tiffutil -cathidpicheck "$ART/background.png" "$ART/background@2x.png" -out "$background" >/dev/null 2>&1
+      sips -s dpiWidth 72 -s dpiHeight 72 "$ART/background.png" --out "$WORK/background.png" >/dev/null
+      sips -s dpiWidth 144 -s dpiHeight 144 "$ART/background@2x.png" --out "$WORK/background@2x.png" >/dev/null
+      tiffutil -cathidpicheck "$WORK/background.png" "$WORK/background@2x.png" -out "$background" >/dev/null 2>&1
     else
       echo "    (no background@2x.png: the window will look soft on Retina screens)"
     fi
