@@ -1080,8 +1080,14 @@ final class ViewportView: MTKView {
 @MainActor
 enum PointerMotion {
     private static var last: NSPoint?
-    /// Call on each press, so a drag measures from where it started.
-    static func pressed(_ event: NSEvent) { last = NSEvent.mouseLocation }
+    /// Call on each press, so a drag measures from where it started. A press while another app is in front also
+    /// brings Resinroom forward: the viewport takes clicks through to a background window, which otherwise leaves
+    /// the other app active for the whole drag.
+    static func pressed(_ event: NSEvent) {
+        last = NSEvent.mouseLocation
+        if !NSApp.isActive { NSApp.activate() }
+        if let window = event.window, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+    }
     static func delta(_ event: NSEvent, fromLocation: Bool = false) -> SIMD2<Float> {
         guard fromLocation || isTablet(event) else { return SIMD2(Float(event.deltaX), Float(event.deltaY)) }
         let now = NSEvent.mouseLocation
