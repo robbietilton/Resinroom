@@ -4,6 +4,9 @@ use truck_meshalgo::prelude::*;
 use truck_stepio::r#in::{convert::*, *};
 
 const MAX_TRIANGLES: usize = 5_000_000;
+/// How far a STEP surface's triangles may stray from the true curve, in millimetres. 5 µm is a fraction of a
+/// printer pixel and layer, so faceting never reaches the print; each halving roughly doubles the triangles.
+const STEP_TOLERANCE_MM: f64 = 0.005;
 type Result<T> = std::result::Result<T, String>;
 struct Output { writer: BufWriter<fs::File>, triangles: usize }
 impl Output {
@@ -142,7 +145,7 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
         for shape in &node.shape {
             let shells = match shape { ProductShape::Solid(s)=>&s.boundaries, ProductShape::Shells(s)=>s, ProductShape::Matrix(_)=>continue };
             for shell in shells {
-                let tessellated = shell.robust_triangulation(0.02/scale);
+                let tessellated = shell.robust_triangulation(STEP_TOLERANCE_MM/scale);
                 if tessellated.faces.iter().any(|f|f.surface.is_none()) { return NodeEntity { shape: Err("STEP face tessellation failed.".to_string()),attrs: () }; }
                 meshes.push(tessellated.to_polygon());
             }
@@ -173,7 +176,7 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
     if output.triangles == before {
         for source in table.shell.values() {
             let shell = table.to_compressed_shell(source).map_err(|e|format!("STEP shell: {e:?}"))?;
-            let tessellated = shell.robust_triangulation(0.02/scale);
+            let tessellated = shell.robust_triangulation(STEP_TOLERANCE_MM/scale);
             if tessellated.faces.iter().any(|f|f.surface.is_none()) { return Err("STEP face tessellation failed.".into()); }
             let mesh = tessellated.to_polygon();
             for face in mesh.faces().triangle_iter() {
