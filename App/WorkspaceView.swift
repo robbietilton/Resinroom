@@ -34,6 +34,7 @@ struct WorkspaceView: View {
     @State private var hoveredObjectRow: UUID?
     @State private var copyCursorShown = false
     @State private var modifierMonitor: Any?
+    @State private var escapeMonitor: Any?
     @State private var objectSelectionCursor: UUID?
     @AppStorage("objectsPanelWidth") private var objectsWidth = 260.0
     private var objectSidebarWidth: Double { min(300, max(180, objectsWidth)) }
@@ -1161,6 +1162,7 @@ struct WorkspaceView: View {
             .onAppear(perform: watchModifiers)
             .onDisappear {
                 if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }; modifierMonitor = nil
+                if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }; escapeMonitor = nil
                 setCopyCursor(false)
             }
             .focusable()
@@ -1336,13 +1338,29 @@ struct WorkspaceView: View {
         }
     }
     /// Option over a row (or Option while dragging) shows the copy cursor, so you can see a drag will duplicate.
+    /// Esc leaves the layer view wherever the focus is in the workspace window, e.g. after picking a part in the list.
     private func watchModifiers() {
+        if escapeMonitor == nil {
+            escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.function).isEmpty,
+                      layerCut, !viewingFile, let window = event.window, window.attachedSheet == nil,
+                      // The 3D view has its own Esc (it cancels a support edit first); a text field's Esc cancels typing.
+                      !(window.firstResponder is ViewportView), !(window.firstResponder is NSText),
+                      Self.containsViewport(window.contentView) else { return event }
+                preview.setCut(nil)
+                return nil
+            }
+        }
         guard modifierMonitor == nil else { return }
         modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
             if objectListDrag != nil { objectListDrag?.copying = event.modifierFlags.contains(.option) }
             updateCopyCursor(event.modifierFlags)
             return event
         }
+    }
+    private static func containsViewport(_ view: NSView?) -> Bool {
+        guard let view else { return false }
+        return view is ViewportView || view.subviews.contains { containsViewport($0) }
     }
     private func updateCopyCursor(_ flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
         setCopyCursor(flags.contains(.option) && (hoveredObjectRow != nil || objectListDrag != nil) && renamingObject == nil)
