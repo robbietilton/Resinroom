@@ -322,9 +322,10 @@ final class ViewportView: MTKView {
     }
     private func navigationDragged(_ event: NSEvent, button: NavigationButton) {
         guard navigationButton == button else { return }
-        var dx = Float(event.deltaX), dy = Float(event.deltaY)
+        let motion = PointerMotion.delta(event)
+        var dx = motion.x, dy = motion.y
         if cameraDrag.isActive {
-            guard let delta = cameraDrag.delta(dx:dx,dy:dy) else { return }
+            guard let delta = cameraDrag.delta(SIMD2(dx,dy)) else { return }
             dx = delta.x; dy = delta.y
         }
         guard let renderer else { return }
@@ -356,6 +357,7 @@ final class ViewportView: MTKView {
         return true
     }
     override func otherMouseDown(with event: NSEvent) {
+        PointerMotion.pressed(event)
         guard event.buttonNumber == 2, beginNavigation(event, button: .middle) else { super.otherMouseDown(with: event); return }
     }
     override func otherMouseDragged(with event: NSEvent) {
@@ -366,13 +368,19 @@ final class ViewportView: MTKView {
         else { super.otherMouseUp(with: event) }
     }
     override func rightMouseDown(with event: NSEvent) {
+        PointerMotion.pressed(event)
         if !beginNavigation(event, button: .right) { super.rightMouseDown(with: event) }
     }
     override func rightMouseDragged(with event: NSEvent) { navigationDragged(event, button: .right) }
+    /// Some tablet drivers send a pen's movement with a side button held as tablet events rather than drags.
+    override func tabletPoint(with event: NSEvent) {
+        if let navigationButton { navigationDragged(event, button: navigationButton) } else { super.tabletPoint(with: event) }
+    }
     override func rightMouseUp(with event: NSEvent) {
         if !finishNavigation(button: .right) { super.rightMouseUp(with: event) }
     }
     override func mouseDown(with event: NSEvent) {
+        PointerMotion.pressed(event)
         let point = convert(event.locationInWindow,from: nil)
         guard interactionRect.contains(point) else { return }
         window?.makeFirstResponder(self)
@@ -1006,9 +1014,10 @@ final class ViewportView: MTKView {
     }
     private func navigate(_ event: NSEvent) {
         guard let renderer else { return }
-        if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: Float(event.deltaX), dy: Float(event.deltaY), height: Float(interactionRect.height)) }
-        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(Float(event.deltaY)*0.025) }
-        else { renderer.camera.orbit(dx: Float(event.deltaX), dy: Float(event.deltaY), around: orbitPivot) }
+        let motion = PointerMotion.delta(event)
+        if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: motion.x, dy: motion.y, height: Float(interactionRect.height)) }
+        else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(motion.y*0.025) }
+        else { renderer.camera.orbit(dx: motion.x, dy: motion.y, around: orbitPivot) }
         needsDisplay = true
     }
     override func selectAll(_ sender: Any?) { workspace?.selectAll() } // ⌘A while the viewport has focus.
@@ -1049,6 +1058,33 @@ final class ViewportView: MTKView {
     }
 }
 
+// MARK: Pointer motion
+/// How far the pointer moved in a drag event, in points with y down, as `NSEvent.deltaX` and `deltaY` report it.
+/// A pen on a tablet places the pointer absolutely, and its events' deltas can be zero, so a pen's movement is measured
+/// from where the pointer is.
+@MainActor
+enum PointerMotion {
+    private static var last: NSPoint?
+    /// Call on each press, so a drag measures from where it started.
+    static func pressed(_ event: NSEvent) { last = NSEvent.mouseLocation }
+    static func delta(_ event: NSEvent) -> SIMD2<Float> {
+        guard isTablet(event) else { return SIMD2(Float(event.deltaX), Float(event.deltaY)) }
+        let now = NSEvent.mouseLocation
+        defer { last = now }
+        guard let last else { return .zero }
+        return SIMD2(Float(now.x - last.x), Float(last.y - now.y))
+    }
+    static func isTablet(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .tabletPoint: true
+        // `subtype` may only be read on mouse events.
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+             .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved: event.subtype == .tabletPoint
+        default: false
+        }
+    }
+}
+
 // MARK: Relative camera drag
 /// One foreground relative-mouse session across all viewports. System calls happen only
 /// in response to a real user press; an injectable driver supports offscreen lifecycle tests.
@@ -1071,16 +1107,23 @@ fileprivate final class RelativeMouseDrag {
     private var monitor: Any?
     private var completion: ((Bool) -> Void)?
     private var pending = SIMD2<Float>.zero
+    /// The pointer was decoupled and hidden, and must be restored at the end.
+    private var captured = false
     private(set) var isActive = false
     private(set) var hasDragged = false
     init(driver: Driver? = nil,observeLifecycle: Bool = true) {
         self.driver = driver ?? .system; self.observeLifecycle = observeLifecycle
     }
     @discardableResult
-    func begin(window: NSWindow?,buttonNumber:Int = 0,completion: @escaping (Bool) -> Void) -> Bool {
+    /// A pen on a tablet places the pointer absolutely, so it can't be decoupled from it: with `tablet`, the pointer
+    /// stays visible and moves with the pen.
+    func begin(window: NSWindow?,buttonNumber:Int = 0,tablet: Bool = false,completion: @escaping (Bool) -> Void) -> Bool {
         Self.active?.finish(cancelled: true)
-        guard driver.associate(false) else { return false }
-        driver.hide(); isActive = true; hasDragged = false; pending = .zero
+        if !tablet {
+            guard driver.associate(false) else { return false }
+            driver.hide()
+        }
+        captured = !tablet; isActive = true; hasDragged = false; pending = .zero
         self.completion = completion; Self.active = self
         if observeLifecycle {
             let center = NotificationCenter.default
@@ -1105,9 +1148,8 @@ fileprivate final class RelativeMouseDrag {
         return true
     }
     /// Total movement sets the click/drag threshold; subsequent motion is purely relative.
-    func delta(dx: Float,dy: Float) -> SIMD2<Float>? {
-        guard isActive, dx.isFinite, dy.isFinite else { return nil }
-        let delta = SIMD2(dx,dy)
+    func delta(_ delta: SIMD2<Float>) -> SIMD2<Float>? {
+        guard isActive, delta.x.isFinite, delta.y.isFinite else { return nil }
         if !hasDragged {
             pending += delta
             guard simd_length(pending) > 3 else { return nil }
@@ -1121,8 +1163,7 @@ fileprivate final class RelativeMouseDrag {
         isActive = false
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers.removeAll()
-        _ = driver.associate(true)
-        driver.show()
+        if captured { _ = driver.associate(true); driver.show(); captured = false }
         if Self.active === self { Self.active = nil }
         let callback = completion; completion = nil
         callback?(cancelled)
@@ -1309,7 +1350,8 @@ private final class CameraNavigationButton: NSButton {
         guard let viewport, let window else { return }
         window.makeFirstResponder(viewport)
         highlight(true)
-        let captured = viewport.cameraDrag.begin(window: window) { [weak self, weak viewport] cancelled in
+        PointerMotion.pressed(event)
+        let captured = viewport.cameraDrag.begin(window: window, tablet: PointerMotion.isTablet(event)) { [weak self, weak viewport] cancelled in
             guard let self else { return }
             self.highlight(false)
             if !cancelled, viewport?.cameraDrag.hasDragged == false, self.navigationAction == .zoom { self.activate() }
@@ -1319,7 +1361,7 @@ private final class CameraNavigationButton: NSButton {
     override func mouseDragged(with event: NSEvent) {
         guard navigationAction == .zoom || navigationAction == .pan,
               let viewport, let renderer = viewport.renderer,
-              let delta = viewport.cameraDrag.delta(dx: Float(event.deltaX),dy: Float(event.deltaY)) else { return }
+              let delta = viewport.cameraDrag.delta(PointerMotion.delta(event)) else { return }
         switch navigationAction {
         case .zoom: renderer.camera.zoom(delta.y*0.015)
         case .pan: renderer.camera.pan(dx: delta.x,dy: delta.y,height: Float(viewport.interactionRect.height))
@@ -3214,14 +3256,15 @@ final class OrientationCubeView: NSView {
         guard let viewport, let window else { return }
         window.makeFirstResponder(viewport)
         let pressedFace = face(at: convert(event.locationInWindow,from: nil))
-        viewport.cameraDrag.begin(window: window) { [weak self,weak viewport] cancelled in
+        PointerMotion.pressed(event)
+        viewport.cameraDrag.begin(window: window, tablet: PointerMotion.isTablet(event)) { [weak self,weak viewport] cancelled in
             guard let self else { return }
             self.hovered = nil; self.needsDisplay = true
             if !cancelled, viewport?.cameraDrag.hasDragged == false, let pressedFace { self.snap(pressedFace) }
         }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let viewport, let delta = viewport.cameraDrag.delta(dx: Float(event.deltaX),dy: Float(event.deltaY)) else { return }
+        guard let viewport, let delta = viewport.cameraDrag.delta(PointerMotion.delta(event)) else { return }
         viewport.renderer?.camera.orbit(dx: delta.x,dy: delta.y)
         hovered = nil; viewport.needsDisplay = true
     }
