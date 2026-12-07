@@ -294,7 +294,7 @@ final class Workspace: ObservableObject {
                 return try base.replacing(plan: plan)
             }
             guard let next = try? await worker.value,
-                  let i = self.supportEntries.firstIndex(where: { $0.mesh?.id == base.mesh?.id && $0.request.objects.first?.id == base.request.objects.first?.id }) else { return }
+                  let i = self.supportEntries.firstIndex(where: { $0.rodsID == base.rodsID && $0.request.objects.first?.id == base.request.objects.first?.id }) else { return }
             var entries = self.supportEntries
             entries[i] = next
             self.presentSupports(entries)
@@ -472,6 +472,7 @@ final class Workspace: ObservableObject {
     var supportProblem: String? { supportPlanning || interactionStart != nil ? nil : supportMessage }
     private var supportWork: DispatchWorkItem?
     private var supportGeneration = UUID()
+    private var supportNeedsSettle = false
     private struct HistoryState {
         let objects: [SceneObject]
         let material: MaterialProfile?
@@ -782,12 +783,19 @@ final class Workspace: ObservableObject {
     func endInteraction() {
         guard let start = interactionStart else { return }; interactionStart = nil
         let changedIDs = Set(zip(start.objects, objects).filter { $0.transform != $1.transform }.map { $1.id })
-        guard !changedIDs.isEmpty else { return }
-        BuildPlate.raiseToPlate(&objects, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
-        BuildPlate.settleOnPlate(&objects, before: start.objects, ids: changedIDs)
-        guard zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) else { return }
-        record(start)
-        redoStates.removeAll(); isDirty = true; refreshUndo()
+        if !changedIDs.isEmpty {
+            BuildPlate.raiseToPlate(&objects, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
+            BuildPlate.settleOnPlate(&objects, before: start.objects, ids: changedIDs)
+            if zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) {
+                record(start)
+                redoStates.removeAll(); isDirty = true; refreshUndo()
+            }
+        }
+        // If live drag preview ran without full validation/cups, settle immediately with the full plan.
+        if supportNeedsSettle {
+            supportNeedsSettle = false
+            scheduleSupportPlan(immediate: true)
+        }
     }
     /// Centres the selection as a group, keeping the parts' relative positions, with its lowest point on the plate.
     func resetTransform(_ tool: TransformTool) {
@@ -870,7 +878,7 @@ final class Workspace: ObservableObject {
                     copy.supports = ObjectSupports(enabled: true, settings: result.supports.settings, edits: object.supports?.edits ?? .init())
                     return copy
                 }
-                let entries = try SupportPreviewCache.seed(objects:prepared,plan:result.supports,thickness:thickness)
+                let entries = try SupportPreviewCache.seed(objects:prepared,plan:result.supports,thickness:thickness,buildFullMesh:false)
                 try Task.checkCancellation()
                 return (result,prepared,entries)
             }
@@ -1220,29 +1228,85 @@ final class Workspace: ObservableObject {
     }
     // MARK: Supports preview
 
-    private func scheduleSupportPlan() {
+    private func scheduleSupportPlan(immediate: Bool = false) {
         guard !installingAutoPrepare,!installingProject else { return }
+        let isDragging = interactionStart != nil
         supportWork?.cancel(); supportTask?.cancel()
         let revision = UUID(); supportGeneration = revision
-        supportEstimateRevision = nil
         supportCache.retain(objects:objects)
         // A part still hollowing has no final shape to plan for. This runs again as soon as it does.
-        if visibleObjects.contains(where: \.hollowIsPending) { supportMessage = "Planning supports…"; return }
-        guard showSupports,!visibleObjects.isEmpty else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = nil; return }
-        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else { supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = "Some support values are out of range."; return }
+        if visibleObjects.contains(where: \.hollowIsPending) {
+            supportNeedsSettle = false; supportMessage = "Planning supports…"; return
+        }
+        guard showSupports,!visibleObjects.isEmpty else {
+            supportNeedsSettle = false
+            supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = nil; return
+        }
+        guard visibleObjects.allSatisfy({ SupportScene.settings(for: $0, defaults: nil)?.isValid != false }) else {
+            supportNeedsSettle = false
+            supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = "Some support values are out of range."; return
+        }
         let thickness = material.flatMap { try? PP1Writer.LayerSettings(preset:$0).thickness } ?? 0.05
         let requests = SupportPreviewCache.requests(objects:visibleObjects,settings:lastUsedSupportSettings,thickness:thickness)
-        // Publish cached groups synchronously; visibility never blanks unaffected support meshes.
+        // Publish cached, carried, or exact-transform stand-in groups synchronously; any group whose tilt/scale
+        // invalidated its supports hides immediately so the rotating part never clips through stale supports.
         presentSupports(shownEntries(requests))
         let missing = requests.filter { supportCache.entry(for:$0) == nil }
-        guard !missing.isEmpty else { supportEstimateRevision = plateRevision; return }
-        // A hand edit starts at once. Other changes wait a moment, in case more follow straight away.
+        guard !missing.isEmpty else {
+            supportNeedsSettle = false
+            supportEstimateRevision = plateRevision
+            return
+        }
+        supportEstimateRevision = nil
+        if isDragging {
+            // Fast live preview after a brief pause/step during tilt or scale: skips suction-cup scanning, validation
+            // re-slicing and CPU cylinder meshing, and only presents if the part is still at that exact pose.
+            supportNeedsSettle = true
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.planDragSupports(revision, requests: requests, missing: missing) }
+            }
+            supportWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+            return
+        }
+        supportNeedsSettle = false
+        // Hand edits and drag-release settles start at once. Other changes wait briefly in case more follow.
         let handEditOnly = missing.allSatisfy { request in supportEntries.contains { SupportPreviewCache.carried($0,to:request) != nil } }
+        let delay: Double = (immediate || handEditOnly) ? 0 : 0.04
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.planSupports(revision,requests:requests,missing:missing) }
         }
         supportWork = work
-        DispatchQueue.main.asyncAfter(deadline:.now()+(handEditOnly ? 0:0.08),execute:work)
+        if delay == 0 {
+            work.perform()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+    /// Fast live drag preview: skips suction-cup scanning, validation re-slicing and CPU cylinder meshing so new
+    /// supports pop in quickly whenever the user pauses or steps during a tilt/scale, with zero stale-support clipping.
+    private func planDragSupports(_ revision: UUID, requests: [SupportPreviewCache.Request], missing: [SupportPreviewCache.Request]) {
+        supportTask = Task {
+            do {
+                var built: [UUID: SupportPreviewCache.Entry] = [:]
+                for request in missing {
+                    try Task.checkCancellation()
+                    let worker = Task.detached(priority: .userInitiated) {
+                        try SupportPreviewCache.build(request, includeCups: false, validate: false, buildFullMesh: false, isCancelled: { Task.isCancelled })
+                    }
+                    let entry = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    guard supportGeneration == revision, !Task.isCancelled else { return }
+                    if let id = request.objects.first?.id { built[id] = entry }
+                }
+                guard supportGeneration == revision, !Task.isCancelled else { return }
+                let entries = requests.compactMap { request -> SupportPreviewCache.Entry? in
+                    supportCache.entry(for: request) ?? request.objects.first.flatMap { built[$0.id] }
+                }
+                presentSupports(entries)
+            } catch {
+                // Mid-drag failures (e.g. momentarily clipping the plate) stay quiet until release.
+            }
+        }
     }
     private func planSupports(_ revision: UUID,requests:[SupportPreviewCache.Request],missing:[SupportPreviewCache.Request]) {
         supportMessage = "Planning supports…"
@@ -1251,7 +1315,7 @@ final class Workspace: ObservableObject {
                 for request in missing {
                     try Task.checkCancellation()
                     let worker = Task.detached(priority:.userInitiated) {
-                        try SupportPreviewCache.build(request,isCancelled:{ Task.isCancelled })
+                        try SupportPreviewCache.build(request,buildFullMesh:false,isCancelled:{ Task.isCancelled })
                     }
                     let entry = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                     guard supportGeneration == revision,!Task.isCancelled else { return }
@@ -1266,12 +1330,13 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    /// Finished plans, or for a group that's only waiting on a hand edit, or on new holes or a new hollow, what's
-    /// already showing.
+    /// Finished plans, or for a group waiting on a hand edit, hollow/holes change, or drag settle at the exact same
+    /// transform, what is already showing.
     private func shownEntries(_ requests:[SupportPreviewCache.Request]) -> [SupportPreviewCache.Entry] {
         let current = supportEntries
         return requests.compactMap { request in
-            supportCache.entry(for:request) ?? current.lazy.compactMap { SupportPreviewCache.carried($0,to:request) }.first
+            supportCache.entry(for:request)
+                ?? current.lazy.compactMap { SupportPreviewCache.carried($0,to:request) }.first
                 ?? current.lazy.compactMap { SupportPreviewCache.standIn($0,for:request) }.first
         }
     }
@@ -1279,7 +1344,11 @@ final class Workspace: ObservableObject {
         supportEntries = entries
         let commonLift = Double(supportPreviewLift)
         supportMeshes = entries.compactMap { entry in
-            entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, placement: entry.placement.raised(Float(entry.plan.lift - commonLift)), objectIDs: entry.plan.objectIDs) }
+            let placement = entry.placement.raised(Float(entry.plan.lift - commonLift))
+            if !entry.rods.isEmpty || entry.raft != nil {
+                return SupportPreviewCache.MeshInstance(raft: entry.raft, rods: entry.rods, rodsID: entry.rodsID, placement: placement, objectIDs: entry.plan.objectIDs)
+            }
+            return entry.mesh.map { SupportPreviewCache.MeshInstance(mesh: $0, placement: placement, objectIDs: entry.plan.objectIDs) }
         }
         supportPlacements = entries.map { entry in
             .init(plan: entry.plan, stored: entry.placement, display: entry.placement.raised(Float(entry.plan.lift - commonLift)))
@@ -1438,9 +1507,10 @@ final class Workspace: ObservableObject {
     private func installProject(_ project: Project,url: URL?) {
         // Publish a coherent document, then launch each derived job once with its saved settings.
         supportWork?.cancel(); supportTask?.cancel(); supportGeneration = UUID()
+        supportNeedsSettle = false
         inspectionTask?.cancel()
         installingProject = true
-        supportCache = SupportPreviewCache(); supportMeshes = []; supportMessage = nil
+        supportCache = SupportPreviewCache(); supportEntries = []; supportMeshes = []; supportPlacements = []; supportMessage = nil
         inspections = [:]; inspectionMessages = [:]; inspectedIDs = []
         objects = project.objects; material = project.material; folders = project.folders; listOrder = project.order
         showExternalPrint = false; transformPanel = nil

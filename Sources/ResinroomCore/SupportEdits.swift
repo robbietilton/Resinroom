@@ -210,8 +210,8 @@ public enum SupportEditing {
         let gone = plan.pillars.remove(at: i)
         func touches(_ q: SIMD3<Double>) -> Bool { abs(q.x-gone.x) < 1e-6 && abs(q.y-gone.y) < 1e-6 }
         func sameShaft(_ p: SLASupports.Pillar) -> Bool { abs(p.x-gone.x) < 1e-6 && abs(p.y-gone.y) < 1e-6 }
-        // A shared trunk stays while any other tip still uses it.
-        if !gone.joined || !plan.pillars.contains(where: { $0.joined && sameShaft($0) }) {
+        // A shared trunk stays while any other tip or branch still uses it.
+        if !gone.joined || (!plan.pillars.contains(where: { $0.joined && sameShaft($0) }) && !plan.branches.contains(where: { touches($0.low) })) {
             plan.trunks.removeAll(where: sameShaft)
             plan.braces.removeAll { touches($0.low) || touches($0.high) }
         }

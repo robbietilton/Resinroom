@@ -279,40 +279,88 @@ enum SupportRaft {
     /// How far the straightened edge may stray from the exact outline, in mm.
     static let straightening = 0.6
     /// Squared distance, in cells, from every cell to the nearest seed (Felzenszwalb and Huttenlocher's exact transform).
+    /// Runs column and row passes in parallel across all cores without per-row allocations.
     static func distances(from seeds: [Bool],width: Int,rows: Int) -> [Double] {
         let far = 1e12
-        var field = seeds.map { $0 ? 0:far }
-        func pass(_ values: inout [Double],_ n: Int) {
-            var v = [Int](repeating: 0,count: n), z = [Double](repeating: 0,count: n+1), k = 0
-            let f = values
-            z[0] = -Double.infinity; z[1] = .infinity
-            for q in 1..<max(n,1) {
+        var field = seeds.map { $0 ? 0 : far }
+        @Sendable func pass(_ f: [Double], _ out: inout [Double], _ v: inout [Int], _ z: inout [Double], _ n: Int) {
+            var k = 0
+            v[0] = 0; z[0] = -Double.infinity; z[1] = .infinity
+            for q in 1..<max(n, 1) {
                 var s = 0.0
                 while true {
                     let p = v[k]
-                    s = ((f[q]+Double(q*q))-(f[p]+Double(p*p)))/Double(2*q-2*p)
+                    s = ((f[q] + Double(q * q)) - (f[p] + Double(p * p))) / Double(2 * q - 2 * p)
                     if s <= z[k] && k > 0 { k -= 1 } else { break }
                 }
-                k += 1; v[k] = q; z[k] = s; z[k+1] = .infinity
+                k += 1; v[k] = q; z[k] = s; z[k + 1] = .infinity
             }
             k = 0
             for q in 0..<n {
-                while z[k+1] < Double(q) { k += 1 }
+                while z[k + 1] < Double(q) { k += 1 }
                 let p = v[k]
-                values[q] = Double((q-p)*(q-p))+f[p]
+                out[q] = Double((q - p) * (q - p)) + f[p]
             }
         }
-        var column = [Double](repeating: 0,count: rows)
-        for x in 0..<width {
-            for y in 0..<rows { column[y] = field[y*width+x] }
-            pass(&column,rows)
-            for y in 0..<rows { field[y*width+x] = column[y] }
+        if width * rows >= 16_384 {
+            let initial = field
+            let colChunks = Parallel.ranges(count: width, size: max(16, width / 16))
+            let afterCols = (try? Parallel.map(count: colChunks.count) { ci -> (Range<Int>, [Double]) in
+                let range = colChunks[ci]
+                var buf = [Double](repeating: 0, count: rows), out = buf
+                var v = [Int](repeating: 0, count: rows), z = [Double](repeating: 0, count: rows + 1)
+                var result = [Double](repeating: 0, count: range.count * rows)
+                for (local, x) in range.enumerated() {
+                    for y in 0..<rows { buf[y] = initial[y * width + x] }
+                    pass(buf, &out, &v, &z, rows)
+                    for y in 0..<rows { result[local * rows + y] = out[y] }
+                }
+                return (range, result)
+            }) ?? []
+            for (range, block) in afterCols {
+                for (local, x) in range.enumerated() {
+                    let base = local * rows
+                    for y in 0..<rows { field[y * width + x] = block[base + y] }
+                }
+            }
+            let rowChunks = Parallel.ranges(count: rows, size: max(16, rows / 16))
+            let source = field
+            let afterRows = (try? Parallel.map(count: rowChunks.count) { ri -> (Range<Int>, [Double]) in
+                let range = rowChunks[ri]
+                var buf = [Double](repeating: 0, count: width), out = buf
+                var v = [Int](repeating: 0, count: width), z = [Double](repeating: 0, count: width + 1)
+                var result = [Double](repeating: 0, count: range.count * width)
+                for (local, y) in range.enumerated() {
+                    let rowStart = y * width
+                    for x in 0..<width { buf[x] = source[rowStart + x] }
+                    pass(buf, &out, &v, &z, width)
+                    let dst = local * width
+                    for x in 0..<width { result[dst + x] = out[x] }
+                }
+                return (range, result)
+            }) ?? []
+            for (range, block) in afterRows {
+                for (local, y) in range.enumerated() {
+                    let dst = y * width, src = local * width
+                    for x in 0..<width { field[dst + x] = block[src + x] }
+                }
+            }
+            return field
         }
-        var row = [Double](repeating: 0,count: width)
+        var col = [Double](repeating: 0, count: rows), colOut = col
+        var cv = [Int](repeating: 0, count: rows), cz = [Double](repeating: 0, count: rows + 1)
+        for x in 0..<width {
+            for y in 0..<rows { col[y] = field[y * width + x] }
+            pass(col, &colOut, &cv, &cz, rows)
+            for y in 0..<rows { field[y * width + x] = colOut[y] }
+        }
+        var row = [Double](repeating: 0, count: width), rowOut = row
+        var rv = [Int](repeating: 0, count: width), rz = [Double](repeating: 0, count: width + 1)
         for y in 0..<rows {
-            row = Array(field[y*width..<(y+1)*width])
-            pass(&row,width)
-            field.replaceSubrange(y*width..<(y+1)*width,with: row)
+            let base = y * width
+            for x in 0..<width { row[x] = field[base + x] }
+            pass(row, &rowOut, &rv, &rz, width)
+            for x in 0..<width { field[base + x] = rowOut[x] }
         }
         return field
     }
@@ -401,23 +449,35 @@ enum SupportRaft {
             triangle(a,b,c); triangle(a,c,d)
         }
         // Non-overlapping trapezoids cover caps, including holes and disconnected components.
-        // Every vertex/intersection is a band boundary, so crossing order is constant within a band.
-        let ys = Set(edges.flatMap { [$0.a.y,$0.b.y] }).sorted()
-        for (low,high) in zip(ys,ys.dropFirst()) where high-low > 1e-9 {
-            let mid = (low+high)/2
-            let active = edges.filter { min($0.a.y,$0.b.y) <= mid && max($0.a.y,$0.b.y) > mid }
-                .sorted { $0.x(mid) < $1.x(mid) }
+        // Maintain an active edge list sorted by minY so cap triangulation runs in O(E log E + bands * active)
+        // instead of scanning all edges on every Y band.
+        struct SweepEdge { let edge: Edge; let minY, maxY: Double }
+        let sortedEdges = edges.compactMap { e -> SweepEdge? in
+            let lo = min(e.a.y, e.b.y), hi = max(e.a.y, e.b.y)
+            return hi - lo > 1e-12 ? SweepEdge(edge: e, minY: lo, maxY: hi) : nil
+        }.sorted { $0.minY < $1.minY }
+        let ys = Set(edges.flatMap { [$0.a.y, $0.b.y] }).sorted()
+        var active: [SweepEdge] = [], cursor = 0
+        for (low, high) in zip(ys, ys.dropFirst()) where high - low > 1e-9 {
+            let mid = (low + high) / 2
+            while cursor < sortedEdges.count && sortedEdges[cursor].minY <= mid {
+                if sortedEdges[cursor].maxY > mid { active.append(sortedEdges[cursor]) }
+                cursor += 1
+            }
+            active.removeAll { $0.maxY <= mid }
+            active.sort { $0.edge.x(mid) < $1.edge.x(mid) }
             var winding = 0
             var left: Edge?
-            for edge in active {
+            for item in active {
+                let edge = item.edge
                 let before = winding; winding += edge.b.y > edge.a.y ? 1 : -1
                 if before == 0 && winding != 0 { left = edge }
                 if before != 0 && winding == 0, let l = left {
-                    let a = SIMD3(l.x(low),low,top), b = SIMD3(edge.x(low),low,top)
-                    let c = SIMD3(edge.x(high),high,top), d = SIMD3(l.x(high),high,top)
-                    triangle(a,b,c); triangle(a,c,d)
-                    triangle(bottomPoint(SIMD2(a.x,a.y)),bottomPoint(SIMD2(c.x,c.y)),bottomPoint(SIMD2(b.x,b.y)))
-                    triangle(bottomPoint(SIMD2(a.x,a.y)),bottomPoint(SIMD2(d.x,d.y)),bottomPoint(SIMD2(c.x,c.y)))
+                    let a = SIMD3(l.x(low), low, top), b = SIMD3(edge.x(low), low, top)
+                    let c = SIMD3(edge.x(high), high, top), d = SIMD3(l.x(high), high, top)
+                    triangle(a, b, c); triangle(a, c, d)
+                    triangle(bottomPoint(SIMD2(a.x, a.y)), bottomPoint(SIMD2(c.x, c.y)), bottomPoint(SIMD2(b.x, b.y)))
+                    triangle(bottomPoint(SIMD2(a.x, a.y)), bottomPoint(SIMD2(d.x, d.y)), bottomPoint(SIMD2(c.x, c.y)))
                 }
             }
         }

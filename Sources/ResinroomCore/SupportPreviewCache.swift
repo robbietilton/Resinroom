@@ -97,15 +97,22 @@ public struct SupportPreviewCache {
             return placement
         }
     }
-    /// Immutable support mesh plus cheap placement; moves and turns about Z retain the GPU mesh identity.
+    /// Immutable support geometry (either a full mesh or a raft mesh plus GPU-instanced rod frustums) and cheap
+    /// placement; moves and turns about Z retain the GPU buffers.
     public struct MeshInstance: Sendable {
-        public let mesh: Mesh
+        public let mesh: Mesh?
+        public let rods: [SLASupports.Frustum]
+        public let rodsID: UUID
         public let placement: SupportPlacement
         /// The parts these supports hold, so they can show as selected with them.
         public var objectIDs: Set<UUID> = []
         public var translation: SIMD3<Float> { placement.translation }
         public init(mesh: Mesh, placement: SupportPlacement = SupportPlacement(), objectIDs: Set<UUID> = []) {
-            self.mesh = mesh; self.placement = placement; self.objectIDs = objectIDs
+            self.mesh = mesh; self.rods = []; self.rodsID = mesh.id; self.placement = placement; self.objectIDs = objectIDs
+        }
+        public init(raft: Mesh?, rods: [SLASupports.Frustum], rodsID: UUID = UUID(),
+                    placement: SupportPlacement = SupportPlacement(), objectIDs: Set<UUID> = []) {
+            self.mesh = raft; self.rods = rods; self.rodsID = rodsID; self.placement = placement; self.objectIDs = objectIDs
         }
         public init(mesh: Mesh, translation: SIMD3<Float>) { self.init(mesh: mesh, placement: SupportPlacement(translation: translation)) }
     }
@@ -114,20 +121,39 @@ public struct SupportPreviewCache {
         /// Geometry remains in the original request's coordinates; apply translation when displaying it.
         public private(set) var plan: SLASupports.Plan
         public private(set) var mesh: Mesh?
+        public private(set) var raft: Mesh?
+        public private(set) var rods: [SLASupports.Frustum]
+        public private(set) var rodsID: UUID
         public let placement: SupportPlacement
         public var translation: SIMD3<Float> { placement.translation }
-        public var instance: MeshInstance? { mesh.map { MeshInstance(mesh: $0, placement: placement, objectIDs: plan.objectIDs) } }
+        public var instance: MeshInstance? {
+            if !rods.isEmpty || raft != nil {
+                return MeshInstance(raft: raft, rods: rods, rodsID: rodsID, placement: placement, objectIDs: plan.objectIDs)
+            }
+            return mesh.map { MeshInstance(mesh: $0, placement: placement, objectIDs: plan.objectIDs) }
+        }
         /// The same placement with new supports, for showing a result before the full plan arrives.
-        public func replacing(plan: SLASupports.Plan) throws -> Entry {
+        public func replacing(plan: SLASupports.Plan, buildFullMesh: Bool? = nil) throws -> Entry {
             var copy = Entry(original: self, placement: placement)
-            copy.plan = plan; copy.mesh = try plan.mesh()
+            copy.plan = plan
+            copy.raft = try plan.raftMesh()
+            copy.rods = plan.frustums()
+            copy.rodsID = UUID()
+            copy.mesh = (buildFullMesh ?? (mesh != nil)) ? try plan.mesh() : nil
             return copy
         }
         fileprivate init(original: Entry, placement: SupportPlacement) {
-            request = original.request; plan = original.plan; mesh = original.mesh; self.placement = placement
+            request = original.request; plan = original.plan; mesh = original.mesh
+            raft = original.raft; rods = original.rods; rodsID = original.rodsID
+            self.placement = placement
         }
-        public init(request: Request,plan: SLASupports.Plan) throws {
-            self.request = request; self.plan = plan; mesh = try plan.mesh(); placement = SupportPlacement()
+        public init(request: Request, plan: SLASupports.Plan, buildFullMesh: Bool = true) throws {
+            self.request = request; self.plan = plan
+            raft = try plan.raftMesh()
+            rods = plan.frustums()
+            rodsID = UUID()
+            mesh = buildFullMesh ? try plan.mesh() : nil
+            placement = SupportPlacement()
         }
     }
     private var entries: [UUID:Entry] = [:]
@@ -188,11 +214,14 @@ public struct SupportPreviewCache {
             }
         }
     }
-    public static func build(_ request: Request,isCancelled: @Sendable () -> Bool = { false }) throws -> Entry {
-        try Entry(request: request, plan: validatedPlan(request, isCancelled: isCancelled))
+    public static func build(_ request: Request, includeCups: Bool = true, validate: Bool = true,
+                             buildFullMesh: Bool = true, isCancelled: @Sendable () -> Bool = { false }) throws -> Entry {
+        try Entry(request: request, plan: validatedPlan(request, includeCups: includeCups, validate: validate, isCancelled: isCancelled), buildFullMesh: buildFullMesh)
     }
-    static func validatedPlan(_ request: Request,isCancelled: @Sendable () -> Bool = { false }) throws -> SLASupports.Plan {
-        let plan = try SLASupports.plan(request.objects,settings:request.settings,thickness:request.thickness,isCancelled:isCancelled)
+    static func validatedPlan(_ request: Request, includeCups: Bool = true, validate: Bool = true,
+                              isCancelled: @Sendable () -> Bool = { false }) throws -> SLASupports.Plan {
+        let plan = try SLASupports.plan(request.objects,settings:request.settings,thickness:request.thickness,
+                                        includeCups: includeCups, validate: validate, isCancelled:isCancelled)
         if isCancelled() { throw CancellationError() }
         if !request.obstacles.isEmpty {
             let world = SupportGeometry(request.obstacles), s = request.settings, lift = s.padThickness + s.elevation
@@ -233,14 +262,14 @@ public struct SupportPreviewCache {
         return plan
     }
     /// Reuse already-generated Auto-prepare plans instead of planning those objects a second time.
-    public static func seed(objects: [SceneObject],plan: SLASupports.Plan,thickness: Double) throws -> [Entry] {
+    public static func seed(objects: [SceneObject], plan: SLASupports.Plan, thickness: Double, buildFullMesh: Bool = true) throws -> [Entry] {
         let requests = requests(objects:objects,settings:plan.settings,thickness:thickness)
         let components = plan.components.isEmpty ? [plan] : plan.components
         return try requests.map { request in
             guard let component = components.first(where:{ $0.objectIDs == Set(request.objects.map(\.id)) }) else {
                 throw ModelError.invalid("Support group ownership is missing.")
             }
-            return try Entry(request:request,plan:component)
+            return try Entry(request:request,plan:component,buildFullMesh:buildFullMesh)
         }
     }
     /// Group XY neighbours whose contacts, braces or raft footprints can interact.

@@ -89,7 +89,8 @@ enum SupportBundler {
         }
         return (result,trunks)
     }
-    /// A tip rebuilt as a branch running to a shared pillar at `axis`. Nil if it can't get there within the lean limit.
+    /// A tip rebuilt as a branch running to a shared pillar at `axis`. Nil if it can't get there within the lean limit
+    /// or would approach the surface at too steep a grazing angle.
     static func branch(_ p: SLASupports.Pillar, to axis: SIMD2<Double>, settings s: SLASupports.Settings, world: SupportGeometry) -> SLASupports.Pillar? {
         let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
         let contact = p.contactPoint, surface = contact-down
@@ -97,6 +98,7 @@ enum SupportBundler {
         let stem = p.shaftRadius ?? s.pillarRadius, tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3)
         let drop = max(reach/tan(lean),sqrt(max(0,length*length-reach*reach)))
         let knee = SIMD3(axis.x,axis.y,surface.z-drop), out = simd_normalize(knee-surface)
+        if let normal = world.surfaceNormal(near: surface), simd_dot(out, normal) < cos(maximumOffSquare) { return nil }
         guard knee.z+lift > s.padThickness+0.5,
               AdaptiveSupportPlanner.tipIsClear(from: surface,out: out,length: simd_distance(knee,surface),tip: tip,stem: stem,world: world) else { return nil }
         var q = p

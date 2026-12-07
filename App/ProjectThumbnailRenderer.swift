@@ -21,6 +21,8 @@ enum ProjectThumbnailRenderer {
         descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm_srgb
         descriptor.depthAttachmentPixelFormat = .depth32Float; descriptor.rasterSampleCount = 4
         let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "vertexInstanced")
+        let instancedPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         let outputDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb,width: width,height: height,mipmapped: false)
         outputDescriptor.usage = [.renderTarget]; outputDescriptor.storageMode = .shared
         let msaa = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb,width: width,height: height,mipmapped: false)
@@ -77,9 +79,47 @@ enum ProjectThumbnailRenderer {
         }
         let modelColor = SIMD4<Float>(0.52,0.62,0.74,1)
         for object in visible { try draw(object.mesh,object.transform.matrix,modelColor) }
+        var unitFrustum: (MTLBuffer, MTLBuffer, Int)?
+        func ensureUnitFrustum() throws -> (MTLBuffer, MTLBuffer, Int) {
+            if let existing = unitFrustum { return existing }
+            let sides = 10
+            var verts: [SIMD3<Float>] = []
+            for z: Float in [0, 1] {
+                for k in 0..<sides { let a = Float(k) / Float(sides) * 2 * .pi; verts.append(SIMD3(cos(a), sin(a), z)) }
+            }
+            let bot = UInt32(verts.count); verts.append(SIMD3(0, 0, 0))
+            let top = UInt32(verts.count); verts.append(SIMD3(0, 0, 1))
+            var idx: [UInt32] = []
+            let topStart = UInt32(sides)
+            for k in 0..<UInt32(sides) {
+                let n = (k + 1) % UInt32(sides)
+                idx += [k, n, topStart + n, k, topStart + n, topStart + k, bot, n, k, top, topStart + k, topStart + n]
+            }
+            guard let vb = device.makeBuffer(bytes: verts, length: verts.count * MemoryLayout<SIMD3<Float>>.stride),
+                  let ib = device.makeBuffer(bytes: idx, length: idx.count * 4) else {
+                throw ModelError.invalid("Could not allocate project preview.")
+            }
+            let made = (vb, ib, idx.count); unitFrustum = made; return made
+        }
+        let supportColor = SIMD4(modelColor.x*0.55,modelColor.y*0.55,modelColor.z*0.55,1)
         for instance in supports {
             let placement = instance.placement.matrix
-            try draw(instance.mesh,placement,SIMD4(modelColor.x*0.55,modelColor.y*0.55,modelColor.z*0.55,1))
+            if let mesh = instance.mesh {
+                encoder.setRenderPipelineState(pipeline)
+                try draw(mesh,placement,supportColor)
+            }
+            if !instance.rods.isEmpty {
+                let (vb, ib, count) = try ensureUnitFrustum()
+                guard let rb = device.makeBuffer(bytes: instance.rods, length: instance.rods.count * MemoryLayout<SLASupports.Frustum>.stride) else {
+                    throw ModelError.invalid("Could not allocate project preview.")
+                }
+                encoder.setRenderPipelineState(instancedPipeline)
+                uniforms(placement, supportColor)
+                encoder.setVertexBuffer(vb, offset: 0, index: 0)
+                encoder.setVertexBuffer(rb, offset: 0, index: 2)
+                encoder.drawIndexedPrimitives(type: .triangle, indexCount: count, indexType: .uint32, indexBuffer: ib, indexBufferOffset: 0, instanceCount: instance.rods.count)
+                encoder.setRenderPipelineState(pipeline)
+            }
         }
         encoder.endEncoding(); command.commit(); command.waitUntilCompleted()
         if let error = command.error { throw error }
@@ -100,8 +140,26 @@ enum ProjectThumbnailRenderer {
     using namespace metal;
     struct U { float4x4 vp; float4x4 model; float4 color; float4 plate; };
     struct V { float4 position [[position]]; float3 world; };
+    struct Frustum { float4 low; float4 high; };
     vertex V vertexMain(uint id [[vertex_id]],const device float3 *p [[buffer(0)]],constant U &u [[buffer(1)]]) {
         float4 w=u.model*float4(p[id],1); return {u.vp*w,w.xyz};
+    }
+    vertex V vertexInstanced(uint id [[vertex_id]],uint inst [[instance_id]],
+                             const device float3 *unit [[buffer(0)]],constant U &u [[buffer(1)]],
+                             const device Frustum *rods [[buffer(2)]]) {
+        Frustum f = rods[inst];
+        float3 a = f.low.xyz, b = f.high.xyz;
+        float3 delta = b - a;
+        float len = length(delta);
+        float3 axis = len > 1e-6 ? delta / len : float3(0, 0, 1);
+        float3 ref = abs(axis.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0);
+        float3 side = normalize(cross(axis, ref));
+        float3 up = cross(axis, side);
+        float3 v = unit[id];
+        float r = mix(f.low.w, f.high.w, v.z);
+        float3 local = a + axis * (v.z * len) + (side * v.x + up * v.y) * r;
+        float4 w = u.model * float4(local, 1);
+        return {u.vp * w, w.xyz};
     }
     fragment float4 fragmentMain(V v [[stage_in]],constant U &u [[buffer(1)]]) {
         if (u.plate.x>0) {

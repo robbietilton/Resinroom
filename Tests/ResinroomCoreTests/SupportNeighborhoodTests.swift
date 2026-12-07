@@ -36,15 +36,16 @@ final class SupportNeighborhoodTests: XCTestCase {
     }
     func testLatticeVerticalCellsAreIndependentOfHorizontalPitch() {
         let world=SupportGeometry([])
-        for pitch in [5.0,6.0,12.0] {
+        for pitch in [4.0,5.0,6.0,12.0] {
             var s=SLASupports.Settings();s.latticeSize=pitch
             let trunks=[SLASupports.Pillar(x:0,y:0,top:40,bottom:1,onPart:false),
                         SLASupports.Pillar(x:pitch,y:0,top:40,bottom:1,onPart:false)]
             let braces=SupportLattice.braces(trunks,settings:s,lift:6,world:world)
             XCTAssertFalse(braces.isEmpty)
+            let expectedRise = min(pitch, max(SupportLattice.verticalCellHeight, pitch * tan(SupportLattice.minimumBraceAngle)))
             for brace in braces {
-                XCTAssertEqual(brace.high.z-brace.low.z,max(SupportLattice.verticalCellHeight,pitch/sqrt(3)),accuracy:1e-8)
-                XCTAssertGreaterThanOrEqual(atan2(brace.high.z-brace.low.z,pitch),Double.pi/6-1e-8)
+                XCTAssertEqual(brace.high.z-brace.low.z,expectedRise,accuracy:1e-8)
+                XCTAssertGreaterThanOrEqual(atan2(brace.high.z-brace.low.z,pitch),SupportLattice.minimumBraceAngle-1e-8)
                 XCTAssertEqual(abs(brace.high.x-brace.low.x),pitch,accuracy:1e-8)
             }
         }

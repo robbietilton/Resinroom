@@ -145,20 +145,57 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual(SupportScene.bottomCorrection(objects: [part, supported], defaults: nil), 0)
     }
     func testLatticeStandsTipsOnABracedGrid() throws {
-        // A plate 25 mm up: with Lattice, tips branch to pillars on the grid, braced cell by cell.
+        // A plate 25 mm up: with Lattice, tips branch to pillars on the grid via full-width rods and short normal-aligned
+        // tips, grid pillars are braced all the way up toward braceGap, and tall anchors tie directly into the grid.
         var lattice = s; lattice.structure = .lattice
         let part = try box([30, 20, 3], at: [0, 0, 25])
         let classic = try SLASupports.plan([part], settings: s, thickness: 0.1)
         let plan = try SLASupports.plan([part], settings: lattice, thickness: 0.1)
         XCTAssertGreaterThan(plan.trunks.count, 4)
-        // Grid pillars stand a lattice size apart.
+        // Grid pillars stand on the exact lattice grid (no off-grid crowded-sharing trunks).
         let spots = plan.trunks.map { SIMD2($0.x, $0.y) }
         for a in spots { XCTAssertTrue(spots.contains { b in abs(simd_distance(a, b) - lattice.latticeSize) < 1e-6 } || spots.count == 1) }
         XCTAssertGreaterThan(plan.pillars.filter(\.joined).count, plan.pillars.count / 2, "Most tips branch to the grid")
+        XCTAssertFalse(plan.branches.isEmpty, "Elevated lattice tips use full-diameter branch rods below short tip cones")
+        for b in plan.branches {
+            XCTAssertGreaterThan(b.high.z, b.low.z)
+            XCTAssertLessThanOrEqual(acos((b.high.z - b.low.z) / simd_distance(b.low, b.high)), SupportLattice.branchLean + 1e-6)
+        }
         XCTAssertGreaterThan(plan.braces.count, 0)
+        // Braces reach near the top of the lattice trunks (within one vertical cell of the braceGap ceiling).
+        let highestBrace = plan.braces.map { max($0.low.z, $0.high.z) }.max() ?? 0
+        let ceiling = 25 + plan.lift - lattice.braceGap
+        XCTAssertLessThanOrEqual(highestBrace, ceiling + 1e-6)
+        XCTAssertGreaterThan(highestBrace, ceiling - lattice.latticeSize - 2, "Lattice braces should climb past trunk tipLength subtraction")
+        // Every tall standalone anchor pillar is braced into the lattice rather than standing as an unbraced needle.
+        for anchor in plan.pillars where !anchor.joined && anchor.role == .anchor && anchor.top - anchor.bottom > 12 {
+            let tied = plan.braces.contains { b in
+                (abs(b.low.x - anchor.x) < 1e-6 && abs(b.low.y - anchor.y) < 1e-6)
+                    || (abs(b.high.x - anchor.x) < 1e-6 && abs(b.high.y - anchor.y) < 1e-6)
+            }
+            XCTAssertTrue(tied, "Tall standalone anchor at (\(anchor.x), \(anchor.y)) must be tied into the lattice")
+        }
+        // Frustums + raft mesh cover the same geometry as full mesh.
+        XCTAssertFalse(plan.frustums().isEmpty)
+        XCTAssertNotNil(try plan.raftMesh())
         // The same tips as Classic: only how they're held changes.
         XCTAssertEqual(Set(plan.pillars.map { $0.contactPoint }), Set(classic.pillars.map { $0.contactPoint }))
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+    }
+    func testLatticeTiltedPartStaysClearAndTiesLowStarts() throws {
+        var lattice = s; lattice.structure = .lattice
+        var tilted = try box([30, 20, 12])
+        tilted.transform.rotation = [30, 15, 0]
+        tilted.dropToPlate(); tilted.centerOnPlate()
+        let plan = try SLASupports.plan([tilted], settings: lattice, thickness: 0.05)
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+        XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0)
+        XCTAssertFalse(plan.trunks.isEmpty)
+        XCTAssertFalse(plan.braces.isEmpty)
+        for brace in plan.braces {
+            let run = hypot(brace.high.x - brace.low.x, brace.high.y - brace.low.y)
+            XCTAssertGreaterThanOrEqual(atan2(brace.high.z - brace.low.z, run), SupportLattice.minimumBraceAngle - 1e-6)
+        }
     }
     func testBranchedForksPillarsOutToTheSameTips() throws {
         // A plate 25 mm up: with Branched, groups of tips share a pillar whose top forks out to them.

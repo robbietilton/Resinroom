@@ -6,7 +6,10 @@ import simd
 enum AdaptiveSupportPlanner {
     struct Candidate { var point: SIMD3<Double>; var downward: Double;var normal:SIMD3<Double>;var patch:Int }
     /// Plans contacts at the spacing and sizes the preset asks for, however large the part is.
+    /// `includeCups` and `validate` default to `true` for settled plans and exports; interactive drag previews may set
+    /// them to `false` to skip suction-cup scanning and validation re-slicing until drag release.
     static func plan(_ objects:[SceneObject],settings:SLASupports.Settings,thickness:Double,
+                     includeCups: Bool = true, validate: Bool = true,
                      isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         if isCancelled() || Task.isCancelled { throw CancellationError() }
         // The checks below use slices no finer than `checkStep`, so the layer height asked for is vetted here.
@@ -17,8 +20,13 @@ enum AdaptiveSupportPlanner {
         if !edited, let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) { return known }
         let world = SupportGeometry(objects)
         // Editing supports doesn't change the part, so its slices carry over from the last plan.
-        let analysis = try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
-            try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),isCancelled:isCancelled)
+        let analysis: AdaptiveSupportAnalysis
+        if includeCups {
+            analysis = try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
+                try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),includeCups:true,isCancelled:isCancelled)
+            }
+        } else {
+            analysis = try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),includeCups:false,isCancelled:isCancelled)
         }
         let unedited = !edited ? objects : objects.map { object in
             var copy = object; copy.supports?.edits = .init(); return copy
@@ -39,12 +47,14 @@ enum AdaptiveSupportPlanner {
         var plan: SLASupports.Plan
         if let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) {
             guard edited else { return known }
-            plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:known.unbundled,isCancelled:isCancelled)
+            plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:known.unbundled,validate:validate,isCancelled:isCancelled)
         } else {
-            plan = try contacts(unedited,settings:settings,thickness:thickness,world:world,analysis:analysis,isCancelled:isCancelled)
+            plan = try contacts(unedited,settings:settings,thickness:thickness,world:world,analysis:analysis,validate:validate,isCancelled:isCancelled)
             let base = plan
-            if edited { plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:base.unbundled,isCancelled:isCancelled) }
-            AdaptivePlanMemo.shared.remember(plan:finished(base),objects:objects,thickness:thickness,settings:settings)
+            if edited { plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:base.unbundled,validate:validate,isCancelled:isCancelled) }
+            if includeCups && validate {
+                AdaptivePlanMemo.shared.remember(plan:finished(base),objects:objects,thickness:thickness,settings:settings)
+            }
         }
         return finished(plan)
     }
@@ -302,6 +312,7 @@ enum AdaptiveSupportPlanner {
 
     private static func contacts(_ objects:[SceneObject],settings s:SLASupports.Settings,thickness:Double,
                                  world:SupportGeometry,analysis:AdaptiveSupportAnalysis,base:[SLASupports.Pillar]?=nil,
+                                 validate: Bool = true,
                                  isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
         try check()
@@ -612,6 +623,7 @@ enum AdaptiveSupportPlanner {
             return bottom.map { max(0,c.point.z-$0) }
         }
         var neighborhood = SupportNeighborhood(world: world, origin: SIMD2(origin.x,origin.y))
+        neighborhood.prefetch(points: ordered.map(\.point))
         var localReach: [Double] = []
         localReach.reserveCapacity(ordered.count)
         for (i,c) in ordered.enumerated() {
@@ -779,7 +791,7 @@ enum AdaptiveSupportPlanner {
         let separate=pillars
         let bundled:(pillars:[SLASupports.Pillar],trunks:[SLASupports.Pillar],branches:[SLASupports.Brace])
         switch s.structure {
-        case .lattice: let b=SupportLattice.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world);bundled=(b.pillars,b.trunks,[])
+        case .lattice: bundled=SupportLattice.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
         case .branched: bundled=SupportBranches.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
         case .classic:
             let b=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
@@ -787,7 +799,7 @@ enum AdaptiveSupportPlanner {
         }
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
         provisional.trunks=bundled.trunks;provisional.branches=bundled.branches
-        let issues=try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
+        let issues = validate ? try AdaptiveSupportValidation.inspect(objects:objects,plan:provisional,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),slicer:analysis.slicer,isCancelled:isCancelled) : []
         var repairs=0
         for issue in issues {
             try check()
@@ -796,14 +808,15 @@ enum AdaptiveSupportPlanner {
             if add(SIMD3(p.x,p.y,hit.z),role:.anchor,distance:0.02,lastResort:true) { repairs += 1;try coverage.register(SIMD3(p.x,p.y,hit.z),isCancelled:isCancelled) }
         }
         // Repairs are extra anchors, added after bundling and never joined to a trunk.
-        // Branching already routes its contacts and settles shaft collisions. The Classic crowded-sharing pass
-        // would add off-grid, thin trunks and extend scaffold shafts through their existing branch fans.
+        // Branching and Lattice already route contacts onto regular grids and settle shaft collisions. Classic
+        // crowded-sharing would inject off-grid trunks into the grid and corrupt lattice neighbour indexing.
         let routed = bundled.pillars + pillars.dropFirst(separate.count)
-        let shared = s.structure == .branched ? (pillars: routed, trunks: bundled.trunks)
-            : SupportBundler.sharingWhereCrowded(routed,trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
+        let shared = s.structure == .classic
+            ? SupportBundler.sharingWhereCrowded(routed,trunks:bundled.trunks,keepAlone:edits.pins,settings:s,world:world)
+            : (pillars: routed, trunks: bundled.trunks)
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
         plan.trunks=shared.trunks;plan.branches=bundled.branches;plan.unbundled=pillars
-        let remaining = issues.isEmpty ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
+        let remaining = (!validate || issues.isEmpty) ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),slicer:analysis.slicer,isCancelled:isCancelled)
         missingStarts=remaining.count
         // A patch this small is at most a millimetre or so from where it joins the part, which prints without a tip.
         // One that starts in mid-air is caught separately, whatever its size.
@@ -819,16 +832,15 @@ enum AdaptiveSupportPlanner {
                                        height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,
                                        footprints:SupportRaft.footprint(of:world.triangles).map { [$0] } ?? [],isCancelled:isCancelled)
         if s.structure == .lattice {
-            // The grid braced cell by cell; any pillar of its own is braced to its neighbours as usual.
-            plan.braces=SupportLattice.braces(plan.trunks,settings:s,lift:lift,world:world)
-            if s.bracing { plan.braces+=SLASupports.braces(for:plan.pillars.filter { !$0.joined },settings:s,lift:lift,world:world) }
+            // The grid braced cell by cell, with standalone pillars (anchors, pins) tied into nearby grid trunks.
+            plan.braces=SupportLattice.braces(plan.trunks,standalone:s.bracing ? plan.pillars.filter { !$0.joined } : [],settings:s,lift:lift,world:world)
         } else if s.structure == .branched {
             if s.bracing { plan.braces=SupportBranches.braces(plan.shafts,settings:s,lift:lift,world:world) }
         } else if s.bracing { plan.braces=SLASupports.braces(for:plan.shafts,settings:s,lift:lift,world:world) }
         if s.structure == .branched && s.bracing {
             let grounded = plan
-            if SupportBranches.supportCrowns(&plan,world:world) > 0 {
-                let crownIssues = try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),isCancelled:isCancelled)
+            if SupportBranches.supportCrowns(&plan,world:world) > 0, validate {
+                let crownIssues = try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),slicer:analysis.slicer,isCancelled:isCancelled)
                 // Fail closed if the actual resulting layer geometry introduces an unsupported start.
                 if !crownIssues.isEmpty { plan = grounded }
             }
@@ -840,7 +852,7 @@ enum AdaptiveSupportPlanner {
     /// Topology identity prevents contacts on adjacent disconnected sheets being
     /// treated as interchangeable. Quantized vertices also support unwelded STL/OBJ and split edges.
     private static func downwardPatches(_ world:SupportGeometry,welded:SupportGeometry.WeldedCorners,isCancelled:() -> Bool) throws -> [Int] {
-        var parent=Array(world.triangles.indices),first=[Int](repeating:-1,count:welded.keys.count)
+        var parent=Array(world.triangles.indices),first=[Int](repeating:-1,count:welded.vertexCount)
         func root(_ i:Int) -> Int {var i=i;while parent[i] != i {i=parent[i]};return i}
         for (i,t) in world.triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
             if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}

@@ -1826,6 +1826,33 @@ private struct Uniforms {
     var plate = SIMD4<Float>(BuildPlate.size.x, BuildPlate.size.y, 0, 0) // x, y: plate size in mm
 }
 private struct GPUMesh { var vertices: MTLBuffer; var indices: MTLBuffer; var count: Int }
+private struct GPURods { var buffer: MTLBuffer; var count: Int }
+
+/// Shared unit frustum (10-sided capped cylinder from z=0 to z=1, radius 1) for GPU-instanced supports.
+private func makeUnitFrustum(device: MTLDevice, sides: Int = 10) -> GPUMesh? {
+    var vertices: [SIMD3<Float>] = []
+    vertices.reserveCapacity(sides * 2 + 2)
+    for z: Float in [0, 1] {
+        for k in 0..<sides {
+            let a = Float(k) / Float(sides) * 2 * .pi
+            vertices.append(SIMD3(cos(a), sin(a), z))
+        }
+    }
+    let botCenter = UInt32(vertices.count); vertices.append(SIMD3(0, 0, 0))
+    let topCenter = UInt32(vertices.count); vertices.append(SIMD3(0, 0, 1))
+    var indices: [UInt32] = []
+    indices.reserveCapacity(sides * 12)
+    let topStart = UInt32(sides)
+    for k in 0..<UInt32(sides) {
+        let n = (k + 1) % UInt32(sides)
+        indices += [k, n, topStart + n, k, topStart + n, topStart + k]
+        indices += [botCenter, n, k]
+        indices += [topCenter, topStart + k, topStart + n]
+    }
+    guard let vb = device.makeBuffer(bytes: vertices, length: vertices.count * MemoryLayout<SIMD3<Float>>.stride),
+          let ib = device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt32>.stride) else { return nil }
+    return GPUMesh(vertices: vb, indices: ib, count: indices.count)
+}
 
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
@@ -1848,9 +1875,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let queue: MTLCommandQueue
     private var xray: XRayGPU?
     private let pipeline: MTLRenderPipelineState
+    private let instancedPipeline: MTLRenderPipelineState
     private let selectionPipeline: MTLRenderPipelineState
+    private let instancedSelectionPipeline: MTLRenderPipelineState
     private let selectionCutPipeline: MTLRenderPipelineState
     private let cutCapPipeline: MTLRenderPipelineState
+    private let instancedCutCapPipeline: MTLRenderPipelineState
+    private let unitFrustum: GPUMesh
     /// Set while parts have moved in the cut view and the slice picture hasn't caught up: cut faces come from the parts.
     var liveCut = false
     private let outlinePipeline: MTLRenderPipelineState
@@ -1871,6 +1902,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var selectionTexture: MTLTexture?
     private let depth: MTLDepthStencilState
     private var cache: [UUID: GPUMesh] = [:]
+    private var rodCache: [UUID: GPURods] = [:]
     private var objects: [SceneObject] = []
     private var selection: Set<UUID> = []
     private var reviewedObjects: Set<UUID> = []
@@ -1931,6 +1963,11 @@ final class Renderer: NSObject, MTKViewDelegate {
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         descriptor.fragmentFunction = library.makeFunction(name: "cutCapFragment")
         cutCapPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "vertexInstanced")
+        descriptor.fragmentFunction = library.makeFunction(name: "fragmentMain")
+        instancedPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.fragmentFunction = library.makeFunction(name: "cutCapFragment")
+        instancedCutCapPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         descriptor.vertexFunction = library.makeFunction(name: "dotVertex")
         descriptor.fragmentFunction = library.makeFunction(name: "dotFragment")
         dotPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
@@ -1940,8 +1977,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         mask.colorAttachments[0].pixelFormat = .r8Unorm
         mask.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         selectionPipeline = try device.makeRenderPipelineState(descriptor: mask)
+        mask.vertexFunction = library.makeFunction(name: "vertexInstanced")
+        instancedSelectionPipeline = try device.makeRenderPipelineState(descriptor: mask)
+        mask.vertexFunction = library.makeFunction(name: "vertexMain")
         mask.fragmentFunction = library.makeFunction(name: "selectionCutFragment")
         selectionCutPipeline = try device.makeRenderPipelineState(descriptor: mask)
+        guard let frustum = makeUnitFrustum(device: device) else { throw ModelError.invalid("Could not allocate support primitive.") }
+        unitFrustum = frustum
         let outline = MTLRenderPipelineDescriptor()
         outline.vertexFunction = library.makeFunction(name: "outlineVertex")
         outline.fragmentFunction = library.makeFunction(name: "outlineFragment")
@@ -2070,7 +2112,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             }
         }
         holeCylinders = known
-        let meshes = objects.map(\.mesh) + objects.compactMap { $0.adjustments.hollow?.enabled == true ? $0.resolvedShell?.mesh : nil } + supports.map(\.mesh)
+        let meshes = objects.map(\.mesh) + objects.compactMap { $0.adjustments.hollow?.enabled == true ? $0.resolvedShell?.mesh : nil } + supports.compactMap(\.mesh)
         let ids = Set(meshes.map(\.id)); cache = cache.filter { ids.contains($0.key) }
         for mesh in meshes where cache[mesh.id] == nil {
             let vertices = zip(mesh.positions,mesh.normals).map { Vertex(position: $0,normal: $1) }
@@ -2079,6 +2121,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                 DispatchQueue.main.async { [weak view] in view?.workspace?.errorMessage = "Not enough GPU memory to display the mesh." }; continue
             }
             cache[mesh.id] = GPUMesh(vertices: vb,indices: ib,count: mesh.indices.count)
+        }
+        let rodIDs = Set(supports.compactMap { $0.rods.isEmpty ? nil : $0.rodsID })
+        rodCache = rodCache.filter { rodIDs.contains($0.key) }
+        for support in supports where !support.rods.isEmpty && rodCache[support.rodsID] == nil {
+            guard let buf = device.makeBuffer(bytes: support.rods, length: support.rods.count * MemoryLayout<SLASupports.Frustum>.stride) else { continue }
+            rodCache[support.rodsID] = GPURods(buffer: buf, count: support.rods.count)
         }
         guard command.id != lastCommand else { return }; lastCommand = command.id
         switch command.action {
@@ -2248,9 +2296,13 @@ final class Renderer: NSObject, MTKViewDelegate {
                 }
                 var supportDraws: [XRayGPU.Draw] = []
                 for support in supports {
-                    guard let mesh = cache[support.mesh.id] else { continue }
                     let model = support.placement.matrix
-                    supportDraws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,surface:0,fill:1))
+                    if let m = support.mesh, let mesh = cache[m.id] {
+                        supportDraws.append(.init(vertices:mesh.vertices,indices:mesh.indices,count:mesh.count,model:model,density:1,surface:0,fill:1))
+                    }
+                    if let rods = rodCache[support.rodsID], rods.count > 0 {
+                        supportDraws.append(.init(vertices:unitFrustum.vertices,indices:unitFrustum.indices,count:unitFrustum.count,model:model,density:1,surface:0,fill:1,rods:rods.buffer,instanceCount:rods.count))
+                    }
                 }
                 // Supports first, so the part is laid over them. Drawn after, their haze covered the whole part.
                 if !supportDraws.isEmpty {
@@ -2325,13 +2377,22 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
         func drawSupports(color: SIMD4<Float>, selectedColor: SIMD4<Float>? = nil) {
             for supports in supports {
-                guard let mesh = cache[supports.mesh.id] else { continue }
                 let held = selectedColor != nil && !supports.objectIDs.isDisjoint(with: selection)
                 // Selected: no grazing lift or highlight, which would grey the selection colour.
                 uniforms(supports.placement.matrix,held ? selectedColor! : color,warm: warmLight && !held,fresnel: held ? 0 : supportFresnel,
                          lightLighting: held && AppTheme.selectedSupportsLitLikeLight, matte: held)
-                encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
-                encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+                if let m = supports.mesh, let mesh = cache[m.id] {
+                    encoder.setRenderPipelineState(pipeline)
+                    encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
+                    encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+                }
+                if let rods = rodCache[supports.rodsID], rods.count > 0 {
+                    encoder.setRenderPipelineState(instancedPipeline)
+                    encoder.setVertexBuffer(unitFrustum.vertices,offset: 0,index: 0)
+                    encoder.setVertexBuffer(rods.buffer,offset: 0,index: 4)
+                    encoder.drawIndexedPrimitives(type: .triangle,indexCount: unitFrustum.count,indexType: .uint32,indexBuffer: unitFrustum.indices,indexBufferOffset: 0,instanceCount: rods.count)
+                    encoder.setRenderPipelineState(pipeline)
+                }
             }
         }
         // While editing supports, they're drawn later as a see-through layer (or as dots) so the part's surface stays in
@@ -2344,13 +2405,25 @@ final class Renderer: NSObject, MTKViewDelegate {
         func drawLiveCaps(height: Float) {
             encoder.setRenderPipelineState(cutCapPipeline); encoder.setCullMode(.front)
             var draws: [(GPUMesh, simd_float4x4)] = objects.compactMap { o in cache[o.mesh.id].map { ($0, o.transform.matrix) } }
-            if !ghostSupports { draws += supports.compactMap { s in cache[s.mesh.id].map { ($0, s.placement.matrix) } } }
+            if !ghostSupports { draws += supports.compactMap { s in s.mesh.flatMap { cache[$0.id] }.map { ($0, s.placement.matrix) } } }
             for (mesh, model) in draws {
                 var u = Uniforms(viewProjection: vp, model: model, color: sliceFaceColor, options: SIMD4(0, 1, height, 0))
                 encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
                 encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
                 encoder.setVertexBuffer(mesh.vertices,offset: 0,index: 0)
                 encoder.drawIndexedPrimitives(type: .triangle,indexCount: mesh.count,indexType: .uint32,indexBuffer: mesh.indices,indexBufferOffset: 0)
+            }
+            if !ghostSupports {
+                encoder.setRenderPipelineState(instancedCutCapPipeline)
+                for s in supports {
+                    guard let rods = rodCache[s.rodsID], rods.count > 0 else { continue }
+                    var u = Uniforms(viewProjection: vp, model: s.placement.matrix, color: sliceFaceColor, options: SIMD4(0, 1, height, 0))
+                    encoder.setVertexBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                    encoder.setFragmentBytes(&u,length: MemoryLayout<Uniforms>.stride,index: 1)
+                    encoder.setVertexBuffer(unitFrustum.vertices,offset: 0,index: 0)
+                    encoder.setVertexBuffer(rods.buffer,offset: 0,index: 4)
+                    encoder.drawIndexedPrimitives(type: .triangle,indexCount: unitFrustum.count,indexType: .uint32,indexBuffer: unitFrustum.indices,indexBufferOffset: 0,instanceCount: rods.count)
+                }
             }
             encoder.setRenderPipelineState(pipeline); encoder.setCullMode(.none)
         }
@@ -2484,7 +2557,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         e.setRenderPipelineState(selectionPipeline); e.setDepthStencilState(selectionDepth); e.setCullMode(.none)
         var draws = objects.compactMap { o -> (GPUMesh,simd_float4x4)? in cache[o.mesh.id].map { ($0,o.transform.matrix) } }
         for support in supports {
-            if let mesh = cache[support.mesh.id] {
+            if let m = support.mesh, let mesh = cache[m.id] {
                 draws.append((mesh,support.placement.matrix))
             }
         }
@@ -2494,6 +2567,16 @@ final class Renderer: NSObject, MTKViewDelegate {
             e.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
             e.setVertexBuffer(mesh.vertices,offset:0,index:0)
             e.drawIndexedPrimitives(type:.triangle,indexCount:mesh.count,indexType:.uint32,indexBuffer:mesh.indices,indexBufferOffset:0)
+        }
+        e.setRenderPipelineState(instancedSelectionPipeline)
+        for support in supports {
+            guard let rods = rodCache[support.rodsID], rods.count > 0 else { continue }
+            var u = Uniforms(viewProjection:vp,model:support.placement.matrix,color:.zero,options:SIMD4(0,clipHeight == nil ? 0:1,clipHeight ?? 0,0))
+            e.setVertexBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+            e.setFragmentBytes(&u,length:MemoryLayout<Uniforms>.stride,index:1)
+            e.setVertexBuffer(unitFrustum.vertices,offset:0,index:0)
+            e.setVertexBuffer(rods.buffer,offset:0,index:4)
+            e.drawIndexedPrimitives(type:.triangle,indexCount:unitFrustum.count,indexType:.uint32,indexBuffer:unitFrustum.indices,indexBufferOffset:0,instanceCount:rods.count)
         }
         e.endEncoding()
         // Depth is sampled here, so do not attach it simultaneously for rendering.
@@ -3035,6 +3118,27 @@ final class Renderer: NSObject, MTKViewDelegate {
         float rim = smoothstep(0.62 - edge, 0.62 + edge, r);
         return float4(mix(u.color.rgb, u.accent.rgb, rim), alpha * u.color.a);
     }
+    struct Frustum { float4 low; float4 high; };
+    vertex Out vertexInstanced(uint id [[vertex_id]], uint inst [[instance_id]],
+                               const device float3 *unit [[buffer(0)]],
+                               constant Uniforms &u [[buffer(1)]],
+                               const device Frustum *rods [[buffer(4)]]) {
+        Frustum f = rods[inst];
+        float3 a = f.low.xyz, b = f.high.xyz;
+        float3 delta = b - a;
+        float len = length(delta);
+        float3 axis = len > 1e-6 ? delta / len : float3(0, 0, 1);
+        float3 ref = abs(axis.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0);
+        float3 side = normalize(cross(axis, ref));
+        float3 up = cross(axis, side);
+        float3 v = unit[id];
+        float r = mix(f.low.w, f.high.w, v.z);
+        float3 local = a + axis * (v.z * len) + (side * v.x + up * v.y) * r;
+        float4 world = u.model * float4(local, 1);
+        Out o; o.position = u.vp * world;
+        o.worldPosition = world.xyz;
+        o.plateXY = local.xy; o.worldZ = world.z; return o;
+    }
     vertex Out vertexMain(uint id [[vertex_id]], const device Vertex *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
         float4 world = u.model * float4(v[id].position,1);
         Out o; o.position = u.vp * world;
@@ -3353,6 +3457,8 @@ final class XRayGPU {
         var density: Float
         var surface: Float // brightness added by each surface, strongest edge-on
         var fill: Float    // share of the thickness (optical depth) through the solid
+        var rods: MTLBuffer? = nil
+        var instanceCount: Int = 0
     }
     struct U {
         var vp: simd_float4x4
@@ -3366,6 +3472,7 @@ final class XRayGPU {
     }
     private let device: MTLDevice
     private let boundary: MTLRenderPipelineState
+    private let boundaryInstanced: MTLRenderPipelineState
     private let integrate: MTLRenderPipelineState
     private let display: MTLRenderPipelineState
     private var lengthsMSAA: MTLTexture?
@@ -3390,6 +3497,7 @@ final class XRayGPU {
             return try device.makeRenderPipelineState(descriptor:d)
         }
         boundary = try pipeline("boundaryVertex","boundaryFragment",.rg32Float,true)
+        boundaryInstanced = try pipeline("boundaryVertexInstanced","boundaryFragment",.rg32Float,true)
         integrate = try pipeline("screenVertex","integrateFragment",.r32Float,true)
         display = try pipeline("screenVertex","displayFragment",format,false)
     }
@@ -3429,12 +3537,17 @@ final class XRayGPU {
             boundaryPass.colorAttachments[0].resolveTexture = lengths
             boundaryPass.colorAttachments[0].storeAction = .multisampleResolve
             guard let e = command.makeRenderCommandEncoder(descriptor:boundaryPass) else { throw ModelError.invalid("X-Ray boundary encoder unavailable.") }
-            e.setRenderPipelineState(boundary); e.setCullMode(.none); e.setFrontFacing(.counterClockwise)
+            e.setRenderPipelineState(draw.instanceCount > 0 ? boundaryInstanced : boundary); e.setCullMode(.none); e.setFrontFacing(.counterClockwise)
             e.setDepthClipMode(.clamp)
             e.setVertexBytes(&u,length:MemoryLayout<U>.stride,index:1)
             e.setFragmentBytes(&u,length:MemoryLayout<U>.stride,index:1)
             e.setVertexBuffer(draw.vertices,offset:0,index:0)
-            e.drawIndexedPrimitives(type:.triangle,indexCount:draw.count,indexType:.uint32,indexBuffer:draw.indices,indexBufferOffset:0)
+            if draw.instanceCount > 0, let rods = draw.rods {
+                e.setVertexBuffer(rods,offset:0,index:2)
+                e.drawIndexedPrimitives(type:.triangle,indexCount:draw.count,indexType:.uint32,indexBuffer:draw.indices,indexBufferOffset:0,instanceCount:draw.instanceCount)
+            } else {
+                e.drawIndexedPrimitives(type:.triangle,indexCount:draw.count,indexType:.uint32,indexBuffer:draw.indices,indexBufferOffset:0)
+            }
             e.endEncoding()
             guard let sum = command.makeRenderCommandEncoder(descriptor:target(opticalDepth,false)) else { throw ModelError.invalid("X-Ray integration encoder unavailable.") }
             sum.setRenderPipelineState(integrate); sum.setFragmentTexture(lengths,index:0)
@@ -3459,9 +3572,27 @@ final class XRayGPU {
     struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 amounts; float4 settings; float4 effects; float4 ink; };
     struct B { float4 position [[position]]; float3 world; };
     struct S { float4 position [[position]]; };
+    struct Frustum { float4 low; float4 high; };
     vertex B boundaryVertex(uint id [[vertex_id]],const device V *v [[buffer(0)]],constant U &u [[buffer(1)]]) {
         float4 world = u.model*float4(v[id].position,1);
         return {u.vp*world,world.xyz};
+    }
+    vertex B boundaryVertexInstanced(uint id [[vertex_id]],uint inst [[instance_id]],
+                                     const device float3 *unit [[buffer(0)]],constant U &u [[buffer(1)]],
+                                     const device Frustum *rods [[buffer(2)]]) {
+        Frustum f = rods[inst];
+        float3 a = f.low.xyz, b = f.high.xyz;
+        float3 delta = b - a;
+        float len = length(delta);
+        float3 axis = len > 1e-6 ? delta / len : float3(0, 0, 1);
+        float3 ref = abs(axis.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0);
+        float3 side = normalize(cross(axis, ref));
+        float3 up = cross(axis, side);
+        float3 v = unit[id];
+        float r = mix(f.low.w, f.high.w, v.z);
+        float3 local = a + axis * (v.z * len) + (side * v.x + up * v.y) * r;
+        float4 world = u.model * float4(local, 1);
+        return {u.vp * world, world.xyz};
     }
     vertex S screenVertex(uint id [[vertex_id]]) {
         float2 p = float2((id<<1)&2,id&2);

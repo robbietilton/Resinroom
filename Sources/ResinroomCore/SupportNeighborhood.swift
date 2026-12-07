@@ -22,6 +22,44 @@ struct SupportNeighborhood {
         return min(start,ordinary)+(ordinary-min(start,ordinary))*smooth
     }
 
+    /// Precomputes all unique 9-column solid interval queries needed for `points` in parallel across all cores,
+    /// keeping the exact same cache bounds and deterministic results as lazy population.
+    mutating func prefetch(points: [SIMD3<Double>]) {
+        guard !points.isEmpty else { return }
+        var needed = Set<SIMD2<Int>>()
+        needed.reserveCapacity(min(100_000, points.count))
+        for point in points {
+            let home = SIMD2(Int(((point.x - origin.x) / Self.pitch).rounded()), Int(((point.y - origin.y) / Self.pitch).rounded()))
+            for (offset, _) in Self.kernel {
+                let key = home &+ offset
+                if columns[key] == nil { needed.insert(key) }
+                if needed.count >= 100_000 { break }
+            }
+            if needed.count >= 100_000 { break }
+        }
+        guard !needed.isEmpty else { return }
+        let keys = needed.sorted { ($0.x, $0.y) < ($1.x, $1.y) }
+        let world = world, origin = origin, pitch = Self.pitch
+        let chunks = Parallel.ranges(count: keys.count, size: 128)
+        let computed = (try? Parallel.map(count: chunks.count) { c -> [[(Double, Double)]] in
+            chunks[c].map { i in
+                let key = keys[i]
+                return world.solidIntervals(x: origin.x + Double(key.x) * pitch, y: origin.y + Double(key.y) * pitch)
+            }
+        }) ?? []
+        var idx = 0
+        for chunk in computed {
+            for spans in chunk {
+                let key = keys[idx]; idx += 1
+                if columns.count < 100_000 && cachedIntervals + spans.count <= 200_000 {
+                    columns[key] = spans; cachedIntervals += spans.count
+                } else {
+                    return
+                }
+            }
+        }
+    }
+
     mutating func multiplier(at point: SIMD3<Double>) -> Double {
         let home = SIMD2(Int(((point.x-origin.x)/Self.pitch).rounded()),Int(((point.y-origin.y)/Self.pitch).rounded()))
         var occupied = 0.0, volume = 0.0

@@ -10,9 +10,10 @@ enum AdaptiveSupportValidation {
     /// nothing under it. A piece can only begin unsupported at one of those, so only the layers around them are looked at.
     /// Nil looks at every layer.
     static func inspect(objects:[SceneObject],plan:SLASupports.Plan,thickness:Double,pitch:Double,starts heights:[Double]?=nil,
+                        slicer existingSlicer: MeshSlicer? = nil,
                         isCancelled:@Sendable () -> Bool) throws -> [Issue] {
-        // Only the layers around `heights` are cut (each with the one below it), so the slicer keeps only what's near them.
-        let slicer=try MeshSlicer(objects:objects,sourceLift:0,keeping:heights.map { heights in { _ in
+        // Reuse the analysis slicer when available; otherwise keep only triangles near the checked start heights.
+        let slicer = try existingSlicer ?? MeshSlicer(objects:objects,sourceLift:0,keeping:heights.map { heights in { _ in
             heights.map { z in z-0.5-2*thickness-0.01...z+0.5+2*thickness+0.01 }
         } })
         let grid=try SupportAnalysisGrid(objects:objects,pitch:pitch,padding:plan.settings.padRadius+pitch)

@@ -161,7 +161,104 @@ public enum SLASupports {
         public init(low: SIMD3<Double>, high: SIMD3<Double>, radius: Double? = nil) { self.low = low; self.high = high; self.radius = radius }
     }
 
+    /// Compact 32-byte frustum instance for GPU-instanced viewport support rendering (matches Metal `struct Frustum`).
+    public struct Frustum: Sendable, Equatable {
+        public var low: SIMD4<Float>   // xyz = start in plate space, w = radius at low
+        public var high: SIMD4<Float>  // xyz = end in plate space, w = radius at high
+        public init(low: SIMD4<Float>, high: SIMD4<Float>) { self.low = low; self.high = high }
+    }
+
     public struct Plan: Sendable {
+        /// Every shaft section, leaning tip cone, branch and brace as compact frustum instances in plate space
+        /// (print z minus `lift`), matching `mesh()` and `discs(at:)` without CPU cylinder tessellation.
+        public func frustums() -> [Frustum] {
+            if usesComponentGeometry {
+                var result: [Frustum] = []
+                for plan in components {
+                    let dz = Float(plan.lift - lift)
+                    for var f in plan.frustums() {
+                        f.low.z += dz; f.high.z += dz
+                        result.append(f)
+                    }
+                }
+                return result
+            }
+            guard !pillars.isEmpty else { return [] }
+            let s = settings
+            var result: [Frustum] = []
+            result.reserveCapacity(shafts.count * 3 + pillars.count + braces.count + branches.count)
+            for p in shafts {
+                let sections = p.sections(settings: s)
+                let x = Float(p.x), y = Float(p.y)
+                for (a, b) in zip(sections, sections.dropFirst()) where b.z > a.z + 1e-8 {
+                    result.append(Frustum(
+                        low: SIMD4(x, y, Float(a.z - lift), Float(a.radius)),
+                        high: SIMD4(x, y, Float(b.z - lift), Float(b.radius))))
+                }
+            }
+            for p in pillars {
+                if let head = p.head {
+                    let r0 = Float(p.shaftRadius ?? s.pillarRadius), r1 = Float(p.headEndRadius(settings: s))
+                    result.append(Frustum(
+                        low: SIMD4(Float(head.knee.x), Float(head.knee.y), Float(head.knee.z - lift), r0),
+                        high: SIMD4(Float(head.tip.x), Float(head.tip.y), Float(head.tip.z - lift), r1)))
+                }
+            }
+            for b in braces + branches {
+                let r = Float(b.radius ?? s.braceRadius)
+                result.append(Frustum(
+                    low: SIMD4(Float(b.low.x), Float(b.low.y), Float(b.low.z - lift), r),
+                    high: SIMD4(Float(b.high.x), Float(b.high.y), Float(b.high.z - lift), r)))
+            }
+            return result
+        }
+        /// Just the support pad/raft mesh in plate space, paired with `frustums()` for GPU-instanced rendering.
+        public func raftMesh(sides: Int = 10) throws -> Mesh? {
+            if usesComponentGeometry {
+                var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
+                for plan in components {
+                    guard let raft = try plan.raftMesh(sides: sides) else { continue }
+                    let offset = UInt32(positions.count), z = Float(plan.lift - lift)
+                    positions += raft.positions.map { $0 + SIMD3(0, 0, z) }
+                    indices += raft.indices.map { $0 + offset }
+                }
+                return positions.isEmpty ? nil : try Mesh(positions: positions, indices: indices)
+            }
+            guard !pillars.isEmpty else { return nil }
+            let s = settings
+            let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x, $0.y) }
+            return try pad?.mesh(bottom: -lift) ?? SupportRaft.mesh(centers: centers, radius: s.padRadius, bottom: -lift, top: s.padThickness - lift, sides: sides)
+        }
+        /// Per-group GPU-instanced preview pieces (raft mesh + rod frustums + bounds), in this plan's lift.
+        public func partPreviews(sides: Int = 10) throws -> [(raft: Mesh?, rods: [Frustum], bounds: Bounds?, objectIDs: Set<UUID>)] {
+            func previewBounds(raft: Mesh?, rods: [Frustum]) -> Bounds? {
+                var pts: [SIMD3<Float>] = []
+                if let b = raft?.bounds { pts += [b.minimum, b.maximum] }
+                for r in rods {
+                    let a = SIMD3(r.low.x, r.low.y, r.low.z), b = SIMD3(r.high.x, r.high.y, r.high.z)
+                    let pad = max(r.low.w, r.high.w)
+                    pts.append(simd_min(a, b) - SIMD3(repeating: pad))
+                    pts.append(simd_max(a, b) + SIMD3(repeating: pad))
+                }
+                return pts.isEmpty ? nil : Bounds(points: pts)
+            }
+            guard usesComponentGeometry else {
+                guard !pillars.isEmpty else { return [] }
+                let raft = try raftMesh(sides: sides), rods = frustums()
+                return [(raft, rods, previewBounds(raft: raft, rods: rods), objectIDs)]
+            }
+            return try components.compactMap { plan in
+                guard !plan.pillars.isEmpty else { return nil }
+                let z = Float(plan.lift - lift)
+                let raft = try plan.raftMesh(sides: sides).map { m in
+                    try Mesh(positions: m.positions.map { $0 + SIMD3(0, 0, z) }, indices: m.indices)
+                }
+                let rods = plan.frustums().map { f -> Frustum in
+                    var copy = f; copy.low.z += z; copy.high.z += z; return copy
+                }
+                return (raft, rods, previewBounds(raft: raft, rods: rods), plan.objectIDs)
+            }
+        }
         /// Pillars, tips and pad as a triangle mesh for previews, in plate space (print z minus `lift`).
         /// One mesh per group of parts that share supports, each with the parts it holds, in this plan's lift.
         public func partMeshes(sides: Int = 10) throws -> [(mesh: Mesh, objectIDs: Set<UUID>)] {
@@ -469,13 +566,14 @@ public enum SLASupports {
 
     /// Plans supports for parts on the plate (part z is measured from the plate; parts may float).
     public static func plan(_ objects: [SceneObject], settings: Settings, thickness: Double,
+                            includeCups: Bool = true, validate: Bool = true,
                             isCancelled: @Sendable () -> Bool = { false }) throws -> Plan {
         guard settings.isValid,thickness.isFinite,thickness>0 else { throw ModelError.invalid("Invalid support settings or layer height.") }
         let groups = SupportPreviewCache.groups(objects,settings:settings)
         guard !groups.isEmpty else { throw ModelError.invalid("There is nothing on the plate to support.") }
         let plans = try groups.map { group in
             if isCancelled() { throw CancellationError() }
-            return try planGroup(group,settings:settings,thickness:thickness,isCancelled:isCancelled)
+            return try planGroup(group,settings:settings,thickness:thickness,includeCups:includeCups,validate:validate,isCancelled:isCancelled)
         }
         if plans.count == 1 {
             var result = plans[0]; result.components = plans; return result
@@ -488,8 +586,9 @@ public enum SLASupports {
         return result
     }
     private static func planGroup(_ objects: [SceneObject],settings: Settings,thickness: Double,
+                                  includeCups: Bool, validate: Bool,
                                   isCancelled: @Sendable () -> Bool) throws -> Plan {
-        try AdaptiveSupportPlanner.plan(objects,settings:settings,thickness:thickness,isCancelled:isCancelled)
+        try AdaptiveSupportPlanner.plan(objects,settings:settings,thickness:thickness,includeCups:includeCups,validate:validate,isCancelled:isCancelled)
     }
 }
 
@@ -520,7 +619,8 @@ extension SLASupports {
     /// Zig-zag braces between two pillars, from just above the pad up to below their tips and the bracing gap below the
     /// part, each clear of the part. None if they share less than `minimumHeight` of straight pillar.
     static func braces(between a: Pillar, _ b: Pillar, settings s: Settings, lift: Double, world: SupportGeometry,
-                       minimumHeight: Double, maximumCellHeight: Double? = nil, scaffoldPitch: Double? = nil) -> [Brace] {
+                       minimumHeight: Double, maximumCellHeight: Double? = nil, scaffoldPitch: Double? = nil,
+                       minimumAngle: Double = .pi / 6) -> [Brace] {
         let clearance = 1.0
         var braces: [Brace] = []
         let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
@@ -541,16 +641,15 @@ extension SLASupports {
             ? min(min(a.top, b.top) - s.tipLength - 1, underside + lift - s.braceGap)
             : max(a.top, b.top) - s.tipLength - 1
         guard high - low >= minimumHeight else { return [] }
-        // Classic keeps 45-degree braces. Lattice may independently cap their vertical span.
-        // A wide grid must not flatten a brace indefinitely to hit that target.
-        // Keep at least 30 degrees above horizontal; this is provisional calibration.
+        // Classic keeps 45-degree braces. Lattice may independently cap their vertical span,
+        // subject to `minimumAngle` above horizontal so wide cells never produce drooping rods.
         let rise: Double
         if let pitch = scaffoldPitch, pitch > 0 {
             // Shared storeys prevent close fallback shafts producing tiny, dense brace ladders.
             // Longer ties use whole storeys, so every endpoint stays on the same levels.
             rise = max(pitch, ceil((run - 1e-6) / pitch) * pitch)
         } else {
-            rise = max(0.1, min(run, max(run/sqrt(3), maximumCellHeight ?? run)))
+            rise = max(0.1, min(run, max(run * tan(minimumAngle), maximumCellHeight ?? run)))
         }
         var z = low, fromA = true
         while z + rise <= high {
@@ -565,28 +664,85 @@ extension SLASupports {
     }
 }
 
-/// World-space triangles of the plate with an XY bucket grid for downward ray casts.
+/// Cached local-space vertex welding per Mesh, so rotating/moving/scaling a single part never re-hashes its corners.
+final class MeshWeldCache: @unchecked Sendable {
+    let ids: [Int32]
+    let vertexCount: Int
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [UUID: MeshWeldCache] = [:]
+    static func `for`(_ mesh: Mesh) -> MeshWeldCache {
+        lock.lock(); if let cached = known[mesh.id] { lock.unlock(); return cached }; lock.unlock()
+        let built = MeshWeldCache(mesh)
+        lock.lock(); if known.count > 64 { known.removeAll() }; known[mesh.id] = built; lock.unlock()
+        return built
+    }
+    private init(_ mesh: Mesh) {
+        let cornerCount = mesh.indices.count
+        var ids = [Int32](repeating: 0, count: cornerCount)
+        var keys: [SIMD3<Int64>] = []
+        var mask = 1023
+        while mask < cornerCount / 3 { mask = mask * 2 + 1 }
+        var slots = [Int32](repeating: -1, count: mask + 1)
+        func slot(_ k: SIMD3<Int64>) -> Int {
+            var h = (UInt64(bitPattern: k.x) &* 0x9E37_79B9_7F4A_7C15) ^ (UInt64(bitPattern: k.y) &* 0xC2B2_AE3D_27D4_EB4F)
+            h ^= UInt64(bitPattern: k.z) &* 0x1656_67B1_9E37_79F9
+            return Int(truncatingIfNeeded: h ^ (h >> 31)) & mask
+        }
+        for corner in 0..<cornerCount {
+            let p = mesh.positions[Int(mesh.indices[corner])]
+            let key = SIMD3(Int64((Double(p.x) * 1e4).rounded()), Int64((Double(p.y) * 1e4).rounded()), Int64((Double(p.z) * 1e4).rounded()))
+            var i = slot(key)
+            while slots[i] >= 0 && keys[Int(slots[i])] != key { i = (i + 1) & mask }
+            if slots[i] < 0 {
+                slots[i] = Int32(keys.count); keys.append(key)
+                if keys.count * 2 > mask {
+                    mask = mask * 2 + 1
+                    slots = [Int32](repeating: -1, count: mask + 1)
+                    for (n, k) in keys.enumerated() {
+                        var j = slot(k)
+                        while slots[j] >= 0 { j = (j + 1) & mask }
+                        slots[j] = Int32(n)
+                    }
+                    ids[corner] = Int32(keys.count - 1)
+                    continue
+                }
+            }
+            ids[corner] = slots[i]
+        }
+        self.ids = ids; self.vertexCount = keys.count
+    }
+}
+
+/// World-space triangles of the plate with a density-sized CSR XY grid for vertical ray casts and surface lookups.
 struct SupportGeometry {
     let triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]
+    /// Precomputed sign of triangle normal.z (-1 downward, +1 upward, 0 vertical), avoiding cross products in hot loops.
+    private let normalSign: [Int8]
     /// Per triangle: whether it belongs to a hollowed part's inner shell (the cavity's surface).
     private let cavity: [Bool]
     private let hasCavity: Bool
-    private let cell = 2.0
-    /// A coarse grid, for the nearest-surface search (its candidates reach past a point's own cell).
-    private var buckets: [SIMD2<Int>: [Int]] = [:]
-    /// A grid sized to the triangles' density, for the straight up/down tests: on a dense mesh each cell holds a
-    /// handful of triangles instead of thousands. Cells list triangles in order, so results match the coarse grid.
+    /// Single-mesh weld reuse when the geometry is one unhollowed object with standard scale.
+    private let cachedWeld: MeshWeldCache?
+    /// A grid sized to the triangles' density, for straight up/down tests and surface normal lookups.
     private var fine = FineGrid()
     private struct FineGrid {
         var origin = SIMD2<Double>.zero, cell = 2.0, width = 0, height = 0
         var starts: [Int32] = [0], items: [Int32] = []
+        /// Conservative per-cell Z bounds so vertical queries skip non-overlapping columns in O(1).
+        var minZ: [Double] = [], maxZ: [Double] = []
+        func cellIndex(_ x: Double, _ y: Double) -> Int? {
+            let cx = Int(((x - origin.x) / cell).rounded(.down)), cy = Int(((y - origin.y) / cell).rounded(.down))
+            guard cx >= 0, cy >= 0, cx < width, cy < height else { return nil }
+            return cy * width + cx
+        }
         /// Where in `items` the triangles whose XY box covers the cell holding (x, y) are. A plain range, so a lookup
         /// copies nothing (a slice would retain the array on every call).
         func range(_ x: Double, _ y: Double) -> Range<Int> {
-            let cx = Int(((x - origin.x) / cell).rounded(.down)), cy = Int(((y - origin.y) / cell).rounded(.down))
-            guard cx >= 0, cy >= 0, cx < width, cy < height else { return 0..<0 }
-            let c = cy * width + cx
+            guard let c = cellIndex(x, y) else { return 0..<0 }
             return Int(starts[c])..<Int(starts[c + 1])
+        }
+        func range(cell c: Int) -> Range<Int> {
+            Int(starts[c])..<Int(starts[c + 1])
         }
     }
 
@@ -604,32 +760,57 @@ struct SupportGeometry {
     }
     init(_ objects: [SceneObject]) {
         var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = [], cavity: [Bool] = []
+        let totalTris = objects.reduce(0) { sum, o in sum + o.mesh.indices.count / 3 + (o.innerShell?.indices.count ?? 0) / 3 }
+        triangles.reserveCapacity(totalTris)
+        cavity.reserveCapacity(totalTris)
         for object in objects {
             let m = object.transform.matrix
             for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
                 cavity += Array(repeating: mesh.id == object.innerShell?.id, count: mesh.indices.count / 3)
-                let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
-                for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                    triangles.append((world[Int(mesh.indices[i])], world[Int(mesh.indices[i + 1])], world[Int(mesh.indices[i + 2])]))
+                let positions = mesh.positions
+                let world: [SIMD3<Double>]
+                if positions.count >= 8192 {
+                    let chunks = Parallel.ranges(count: positions.count, size: 4096)
+                    let mapped = (try? Parallel.map(count: chunks.count) { c in
+                        chunks[c].map { idx -> SIMD3<Double> in
+                            let w = m * SIMD4(positions[idx], 1)
+                            return SIMD3(Double(w.x), Double(w.y), Double(w.z))
+                        }
+                    }) ?? []
+                    world = mapped.flatMap { $0 }
+                } else {
+                    world = positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
+                }
+                let idx = mesh.indices
+                for i in stride(from: 0, to: idx.count, by: 3) {
+                    triangles.append((world[Int(idx[i])], world[Int(idx[i + 1])], world[Int(idx[i + 2])]))
                 }
             }
         }
-        self.triangles = triangles; self.cavity = cavity; hasCavity = cavity.contains(true)
+        var normalSign = [Int8](repeating: 0, count: triangles.count)
+        for i in triangles.indices {
+            let t = triangles[i]
+            let nz = (t.1.x - t.0.x) * (t.2.y - t.0.y) - (t.1.y - t.0.y) * (t.2.x - t.0.x)
+            normalSign[i] = nz < 0 ? -1 : (nz > 0 ? 1 : 0)
+        }
+        self.triangles = triangles; self.normalSign = normalSign; self.cavity = cavity; hasCavity = cavity.contains(true)
+        if objects.count == 1, objects[0].innerShell == nil, objects[0].transform.scale >= 0.05 {
+            cachedWeld = MeshWeldCache.for(objects[0].mesh)
+        } else {
+            cachedWeld = nil
+        }
         holes = objects.flatMap { $0.holeCylinders() }
         fine = Self.fineGrid(triangles)
-        for (i, t) in triangles.enumerated() {
-            let lo = simd_min(simd_min(t.0, t.1), t.2), hi = simd_max(simd_max(t.0, t.1), t.2)
-            for x in Int((lo.x / cell).rounded(.down))...Int((hi.x / cell).rounded(.down)) {
-                for y in Int((lo.y / cell).rounded(.down))...Int((hi.y / cell).rounded(.down)) { buckets[SIMD2(x, y), default: []].append(i) }
-            }
-        }
     }
 
     private static func fineGrid(_ triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]) -> FineGrid {
         var grid = FineGrid()
         guard let first = triangles.first else { return grid }
         var lo = SIMD2(first.0.x, first.0.y), hi = lo
-        for t in triangles { for p in [t.0, t.1, t.2] { lo = simd_min(lo, SIMD2(p.x, p.y)); hi = simd_max(hi, SIMD2(p.x, p.y)) } }
+        for t in triangles {
+            lo = simd_min(lo, SIMD2(min(t.0.x, t.1.x, t.2.x), min(t.0.y, t.1.y, t.2.y)))
+            hi = simd_max(hi, SIMD2(max(t.0.x, t.1.x, t.2.x), max(t.0.y, t.1.y, t.2.y)))
+        }
         // A margin so a point just outside every triangle (the height test's tolerance) still finds its cell.
         lo -= 0.01; hi += 0.01
         let extent = hi - lo
@@ -638,22 +819,39 @@ struct SupportGeometry {
         while (extent.x / cell + 1) * (extent.y / cell + 1) > 4_000_000 { cell *= 1.5 }
         grid.origin = lo; grid.cell = cell
         grid.width = Int(extent.x / cell) + 1; grid.height = Int(extent.y / cell) + 1
-        let width = grid.width, height = grid.height
-        func span(_ t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)) -> (ClosedRange<Int>, ClosedRange<Int>) {
-            let a = simd_min(simd_min(t.0, t.1), t.2), b = simd_max(simd_max(t.0, t.1), t.2)
-            let x0 = max(0, Int(((a.x - lo.x) / cell).rounded(.down))), x1 = min(width - 1, Int(((b.x - lo.x) / cell).rounded(.down)))
-            let y0 = max(0, Int(((a.y - lo.y) / cell).rounded(.down))), y1 = min(height - 1, Int(((b.y - lo.y) / cell).rounded(.down)))
-            return (x0...max(x0, x1), y0...max(y0, y1))
+        let width = grid.width, height = grid.height, totalCells = width * height
+        func span(_ t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)) -> (ClosedRange<Int>, ClosedRange<Int>, Double, Double) {
+            let minX = min(t.0.x, t.1.x, t.2.x), maxX = max(t.0.x, t.1.x, t.2.x)
+            let minY = min(t.0.y, t.1.y, t.2.y), maxY = max(t.0.y, t.1.y, t.2.y)
+            let x0 = max(0, Int(((minX - lo.x) / cell).rounded(.down))), x1 = min(width - 1, Int(((maxX - lo.x) / cell).rounded(.down)))
+            let y0 = max(0, Int(((minY - lo.y) / cell).rounded(.down))), y1 = min(height - 1, Int(((maxY - lo.y) / cell).rounded(.down)))
+            return (x0...max(x0, x1), y0...max(y0, y1), min(t.0.z, t.1.z, t.2.z), max(t.0.z, t.1.z, t.2.z))
         }
-        var counts = [Int32](repeating: 0, count: width * height + 1)
-        for t in triangles { let (xs, ys) = span(t); for y in ys { for x in xs { counts[y * width + x + 1] += 1 } } }
+        var counts = [Int32](repeating: 0, count: totalCells + 1)
+        var minZ = [Double](repeating: .infinity, count: totalCells)
+        var maxZ = [Double](repeating: -.infinity, count: totalCells)
+        for t in triangles {
+            let (xs, ys, z0, z1) = span(t)
+            for y in ys {
+                let row = y * width
+                for x in xs {
+                    let c = row + x
+                    counts[c + 1] += 1
+                    if z0 < minZ[c] { minZ[c] = z0 }
+                    if z1 > maxZ[c] { maxZ[c] = z1 }
+                }
+            }
+        }
         for i in 1..<counts.count { counts[i] += counts[i - 1] }
         var next = counts, items = [Int32](repeating: 0, count: Int(counts.last!))
         for (i, t) in triangles.enumerated() {
-            let (xs, ys) = span(t)
-            for y in ys { for x in xs { let c = y * width + x; items[Int(next[c])] = Int32(i); next[c] += 1 } }
+            let (xs, ys, _, _) = span(t)
+            for y in ys {
+                let row = y * width
+                for x in xs { let c = row + x; items[Int(next[c])] = Int32(i); next[c] += 1 }
+            }
         }
-        grid.starts = counts; grid.items = items
+        grid.starts = counts; grid.items = items; grid.minZ = minZ; grid.maxZ = maxZ
         return grid
     }
 
@@ -664,11 +862,12 @@ struct SupportGeometry {
         var best: (z: Double, facesDown: Bool)?
         let probes=radius>0 ? [(x,y),(x+radius,y),(x-radius,y),(x,y+radius),(x,y-radius)]:[(x,y)]
         for (k, (sx, sy)) in probes.enumerated() {
-            for j in fine.range(sx, sy) {
+            guard let c = fine.cellIndex(sx, sy), fine.minZ[c] < z else { continue }
+            for j in fine.range(cell: c) {
                 let i = Int(fine.items[j])
                 if ignoringCavities && cavity[i] { continue }
-                let t = triangles[i], down = simd_cross(t.1 - t.0, t.2 - t.0).z < 0
-                guard k == 0 || !down, let hz = Self.height(of: t, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
+                let down = normalSign[i] < 0
+                guard k == 0 || !down, let hz = Self.height(of: triangles[i], x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
                 best = (hz, down)
             }
         }
@@ -684,26 +883,38 @@ struct SupportGeometry {
 
     /// Lowest triangle surface strictly above `z` at (x, y), and whether it faces up (meaning the point is inside a part).
     func lowestSurface(aboveX x: Double, y: Double, z: Double) -> (z: Double, facesUp: Bool)? {
+        guard let c = fine.cellIndex(x, y), fine.maxZ[c] > z else { return nil }
         var best: (z: Double, facesUp: Bool)?
-        for j in fine.range(x, y) {
-            let t = triangles[Int(fine.items[j])]
-            guard let hz = Self.height(of: t, x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
-            best = (hz, simd_cross(t.1 - t.0, t.2 - t.0).z > 0)
+        for j in fine.range(cell: c) {
+            let i = Int(fine.items[j])
+            guard let hz = Self.height(of: triangles[i], x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
+            best = (hz, normalSign[i] > 0)
         }
         return best
     }
 
     /// True when a rod (print coordinates) keeps `margin` from the part: sampled along its length and around it,
     /// no sample is inside a part or has a part surface within `margin` above or below (part z = print z − lift).
+    /// Single-pass over `fine` per probe point (equivalent to testing inside-part + within `±margin` vertically).
     func isClear(_ b: SLASupports.Brace, radius margin: Double, lift: Double) -> Bool {
         let steps = max(Int((simd_distance(b.low, b.high) / 0.5).rounded(.up)), 1)
+        let offsets = [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)]
         for i in 0...steps {
             let p = b.low + (b.high - b.low) * (Double(i) / Double(steps))
-            for (dx, dy) in [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)] {
-                let x = p.x + dx, y = p.y + dy, z = p.z - lift
-                if let above = lowestSurface(aboveX: x, y: y, z: z), above.facesUp { return false } // Inside a part.
-                if let above = lowestSurface(aboveX: x, y: y, z: z - margin), above.z < z + margin { return false }
-                if let below = highestSurface(belowX: x, y: y, z: z + margin, radius: 0), below.z > z - margin { return false }
+            let z = p.z - lift, zLo = z - margin, zHi = z + margin
+            for (dx, dy) in offsets {
+                let x = p.x + dx, y = p.y + dy
+                guard let c = fine.cellIndex(x, y) else { continue }
+                // If every triangle in this column lies strictly below zLo, neither inside-part nor ±margin hit can occur.
+                if fine.maxZ[c] <= zLo { continue }
+                var aboveZ = Double.infinity, aboveUp = false
+                for j in fine.range(cell: c) {
+                    let idx = Int(fine.items[j])
+                    guard let hz = Self.height(of: triangles[idx], x: x, y: y) else { continue }
+                    if hz > zLo && hz < zHi { return false }
+                    if hz > z && hz < aboveZ { aboveZ = hz; aboveUp = normalSign[idx] > 0 }
+                }
+                if aboveUp { return false } // Inside a part.
             }
         }
         return true
@@ -713,11 +924,14 @@ struct SupportGeometry {
     /// Nonzero winding handles overlapping shells just like contains().
     func solidIntervals(x: Double, y: Double) -> [(Double, Double)] {
         let x = x+1.234e-7, y = y+2.345e-7
+        guard let c = fine.cellIndex(x, y) else { return [] }
+        let range = fine.range(cell: c)
+        guard !range.isEmpty else { return [] }
         var events: [(Double, Int)] = []
-        for j in fine.range(x, y) {
-            let t = triangles[Int(fine.items[j])]
-            if let z = Self.height(of: t, x: x, y: y) {
-                events.append((z, simd_cross(t.1-t.0,t.2-t.0).z < 0 ? 1 : -1))
+        for j in range {
+            let idx = Int(fine.items[j])
+            if let z = Self.height(of: triangles[idx], x: x, y: y) {
+                events.append((z, normalSign[idx] < 0 ? 1 : -1))
             }
         }
         events.sort { $0.0 < $1.0 }
@@ -736,11 +950,12 @@ struct SupportGeometry {
     /// A tiny XY perturbation avoids counting both triangles on a shared edge.
     func contains(_ point: SIMD3<Double>) -> Bool {
         let x=point.x+1.234e-7,y=point.y+2.345e-7
+        guard let c = fine.cellIndex(x, y), fine.minZ[c] < point.z - 1e-6 else { return false }
         var winding=0
-        for j in fine.range(x, y) {
-            let t=triangles[Int(fine.items[j])]
-            if let z=Self.height(of:t,x:x,y:y),z<point.z-1e-6 {
-                winding += simd_cross(t.1-t.0,t.2-t.0).z<0 ? 1:-1
+        for j in fine.range(cell: c) {
+            let idx = Int(fine.items[j])
+            if let z=Self.height(of:triangles[idx],x:x,y:y),z<point.z-1e-6 {
+                winding += normalSign[idx] < 0 ? 1 : -1
             }
         }
         return winding != 0
@@ -767,23 +982,34 @@ struct SupportGeometry {
         return true
     }
 
-    /// The outward direction of the surface closest to `point`.
+    /// The outward direction of the surface closest to `point`. Queries the CSR `fine` grid directly.
     func surfaceNormal(near point: SIMD3<Double>) -> SIMD3<Double>? {
+        guard fine.width > 0, fine.height > 0 else { return nil }
         var best = Double.infinity, normal: SIMD3<Double>?
-        // A point on a surface is inside that triangle's XY box, so only its own grid cell matters. The small
-        // margin covers a point sitting on a cell boundary.
-        var cells = Set<SIMD2<Int>>()
-        for dx in [-0.01,0.01] { for dy in [-0.01,0.01] {
-            cells.insert(SIMD2(Int(((point.x+dx)/cell).rounded(.down)),Int(((point.y+dy)/cell).rounded(.down))))
-        } }
-        for i in cells.flatMap({ buckets[$0] ?? [] }) {
-            let t = triangles[i]
-            let lo = simd_min(simd_min(t.0,t.1),t.2), hi = simd_max(simd_max(t.0,t.1),t.2)
-            guard simd_length(simd_max(simd_max(lo-point,point-hi),.zero)) < best else { continue }
-            let n = simd_cross(t.1-t.0,t.2-t.0), length = simd_length(n)
-            guard length > 1e-12 else { continue }
-            let distance = Self.distance(from: point,to: t)
-            if distance < best { best = distance; normal = n/length }
+        func checkCell(_ c: Int) {
+            for j in fine.range(cell: c) {
+                let t = triangles[Int(fine.items[j])]
+                let lo = simd_min(simd_min(t.0, t.1), t.2), hi = simd_max(simd_max(t.0, t.1), t.2)
+                guard simd_length(simd_max(simd_max(lo - point, point - hi), .zero)) < best else { continue }
+                let n = simd_cross(t.1 - t.0, t.2 - t.0), length = simd_length(n)
+                guard length > 1e-12 else { continue }
+                let distance = Self.distance(from: point, to: t)
+                if distance < best { best = distance; normal = n / length }
+            }
+        }
+        let x0 = max(0, min(fine.width - 1, Int(((point.x - 0.01 - fine.origin.x) / fine.cell).rounded(.down))))
+        let x1 = max(0, min(fine.width - 1, Int(((point.x + 0.01 - fine.origin.x) / fine.cell).rounded(.down))))
+        let y0 = max(0, min(fine.height - 1, Int(((point.y - 0.01 - fine.origin.y) / fine.cell).rounded(.down))))
+        let y1 = max(0, min(fine.height - 1, Int(((point.y + 0.01 - fine.origin.y) / fine.cell).rounded(.down))))
+        for cy in y0...y1 { for cx in x0...x1 { checkCell(cy * fine.width + cx) } }
+        if normal == nil {
+            // Fallback for off-surface queries slightly beyond a single fine cell.
+            let pad = max(1, Int((2.0 / fine.cell).rounded(.up)))
+            let bx0 = max(0, x0 - pad), bx1 = min(fine.width - 1, x1 + pad)
+            let by0 = max(0, y0 - pad), by1 = min(fine.height - 1, y1 + pad)
+            for cy in by0...by1 { for cx in bx0...bx1 where cy < y0 || cy > y1 || cx < x0 || cx > x1 {
+                checkCell(cy * fine.width + cx)
+            } }
         }
         return normal
     }
@@ -811,17 +1037,19 @@ struct SupportGeometry {
     }
 
     /// Every triangle corner numbered by position (to 0.1 µm), so corners that meet share a number: importers don't
-    /// share vertices between triangles. `ids` has three entries per triangle; `keys` holds each number's position.
-    /// Its own table, because a dictionary over tens of millions of corners spends seconds hashing.
+    /// share vertices between triangles. `ids` has three entries per triangle; `vertexCount` is the number of welded vertices.
+    /// Single-mesh parts reuse their local-space `MeshWeldCache` in O(1) across rotations/moves.
     struct WeldedCorners {
-        var ids: [Int32] = [], keys: [SIMD3<Int64>] = []
+        var ids: [Int32] = [], vertexCount: Int = 0
     }
     static func weldKey(_ p: SIMD3<Double>) -> SIMD3<Int64> {
         SIMD3(Int64((p.x * 1e4).rounded()), Int64((p.y * 1e4).rounded()), Int64((p.z * 1e4).rounded()))
     }
     func weldedCorners() -> WeldedCorners {
+        if let cachedWeld { return WeldedCorners(ids: cachedWeld.ids, vertexCount: cachedWeld.vertexCount) }
         var welded = WeldedCorners()
         welded.ids = [Int32](repeating: 0, count: triangles.count * 3)
+        var keys: [SIMD3<Int64>] = []
         var mask = 1023
         while mask < triangles.count { mask = mask * 2 + 1 }
         var slots = [Int32](repeating: -1, count: mask + 1)
@@ -834,23 +1062,24 @@ struct SupportGeometry {
             let t = triangles[corner / 3]
             let key = Self.weldKey(corner % 3 == 0 ? t.0 : corner % 3 == 1 ? t.1 : t.2)
             var i = slot(key)
-            while slots[i] >= 0 && welded.keys[Int(slots[i])] != key { i = (i + 1) & mask }
+            while slots[i] >= 0 && keys[Int(slots[i])] != key { i = (i + 1) & mask }
             if slots[i] < 0 {
-                slots[i] = Int32(welded.keys.count); welded.keys.append(key)
-                if welded.keys.count * 2 > mask {
+                slots[i] = Int32(keys.count); keys.append(key)
+                if keys.count * 2 > mask {
                     mask = mask * 2 + 1
                     slots = [Int32](repeating: -1, count: mask + 1)
-                    for (n, k) in welded.keys.enumerated() {
+                    for (n, k) in keys.enumerated() {
                         var j = slot(k)
                         while slots[j] >= 0 { j = (j + 1) & mask }
                         slots[j] = Int32(n)
                     }
-                    welded.ids[corner] = Int32(welded.keys.count - 1)
+                    welded.ids[corner] = Int32(keys.count - 1)
                     continue
                 }
             }
             welded.ids[corner] = slots[i]
         }
+        welded.vertexCount = keys.count
         return welded
     }
 
@@ -862,7 +1091,7 @@ struct SupportGeometry {
     /// Vertices with no lower neighbour, and edges joining two of them (matched by position, since importers
     /// don't share vertices between triangles). A vertex met more than once keeps the position it was last met at.
     func localMinima(_ welded: WeldedCorners) -> LocalMinima {
-        let ids = welded.ids, count = welded.keys.count
+        let ids = welded.ids, count = welded.vertexCount
         var point = [SIMD3<Double>](repeating: .zero, count: count), isMinimum = [Bool](repeating: true, count: count)
         for (n, t) in triangles.enumerated() {
             let a = Int(ids[3 * n]), b = Int(ids[3 * n + 1]), c = Int(ids[3 * n + 2])
@@ -870,13 +1099,13 @@ struct SupportGeometry {
             point[b] = t.1; isMinimum[b] = isMinimum[b] && t.0.z >= t.1.z - 1e-6 && t.2.z >= t.1.z - 1e-6
             point[c] = t.2; isMinimum[c] = isMinimum[c] && t.0.z >= t.2.z - 1e-6 && t.1.z >= t.2.z - 1e-6
         }
-        var edges: [SIMD3<Int64>: (SIMD3<Double>, SIMD3<Double>)] = [:]
+        var edges: [UInt64: (SIMD3<Double>, SIMD3<Double>)] = [:]
         for (n, t) in triangles.enumerated() {
             for (i, j, a, b) in [(0, 1, t.0, t.1), (1, 2, t.1, t.2), (2, 0, t.2, t.0)] {
                 let va = Int(ids[3 * n + i]), vb = Int(ids[3 * n + j])
                 guard isMinimum[va], isMinimum[vb] else { continue }
-                let (ka, kb) = (welded.keys[va], welded.keys[vb])
-                edges[(ka.x, ka.y, ka.z) < (kb.x, kb.y, kb.z) ? ka &+ kb &* 3 : kb &+ ka &* 3] = (a, b)
+                let lo = UInt64(min(va, vb)), hi = UInt64(max(va, vb))
+                edges[(lo << 32) | hi] = (a, b)
             }
         }
         // Sorted so the same plate always gets the same supports.

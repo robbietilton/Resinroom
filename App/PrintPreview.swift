@@ -110,11 +110,12 @@ final class PrintPreview: ObservableObject {
                 contentRect = Self.plateFraction(footprint)
                 estimatedSeconds = PrintEstimate.seconds(layers: result.count, material: material)
                 if let plan = result.supports {
-                    let pieces = try await Task.detached(priority: .utility) { try plan.partMeshes() }.value
+                    let pieces = try await Task.detached(priority: .utility) { try plan.partPreviews() }.value
                     guard generation == token else { return }
-                    sliceSupports = pieces.map { SupportPreviewCache.MeshInstance(mesh: $0.mesh, objectIDs: $0.objectIDs) }
+                    sliceSupports = pieces.map { SupportPreviewCache.MeshInstance(raft: $0.raft, rods: $0.rods, objectIDs: $0.objectIDs) }
                     // Pads and leaning supports can reach past the parts.
-                    if !pieces.isEmpty { contentRect = Self.plateFraction(footprint + pieces.map(\.mesh.bounds)) }
+                    let boxes = pieces.compactMap(\.bounds)
+                    if !boxes.isEmpty { contentRect = Self.plateFraction(footprint + boxes) }
                 }
                 checkLayers(plate: result, revision: token)
                 // A cut stays where it was across a re-slice; otherwise the whole plate shows.
