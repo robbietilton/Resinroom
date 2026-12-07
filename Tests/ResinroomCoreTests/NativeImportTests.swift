@@ -58,6 +58,14 @@ final class NativeImportTests: XCTestCase {
         XCTAssertGreaterThan(torus.triangleCount,100)
         XCTAssertTrue(torus.positions.allSatisfy { hypot($0.x,$0.y) >= 7.9 }, "The torus hole must remain open")
     }
+    /// Faces meet exactly, along their shared edges and at their corners, so a STEP part comes in sealed.
+    func testSTEPImportsAreSealed() throws {
+        for name in ["cube.step","plasticity-cube.step","cylinder.step","torus.step","assembly.step"] {
+            let mesh = try MeshImporter.load(url: fixture(name),unit: .millimeters)
+            let inspection = try MeshInspection.inspect(mesh)
+            XCTAssertFalse(inspection.hasEdgeIssues, "\(name): \(inspection)")
+        }
+    }
     func testSTEPAssemblyPlacements() throws {
         let mesh = try MeshImporter.load(url: fixture("assembly.step"),unit: .millimeters)
         XCTAssertGreaterThan(mesh.triangleCount,24)
