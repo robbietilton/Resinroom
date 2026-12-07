@@ -89,6 +89,8 @@ struct MetalViewport: NSViewRepresentable {
 
 @MainActor
 final class ViewportView: MTKView {
+    /// Act on a click even when the window isn't key yet (another app was in front), as a viewport should.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private var frameQueued = false
     // Dock-file delivery/native sheets can leave paused MTKView invalidation dormant.
     // Coalesce explicit draws outside the current event/SwiftUI update transaction.
@@ -1194,6 +1196,8 @@ fileprivate final class RelativeMouseDrag {
 /// Navigation controls belong to the viewport so Prepare and 3D Preview behave alike.
 @MainActor
 private final class CameraNavigationButton: NSButton {
+    /// Act on a click even when the window isn't key yet (another app was in front), as a viewport should.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     enum Action: CaseIterable { case zoom, pan, focus, projection, xray }
     var isProjection: Bool { navigationAction == .projection }
     private let navigationAction: Action
@@ -3157,6 +3161,8 @@ final class Renderer: NSObject, MTKViewDelegate {
 /// Small native overlay: all interaction is local to the camera, never a model transform.
 @MainActor
 final class OrientationCubeView: NSView {
+    /// Act on a click even when the window isn't key yet (another app was in front), as a viewport should.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     weak var viewport: ViewportView?
     /// The colour mode's tint for the faces: NERV's warm ramp or 405 nm's violet; nil keeps them grey.
     enum Tint { case warm, violet, clay }
