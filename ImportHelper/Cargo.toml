@@ -8,6 +8,7 @@ ufbx = "=0.11.5"
 truck-stepio = { git = "https://github.com/ricosjp/truck", rev = "1ca3214e537004d466addbd85d6375807147a426" }
 truck-meshalgo = { git = "https://github.com/ricosjp/truck", rev = "1ca3214e537004d466addbd85d6375807147a426", default-features = false, features = ["tessellation", "filters"] }
 truck-assembly = { git = "https://github.com/ricosjp/truck", rev = "1ca3214e537004d466addbd85d6375807147a426" }
+truck-topology = { git = "https://github.com/ricosjp/truck", rev = "1ca3214e537004d466addbd85d6375807147a426" }
 regex = "1"
 libc = "0.2"
 

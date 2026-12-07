@@ -1,7 +1,8 @@
 use std::{collections::HashMap, fs, io::{BufWriter, Write, Seek, SeekFrom}, path::Path};
 use truck_assembly::assy::*;
 use truck_meshalgo::prelude::*;
-use truck_stepio::r#in::{convert::*, *};
+use truck_topology::compress::CompressedShell;
+use truck_stepio::r#in::{convert::*, step_geometry::{Curve3D, Surface}, *};
 
 const MAX_TRIANGLES: usize = 5_000_000;
 /// How far a STEP surface's triangles may stray from the true curve, in millimetres. 5 µm is a fraction of a
@@ -120,6 +121,73 @@ fn step_scale(text: &str) -> Result<(f64,f64)> {
     if !angle.is_finite() || angle <= 0.0 || angles.iter().any(|a|(a-angle).abs()>angle*1.0e-9) { return Err("STEP with mixed angle units is not supported yet.".into()); }
     Ok((scale,angle))
 }
+/// Meshes a shell to within `tol` (model units) of its surfaces, as triangles facing outward.
+///
+/// The tessellator fills a face's interior only where the surface itself bends, so a face that's straight one way,
+/// such as a cylinder wall, gets interior points only along its top and bottom. Where the face's outline is notched
+/// (a hole wall cut by slots), the notches get none, and their triangles cut straight across the curve. Each edge
+/// inside a face that strays from the surface is split at the surface, until none does; edges on the face's outline
+/// are left alone, so the faces still meet.
+fn mesh_shell(shell: &CompressedShell<Point3, Curve3D, Surface>, tol: f64) -> Result<Vec<[Point3; 3]>> {
+    let tessellated = shell.robust_triangulation(tol);
+    let mut triangles = Vec::new();
+    for (face, meshed) in shell.faces.iter().zip(&tessellated.faces) {
+        let mesh = meshed.surface.as_ref().ok_or("STEP face tessellation failed.")?;
+        let (positions, faces) = refine(mesh, &face.surface, tol);
+        for t in faces {
+            let [a, b, c] = t.map(|i| positions[i]);
+            triangles.push(if meshed.orientation { [a, b, c] } else { [a, c, b] });
+        }
+    }
+    Ok(triangles)
+}
+fn refine(mesh: &PolygonMesh, surface: &Surface, tol: f64) -> (Vec<Point3>, Vec<[usize; 3]>) {
+    let mut positions = mesh.positions().to_vec();
+    let mut tris: Vec<[usize; 3]> = mesh.faces().triangle_iter().map(|t| [t[0].pos, t[1].pos, t[2].pos]).collect();
+    let mut uv = mesh.uv_coords().to_vec();
+    if uv.len() != positions.len() { return (positions, tris); }
+    let key = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
+    // How far the surface is from the straight line or flat triangle between these points.
+    let strays = |positions: &[Point3], uv: &[Vector2], points: &[usize]| {
+        let n = points.len() as f64;
+        let middle = points.iter().fold(Vector2::zero(), |s, &i| s + uv[i]) / n;
+        let chord = points.iter().fold(Vector3::zero(), |s, &i| s + positions[i].to_vec()) / n;
+        surface.subs(middle.x, middle.y).to_vec().distance(chord) > tol
+    };
+    for _ in 0..20 {
+        let mut uses = HashMap::<(usize, usize), Vec<usize>>::new();
+        for (i, t) in tris.iter().enumerate() { for k in 0..3 { uses.entry(key(t[k], t[(k + 1) % 3])).or_default().push(i); } }
+        let inside = |uses: &HashMap<(usize, usize), Vec<usize>>, e: &(usize, usize)| uses.get(e).is_some_and(|t| t.len() == 2);
+        let mut split: Vec<(usize, usize)> = uses.keys().filter(|e| inside(&uses, e) && strays(&positions, &uv, &[e.0, e.1])).copied().collect();
+        // A triangle can stray in its middle while its edges don't: split its longest inside edge.
+        for t in &tris {
+            if !strays(&positions, &uv, t) { continue; }
+            let edges = [key(t[0], t[1]), key(t[1], t[2]), key(t[2], t[0])];
+            if let Some(e) = edges.iter().filter(|e| inside(&uses, e))
+                .max_by(|a, b| positions[a.0].distance2(positions[a.1]).total_cmp(&positions[b.0].distance2(positions[b.1]))) { split.push(*e); }
+        }
+        split.sort(); split.dedup();
+        if split.is_empty() || tris.len() + 2 * split.len() > MAX_TRIANGLES { break; }
+        for (a, b) in split {
+            let Some(owners) = uses.remove(&(a, b)) else { continue };
+            let middle = (uv[a] + uv[b]) / 2.0;
+            let m = positions.len();
+            positions.push(surface.subs(middle.x, middle.y)); uv.push(middle);
+            for ti in owners {
+                let t = tris[ti];
+                let k = (0..3).find(|&k| key(t[k], t[(k + 1) % 3]) == (a, b)).expect("split edge belongs to its triangle");
+                let (x, y, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                tris[ti] = [x, m, c];
+                let new = tris.len(); tris.push([m, y, c]);
+                if let Some(o) = uses.get_mut(&key(y, c)) { for i in o.iter_mut() { if *i == ti { *i = new; } } }
+                uses.entry(key(x, m)).or_default().push(ti);
+                uses.entry(key(m, y)).or_default().push(new);
+                uses.entry(key(m, c)).or_default().extend([ti, new]);
+            }
+        }
+    }
+    (positions, tris)
+}
 fn step(input: &str, output: &mut Output) -> Result<()> {
     let text = fs::read_to_string(input).map_err(|e|e.to_string())?;
     let (scale,angle) = step_scale(&text)?;
@@ -145,9 +213,10 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
         for shape in &node.shape {
             let shells = match shape { ProductShape::Solid(s)=>&s.boundaries, ProductShape::Shells(s)=>s, ProductShape::Matrix(_)=>continue };
             for shell in shells {
-                let tessellated = shell.robust_triangulation(STEP_TOLERANCE_MM/scale);
-                if tessellated.faces.iter().any(|f|f.surface.is_none()) { return NodeEntity { shape: Err("STEP face tessellation failed.".to_string()),attrs: () }; }
-                meshes.push(tessellated.to_polygon());
+                match mesh_shell(shell, STEP_TOLERANCE_MM/scale) {
+                    Ok(triangles) => meshes.push(triangles),
+                    Err(e) => return NodeEntity { shape: Err(e),attrs: () },
+                }
             }
         }
         NodeEntity { shape: Ok(meshes),attrs: () }
@@ -159,10 +228,10 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
             let node = path.terminal_node();
             let meshes = node.shape().as_ref().map_err(|e|e.clone())?;
             for mesh in meshes {
-                for face in mesh.faces().triangle_iter() {
+                for face in mesh {
                     let mut points = [[0.0;3];3];
                     for (i, vertex) in face.iter().enumerate() {
-                        let p = matrix.transform_point(mesh.positions()[vertex.pos]);
+                        let p = matrix.transform_point(*vertex);
                         points[i] = [p.x*scale,p.y*scale,p.z*scale];
                     }
                     if matrix.determinant() < 0.0 { points.swap(1,2); }
@@ -176,13 +245,9 @@ fn step(input: &str, output: &mut Output) -> Result<()> {
     if output.triangles == before {
         for source in table.shell.values() {
             let shell = table.to_compressed_shell(source).map_err(|e|format!("STEP shell: {e:?}"))?;
-            let tessellated = shell.robust_triangulation(STEP_TOLERANCE_MM/scale);
-            if tessellated.faces.iter().any(|f|f.surface.is_none()) { return Err("STEP face tessellation failed.".into()); }
-            let mesh = tessellated.to_polygon();
-            for face in mesh.faces().triangle_iter() {
+            for face in mesh_shell(&shell, STEP_TOLERANCE_MM/scale)? {
                 let mut points = [[0.0;3];3];
-                for (i, vertex) in face.iter().enumerate() {
-                    let p = mesh.positions()[vertex.pos];
+                for (i, p) in face.iter().enumerate() {
                     points[i] = [p.x*scale,p.y*scale,p.z*scale];
                 }
                 output.triangle(points)?;
