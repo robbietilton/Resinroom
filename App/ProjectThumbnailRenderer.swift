@@ -11,7 +11,7 @@ enum ProjectThumbnailRenderer {
     private struct Uniforms { var vp: simd_float4x4; var model: simd_float4x4; var color: SIMD4<Float>; var plate: SIMD4<Float> }
     /// Square for project thumbnails; the printer popover's Plate view asks for 16:9 to fill its box.
     static func render(objects: [SceneObject], supports: [SupportPreviewCache.MeshInstance], lift: Float,
-                       width: Int = 256, height: Int = 256, maximumBytes: Int? = ProjectThumbnail.maximumBytes,
+                       width: Int = 512, height: Int = 512, maximumBytes: Int? = ProjectThumbnail.maximumBytes,
                        focused: Bool = false, plate: Bool = true) throws -> Data? {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         let library = try device.makeLibrary(source: shader, options: nil)

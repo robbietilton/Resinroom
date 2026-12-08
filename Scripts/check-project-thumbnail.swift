@@ -19,7 +19,7 @@ let without = try Project(objects:[a]).data()
 let file = directory.appendingPathComponent("Thumbnail-test.resin")
 try with.write(to:file)
 let decoded = try SavedPreview.image(at:file)!
-precondition(decoded.width == 256 && decoded.height == 256)
+precondition(decoded.width == 512 && decoded.height == 512)
 precondition(image.count <= ProjectThumbnail.maximumBytes)
 let extracted = try ProjectThumbnail.read(from:file)
 precondition(extracted == image)
@@ -36,7 +36,7 @@ let bakedImage = try ProjectThumbnailRenderer.render(objects:[a],supports:[.init
 precondition(instanceImage == bakedImage,"Saved preview must apply support placement without rebuilding vertices")
 let saved = try Project.read(with)
 precondition(saved.objects[0].transform == a.transform)
-print("PASS: offscreen flat-shaded 256px bed/model render, hidden-object exclusion, PNG decode and project round trip. PNG \(image.count) bytes; added to project: \(with.count-without.count) bytes; render/check \(String(format: "%.2f",Date().timeIntervalSince(start)))s.")
+print("PASS: offscreen flat-shaded 512px bed/model render, hidden-object exclusion, PNG decode and project round trip. PNG \(image.count) bytes; added to project: \(with.count-without.count) bytes; render/check \(String(format: "%.2f",Date().timeIntervalSince(start)))s.")
 """#
 let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-thumbnail-\(UUID())",isDirectory:true)
 try FileManager.default.createDirectory(at:temporary,withIntermediateDirectories:true)

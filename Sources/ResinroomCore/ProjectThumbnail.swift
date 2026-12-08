@@ -2,7 +2,7 @@ import Foundation
 
 /// Shared with the lightweight Finder extensions; never loads or decodes model geometry.
 public enum ProjectThumbnail {
-    public static let maximumBytes = 96 * 1024
+    public static let maximumBytes = 256 * 1024
     public static let maximumPrefixBytes = maximumBytes * 4 / 3 + 64
     public static func read(from url: URL) throws -> Data? {
         let file = try FileHandle(forReadingFrom: url)

@@ -14,7 +14,7 @@ enum SavedPreview {
               let properties = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, width <= 256, height <= 256 else { return nil }
+              width > 0, height > 0, width <= 512, height <= 512 else { return nil }
         return CGImageSourceCreateImageAtIndex(source,0,nil)
     }
 }
