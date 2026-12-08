@@ -22,18 +22,19 @@ enum SupportBranches {
     /// Finer grids are for tips this close to the base (mm); higher up a tip the coarse grid can't take leans onto a
     /// neighbouring pillar, or keeps its own, rather than crowd the frame with extra pillars.
     static let lowZone = 15.0
-    /// Braces between tree pillars are this much of the pillar thickness, so the frame reads as one solid structure.
-    static let braceScale = 0.75
+    /// Braces between tree pillars are this much of the pillar thickness, light enough to crush cleanly by hand.
+    static let braceScale = 0.55
     /// Branches and twigs lean at most this far from vertical.
     static let branchLean = 45.0 * .pi / 180
     /// A tip needs this much height above the pad (mm) to fork; lower ones keep their own pillar.
     static let minimumHeight = 6.0
-    /// Shared shafts use one conservative diameter, including tips attached later by lean().
-    /// Keep the previous full-tree size rather than thinning loaded trunks for appearance.
-    static let fullTreeScale = 1.75
 
-    static func trunkRadius(settings s: SLASupports.Settings) -> Double {
-        s.pillarRadius * fullTreeScale
+    /// Scales trunk diameter to the number of tips it carries so 1–2 tip sub-grid trunks stay slim while heavily
+    /// loaded coarse trunks stay stiff without wasting resin.
+    static func trunkRadius(for tipCount: Int, settings s: SLASupports.Settings) -> Double {
+        if tipCount <= 2 { return s.pillarRadius }
+        if tipCount <= 4 { return s.pillarRadius * 1.25 }
+        return s.pillarRadius * 1.5
     }
 
     /// Tree pillars stand on even square grids anchored to the parts, never anywhere else, so the bracing between them
@@ -96,6 +97,13 @@ enum SupportBranches {
                     let t = trees.indices.first { abs(trees[$0].trunk.x - rods[0].low.x) < 1e-9 && abs(trees[$0].trunk.y - rods[0].low.y) < 1e-9 }!
                     trees[t].members.append(i); trees[t].tips[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s)
                     trees[t].branches += rods; leanedOn.insert(i)
+                    let grown = trunkRadius(for: trees[t].tips.count, settings: s)
+                    if grown > (trees[t].trunk.shaftRadius ?? s.pillarRadius) + 1e-6 {
+                        var trial = trees[t].trunk; trial.shaftRadius = grown; trial.tipRadius = grown
+                        if world.isClear(trial, settings: s, lift: lift, lowerContact: s.padThickness - lift, upperContact: trial.top - lift + s.tipLength) {
+                            trees[t].trunk = trial
+                        }
+                    }
                 }
                 left.removeAll { leanedOn.contains($0) }
             }
@@ -200,10 +208,25 @@ enum SupportBranches {
                 }
             }
         }
+        var trunkCounts = kept.map { $0.tips.count }
         for i in left {
             guard let rods = routes[i] else { continue }
             result[i] = joined(pillars[i], at: foot(pillars[i], settings: s), settings: s)
             branches += rods
+            if let t = trunks.indices.first(where: { abs(trunks[$0].x - rods[0].low.x) < 1e-9 && abs(trunks[$0].y - rods[0].low.y) < 1e-9 }) {
+                trunkCounts[t] += 1
+            }
+        }
+        let standingFinal = result.filter { !$0.joined && !$0.onPart }
+        for t in trunks.indices {
+            let grown = trunkRadius(for: trunkCounts[t], settings: s)
+            guard grown > (trunks[t].shaftRadius ?? s.pillarRadius) + 1e-6 else { continue }
+            var trial = trunks[t]; trial.shaftRadius = grown; trial.tipRadius = grown
+            guard world.isClear(trial, settings: s, lift: lift, lowerContact: s.padThickness - lift, upperContact: trial.top - lift + s.tipLength),
+                  !standingFinal.contains(where: { hypot($0.x - trial.x, $0.y - trial.y) < grown + ($0.shaftRadius ?? s.pillarRadius) + 0.3 }),
+                  !trunks.indices.contains(where: { $0 != t && hypot(trunks[$0].x - trial.x, trunks[$0].y - trial.y) < grown + (trunks[$0].shaftRadius ?? s.pillarRadius) + 0.3 }),
+                  !branches.contains(where: { (abs($0.low.x - trial.x) > 1e-6 || abs($0.low.y - trial.y) > 1e-6) && rodMeetsShaft($0, trial, settings: s) }) else { continue }
+            trunks[t] = trial
         }
         return (result, trunks, branches)
     }
@@ -298,7 +321,7 @@ enum SupportBranches {
         for _ in 0..<3 {
             guard members.count >= max(1, minimum) else { return nil }
             let feet = Dictionary(uniqueKeysWithValues: members.map { ($0, foot(pillars[$0], settings: s)) })
-            let radius = trunkRadius(settings: s), branchRadius = s.pillarRadius
+            let radius = trunkRadius(for: members.count, settings: s), branchRadius = s.pillarRadius
             let axis = spot
             // Tips grouped by the direction they lie in from the pillar, a branch for each few.
             func direction(_ i: Int) -> Double { atan2(feet[i]!.y - axis.y, feet[i]!.x - axis.x) }
@@ -417,7 +440,7 @@ enum SupportBranches {
             }
             guard chosen.count == 2 else { continue }
             let level = plan.braces[chosen[0].0].high.z
-            plan.trunks[i].bottom = level-radius*0.5
+            plan.trunks[i].bottom = level
             suspended.insert(i)
             for (braceIndex,host) in chosen {
                 groundedHosts.insert(host); carriers.insert(braceIndex)
@@ -428,7 +451,7 @@ enum SupportBranches {
         plan.braces = plan.braces.enumerated().filter { index,b in
             !carriers.contains(index) && !suspended.contains { i in
                 let p = plan.trunks[i]
-                return (on(p,b.low) && b.low.z < p.bottom) || (on(p,b.high) && b.high.z < p.bottom)
+                return (on(p,b.low) && b.low.z < p.bottom-1e-6) || (on(p,b.high) && b.high.z < p.bottom-1e-6)
             }
         }.map { $0.element }
         return suspended.count
@@ -496,10 +519,12 @@ enum SupportBranches {
         let ordered = crossed.sorted { ($0.x, $0.y) < ($1.x, $1.y) } + single.subtracting(crossed).sorted { ($0.x, $0.y) < ($1.x, $1.y) }
         let crossedCount = crossed.count
         let found = (try? Parallel.map(count: ordered.count) { k -> [SLASupports.Brace] in
-            let a = standing[ordered[k].x], b = standing[ordered[k].y]
-            let zig = SLASupports.braces(between: a, b, settings: braceSettings, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: gridPitch)
+            var a = standing[ordered[k].x], b = standing[ordered[k].y]
+            let pitch = (!a.isTrunk || !b.isTrunk) ? gridPitch / 2 : gridPitch
+            if k >= crossedCount && a.top < b.top { swap(&a, &b) }
+            let zig = SLASupports.braces(between: a, b, settings: braceSettings, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: pitch)
             guard k < crossedCount else { return zig }
-            return zig + SLASupports.braces(between: b, a, settings: braceSettings, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: gridPitch)
+            return zig + SLASupports.braces(between: b, a, settings: braceSettings, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: pitch)
         }) ?? []
         return reinforced(found.flatMap { $0 }, standing, settings: braceSettings, lift: lift, world: world).map { b in
             var b = b; b.radius = braceSettings.braceRadius; return b
@@ -533,7 +558,9 @@ enum SupportBranches {
                     && result.contains { on(q, $0.low) || on(q, $0.high) } && { let g = span(q, result); return g.high - g.low <= longestFreeSpan }()
             }.sorted { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) }
             guard let q = partners.first else { continue }
-            let ties = SLASupports.braces(between: p, q, settings: s, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: gridPitch)
+            let pitch = (!p.isTrunk || !q.isTrunk) ? gridPitch / 2 : gridPitch
+            let (first, second) = p.top >= q.top ? (p, q) : (q, p)
+            let ties = SLASupports.braces(between: first, second, settings: s, lift: lift, world: world, minimumHeight: 4, scaffoldPitch: pitch)
                 .filter { $0.high.z > gap.low && $0.low.z < gap.high && !result.contains($0) }
             result += ties
         }

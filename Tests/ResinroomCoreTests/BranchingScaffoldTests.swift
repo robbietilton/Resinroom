@@ -85,7 +85,7 @@ final class BranchingScaffoldTests: XCTestCase {
         XCTAssertEqual(SupportBranches.supportCrowns(&oneCarrier,world:SupportGeometry([])),0)
         XCTAssertEqual(oneCarrier.trunks,plan.trunks)
         XCTAssertEqual(SupportBranches.supportCrowns(&plan,world:SupportGeometry([])),1)
-        XCTAssertEqual(plan.trunks[2].bottom,20.475,accuracy:1e-6)
+        XCTAssertEqual(plan.trunks[2].bottom,21.0,accuracy:1e-6)
         XCTAssertNil(plan.trunks[2].radius(at:5,settings:settings))
         XCTAssertEqual(plan.trunks[0].bottom,settings.padThickness)
         XCTAssertEqual(plan.trunks[1].bottom,settings.padThickness)
@@ -114,12 +114,30 @@ final class BranchingScaffoldTests: XCTestCase {
             XCTAssertTrue(plan.branches.contains { simd_distance($0.high,foot) < 1e-6 && simd_distance($0.low,foot-SIMD3(0,0,4)) < 1e-6 }, "High starts retain a straight terminal stem")
         }
         let first = try XCTUnwrap(plan.trunks.first)
+        let allowedRadii = [1.0, 1.25, 1.5].map { plan.settings.pillarRadius * $0 }
         for trunk in plan.trunks {
-            XCTAssertEqual(trunk.shaftRadius, first.shaftRadius)
+            let r = try XCTUnwrap(trunk.shaftRadius)
+            XCTAssertTrue(allowedRadii.contains { abs($0 - r) < 1e-6 }, "Trunk radius \(r) should match load-scaled tiers")
             for delta in [trunk.x-first.x, trunk.y-first.y] {
                 XCTAssertEqual((delta/SupportBranches.gridLevels.last!).rounded()*SupportBranches.gridLevels.last!, delta, accuracy: 1e-6, "Cleanup added an off-grid trunk")
             }
         }
+    }
+
+    func testBranchedLoadScaledTrunksAndHalfStoreyStandaloneTies() {
+        let settings = SLASupports.Settings(preset: .light)
+        XCTAssertEqual(SupportBranches.trunkRadius(for: 1, settings: settings), settings.pillarRadius, accuracy: 1e-6)
+        XCTAssertEqual(SupportBranches.trunkRadius(for: 2, settings: settings), settings.pillarRadius, accuracy: 1e-6)
+        XCTAssertEqual(SupportBranches.trunkRadius(for: 3, settings: settings), settings.pillarRadius * 1.25, accuracy: 1e-6)
+        XCTAssertEqual(SupportBranches.trunkRadius(for: 5, settings: settings), settings.pillarRadius * 1.5, accuracy: 1e-6)
+        // A 13 mm standalone anchor near a tall trunk cannot fit a 10 mm storey, so it receives a 5 mm half-storey tie.
+        var trunk = SLASupports.Pillar(x: 0, y: 0, top: 35, bottom: settings.padThickness, onPart: false)
+        trunk.isTrunk = true; trunk.shaftRadius = SupportBranches.trunkRadius(for: 5, settings: settings)
+        let standalone = SLASupports.Pillar(x: 4, y: 0, top: 14, bottom: settings.padThickness, onPart: false)
+        let braces = SupportBranches.braces([trunk, standalone], settings: settings, lift: 5.5, world: SupportGeometry([]))
+        XCTAssertFalse(braces.isEmpty, "13 mm standalone pillar should be braced into adjacent trunk via 5 mm half-storey")
+        XCTAssertTrue(braces.allSatisfy { abs(($0.high.z - $0.low.z) - 5.0) < 1e-6 })
+        XCTAssertEqual(braces[0].radius ?? 0, max(settings.braceRadius, settings.pillarRadius * SupportBranches.braceScale), accuracy: 1e-6)
     }
 
     func testReferenceCaseBenchmark() throws {

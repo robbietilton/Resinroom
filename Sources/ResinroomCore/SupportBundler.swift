@@ -17,8 +17,8 @@ enum SupportBundler {
 
     static func bundle(_ pillars: [SLASupports.Pillar], keepAlone pinned: [SIMD3<Double>], objects: [SceneObject],
                        settings s: SLASupports.Settings, world: SupportGeometry)
-    -> (pillars: [SLASupports.Pillar], trunks: [SLASupports.Pillar]) {
-        guard pillars.count >= 2 else { return (pillars,[]) }
+    -> (pillars: [SLASupports.Pillar], trunks: [SLASupports.Pillar], branches: [SLASupports.Brace]) {
+        guard pillars.count >= 2 else { return (pillars,[],[]) }
         let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
         // Anchored to the parts, not the plate, so moving them doesn't change the result.
         let bounds = Bounds(points: objects.flatMap { [$0.worldBounds.minimum,$0.worldBounds.maximum] })
@@ -36,25 +36,54 @@ enum SupportBundler {
             }
             return best
         }
-        struct Member { var index: Int, junction: SIMD3<Double>, reach: Double }
+        // Keep the planner's crisp 2 mm normal-aligned tip cone and run a full-diameter branch rod down to the hex
+        // trunk at ≤ 45°, falling back to a single direct leaning cone only when height or clearance prevents it.
+        func route(_ p: SLASupports.Pillar, to axis: SIMD2<Double>) -> (tip: SLASupports.Pillar, rods: [SLASupports.Brace], trunkTop: Double)? {
+            let f = SupportBranches.foot(p, settings: s)
+            let run = hypot(axis.x - f.x, axis.y - f.y)
+            let stem = p.shaftRadius ?? s.pillarRadius
+            let joinZ = f.z - max(run / tan(lean), run < 0.05 ? 0 : 0.8)
+            if joinZ > s.padThickness + minimumHeight / 2 {
+                var rods: [SLASupports.Brace] = []
+                var clear = true
+                if let stub = SupportBranches.stubRod(p, settings: s) {
+                    let l = simd_distance(stub.low, stub.high)
+                    var checked = stub
+                    if l > 1e-6 { checked.high -= (stub.high - stub.low) / l * min(0.6, l / 2) }
+                    if world.isClear(checked, radius: stem + 0.3, lift: lift) { rods.append(stub) }
+                    else { clear = false }
+                }
+                if clear && (run >= 0.05 || f.z - joinZ > 1e-6) {
+                    let rod = SLASupports.Brace(low: SIMD3(axis.x, axis.y, joinZ), high: f, radius: stem)
+                    let l = simd_distance(rod.low, rod.high)
+                    var checked = rod
+                    if p.head == nil, l > 1e-6 { checked.high -= (rod.high - rod.low) / l * min(0.6, l / 2) }
+                    if world.isClear(checked, radius: stem + 0.3, lift: lift) { rods.append(rod) }
+                    else { clear = false }
+                }
+                if clear {
+                    var joinedTip = SupportBranches.joined(p, at: f, settings: s)
+                    if rods.isEmpty { joinedTip.x = axis.x; joinedTip.y = axis.y }
+                    return (joinedTip, rods, joinZ)
+                }
+            }
+            if let direct = branch(p, to: axis, settings: s, world: world), direct.top > s.padThickness + minimumHeight / 2 {
+                return (direct, [], direct.top)
+            }
+            return nil
+        }
+        struct Member { var index: Int, tip: SLASupports.Pillar, rods: [SLASupports.Brace], trunkTop: Double, reach: Double }
         var cells: [SIMD2<Int>: [Member]] = [:]
         for (i,p) in pillars.enumerated() where !p.onPart && !p.ownPillar && (p.role == .overhang || p.role == .stabilization) {
             let contact = p.contactPoint, surface = contact-down
             guard contact.z-s.padThickness >= minimumHeight,
-                  !pinned.contains(where: { simd_distance($0,surface) < 0.01 }),
-                  let normal = world.surfaceNormal(near: surface) else { continue }
+                  !pinned.contains(where: { simd_distance($0,surface) < 0.01 }) else { continue }
             let key = cell(SIMD2(contact.x,contact.y)), axis = center(key.x,key.y)
             let reach = simd_distance(axis,SIMD2(contact.x,contact.y))
-            let stem = p.shaftRadius ?? s.pillarRadius, tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3)
-            // Lean at the limit, unless the trunk is so close that a shorter drop keeps the tip's full length.
-            let drop = max(reach/tan(lean),sqrt(max(0,length*length-reach*reach)))
-            let knee = SIMD3(axis.x,axis.y,surface.z-drop)
-            let out = simd_normalize(knee-surface)
-            guard simd_dot(out,normal) >= cos(maximumOffSquare),knee.z+lift > s.padThickness+minimumHeight/2,
-                  AdaptiveSupportPlanner.tipIsClear(from: surface,out: out,length: simd_distance(knee,surface),tip: tip,stem: stem,world: world) else { continue }
-            cells[key,default: []].append(Member(index: i,junction: knee+down,reach: reach))
+            guard let routed = route(p, to: axis) else { continue }
+            cells[key,default: []].append(Member(index: i,tip: routed.tip,rods: routed.rods,trunkTop: routed.trunkTop,reach: reach))
         }
-        var result = pillars, trunks: [SLASupports.Pillar] = []
+        var result = pillars, trunks: [SLASupports.Pillar] = [], branches: [SLASupports.Brace] = []
         // Where every pillar stands, so a shared one is never put where it would overlap a pillar that isn't joining it.
         let room = 4*s.pillarRadius
         var standing: [SIMD2<Int>: [Int]] = [:]
@@ -64,7 +93,7 @@ enum SupportBundler {
             guard members.count >= 2 else { continue }
             let axis = center(key.x,key.y), stem = members.map { pillars[$0.index].shaftRadius ?? s.pillarRadius }.max() ?? s.pillarRadius
             let radius = stem
-            let high = members.map(\.junction.z).max()!+radius*0.5
+            let high = members.map(\.trunkTop).max()!+radius*0.5
             let joining = Set(members.map(\.index)), home = SIMD2(Int(floor(axis.x/room)),Int(floor(axis.y/room)))
             var crowded = false
             for dx in -1...1 { for dy in -1...1 { for i in standing[home &+ SIMD2(dx,dy)] ?? [] where !joining.contains(i) {
@@ -79,15 +108,11 @@ enum SupportBundler {
             guard world.isClear(trunk,settings: s,lift: lift,lowerContact: s.padThickness-lift,upperContact: high-lift+s.tipLength) else { continue }
             trunks.append(trunk)
             for member in members {
-                var p = pillars[member.index]
-                let contact = p.contactPoint, out = simd_normalize(member.junction-contact)
-                p.x = axis.x; p.y = axis.y; p.top = member.junction.z; p.bottom = member.junction.z; p.joined = true
-                p.contactZ = contact.z
-                p.head = .init(knee: member.junction,contact: contact,tip: contact-out*AdaptiveSupportPlanner.leaningTipDepth(at: contact-down,out: out,settings: s,world: world))
-                result[member.index] = p
+                result[member.index] = member.tip
+                branches += member.rods
             }
         }
-        return (result,trunks)
+        return (result,trunks,branches)
     }
     /// A tip rebuilt as a branch running to a shared pillar at `axis`. Nil if it can't get there within the lean limit
     /// or would approach the surface at too steep a grazing angle.

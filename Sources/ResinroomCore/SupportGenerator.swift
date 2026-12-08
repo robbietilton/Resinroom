@@ -22,7 +22,7 @@ public enum SLASupports {
         public var bundling = true      // nearby tall supports share one pillar
         public var braceRadius = 0.35   // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
-        public var braceMinHeight = 12.0 // mm of shared straight pillar needed before bracing: short pillars stand on their own
+        public var braceMinHeight = 6.0  // mm of shared straight pillar needed before bracing: short pillars stand on their own
         public var insideHollow = false // supports inside a hollowed part's cavity; they can never be removed
         /// Supports may stand on the part, only where nothing else can reach: a start, or an underside no support from the
         /// base or leaning around the part can get to. They mark the surface they stand on, so it's off by default.
@@ -417,7 +417,7 @@ public enum SLASupports {
                 grew = false
                 for (i,t) in trunks.enumerated() where !reachedShafts.contains(i) {
                     if ends.contains(where: { above(SIMD2(t.x,t.y),$0) && $0.z >= t.bottom-1e-6 && $0.z <= t.top+1e-6 }) {
-                        reachedShafts.insert(i); ends.append(SIMD3(t.x,t.y,t.bottom+(t.shaftRadius ?? settings.pillarRadius)*0.5)); grew = true
+                        reachedShafts.insert(i); ends.append(SIMD3(t.x,t.y,t.bottom)); grew = true
                     }
                 }
                 for (i, b) in branches.enumerated() where !kept[i] && ends.contains(where: { near($0, b.high) }) {
@@ -593,26 +593,52 @@ public enum SLASupports {
 }
 
 extension SLASupports {
-    /// Zig-zag 45° rods between each pillar and its two nearest neighbours within `braceSpan`, over their shared
-    /// straight section, dropping any rod that would pass within 1 mm of the part.
+    /// Zig-zag 45° rods between each pillar and its two nearest neighbours (in distinct directions when available so
+    /// rows don't form flat 2D fins), over their shared straight section, dropping any rod within 1 mm of the part.
+    /// Bundled hex trunks have no tip cone at their top and reach across the hex pitch to brace to each other.
     static func braces(for pillars: [Pillar], settings s: Settings, lift: Double, world: SupportGeometry) -> [Brace] {
+        // Trunks carry branches from their top rather than a tip cone, so braces can climb up to `top - braceRadius`
+        // (still capped by `braceGap` below the part inside `braces(between:)`).
+        let standing = pillars.map { p -> Pillar in
+            var copy = p
+            if copy.isTrunk { copy.top += s.tipLength + 1 - s.braceRadius }
+            return copy
+        }
+        let trunkSpan = max(s.braceSpan, max(s.spacing * 2, SupportBundler.gridPitch) + 0.5)
+        let cellSpan = max(s.braceSpan, trunkSpan)
         var grid: [SIMD2<Int>: [Int]] = [:]
-        func cell(_ p: Pillar) -> SIMD2<Int> { SIMD2(Int((p.x / s.braceSpan).rounded(.down)), Int((p.y / s.braceSpan).rounded(.down))) }
-        for (i, p) in pillars.enumerated() { grid[cell(p), default: []].append(i) }
+        func cell(_ p: Pillar) -> SIMD2<Int> { SIMD2(Int((p.x / cellSpan).rounded(.down)), Int((p.y / cellSpan).rounded(.down))) }
+        for (i, p) in standing.enumerated() { grid[cell(p), default: []].append(i) }
         var pairs = Set<SIMD2<Int>>()
-        for (i, p) in pillars.enumerated() {
+        for (i, p) in standing.enumerated() {
             let c = cell(p)
-            var near: [(Int, Double)] = []
+            var near: [(index: Int, distance: Double, direction: SIMD2<Double>, isTrunk: Bool)] = []
             for dx in -1...1 { for dy in -1...1 { for j in grid[c &+ SIMD2(dx, dy)] ?? [] where j != i {
-                let d = hypot(pillars[j].x - p.x, pillars[j].y - p.y)
-                if d <= s.braceSpan, d > (p.shaftRadius ?? s.pillarRadius)+(pillars[j].shaftRadius ?? s.pillarRadius) { near.append((j, d)) }
+                let q = standing[j]
+                let vx = q.x - p.x, vy = q.y - p.y, d = hypot(vx, vy)
+                let maxSpan = (p.isTrunk || q.isTrunk) ? trunkSpan : s.braceSpan
+                if d <= maxSpan, d > (p.shaftRadius ?? s.pillarRadius) + (q.shaftRadius ?? s.pillarRadius) {
+                    near.append((j, d, SIMD2(vx / d, vy / d), q.isTrunk))
+                }
             } } }
-            for (j, _) in near.sorted(by: { $0.1 < $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }).prefix(2) { pairs.insert(SIMD2(min(i, j), max(i, j))) }
+            // Trunks prefer bracing to neighbouring trunks first so the bundled hex field forms a continuous truss
+            // rather than having closer perimeter pillars consume both slots; remaining slots fill from any neighbour.
+            near.sort {
+                if p.isTrunk && $0.isTrunk != $1.isTrunk { return $0.isTrunk }
+                return $0.distance < $1.distance || ($0.distance == $1.distance && $0.index < $1.index)
+            }
+            guard let first = near.first else { continue }
+            pairs.insert(SIMD2(min(i, first.index), max(i, first.index)))
+            // Pick a second neighbour off the first's line (|dot| <= 0.55 allows 60° hex trusses and 90° grids while
+            // rejecting 0°/180° collinear flat fins). Fall back to the second nearest when all neighbours are in a line.
+            if let second = near.dropFirst().first(where: { abs(simd_dot(first.direction, $0.direction)) <= 0.55 }) ?? near.dropFirst().first {
+                pairs.insert(SIMD2(min(i, second.index), max(i, second.index)))
+            }
         }
         let ordered = pairs.sorted(by: { ($0.x, $0.y) < ($1.x, $1.y) })
         // Each pair is checked alone, so this runs on every core and joins in pair order.
         let found = (try? Parallel.map(count: ordered.count) { index -> [Brace] in
-            braces(between: pillars[ordered[index].x], pillars[ordered[index].y], settings: s, lift: lift, world: world, minimumHeight: s.braceMinHeight)
+            braces(between: standing[ordered[index].x], standing[ordered[index].y], settings: s, lift: lift, world: world, minimumHeight: s.braceMinHeight)
         }) ?? []
         return found.flatMap { $0 }
     }

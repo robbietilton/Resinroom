@@ -695,6 +695,15 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0)
         XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0)
     }
+    /// Traces a Classic joined tip down through any branch rods to the XY axis of the trunk that carries it.
+    private func trunkAxis(for p: SLASupports.Pillar, in plan: SLASupports.Plan) -> SIMD2<Double> {
+        guard let knee = p.head?.knee else { return SIMD2(p.x, p.y) }
+        var cur = knee
+        while let rod = plan.branches.first(where: { simd_distance($0.high, cur) < 1e-5 }) {
+            cur = rod.low
+        }
+        return SIMD2(cur.x, cur.y)
+    }
     func testBundlesFollowTheRules() throws {
         for preset in SLASupports.Settings.Preset.allCases {
             let (object,plan) = try bundled(preset: preset)
@@ -705,7 +714,12 @@ final class SupportEditsTests: XCTestCase {
                 let head = try XCTUnwrap(p.head)
                 XCTAssertLessThanOrEqual(acos(simd_normalize(head.contact-head.knee).z),SupportBundler.lean+1e-6,"Tip stays printable")
                 XCTAssertFalse(world.contains(head.knee-SIMD3(0,0,lift)),"Junction is outside the part")
-                members[SIMD2(p.x,p.y),default: 0] += 1
+                let axis = trunkAxis(for: p, in: plan)
+                let key = plan.trunks.first(where: { hypot($0.x-axis.x,$0.y-axis.y) < 1e-5 }).map { SIMD2($0.x,$0.y) } ?? axis
+                members[key,default: 0] += 1
+            }
+            for branch in plan.branches {
+                XCTAssertLessThanOrEqual(acos(simd_normalize(branch.high-branch.low).z),SupportBundler.lean+1e-6,"Branch rod stays printable")
             }
             for trunk in plan.trunks {
                 let count = try XCTUnwrap(members[SIMD2(trunk.x,trunk.y)],"Every trunk has tips")
@@ -723,8 +737,13 @@ final class SupportEditsTests: XCTestCase {
         func solid(_ q: SIMD3<Double>) -> Bool { plan.discs(at: q.z).contains { hypot($0.x-q.x,$0.y-q.y) <= $0.r+1e-6 } }
         let p = try XCTUnwrap(plan.pillars.first { $0.joined }), head = try XCTUnwrap(p.head)
         for i in 0...20 { XCTAssertTrue(solid(head.knee+(head.tip-head.knee)*(Double(i)/20)),"Tip at step \(i)") }
-        // From the junction, the shared trunk carries on down to the pad.
-        for z in stride(from: head.knee.z,to: plan.settings.padThickness,by: -1) { XCTAssertTrue(solid(SIMD3(p.x,p.y,z)),"Trunk at \(z)") }
+        // Trace branch rods (if any) from knee down to the shared trunk, then the trunk down to the pad.
+        var cur = head.knee
+        while let rod = plan.branches.first(where: { simd_distance($0.high, cur) < 1e-5 }) {
+            for i in 0...10 { XCTAssertTrue(solid(rod.low+(rod.high-rod.low)*(Double(i)/10)),"Branch at step \(i)") }
+            cur = rod.low
+        }
+        for z in stride(from: cur.z,to: plan.settings.padThickness,by: -1) { XCTAssertTrue(solid(SIMD3(cur.x,cur.y,z)),"Trunk at \(z)") }
         XCTAssertTrue(try XCTUnwrap(try plan.mesh()).positions.contains { simd_distance($0,SIMD3<Float>(head.tip-SIMD3(0,0,plan.lift))) < 0.5 })
     }
     func testPadSitsUnderTrunksNotJoinedTips() throws {
@@ -754,8 +773,9 @@ final class SupportEditsTests: XCTestCase {
         let (object,_) = try bundled()
         let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
         var current = entry.plan
-        let axis = try XCTUnwrap(current.pillars.first { $0.joined })
-        let group = current.pillars.filter { $0.joined && $0.x == axis.x && $0.y == axis.y }
+        let trunk = try XCTUnwrap(current.trunks.first)
+        let group = current.pillars.filter { $0.joined && hypot(trunkAxis(for: $0, in: current).x - trunk.x, trunkAxis(for: $0, in: current).y - trunk.y) < 1e-5 }
+        XCTAssertGreaterThanOrEqual(group.count, 2)
         let start = current.trunks.count
         for (i,member) in group.enumerated() {
             let contact = SIMD3<Float>(member.contactPoint-SIMD3(0,0,current.lift))

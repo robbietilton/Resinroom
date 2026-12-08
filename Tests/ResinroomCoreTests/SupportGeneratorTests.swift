@@ -441,13 +441,44 @@ final class BracingTests: XCTestCase {
             XCTAssertEqual(b.high.z - b.low.z, hypot(b.high.x - b.low.x, b.high.y - b.low.y), accuracy: 1e-9) // 45°.
             XCTAssertTrue(positions.contains(SIMD2(b.low.x, b.low.y)) && positions.contains(SIMD2(b.high.x, b.high.y)))
             XCTAssertGreaterThanOrEqual(b.low.z, s.padThickness + 0.5)
-            // Stays below the top of both shafts it connects.
+            // Stays below the top of both shafts it connects (trunks carry branches from their top, not a tip cone).
             let ends = plan.shafts.filter { ($0.x == b.low.x && $0.y == b.low.y) || ($0.x == b.high.x && $0.y == b.high.y) }
-            XCTAssertLessThanOrEqual(b.high.z, ends.map(\.top).min()! - s.tipLength - 1 + 1e-9)
+            let ceiling = ends.map { $0.isTrunk ? $0.top - s.braceRadius : $0.top - s.tipLength - 1 }.min()!
+            XCTAssertLessThanOrEqual(b.high.z, ceiling + 1e-9)
         }
         XCTAssertNoThrow(try plan.mesh())
         let b = plan.braces[0]
         XCTAssertEqual(plan.discs(at: (b.low.z + b.high.z) / 2).count, plan.shafts.count + 3 * plan.braces.filter { $0.low.z <= (b.low.z + b.high.z) / 2 && $0.high.z >= (b.low.z + b.high.z) / 2 }.count)
+    }
+
+    func testClassicHexTrunksBraceEachOtherAndAvoidFlatFins() throws {
+        // 30 × 30 floating plate produces multiple 9 mm hex trunks plus an edge perimeter.
+        let plan = try SLASupports.plan([try box([30, 30, 2], at: [0, 0, 22])], settings: .init(), thickness: 0.1)
+        let s = plan.settings
+        XCTAssertGreaterThanOrEqual(plan.trunks.count, 2)
+        XCTAssertFalse(plan.branches.isEmpty, "Classic bundled tips should connect via full-diameter branch rods")
+        // Neighboring 9 mm hex trunks must brace directly to each other even though 9 mm > braceSpan (6 mm).
+        let trunkSet = Set(plan.trunks.map { SIMD2($0.x, $0.y) })
+        let trunkToTrunk = plan.braces.filter {
+            trunkSet.contains(SIMD2($0.low.x, $0.low.y)) && trunkSet.contains(SIMD2($0.high.x, $0.high.y))
+        }
+        XCTAssertFalse(trunkToTrunk.isEmpty, "Bundled 9 mm hex trunks should brace to neighboring trunks")
+        XCTAssertTrue(trunkToTrunk.contains { hypot($0.high.x - $0.low.x, $0.high.y - $0.low.y) > s.braceSpan })
+        // Synthetic edge row + interior pillar: edge pillar must brace inward (non-collinear) rather than only along X.
+        let row = [
+            SLASupports.Pillar(x: 0, y: 0, top: 20, bottom: 1, onPart: false),
+            SLASupports.Pillar(x: 3, y: 0, top: 20, bottom: 1, onPart: false),
+            SLASupports.Pillar(x: 6, y: 0, top: 20, bottom: 1, onPart: false),
+            SLASupports.Pillar(x: 3, y: 4, top: 20, bottom: 1, onPart: false),
+        ]
+        let rowBraces = SLASupports.braces(for: row, settings: s, lift: 5.5, world: SupportGeometry([]))
+        XCTAssertTrue(rowBraces.contains { abs($0.high.y - $0.low.y) > 3 }, "Middle edge pillar should tie inward in Y")
+        // Slender 11 mm tall pillars (previously unbraced under braceMinHeight = 12) now receive stabilizing braces.
+        let mediumHeight = [
+            SLASupports.Pillar(x: 0, y: 0, top: 12, bottom: 1, onPart: false),
+            SLASupports.Pillar(x: 3, y: 0, top: 12, bottom: 1, onPart: false),
+        ]
+        XCTAssertFalse(SLASupports.braces(for: mediumHeight, settings: s, lift: 5.5, world: SupportGeometry([])).isEmpty)
     }
 
     func testShortPillarsAndDisabledBracingHaveNoBraces() throws {

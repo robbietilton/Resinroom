@@ -794,8 +794,7 @@ enum AdaptiveSupportPlanner {
         case .lattice: bundled=SupportLattice.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
         case .branched: bundled=SupportBranches.build(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world)
         case .classic:
-            let b=s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world):(pillars:separate,trunks:[])
-            bundled=(b.pillars,b.trunks,[])
+            bundled = s.bundling ? SupportBundler.bundle(separate,keepAlone:edits.pins,objects:objects,settings:s,world:world) : (separate,[],[])
         }
         var provisional=SLASupports.Plan(settings:s,lift:lift,pillars:bundled.pillars)
         provisional.trunks=bundled.trunks;provisional.branches=bundled.branches
