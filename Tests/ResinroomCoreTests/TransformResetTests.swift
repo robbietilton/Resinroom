@@ -100,4 +100,62 @@ final class TransformResetTests: XCTestCase {
         XCTAssertEqual(simd_distance(object.worldBounds.center,center),0,accuracy: 0.001)
         XCTAssertEqual(object.transform.rotation.x,40)
     }
+
+    func testMultiSelectionMoveShiftsGroupPreservingRelativePositions() {
+        var a = SceneObject(name: "A", mesh: .calibrationBlock()), b = a
+        b.id = UUID(); a.transform.position = [-20, 0, 2]; b.transform.position = [40, 10, 6]
+        let placement = SelectionTransform.placement(of: [a, b])
+        XCTAssertEqual(placement.x, 10, accuracy: 0.001)
+        XCTAssertEqual(placement.y, 5, accuracy: 0.001)
+        XCTAssertEqual(placement.z, 2, accuracy: 0.001)
+        let moved = SelectionTransform.moving([a, b], axis: 0, to: 0)
+        var aNext = a; aNext.transform = moved[a.id]!
+        var bNext = b; bNext.transform = moved[b.id]!
+        XCTAssertEqual(SelectionTransform.placement(of: [aNext, bNext]).x, 0, accuracy: 0.001)
+        XCTAssertEqual(bNext.transform.position - aNext.transform.position, b.transform.position - a.transform.position)
+    }
+
+    func testMultiSelectionRotateHandlesUniformAndMixedValues() throws {
+        var a = SceneObject(name: "A", mesh: .calibrationBlock()), b = a
+        b.id = UUID(); a.transform.position = [-30, 0, 0]; b.transform.position = [30, 0, 0]
+        XCTAssertEqual(SelectionTransform.rotation(of: [a, b], axis: 0), 0)
+        let tilted = SelectionTransform.rotating([a, b], axis: 0, to: 30)
+        var aTilted = a; aTilted.transform = try XCTUnwrap(tilted[a.id])
+        var bTilted = b; bTilted.transform = try XCTUnwrap(tilted[b.id])
+        XCTAssertEqual(aTilted.transform.rotation.x, 30, accuracy: 0.001)
+        XCTAssertEqual(bTilted.transform.rotation.x, 30, accuracy: 0.001)
+        XCTAssertLessThan(simd_distance(aTilted.worldBounds.center, a.worldBounds.center), 0.001)
+        XCTAssertLessThan(simd_distance(bTilted.worldBounds.center, b.worldBounds.center), 0.001)
+        // Mixed rotation reports nil, relative scrub offsets each part, absolute commit unifies both.
+        bTilted.transform = bTilted.transform(rotatedTo: [10, 0, 0])
+        XCTAssertNil(SelectionTransform.rotation(of: [aTilted, bTilted], axis: 0))
+        let relative = SelectionTransform.rotating([aTilted, bTilted], axis: 0, to: 5, relative: true)
+        XCTAssertEqual(try XCTUnwrap(relative[aTilted.id]).rotation.x, 35, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(relative[bTilted.id]).rotation.x, 15, accuracy: 0.001)
+        let unified = SelectionTransform.rotating([aTilted, bTilted], axis: 0, to: 20, relative: false)
+        XCTAssertEqual(try XCTUnwrap(unified[aTilted.id]).rotation.x, 20, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(unified[bTilted.id]).rotation.x, 20, accuracy: 0.001)
+    }
+
+    func testMultiSelectionScaleHandlesUniformAndMixedValues() throws {
+        var a = SceneObject(name: "A", mesh: .calibrationBlock()), b = a
+        b.id = UUID(); a.transform.position = [-30, 0, 0]; b.transform.position = [30, 0, 0]
+        XCTAssertEqual(try XCTUnwrap(SelectionTransform.scalePercent(of: [a, b], axis: 0)), 100, accuracy: 0.001)
+        let scaled = SelectionTransform.scaling([a, b], axis: 0, to: 150)
+        var aScaled = a; aScaled.transform = try XCTUnwrap(scaled[a.id])
+        var bScaled = b; bScaled.transform = try XCTUnwrap(scaled[b.id])
+        XCTAssertEqual(aScaled.transform.worldAxisScale.x, 1.5, accuracy: 0.001)
+        XCTAssertEqual(bScaled.transform.worldAxisScale.x, 1.5, accuracy: 0.001)
+        XCTAssertLessThan(simd_distance(aScaled.worldBounds.center, a.worldBounds.center), 0.001)
+        XCTAssertLessThan(simd_distance(bScaled.worldBounds.center, b.worldBounds.center), 0.001)
+        // Mixed scale reports nil, relative scrub multiplies proportionally, absolute commit unifies both.
+        bScaled.transform = bScaled.transform.scaled(by: [2, 1, 1], about: bScaled.worldBounds.center)
+        XCTAssertNil(SelectionTransform.scalePercent(of: [aScaled, bScaled], axis: 0))
+        let relative = SelectionTransform.scaling([aScaled, bScaled], axis: 0, to: 50, relative: true)
+        XCTAssertEqual(try XCTUnwrap(relative[aScaled.id]).worldAxisScale.x, 0.75, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(relative[bScaled.id]).worldAxisScale.x, 1.5, accuracy: 0.001)
+        let unified = SelectionTransform.scaling([aScaled, bScaled], axis: 0, to: 120, relative: false)
+        XCTAssertEqual(try XCTUnwrap(unified[aScaled.id]).worldAxisScale.x, 1.2, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(unified[bScaled.id]).worldAxisScale.x, 1.2, accuracy: 0.001)
+    }
 }

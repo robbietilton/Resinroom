@@ -2405,16 +2405,13 @@ private struct TransformToolbarInputs: View {
                 }
             }
             .accessibilityLabel("Live \(tool.rawValue) transform")
-        } else if let object = workspace.selected {
-            TransformBar(object: object, tool: tool, apply: workspace.apply,
+        } else if !workspace.selectedObjects.isEmpty {
+            TransformBar(objects: workspace.selectedObjects, tool: tool, apply: workspace.apply,
                          drag: TransformBar.Drag(begin: workspace.beginInteraction,
                                                  preview: { workspace.preview($0, restOnPlate: $1) },
                                                  end: workspace.endInteraction),
                          insetAxisMarkers: true)
-                .id(object.id)
-        } else {
-            Text("\(workspace.selectedObjects.count) parts selected")
-                .interfaceFont(11).foregroundStyle(.secondary)
+                .id(workspace.selectedObjects.map(\.id))
         }
     }
 
@@ -2445,14 +2442,19 @@ private struct AxisInputMarker: ViewModifier {
 struct TransformBar: View {
     @Environment(\.interfaceSize) private var interfaceSize
     @AppStorage(InterfaceUnit.key) private var unitRaw = InterfaceUnit.millimeters.rawValue
+    private final class ScrubSession {
+        var baseline: [SceneObject] = []
+        var isMixed = false
+    }
     @State private var focusedAxis: Int?
-    let object: SceneObject
+    @State private var scrubSession = ScrubSession()
+    let objects: [SceneObject]
     let tool: TransformTool
-    let apply: (Transform) -> Void
+    let apply: ([UUID: Transform]) -> Void
     /// Dragging a field: a live change recorded as one undo step, like dragging the gizmo.
     struct Drag {
         var begin: () -> Void
-        /// The part's new transform, and whether it should rest on the plate as it goes (turning and resizing).
+        /// The parts' new transforms, and whether they should rest on the plate as they go (turning and resizing).
         var preview: ([UUID: Transform], Bool) -> Void
         var end: () -> Void
     }
@@ -2463,45 +2465,49 @@ struct TransformBar: View {
             switch tool {
             case .select, .move, .supports, .holes:
                 // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
-                let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters, shown = object.placement * unit.perMillimeter
-                vector(shown,unit:unit.rawValue,perPoint:unit == .inches ? 0.005 : 0.1,grain:unit == .inches ? 0.01 : 0.1,fineGrain:unit == .inches ? 0.001 : 0.01) { next in
-                    var placement = object.placement
-                    for axis in 0..<3 where next[axis] != shown[axis] { placement[axis] = next[axis] / unit.perMillimeter }
-                    return object.transform(placedAt:placement)
+                let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters
+                let shown = SelectionTransform.placement(of: objects) * unit.perMillimeter
+                HStack(spacing: 8) {
+                    ForEach(0..<3) { axis in
+                        HStack(spacing: 6) {
+                            if !insetAxisMarkers { axisLabel(axis) }
+                            field(shown[axis], axis: axis, unit: insetAxisMarkers ? unit.rawValue : nil,
+                                  perPoint: unit == .inches ? 0.005 : 0.1,
+                                  grain: unit == .inches ? 0.01 : 0.1,
+                                  fineGrain: unit == .inches ? 0.001 : 0.01) { source, value, _ in
+                                SelectionTransform.moving(source, axis: axis, to: value / unit.perMillimeter)
+                            }
+                        }
+                    }
+                    if !insetAxisMarkers { Text(unit.rawValue).font(.caption).foregroundStyle(.secondary) }
                 }
             case .rotate:
-                vector(object.transform.rotation,unit:"°",perPoint:0.5) { object.transform(rotatedTo:$0) }
-            case .scale:
-                HStack(spacing:8) {
+                HStack(spacing: 8) {
                     ForEach(0..<3) { axis in
-                        HStack(spacing:6) {
+                        HStack(spacing: 6) {
                             if !insetAxisMarkers { axisLabel(axis) }
-                            field(object.transform.worldAxisScale[axis]*100,axis:axis,unit:insetAxisMarkers ? "%" : nil,
-                                  perPoint:0.5,smallest:0.01) { value in
-                                let current = object.transform.worldAxisScale[axis]
-                                var factors = SIMD3<Float>(repeating:1)
-                                factors[axis] = value/100/current
-                                return object.transform.scaled(by:factors,about:object.worldBounds.center)
+                            field(SelectionTransform.rotation(of: objects, axis: axis), axis: axis,
+                                  unit: insetAxisMarkers ? "°" : nil, perPoint: 0.5) { source, value, relative in
+                                SelectionTransform.rotating(source, axis: axis, to: value, relative: relative)
+                            }
+                        }
+                    }
+                    if !insetAxisMarkers { Text("°").font(.caption).foregroundStyle(.secondary) }
+                }
+            case .scale:
+                HStack(spacing: 8) {
+                    ForEach(0..<3) { axis in
+                        HStack(spacing: 6) {
+                            if !insetAxisMarkers { axisLabel(axis) }
+                            field(SelectionTransform.scalePercent(of: objects, axis: axis), axis: axis,
+                                  unit: insetAxisMarkers ? "%" : nil, perPoint: 0.5, smallest: 0.01, mixedStart: 100) { source, value, relative in
+                                SelectionTransform.scaling(source, axis: axis, to: value, relative: relative)
                             }
                         }
                     }
                     if !insetAxisMarkers { Text("%").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-        }
-    }
-    private func vector(_ current: SIMD3<Float>, unit: String, perPoint: Float, grain: Float = 1, fineGrain: Float = 0.1,
-                        transform: @escaping (SIMD3<Float>) -> Transform) -> some View {
-        HStack(spacing: 8) {
-            ForEach(0..<3) { axis in
-                HStack(spacing: 6) {
-                    if !insetAxisMarkers { axisLabel(axis) }
-                    field(current[axis],axis:axis,unit:insetAxisMarkers ? unit : nil,perPoint:perPoint,grain:grain,fineGrain:fineGrain) { value in
-                        var next = current; next[axis] = value; return transform(next)
-                    }
-                }
-            }
-            if !insetAxisMarkers { Text(unit).font(.caption).foregroundStyle(.secondary) }
         }
     }
     private func axisLabel(_ axis: Int) -> some View {
@@ -2511,24 +2517,28 @@ struct TransformBar: View {
     }
     /// `perPoint`: how much a one-point drag changes the value (a tenth of that with Shift held). `grain` and
     /// `fineGrain`: what a drag lands on, and with Shift.
-    private func field(_ value: Float,axis: Int,unit: String?,perPoint: Float,grain: Float = 1,fineGrain: Float = 0.1,smallest: Float = -.infinity,
-                       transform: @escaping (Float) -> Transform) -> some View {
-        let id = object.id, rests = tool == .rotate || tool == .scale
-        return HStack(spacing:3) {
-            CommitTransformField(value: value, commit: { apply(transform($0)) }, focusChanged: { focused in
+    private func field(_ value: Float?, axis: Int, unit: String?, perPoint: Float, grain: Float = 1, fineGrain: Float = 0.1,
+                       smallest: Float = -.infinity, mixedStart: Float = 0,
+                       transforms: @escaping ([SceneObject], Float, Bool) -> [UUID: Transform]) -> some View {
+        let rests = tool == .rotate || tool == .scale
+        let session = scrubSession
+        return HStack(spacing: 3) {
+            CommitTransformField(value: value, commit: { apply(transforms(objects, $0, false)) }, focusChanged: { focused in
                 if focused { focusedAxis = axis }
                 else if focusedAxis == axis { focusedAxis = nil }
             }, scrub: drag.map { drag in
-                CommitTransformField.Scrub(perPoint: perPoint, grain: grain, fineGrain: fineGrain, smallest: smallest, begin: drag.begin,
-                                           change: { drag.preview([id: transform($0)], rests) }, end: drag.end)
+                CommitTransformField.Scrub(perPoint: perPoint, grain: grain, fineGrain: fineGrain, smallest: smallest, mixedStart: mixedStart,
+                                           begin: { session.baseline = objects; session.isMixed = value == nil; drag.begin() },
+                                           change: { drag.preview(transforms(session.baseline, $0, session.isMixed), rests) },
+                                           end: { session.baseline = []; drag.end() })
             })
             if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
-        }.padding(.leading,insetAxisMarkers ? 10 : 6).padding(.trailing,6)
+        }.padding(.leading, insetAxisMarkers ? 10 : 6).padding(.trailing, 6)
             .frame(width: insetAxisMarkers ? nil : 64 + 4 * interfaceSize.extra,
                    height: (insetAxisMarkers ? 26 : 22) + 2 * interfaceSize.extra)
-            .frame(maxWidth:insetAxisMarkers ? .infinity : nil)
+            .frame(maxWidth: insetAxisMarkers ? .infinity : nil)
             .modifier(PanelInputSurface(focused: focusedAxis == axis, backgroundOpacity: insetAxisMarkers ? 0.8 : 1))
-            .modifier(AxisInputMarker(axis:insetAxisMarkers ? axis : nil))
+            .modifier(AxisInputMarker(axis: insetAxisMarkers ? axis : nil))
     }
 }
 
@@ -2536,12 +2546,12 @@ struct TransformBar: View {
 private struct CommitTransformField: NSViewRepresentable {
     @Environment(\.interfaceSize) private var interfaceSize
     private var fontSize: CGFloat { NSFont.smallSystemFontSize + interfaceSize.extra }
-    var value: Float
+    var value: Float?
     let commit: (Float) -> Void
     var focusChanged: (Bool) -> Void = { _ in }
     /// Dragging left or right changes the value, like the other number fields; a click without dragging types.
     struct Scrub {
-        var perPoint: Float, grain: Float, fineGrain: Float, smallest: Float
+        var perPoint: Float, grain: Float, fineGrain: Float, smallest: Float, mixedStart: Float = 0
         var begin: () -> Void, change: (Float) -> Void, end: () -> Void
     }
     var scrub: Scrub?
@@ -2555,20 +2565,24 @@ private struct CommitTransformField: NSViewRepresentable {
         field.textColor = AppTheme.fieldTextColor; field.focusRingType = .none
         field.delegate = context.coordinator; context.coordinator.field = field
         field.target = context.coordinator; field.action = #selector(Coordinator.submit(_:))
-        field.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
-        field.setContentCompressionResistancePriority(.defaultLow,for: .horizontal)
+        field.placeholderString = value == nil ? "—" : nil
+        field.stringValue = value.map { context.coordinator.shown($0) } ?? ""
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field
     }
-    func sizeThatFits(_ proposal: ProposedViewSize,nsView: NSTextField,context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
         // Honor SwiftUI's allocated width so the native field cannot overdraw its axis label.
         let naturalHeight = ceil(nsView.cell?.cellSize.height ?? 16)
-        return CGSize(width:proposal.width ?? 52,height:min(proposal.height ?? naturalHeight,naturalHeight))
+        return CGSize(width: proposal.width ?? 52, height: min(proposal.height ?? naturalHeight, naturalHeight))
     }
-    func updateNSView(_ field: NSTextField,context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
         if field.font?.pointSize != fontSize { field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular) }
-        // Keep incomplete numbers (minus sign, decimal point, etc.) intact while typing.
-        if field.currentEditor() == nil { field.stringValue = context.coordinator.shown(value) }
+        field.placeholderString = value == nil ? "—" : nil
+        // Keep incomplete numbers (minus sign, decimal point, etc.) intact while typing, and live scrub readouts intact while dragging.
+        if field.currentEditor() == nil && !context.coordinator.isScrubbing {
+            field.stringValue = value.map { context.coordinator.shown($0) } ?? ""
+        }
     }
     /// Report focus even when the user has clicked or tabbed in without typing yet.
     enum ScrubPhase { case begin, change, end }
@@ -2633,6 +2647,7 @@ private struct CommitTransformField: NSViewRepresentable {
         private var scrubStart: Float?
         /// While dragging: the decimals the step needs, always shown (12.0, 12.1…) so the number keeps its length.
         private var scrubDecimals: Int?
+        var isScrubbing: Bool { scrubStart != nil }
         weak var field: NSTextField?
         init(_ parent: CommitTransformField) { self.parent = parent }
         func shown(_ value: Float) -> String {
@@ -2642,7 +2657,7 @@ private struct CommitTransformField: NSViewRepresentable {
         func scrubbed(_ phase: ScrubPhase, _ distance: CGFloat, _ fine: Bool) {
             guard let scrub = parent.scrub else { return }
             switch phase {
-            case .begin: scrubStart = parent.value; scrub.begin()
+            case .begin: scrubStart = parent.value ?? scrub.mixedStart; scrub.begin()
             case .change:
                 guard let start = scrubStart else { return }
                 // Lands on tidy steps (finer with Shift, which also drags slower), so the field doesn't flicker
@@ -2652,10 +2667,13 @@ private struct CommitTransformField: NSViewRepresentable {
                 var next = (raw / grain).rounded() * grain
                 if next < scrub.smallest { next = (scrub.smallest / grain).rounded(.up) * grain }
                 scrubDecimals = max(0, Int((-log10(grain) - 0.001).rounded(.up))) // 1 → 0, 0.1 → 1, 0.01 → 2
+                field?.stringValue = shown(next)
                 scrub.change(next)
             case .end:
                 scrubStart = nil; scrubDecimals = nil; scrub.end()
-                if let field, field.currentEditor() == nil { field.stringValue = shown(parent.value) }
+                if let field, field.currentEditor() == nil {
+                    field.stringValue = parent.value.map(shown) ?? ""
+                }
             }
         }
         func controlTextDidChange(_ notification: Notification) { dirty = true }
@@ -2663,11 +2681,11 @@ private struct CommitTransformField: NSViewRepresentable {
             guard dirty else { return }
             dirty = false
             let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let number = try? Float(text,format: .number), number.isFinite else {
-                field.stringValue = parent.value.formatted(.number.precision(.fractionLength(0...2)))
+            guard let number = try? Float(text, format: .number), number.isFinite else {
+                field.stringValue = parent.value.map(shown) ?? ""
                 return
             }
-            guard number != parent.value else { return }
+            guard parent.value == nil || number != parent.value else { return }
             // Set the local value first so Enter followed by focus loss commits only once.
             parent.value = number
             parent.commit(number)
@@ -2681,10 +2699,10 @@ private struct CommitTransformField: NSViewRepresentable {
             finish(field)
             field.window?.focusViewport()
         }
-        func control(_ control: NSControl,textView: NSTextView,doCommandBy command: Selector) -> Bool {
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             guard command == #selector(NSResponder.cancelOperation(_:)), let field = control as? NSTextField else { return false }
             dirty = false
-            field.stringValue = parent.value.formatted(.number.precision(.fractionLength(0...2)))
+            field.stringValue = parent.value.map(shown) ?? ""
             field.window?.focusViewport()
             return true
         }

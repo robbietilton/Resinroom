@@ -756,13 +756,22 @@ final class Workspace: ObservableObject {
         }
     }
     func apply(_ transform: Transform) {
-        guard transform.isValid else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
-        guard let id = selected?.id, let i = objects.firstIndex(where: { $0.id == id }), objects[i].transform != transform else { return }
+        guard let id = selected?.id else { return }
+        apply([id: transform])
+    }
+    func apply(_ transforms: [UUID: Transform]) {
+        guard !transforms.isEmpty else { return }
+        guard transforms.values.allSatisfy(\.isValid) else { errorMessage = "Enter finite coordinates and a positive scale between 0.0001 and 10000."; return }
         var next = objects
-        next[i].transform = transform
-        BuildPlate.raiseToPlate(&next, ids: [id])
-        BuildPlate.settleOnPlate(&next, before: objects, ids: [id])
-        guard next[i].transform != objects[i].transform else { return }
+        var changed = false
+        for i in next.indices {
+            if let t = transforms[next[i].id], next[i].transform != t { next[i].transform = t; changed = true }
+        }
+        guard changed else { return }
+        let ids = Set(transforms.keys)
+        BuildPlate.raiseToPlate(&next, ids: Set(selectedObjects.map(\.id)).union(ids))
+        BuildPlate.settleOnPlate(&next, before: objects, ids: ids)
+        guard zip(objects, next).contains(where: { $0.transform != $1.transform }) else { return }
         change { $0 = next }
     }
     /// Live gizmo drags update the scene directly and record a single undo step when they end.
