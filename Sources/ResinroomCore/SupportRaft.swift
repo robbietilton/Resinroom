@@ -2,8 +2,8 @@ import Foundation
 import CoreGraphics
 import simd
 
-/// Shared tapered pad layout. Preview lofts each piece's boundary; slicing transforms
-/// the same piece's discs at each height. No perforations are added.
+/// Shared tapered pad layout. Preview lofts each piece's uniformly beveled boundary and circular
+/// perforations; slicing shrinks the same discs uniformly at each height and punches the same holes.
 enum SupportRaft {
     struct Edge: Sendable {
         let a, b: SIMD2<Double>
@@ -12,9 +12,14 @@ enum SupportRaft {
     struct Piece: Sendable {
         let centers: [SIMD2<Double>]
         let edges: [Edge]
-        let pivot: SIMD2<Double>
-        let bottomScale: Double
+        let bottomEdges: [Edge]
+        /// Uniform inward bevel inset in mm at z = 0 (0 when not beveled).
+        let inset: Double
+        /// Circular perforations punched vertically through this piece, and their radius.
+        let holes: [SIMD2<Double>]
+        let holeRadius: Double
         let area: Double
+        let bottomArea: Double
     }
     /// Where a part stands over the plate, seen from above, on a half-millimetre grid.
     struct Footprint: Sendable {
@@ -53,35 +58,53 @@ enum SupportRaft {
         /// The same pad slid and turned about Z. Footprints keep a slide; a turn drops them (they only guide redraws).
         func placed(_ move: (SIMD2<Double>) -> SIMD2<Double>, shift: SIMD2<Double>?) -> Layout {
             let moved = pieces.map { piece in
-                Piece(centers: piece.centers.map(move), edges: piece.edges.map { Edge(a: move($0.a), b: move($0.b)) },
-                      pivot: move(piece.pivot), bottomScale: piece.bottomScale, area: piece.area)
+                Piece(centers: piece.centers.map(move),
+                      edges: piece.edges.map { Edge(a: move($0.a), b: move($0.b)) },
+                      bottomEdges: piece.bottomEdges.map { Edge(a: move($0.a), b: move($0.b)) },
+                      inset: piece.inset,
+                      holes: piece.holes.map(move),
+                      holeRadius: piece.holeRadius,
+                      area: piece.area,
+                      bottomArea: piece.bottomArea)
             }
             let prints = shift.map { s in footprints.map { Footprint(low: $0.low+s, pitch: $0.pitch, width: $0.width, rows: $0.rows, cells: $0.cells) } } ?? []
-            return Layout(pieces: moved, radius: radius, height: height, footprints: prints)
+            return Layout(pieces: moved, radius: radius, height: height, footprints: prints,
+                          latticeOrigin: latticeOrigin.map(move), latticePitch: latticePitch)
         }
         let pieces: [Piece]
         let radius: Double
         let height: Double
         /// What the outline was drawn around, kept so the base can be redrawn the same way after a hand edit.
         var footprints: [Footprint] = []
+        /// Optional square lattice alignment kept so hand edits redraw Lattice holes aligned to the grid.
+        var latticeOrigin: SIMD2<Double>? = nil
+        var latticePitch: Double? = nil
         var volume: Double {
-            pieces.reduce(0) { $0+$1.area*height*(1+$1.bottomScale+$1.bottomScale*$1.bottomScale)/3 }
+            pieces.reduce(0) { sum, piece in
+                let solid = height * (piece.area + (piece.area * piece.bottomArea).squareRoot() + piece.bottomArea) / 3
+                let cut = Double(piece.holes.count) * .pi * piece.holeRadius * piece.holeRadius * height
+                return sum + max(0, solid - cut)
+            }
         }
         func discs(at z: Double) -> [MeshSlicer.Disc] {
             let t = max(0,min(1,z/height))
-            return pieces.flatMap { piece in
-                let scale = piece.bottomScale+(1-piece.bottomScale)*t
-                return piece.centers.map {
-                    let p = piece.pivot+($0-piece.pivot)*scale
-                    return MeshSlicer.Disc(x: p.x,y: p.y,r: radius*scale)
+            return pieces.flatMap { piece -> [MeshSlicer.Disc] in
+                let r = radius - piece.inset * (1 - t)
+                guard r > 0 else { return [] }
+                var out = piece.centers.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
+                if piece.holeRadius > 0 {
+                    out += piece.holes.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: piece.holeRadius, cuts: true) }
                 }
+                return out
             }
         }
         func mesh(bottom: Double) throws -> Mesh? {
             var positions: [SIMD3<Float>] = [], indices: [UInt32] = []
             for piece in pieces {
                 try Task.checkCancellation()
-                let mesh = try SupportRaft.extrude(piece.edges,bottom: bottom,top: bottom+height,pivot: piece.pivot,bottomScale: piece.bottomScale)
+                let mesh = try SupportRaft.extrude(piece.edges, bottomEdges: piece.bottomEdges,
+                                                   holes: piece.holes, holeRadius: piece.holeRadius,
+                                                   bottom: bottom, top: bottom+height)
                 let offset = UInt32(positions.count)
                 positions += mesh.positions; indices += mesh.indices.map { $0+offset }
             }
@@ -91,9 +114,14 @@ enum SupportRaft {
     /// One clean slab under all the pillars. The outline is worked out on a half-millimetre grid: every pillar gets its
     /// margin, the part's own outline gets the same margin, gaps and notches narrower than twice `closing` are filled in,
     /// and small enclosed holes are filled. A large opening in the part with no supports in it stays open in the base,
-    /// with an edge that follows the part's.
+    /// with an edge that follows the part's. When `beveled` is true, every outer edge tapers uniformly inward by a ~40°
+    /// scraper wedge. When `perforated` is true, smooth circular holes are punched through open areas inside the solid
+    /// beveled rim while keeping solid collars around every pillar foot.
     static func layout(centers: [SIMD2<Double>],radius: Double,height: Double,pillarRadius: Double,beveled: Bool,
-                       footprints: [Footprint] = [],isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
+                       perforated: Bool = false,pillarRadii: [Double] = [],
+                       footprints: [Footprint] = [],
+                       latticeOrigin: SIMD2<Double>? = nil,latticePitch: Double? = nil,
+                       isCancelled: @Sendable () -> Bool = { false }) throws -> Layout {
         guard let first = centers.first, radius > 0 else { return Layout(pieces: [],radius: radius,height: height) }
         // Fine enough for the smallest pad a setting allows, and never coarser than half a millimetre.
         let pitch = min(0.5,radius/5), straightening = min(straightening,radius*0.2), margin = radius+closing+2*pitch
@@ -104,7 +132,13 @@ enum SupportRaft {
         func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
         func cells(_ mm: Double) -> Double { let c = mm/pitch; return c*c }
         var seeds = [Bool](repeating: false,count: width*rows), homes: [Int] = []
-        let distinct = Array(Set(centers)).sorted { ($0.x,$0.y) < ($1.x,$1.y) }
+        // Keep the widest pillar radius at each deduplicated foot so wider trunks get full solid collars.
+        var radiusByCenter: [SIMD2<Double>: Double] = [:]
+        for (i, c) in centers.enumerated() {
+            let r = i < pillarRadii.count ? pillarRadii[i] : pillarRadius
+            radiusByCenter[c] = max(radiusByCenter[c] ?? pillarRadius, r)
+        }
+        let distinct = Array(radiusByCenter.keys).sorted { ($0.x,$0.y) < ($1.x,$1.y) }
         for c in distinct {
             let i = Int(((c.y-low.y)/pitch).rounded())*width+Int(((c.x-low.x)/pitch).rounded())
             seeds[i] = true; homes.append(i)
@@ -214,32 +248,55 @@ enum SupportRaft {
                 loops[piece].append(footprints.isEmpty ? straightened(points,tolerance: straightening):straightened(smoothed(points),tolerance: 0.1))
             }
         }
-        var owned = [[SIMD2<Double>]](repeating: [],count: count)
-        for (c,home) in zip(distinct,homes) { owned[label[home]].append(c) }
-        // Gentle outward flare, capped at 0.6 mm per side, and a broad footing under
-        // each stem. Cap the contraction at 20% for tiny/disconnected pads.
-        let inset = beveled ? max(0,min(0.6,height*0.6,(radius-pillarRadius-0.4)/sqrt(2))) : 0
+        var owned = [[(SIMD2<Double>, Double)]](repeating: [],count: count)
+        for (c,home) in zip(distinct,homes) { owned[label[home]].append((c, radiusByCenter[c] ?? pillarRadius)) }
+        // Uniform ~40° outward scraper wedge around every edge, while keeping at least a 0.4 mm solid footing
+        // around every pillar at z = 0.
+        let inset = beveled ? max(0, min(height * 1.2, radius - pillarRadius - 0.4)) : 0
+        let rMin = max(0.2, radius - inset)
+        let rimMargin = inset + 1.0
+        func insideEdges(_ p: SIMD2<Double>, _ edges: [Edge]) -> Bool {
+            var winding = 0
+            for e in edges where (e.a.y <= p.y) != (e.b.y <= p.y) {
+                if e.x(p.y) < p.x { winding += e.b.y > e.a.y ? 1 : -1 }
+            }
+            return winding != 0
+        }
+        func clearOfRim(_ p: SIMD2<Double>, margin: Double) -> Bool {
+            let fx = (p.x - low.x) / pitch, fy = (p.y - low.y) / pitch
+            let x0 = Int(floor(fx)), y0 = Int(floor(fy))
+            guard x0 >= 0, y0 >= 0, x0 + 1 < width, y0 + 1 < rows else { return false }
+            let need = cells(margin + pitch)
+            return inward[y0*width+x0] >= need && inward[y0*width+x0+1] >= need
+                && inward[(y0+1)*width+x0] >= need && inward[(y0+1)*width+x0+1] >= need
+        }
         var pieces: [Piece] = []
         for (outline,pillars) in zip(loops,owned) where !outline.isEmpty && !pillars.isEmpty {
             try check()
             // A pillar on its own stands on a plain round foot.
             if pillars.count == 1 {
-                let edges = try boundary(centers: pillars,radius: radius,sides: 32)
-                let area = abs(edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2
-                pieces.append(Piece(centers: pillars,edges: edges,pivot: pillars[0],bottomScale: max(0.8,1-inset/radius),area: area))
+                let p0 = pillars[0].0
+                let edges = cleanEdges(try boundary(centers: [p0],radius: radius,sides: 32))
+                let bottomEdges = offsetEdges(edges, inset: inset)
+                let area = polygonArea(edges), bottomArea = polygonArea(bottomEdges)
+                pieces.append(Piece(centers: [p0],edges: edges,bottomEdges: bottomEdges,inset: inset,
+                                    holes: [],holeRadius: 0,area: area,bottomArea: bottomArea))
                 continue
             }
-            // Discs along every edge, close enough to read as a straight line, and a lattice of them across the middle.
-            var discs = pillars
+            // Discs along every edge, close enough to read as a straight line even at z = 0,
+            // and a lattice across the middle tight enough to stay pinhole-free at `rMin`.
+            var discs = pillars.map(\.0)
+            let edgeStep = max(0.15, rMin * 0.2)
             for loop in outline {
                 for (a,b) in zip(loop,loop.dropFirst()+[loop[0]]) {
-                    let count = max(1,Int(ceil(simd_distance(a,b)/(radius*0.15))))
+                    let count = max(1,Int(ceil(simd_distance(a,b)/edgeStep)))
                     for k in 0..<count { discs.append(a+(b-a)*(Double(k)/Double(count))) }
                 }
             }
             let all = outline.flatMap { $0 }
             let from = all.reduce(all[0],simd_min), to = all.reduce(all[0],simd_max)
-            var y = from.y+radius/2
+            let fillStep = min(radius, rMin * 1.15)
+            var y = from.y+fillStep/2
             while y < to.y {
                 // Crossings of this row with the outline, paired off left to right.
                 var crossings: [Double] = []
@@ -248,17 +305,62 @@ enum SupportRaft {
                 } }
                 crossings.sort()
                 for pair in stride(from: 0,to: crossings.count-1,by: 2) {
-                    var x = (crossings[pair]/radius).rounded(.up)*radius
-                    while x < crossings[pair+1] { discs.append(SIMD2(x,y)); x += radius }
+                    var x = (crossings[pair]/fillStep).rounded(.up)*fillStep
+                    while x < crossings[pair+1] { discs.append(SIMD2(x,y)); x += fillStep }
                 }
-                y += radius
+                y += fillStep
             }
-            let edges = try boundary(outline: outline,radius: radius)
-            let pivot = (from+to)/2, extent = max((to.x-from.x)/2,(to.y-from.y)/2)+radius
-            let area = abs(edges.reduce(0) { $0+$1.a.x*$1.b.y-$1.b.x*$1.a.y })/2
-            pieces.append(Piece(centers: discs,edges: edges,pivot: pivot,bottomScale: max(0.8,1-inset/extent),area: area))
+            let edges = cleanEdges(try boundary(outline: outline,radius: radius))
+            let bottomEdges = offsetEdges(edges, inset: inset)
+            let area = polygonArea(edges), bottomArea = polygonArea(bottomEdges)
+            var holes: [SIMD2<Double>] = []
+            var holeRadius = 0.0
+            if perforated {
+                let minX = from.x - radius, maxX = to.x + radius, minY = from.y - radius, maxY = to.y + radius
+                func acceptHole(_ candidate: SIMD2<Double>, r: Double) -> Bool {
+                    guard clearOfRim(candidate, margin: r + rimMargin), insideEdges(candidate, edges) else { return false }
+                    for (p, pr) in pillars {
+                        let minDist = r + pr + 0.35
+                        if simd_distance_squared(candidate, p) < minDist * minDist { return false }
+                    }
+                    return true
+                }
+                if let latticeOrigin, let latticePitch, latticePitch >= 3.0 {
+                    let r = min(1.65, max(0.8, latticePitch * 0.34))
+                    let ix0 = Int(floor((minX - latticeOrigin.x) / latticePitch))
+                    let ix1 = Int(ceil((maxX - latticeOrigin.x) / latticePitch))
+                    let iy0 = Int(floor((minY - latticeOrigin.y) / latticePitch))
+                    let iy1 = Int(ceil((maxY - latticeOrigin.y) / latticePitch))
+                    for iy in iy0...iy1 {
+                        let hy = latticeOrigin.y + (Double(iy) + 0.5) * latticePitch
+                        for ix in ix0...ix1 {
+                            let h = SIMD2(latticeOrigin.x + (Double(ix) + 0.5) * latticePitch, hy)
+                            if acceptHole(h, r: r) { holes.append(h) }
+                        }
+                    }
+                    if !holes.isEmpty { holeRadius = r }
+                } else {
+                    let r = 1.50, holePitch = 3.90, dy = holePitch * sqrt(3) / 2
+                    var row = 0
+                    var hy = minY + rimMargin + r
+                    while hy <= maxY - rimMargin - r {
+                        let offsetX = (row % 2 == 1) ? holePitch * 0.5 : 0
+                        var hx = minX + rimMargin + r + offsetX
+                        while hx <= maxX - rimMargin - r {
+                            let h = SIMD2(hx, hy)
+                            if acceptHole(h, r: r) { holes.append(h) }
+                            hx += holePitch
+                        }
+                        hy += dy; row += 1
+                    }
+                    if !holes.isEmpty { holeRadius = r }
+                }
+            }
+            pieces.append(Piece(centers: discs,edges: edges,bottomEdges: bottomEdges,inset: inset,
+                                holes: holes,holeRadius: holeRadius,area: area,bottomArea: bottomArea))
         }
-        return Layout(pieces: pieces,radius: radius,height: height,footprints: footprints)
+        return Layout(pieces: pieces,radius: radius,height: height,footprints: footprints,
+                      latticeOrigin: latticeOrigin,latticePitch: latticePitch)
     }
     /// A closed loop traced along grid cells, with the steps of the grid averaged out.
     static func smoothed(_ loop: [SIMD2<Double>]) -> [SIMD2<Double>] {
@@ -395,7 +497,8 @@ enum SupportRaft {
     }
     static func mesh(centers: [SIMD2<Double>], radius: Double, bottom: Double, top: Double, sides: Int) throws -> Mesh? {
         guard !centers.isEmpty else { return nil }
-        return try extrude(boundary(centers: centers,radius: radius,sides: sides),bottom: bottom,top: top,pivot: .zero,bottomScale: 1)
+        let edges = cleanEdges(try boundary(centers: centers,radius: radius,sides: sides))
+        return try extrude(edges,bottomEdges: edges,holes: [],holeRadius: 0,bottom: bottom,top: top)
     }
     private static func boundary(centers: [SIMD2<Double>],radius: Double,sides: Int) throws -> [Edge] {
         let path = CGMutablePath()
@@ -430,11 +533,89 @@ enum SupportRaft {
         guard !unexpectedCurve, !edges.isEmpty else { throw ModelError.invalid("Invalid raft union boundary.") }
         return edges
     }
-    private static func extrude(_ edges: [Edge],bottom: Double,top: Double,pivot: SIMD2<Double>,bottomScale: Double) throws -> Mesh {
-        func bottomPoint(_ p: SIMD2<Double>) -> SIMD3<Double> {
-            let point = pivot+(p-pivot)*bottomScale
-            return SIMD3(point.x,point.y,bottom)
+    /// Chains contiguous boundary edges into closed vertex loops and removes micro-steps shorter than 1 µm.
+    private static func edgeLoops(_ edges: [Edge]) -> [[SIMD2<Double>]] {
+        var loops: [[SIMD2<Double>]] = []
+        var current: [SIMD2<Double>] = []
+        for e in edges {
+            if let last = current.last, simd_distance(last, e.a) > 1e-5 {
+                if current.count >= 3 { loops.append(current) }
+                current = [e.a]
+            } else if current.isEmpty {
+                current = [e.a]
+            }
+            if simd_distance(current.last!, e.b) > 1e-4 { current.append(e.b) }
         }
+        if current.count >= 3 { loops.append(current) }
+        return loops.compactMap { raw in
+            var pts = raw
+            if pts.count > 1, simd_distance(pts.first!, pts.last!) < 1e-4 { pts.removeLast() }
+            return pts.count >= 3 ? pts : nil
+        }
+    }
+
+    private static func cleanEdges(_ edges: [Edge]) -> [Edge] {
+        var out: [Edge] = []
+        for pts in edgeLoops(edges) {
+            for i in pts.indices { out.append(Edge(a: pts[i], b: pts[(i + 1) % pts.count])) }
+        }
+        return out
+    }
+
+    /// Offsets every loop uniformly inward (left of each directed edge: inward on CCW outer edges,
+    /// outward on CW inner openings) by `inset` mm, keeping 1-to-1 edge order for lofting.
+    private static func offsetEdges(_ edges: [Edge], inset: Double) -> [Edge] {
+        guard inset > 1e-6 else { return edges }
+        var out: [Edge] = []
+        for pts in edgeLoops(edges) {
+            let n = pts.count
+            var normals = [SIMD2<Double>](repeating: .zero, count: n)
+            for i in 0..<n {
+                let d = pts[(i + 1) % n] - pts[i]
+                let len = simd_length(d)
+                normals[i] = len > 1e-12 ? SIMD2(-d.y / len, d.x / len) : .zero
+            }
+            var moved = [SIMD2<Double>](repeating: .zero, count: n)
+            for i in 0..<n {
+                let nPrev = normals[(i + n - 1) % n], nNext = normals[i]
+                let bisector = nPrev + nNext
+                let denom = simd_dot(nPrev, bisector)
+                let offset: SIMD2<Double>
+                if denom > 0.25 {
+                    offset = bisector * min(inset / denom, inset * 1.45)
+                } else {
+                    offset = nPrev * inset
+                }
+                moved[i] = pts[i] + offset
+            }
+            for i in 0..<n { out.append(Edge(a: moved[i], b: moved[(i + 1) % n])) }
+        }
+        return out
+    }
+
+    /// Net enclosed area of CCW outer loops minus CW inner opening loops.
+    private static func polygonArea(_ edges: [Edge]) -> Double {
+        max(0, edges.reduce(0.0) { $0 + $1.a.x * $1.b.y - $1.b.x * $1.a.y } / 2)
+    }
+
+    /// Clockwise circular hole loops (solid on left, hole interior on right).
+    private static func holeLoops(_ centers: [SIMD2<Double>], radius: Double, sides: Int = 16) -> [Edge] {
+        guard radius > 0, !centers.isEmpty else { return [] }
+        var out: [Edge] = []
+        out.reserveCapacity(centers.count * sides)
+        for c in centers {
+            for k in 0..<sides {
+                let a0 = -Double(k) * 2 * .pi / Double(sides)
+                let a1 = -Double((k + 1) % sides) * 2 * .pi / Double(sides)
+                out.append(Edge(a: SIMD2(c.x + radius * cos(a0), c.y + radius * sin(a0)),
+                                b: SIMD2(c.x + radius * cos(a1), c.y + radius * sin(a1))))
+            }
+        }
+        return out
+    }
+
+    private static func extrude(_ topEdges: [Edge], bottomEdges: [Edge], holes: [SIMD2<Double>], holeRadius: Double,
+                                bottom: Double, top: Double) throws -> Mesh {
         var points: [SIMD3<Float>] = [], indices: [UInt32] = []
         func triangle(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ c: SIMD3<Double>) {
             let aa = SIMD3<Float>(a), bb = SIMD3<Float>(b), cc = SIMD3<Float>(c)
@@ -442,45 +623,56 @@ enum SupportRaft {
             let base = UInt32(points.count)
             points += [aa,bb,cc]; indices += [base,base+1,base+2]
         }
-        // Boundary extrusion has no internal pad walls.
-        for edge in edges {
-            let a = bottomPoint(edge.a), b = bottomPoint(edge.b)
-            let c = SIMD3(edge.b.x,edge.b.y,top), d = SIMD3(edge.a.x,edge.a.y,top)
-            triangle(a,b,c); triangle(a,c,d)
+        // Uniformly beveled outer and opening side walls (1-to-1 with cleaned boundary loops).
+        for (te, be) in zip(topEdges, bottomEdges) {
+            let a = SIMD3(be.a.x, be.a.y, bottom), b = SIMD3(be.b.x, be.b.y, bottom)
+            let c = SIMD3(te.b.x, te.b.y, top), d = SIMD3(te.a.x, te.a.y, top)
+            triangle(a, b, c); triangle(a, c, d)
         }
-        // Non-overlapping trapezoids cover caps, including holes and disconnected components.
-        // Maintain an active edge list sorted by minY so cap triangulation runs in O(E log E + bands * active)
-        // instead of scanning all edges on every Y band.
-        struct SweepEdge { let edge: Edge; let minY, maxY: Double }
-        let sortedEdges = edges.compactMap { e -> SweepEdge? in
-            let lo = min(e.a.y, e.b.y), hi = max(e.a.y, e.b.y)
-            return hi - lo > 1e-12 ? SweepEdge(edge: e, minY: lo, maxY: hi) : nil
-        }.sorted { $0.minY < $1.minY }
-        let ys = Set(edges.flatMap { [$0.a.y, $0.b.y] }).sorted()
-        var active: [SweepEdge] = [], cursor = 0
-        for (low, high) in zip(ys, ys.dropFirst()) where high - low > 1e-9 {
-            let mid = (low + high) / 2
-            while cursor < sortedEdges.count && sortedEdges[cursor].minY <= mid {
-                if sortedEdges[cursor].maxY > mid { active.append(sortedEdges[cursor]) }
-                cursor += 1
-            }
-            active.removeAll { $0.maxY <= mid }
-            active.sort { $0.edge.x(mid) < $1.edge.x(mid) }
-            var winding = 0
-            var left: Edge?
-            for item in active {
-                let edge = item.edge
-                let before = winding; winding += edge.b.y > edge.a.y ? 1 : -1
-                if before == 0 && winding != 0 { left = edge }
-                if before != 0 && winding == 0, let l = left {
-                    let a = SIMD3(l.x(low), low, top), b = SIMD3(edge.x(low), low, top)
-                    let c = SIMD3(edge.x(high), high, top), d = SIMD3(l.x(high), high, top)
-                    triangle(a, b, c); triangle(a, c, d)
-                    triangle(bottomPoint(SIMD2(a.x, a.y)), bottomPoint(SIMD2(c.x, c.y)), bottomPoint(SIMD2(b.x, b.y)))
-                    triangle(bottomPoint(SIMD2(a.x, a.y)), bottomPoint(SIMD2(d.x, d.y)), bottomPoint(SIMD2(c.x, c.y)))
+        // Vertical cylindrical walls for circular perforations.
+        let cutEdges = holeLoops(holes, radius: holeRadius)
+        for e in cutEdges {
+            let a = SIMD3(e.a.x, e.a.y, bottom), b = SIMD3(e.b.x, e.b.y, bottom)
+            let c = SIMD3(e.b.x, e.b.y, top), d = SIMD3(e.a.x, e.a.y, top)
+            triangle(a, b, c); triangle(a, c, d)
+        }
+        // Active-edge trapezoid sweep for top and bottom caps (handles concavities, openings, and circular holes).
+        func addCap(_ edges: [Edge], z: Double, flip: Bool) {
+            struct SweepEdge { let edge: Edge; let minY, maxY: Double }
+            let sortedEdges = edges.compactMap { e -> SweepEdge? in
+                let lo = min(e.a.y, e.b.y), hi = max(e.a.y, e.b.y)
+                return hi - lo > 1e-12 ? SweepEdge(edge: e, minY: lo, maxY: hi) : nil
+            }.sorted { $0.minY < $1.minY }
+            let ys = Set(edges.flatMap { [$0.a.y, $0.b.y] }).sorted()
+            var active: [SweepEdge] = [], cursor = 0
+            for (low, high) in zip(ys, ys.dropFirst()) where high - low > 1e-9 {
+                let mid = (low + high) / 2
+                while cursor < sortedEdges.count && sortedEdges[cursor].minY <= mid {
+                    if sortedEdges[cursor].maxY > mid { active.append(sortedEdges[cursor]) }
+                    cursor += 1
+                }
+                active.removeAll { $0.maxY <= mid }
+                active.sort { $0.edge.x(mid) < $1.edge.x(mid) }
+                var winding = 0
+                var left: Edge?
+                for item in active {
+                    let edge = item.edge
+                    let before = winding; winding += edge.b.y > edge.a.y ? 1 : -1
+                    if before == 0 && winding != 0 { left = edge }
+                    if before != 0 && winding == 0, let l = left {
+                        let a = SIMD3(l.x(low), low, z), b = SIMD3(edge.x(low), low, z)
+                        let c = SIMD3(edge.x(high), high, z), d = SIMD3(l.x(high), high, z)
+                        if flip {
+                            triangle(a, c, b); triangle(a, d, c)
+                        } else {
+                            triangle(a, b, c); triangle(a, c, d)
+                        }
+                    }
                 }
             }
         }
+        addCap(topEdges + cutEdges, z: top, flip: false)
+        addCap(bottomEdges + cutEdges, z: bottom, flip: true)
         return try Mesh(positions: points,indices: indices)
     }
 }

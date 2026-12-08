@@ -3,13 +3,13 @@ import simd
 @testable import ResinroomCore
 
 final class SupportPadEdgeTests: XCTestCase {
-    private func layout(_ centers: [SIMD2<Double>] = [.zero],radius: Double = 3,pillar: Double = 0.5,beveled: Bool = true) throws -> SupportRaft.Layout {
-        try SupportRaft.layout(centers: centers,radius: radius,height: 1,pillarRadius: pillar,beveled: beveled)
+    private func layout(_ centers: [SIMD2<Double>] = [.zero],radius: Double = 3,height: Double = 1,pillar: Double = 0.5,beveled: Bool = true,perforated: Bool = false) throws -> SupportRaft.Layout {
+        try SupportRaft.layout(centers: centers,radius: radius,height: height,pillarRadius: pillar,beveled: beveled,perforated: perforated)
     }
     func testTaperHasSmallerBottomAndSharedPreviewSliceProfile() throws {
         let pad = try layout([[-1.5,0],[1.5,0]])
         XCTAssertEqual(pad.pieces.count,1)
-        XCTAssertLessThan(pad.pieces[0].bottomScale,1)
+        XCTAssertGreaterThan(pad.pieces[0].inset,0)
         XCTAssertLessThan(pad.discs(at: 0)[0].r,pad.discs(at: 0.99)[0].r)
         let mesh = try XCTUnwrap(pad.mesh(bottom: 0))
         let slicer = try MeshSlicer(objects: [SceneObject(name: "Pad",mesh: mesh)])
@@ -18,9 +18,59 @@ final class SupportPadEdgeTests: XCTestCase {
             let z = (Double(index)+0.5)*0.1
             let preview = slicer.layer(index,thickness: 0.1,raster: raster)
             let printLayer = MeshSlicer.rasterize([],discs: pad.discs(at: z),raster: raster,subrows: 1)
-            // Preview uses a 32-sided circular tessellation; print masks use analytic circles.
+            // Preview uses a tessellated boundary; print masks use analytic circles.
             XCTAssertLessThan(abs(Double(preview.litPixels)-Double(printLayer.litPixels))/Double(printLayer.litPixels),0.015)
         }
+    }
+    private func rectFootprint(halfX: Double, halfY: Double) throws -> SupportRaft.Footprint {
+        let c: [SIMD3<Double>] = [SIMD3(-halfX,-halfY,5),SIMD3(halfX,-halfY,5),SIMD3(halfX,halfY,5),SIMD3(-halfX,halfY,5)]
+        return try XCTUnwrap(SupportRaft.footprint(of: [(c[0],c[1],c[2]),(c[0],c[2],c[3])]))
+    }
+    func testUniformBevelInsetsLongAndShortEdgesEqually() throws {
+        // A wide 80 x 16 mm rectangular raft: both X and Y edges must inset by the full ~40° bevel (~0.6 mm at 0.5 mm height).
+        let centers = [SIMD2(-40.0,-8.0),SIMD2(40,-8),SIMD2(40,8),SIMD2(-40,8),SIMD2(0,0)]
+        let footprint = try rectFootprint(halfX: 40, halfY: 8)
+        let pad = try SupportRaft.layout(centers: centers,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,perforated: false,footprints: [footprint])
+        XCTAssertEqual(pad.pieces.count,1)
+        let piece = pad.pieces[0]
+        XCTAssertEqual(piece.inset,0.6,accuracy: 1e-6)
+        let topXs = piece.edges.flatMap { [$0.a.x,$0.b.x] }, botXs = piece.bottomEdges.flatMap { [$0.a.x,$0.b.x] }
+        let topYs = piece.edges.flatMap { [$0.a.y,$0.b.y] }, botYs = piece.bottomEdges.flatMap { [$0.a.y,$0.b.y] }
+        XCTAssertEqual(topXs.max()!-botXs.max()!,0.6,accuracy: 0.05,"Short end insets by full 0.6 mm")
+        XCTAssertEqual(topYs.max()!-botYs.max()!,0.6,accuracy: 0.05,"Long side also insets by full 0.6 mm")
+    }
+    func testCircularPerforationsPreserveRimPillarCollarsAndMatchPreviewSlice() throws {
+        let pillars = [SIMD2(-18.0,-12.0),SIMD2(18,-12),SIMD2(18,12),SIMD2(-18,12),SIMD2(0,0)]
+        let footprint = try rectFootprint(halfX: 18, halfY: 12)
+        let solid = try SupportRaft.layout(centers: pillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,perforated: false,footprints: [footprint])
+        let perf = try SupportRaft.layout(centers: pillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,perforated: true,footprints: [footprint])
+        let piece = try XCTUnwrap(perf.pieces.first)
+        XCTAssertEqual(perf.pieces.count,1)
+        XCTAssertGreaterThan(piece.holes.count,20,"Open interior should get a hex-staggered circle grid")
+        XCTAssertEqual(piece.holeRadius,1.5,accuracy: 1e-6)
+        XCTAssertLessThan(perf.volume,solid.volume*0.75,"Perforations should cut substantial raft area/volume")
+        // Every hole stays clear of every pillar foot + solid collar.
+        for hole in piece.holes {
+            for p in pillars {
+                XCTAssertGreaterThanOrEqual(simd_distance(hole,p),piece.holeRadius+0.75+0.349)
+            }
+        }
+        // Preview 3D mesh and analytic slicer agree on perforated layers (both pixel and PWSZ outline).
+        let mesh = try XCTUnwrap(perf.mesh(bottom: 0))
+        let slicer = try MeshSlicer(objects: [SceneObject(name: "PerfPad",mesh: mesh)])
+        let raster = PlateRaster(width: 512,height: 512,pitchX: 0.1,pitchY: 0.1)
+        let preview = slicer.layer(2,thickness: 0.1,raster: raster)
+        let sliced = MeshSlicer.rasterize([],discs: perf.discs(at: 0.25),raster: raster,subrows: 1)
+        XCTAssertLessThan(abs(Double(preview.litPixels)-Double(sliced.litPixels))/Double(sliced.litPixels),0.025)
+        let pwsz = MeshSlicer.outline([],discs: perf.discs(at: 0.25),raster: raster)
+        let decoded = try PWSZ.rasterize(PWSZ.encode(pwsz.edges,loops: pwsz.loops),on: raster)
+        XCTAssertLessThan(abs(Double(decoded.litPixels)-Double(sliced.litPixels))/Double(sliced.litPixels),0.02)
+
+        // Lattice grid aligns circular holes cleanly to the center of each lattice cell.
+        let latticePillars = (0...4).flatMap { ix in (0...3).map { iy in SIMD2(Double(ix)*5, Double(iy)*5) } }
+        let latticePad = try SupportRaft.layout(centers: latticePillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,
+                                                perforated: true,latticeOrigin: .zero,latticePitch: 5.0)
+        XCTAssertGreaterThanOrEqual(latticePad.pieces[0].holes.count, 10, "Lattice cells get centered circular perforations")
     }
     func testDisconnectedPadsTaperAroundTheirOwnCenters() throws {
         let pad = try layout([[-20,0],[20,0]])
@@ -34,24 +84,31 @@ final class SupportPadEdgeTests: XCTestCase {
         let pad = try layout(centers,radius: 0.75,pillar: 0.2)
         let discs = pad.discs(at: 0)
         for center in centers {
-            XCTAssertTrue(discs.contains { $0.r-simd_distance(SIMD2($0.x,$0.y),center) >= 0.2+0.399 })
+            XCTAssertTrue(discs.contains { !$0.cuts && $0.r-simd_distance(SIMD2($0.x,$0.y),center) >= 0.2+0.399 })
         }
     }
     func testVolumeIncludesMergedPadAndRespondsToEdgeToggle() throws {
         let tapered = try layout(), straight = try layout(beveled: false)
         XCTAssertLessThan(tapered.volume,straight.volume)
-        let scale = tapered.pieces[0].bottomScale
-        let expected = Double.pi*9*(1+scale+scale*scale)/3
-        XCTAssertEqual(tapered.volume,expected,accuracy: expected*0.01)
+        let r0 = 3.0 - tapered.pieces[0].inset, r1 = 3.0
+        let expected = Double.pi*(r1*r1+r1*r0+r0*r0)/3
+        XCTAssertEqual(tapered.volume,expected,accuracy: expected*0.015)
         let settings = SLASupports.Settings()
+        XCTAssertEqual(settings.padThickness,0.5)
+        XCTAssertEqual(SLASupports.Settings(preset: .light).padThickness,0.5)
+        XCTAssertEqual(SLASupports.Settings(preset: .heavy).padThickness,0.8)
         let plan = try SLASupports.plan([SceneObject(name: "Block",mesh: .calibrationBlock())],settings: settings,thickness: 0.05)
         XCTAssertGreaterThan(SLASupports.volume(plan),(plan.pad?.volume ?? 0)/1000)
     }
     func testEdgeSettingPersistsAndDoesNotChangeDensityPreset() throws {
-        XCTAssertTrue(try JSONDecoder().decode(SLASupports.Settings.self,from: Data("{}".utf8)).padBevel)
-        var settings = SLASupports.Settings(preset: .light); settings.padBevel = false
+        let decoded = try JSONDecoder().decode(SLASupports.Settings.self,from: Data("{}".utf8))
+        XCTAssertTrue(decoded.padBevel)
+        XCTAssertTrue(decoded.padPerforated)
+        var settings = SLASupports.Settings(preset: .light); settings.padBevel = false; settings.padPerforated = false
         XCTAssertEqual(settings.preset,.light)
-        XCTAssertFalse(try JSONDecoder().decode(SLASupports.Settings.self,from: JSONEncoder().encode(settings)).padBevel)
+        let roundTrip = try JSONDecoder().decode(SLASupports.Settings.self,from: JSONEncoder().encode(settings))
+        XCTAssertFalse(roundTrip.padBevel)
+        XCTAssertFalse(roundTrip.padPerforated)
     }
     func testSliceEngineUsesTaperWithoutChangingSupportContacts() throws {
         let objects = [SceneObject(name: "Block",mesh: .calibrationBlock())]
@@ -62,7 +119,8 @@ final class SupportPadEdgeTests: XCTestCase {
         XCTAssertEqual(tapered.pillars,straight.pillars)
         XCTAssertLessThan(SLASupports.volume(tapered),SLASupports.volume(straight))
         let slice = try PlateSlice(objects: objects,thickness: 0.05,supports: taperedSettings,width: 512,height: 256)
-        let low = try slice.layer(0), high = try slice.layer(19)
+        let topPadLayer = max(1,Int((taperedSettings.padThickness/0.05).rounded())-1)
+        let low = try slice.layer(0), high = try slice.layer(topPadLayer)
         XCTAssertLessThan(low.pixels.filter { $0 > 0 }.count,high.pixels.filter { $0 > 0 }.count)
         XCTAssertFalse(tapered.discs(at: -0.01).contains { $0.r > 0 })
     }

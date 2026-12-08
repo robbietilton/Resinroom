@@ -3062,7 +3062,7 @@ struct SupportSettingsView: View {
                 .help("How far apart supports are. The row along an edge is two thirds of this.")
             field("Lift above base", \.elevation, unit: "mm", range: 2...10, step: 0.5)
             field("Base thickness", \.padThickness, unit: "mm", range: 0.3...3, step: 0.1)
-                .help("A thicker base comes off the plate in one piece. A thinner one uses less resin.")
+                .help("Thinner bases (0.5 mm) flex and peel off more easily. Thicker solid bases act as a rigid pry slab.")
             field("Overhang angle", \.overhangAngle, unit: "°", range: 30...70, step: 1)
                 .help("Downward faces up to this angle use full support density.")
             field("Edge offset", \.edgeOffset, unit: "mm", range: 0...1.5, step: 0.05)
@@ -3075,7 +3075,9 @@ struct SupportSettingsView: View {
                     .help("Lets nearby tall supports branch from one pillar.")
             }
             supportToggle("Scraper edge", \.padBevel)
-                .help("Tapers the edge of the base so a scraper can get under it.")
+                .help("Tapers the edge of the base into a wedge so a scraper can get under it.")
+            supportToggle("Perforated base", \.padPerforated)
+                .help("Punches circular holes through the base to cut plate adhesion and help it flex cleanly off the plate.")
             supportToggle("Supports on the part", \.onPart)
                 .help("Only where nothing can reach from the base: a support may stand on the part below. It leaves a mark there.")
             if workspace.selectedObjects.contains(where: { $0.adjustments.hollow?.enabled == true }) {
@@ -3120,6 +3122,7 @@ struct SupportSettingsView: View {
                 NSApp.keyWindow?.focusViewport()
                 var settings = SLASupports.Settings(preset: preset)
                 settings.padBevel = workspace.editedSupportSettings.padBevel
+                settings.padPerforated = workspace.editedSupportSettings.padPerforated
                 settings.bundling = workspace.editedSupportSettings.bundling
                 settings.insideHollow = workspace.editedSupportSettings.insideHollow
                 settings.onPart = workspace.editedSupportSettings.onPart

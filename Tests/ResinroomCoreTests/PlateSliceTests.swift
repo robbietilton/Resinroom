@@ -17,8 +17,8 @@ final class PlateSliceTests: XCTestCase {
         let object = SceneObject(name: "Block", mesh: .calibrationBlock())
         let slice = try PlateSlice(objects: [object], thickness: 0.1, supports: .init(), width: 223, height: 126)
         XCTAssertNotNil(slice.supports)
-        XCTAssertEqual(slice.lift, 5.5)
-        XCTAssertEqual(slice.count, 455)
+        XCTAssertEqual(slice.lift, 5.0)
+        XCTAssertEqual(slice.count, 450)
     }
     func testInvalidInputsAndOutOfBoundsRejected() throws {
         let object = SceneObject(name: "Block", mesh: .calibrationBlock())

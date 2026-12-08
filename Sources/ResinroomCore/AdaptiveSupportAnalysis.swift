@@ -173,6 +173,7 @@ struct SupportAnalysisGrid {
     func mask(segments:[MeshSlicer.Segment],discs:[MeshSlicer.Disc] = []) -> [UInt8] {
         var crossings = [[(x:Double,winding:Int)]](repeating:[],count:height)
         var extra = [[(Double,Double)]](repeating:[],count:height)
+        var discCuts = [[(Double,Double)]](repeating:[],count:discs.contains(where:\.cuts) ? height : 0)
         func rows(_ lo:Double,_ hi:Double) -> Range<Int> {
             let first = max(0,min(height,Int(ceil((lo-origin.y)/pitch-0.5))))
             let last = max(first,min(height,Int(ceil((hi-origin.y)/pitch-0.5))))
@@ -185,15 +186,20 @@ struct SupportAnalysisGrid {
                 crossings[row].append((x,s.weight))
             }
         }
-        for d in discs {
+        for d in discs where d.r > 0 {
             for row in rows(d.y-d.r,d.y+d.r) {
                 let dy = point(0,row).y-d.y, half = sqrt(max(0,d.r*d.r-dy*dy))
-                extra[row].append((d.x-half,d.x+half))
+                if d.cuts { discCuts[row].append((d.x-half,d.x+half)) }
+                else { extra[row].append((d.x-half,d.x+half)) }
             }
         }
         var result = [UInt8](repeating:0,count:width*height)
         for row in 0..<height {
-            for (lo,hi) in MeshSlicer.union(MeshSlicer.spans(crossings[row])+extra[row]) {
+            var supportSpans = MeshSlicer.union(extra[row])
+            if !discCuts.isEmpty && !discCuts[row].isEmpty {
+                supportSpans = MeshSlicer.subtract(supportSpans, removing: MeshSlicer.union(discCuts[row]))
+            }
+            for (lo,hi) in MeshSlicer.union(MeshSlicer.spans(crossings[row])+supportSpans) {
                 let first = max(0,min(width,Int(ceil((lo-origin.x)/pitch-0.5))))
                 let last = max(first,min(width,Int(ceil((hi-origin.x)/pitch-0.5))))
                 for col in first..<last { result[row*width+col] = 1 }

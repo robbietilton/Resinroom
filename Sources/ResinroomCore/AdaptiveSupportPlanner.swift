@@ -829,9 +829,19 @@ enum AdaptiveSupportPlanner {
         plan.diagnostics?.skippedOverhangArea=Double(skipped.count)*samplePitch*samplePitch
         plan.diagnostics?.rejectedPins=rejectedPins
         guard !pillars.isEmpty else { return plan }
-        plan.pad=try SupportRaft.layout(centers:plan.shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
+        let groundedShafts = plan.shafts.filter { !$0.onPart }
+        let latticeOrigin: SIMD2<Double>? = s.structure == .lattice ? {
+            let b = Bounds(points: objects.flatMap { [$0.worldBounds.minimum, $0.worldBounds.maximum] })
+            return SIMD2(Double(b.minimum.x), Double(b.minimum.y))
+        }() : nil
+        plan.pad=try SupportRaft.layout(centers:groundedShafts.map { SIMD2($0.x,$0.y) },radius:s.padRadius,
                                        height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,
-                                       footprints:SupportRaft.footprint(of:world.triangles).map { [$0] } ?? [],isCancelled:isCancelled)
+                                       perforated:s.padPerforated,
+                                       pillarRadii:groundedShafts.map { $0.shaftRadius ?? s.pillarRadius },
+                                       footprints:SupportRaft.footprint(of:world.triangles).map { [$0] } ?? [],
+                                       latticeOrigin:latticeOrigin,
+                                       latticePitch:s.structure == .lattice ? s.latticeSize : nil,
+                                       isCancelled:isCancelled)
         if s.structure == .lattice {
             // The grid braced cell by cell, with standalone pillars (anchors, pins) tied into nearby grid trunks.
             plan.braces=SupportLattice.braces(plan.trunks,standalone:s.bracing ? plan.pillars.filter { !$0.joined } : [],settings:s,lift:lift,world:world)

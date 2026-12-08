@@ -115,9 +115,13 @@ public struct MeshSlicer: Sendable {
     }
 
     /// A filled circle drawn with the part (support pillars, tips and pad), in plate mm.
+    /// When `cuts` is true, it punches a circular hole through the support layer (e.g. perforated base) without cutting the part.
     public struct Disc: Sendable, Equatable {
         public var x, y, r: Double
-        public init(x: Double, y: Double, r: Double) { self.x = x; self.y = y; self.r = r }
+        public var cuts: Bool
+        public init(x: Double, y: Double, r: Double, cuts: Bool = false) {
+            self.x = x; self.y = y; self.r = r; self.cuts = cuts
+        }
     }
 
     /// Layer `index` of the print. The part is raised by `lift` mm (for supports); `discs` are unioned with it.
@@ -133,7 +137,7 @@ public struct MeshSlicer: Sendable {
         if form == .outlines {
             // Half a turn: same handedness, so outlines keep their direction.
             segments = segments.map { Segment(p: -$0.p, q: -$0.q, cuts: $0.cuts) }
-            discs = discs.map { Disc(x: -$0.x, y: -$0.y, r: $0.r) }
+            discs = discs.map { Disc(x: -$0.x, y: -$0.y, r: $0.r, cuts: $0.cuts) }
         }
         let pixels = Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
         guard form == .outlines else { return pixels }
@@ -155,8 +159,9 @@ public struct MeshSlicer: Sendable {
     /// its weight, which an outline can't carry, so a layer with one is outlined from the fill itself instead: a
     /// rectangle per run of filled spans, a pixel row tall, exact to the row.
     static func outline(_ segments: [Segment], discs: [Disc], raster: PlateRaster) -> (edges: [PWSZ.Edge], loops: Int) {
-        let round = discs.filter { $0.r > 0 }
-        if !segments.contains(where: \.cuts) {
+        let round = discs.filter { $0.r > 0 && !$0.cuts }
+        let holeDiscs = discs.filter { $0.r > 0 && $0.cuts }
+        if !segments.contains(where: \.cuts) && holeDiscs.isEmpty {
             return (segments.map { PWSZ.Edge($0.p, $0.q) } + round.flatMap(PWSZ.circle), loops(segments) + round.count)
         }
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: raster.height)
@@ -175,11 +180,19 @@ public struct MeshSlicer: Sendable {
         }
         for row in 0..<raster.height {
             let y0 = raster.y(row: row), y1 = y0 + raster.pitchY, mid = y0 + raster.pitchY / 2
-            var row_spans = spans(crossings[row])
+            let modelSpans = spans(crossings[row])
+            var discSpans: [(Double, Double)] = []
             for d in round where abs(mid - d.y) < d.r {
-                let half = (d.r * d.r - (mid - d.y) * (mid - d.y)).squareRoot(); row_spans.append((d.x - half, d.x + half))
+                let half = (d.r * d.r - (mid - d.y) * (mid - d.y)).squareRoot(); discSpans.append((d.x - half, d.x + half))
             }
-            let filled = union(row_spans)
+            if !holeDiscs.isEmpty && !discSpans.isEmpty {
+                var cutSpans: [(Double, Double)] = []
+                for d in holeDiscs where abs(mid - d.y) < d.r {
+                    let half = (d.r * d.r - (mid - d.y) * (mid - d.y)).squareRoot(); cutSpans.append((d.x - half, d.x + half))
+                }
+                if !cutSpans.isEmpty { discSpans = subtract(union(discSpans), removing: union(cutSpans)) }
+            }
+            let filled = union(modelSpans + discSpans)
             var next: [Double: (x1: Double, y0: Double)] = [:]
             for (x0, x1) in filled {
                 if let rect = open[x0], rect.x1 == x1 { next[x0] = rect; open[x0] = nil } else { next[x0] = (x1, y0) }
@@ -217,6 +230,26 @@ public struct MeshSlicer: Sendable {
         return out
     }
 
+    /// Subtracts sorted, non-overlapping `holes` from sorted, non-overlapping `intervals`.
+    static func subtract(_ intervals: [(Double, Double)], removing holes: [(Double, Double)]) -> [(Double, Double)] {
+        guard !intervals.isEmpty, !holes.isEmpty else { return intervals }
+        var out: [(Double, Double)] = []
+        var j = 0
+        for (a, b) in intervals {
+            var cursor = a
+            while j < holes.count && holes[j].1 <= cursor { j += 1 }
+            var k = j
+            while k < holes.count && holes[k].0 < b {
+                if holes[k].0 > cursor { out.append((cursor, holes[k].0)) }
+                cursor = max(cursor, holes[k].1)
+                if cursor >= b { break }
+                k += 1
+            }
+            if cursor < b { out.append((cursor, b)) }
+        }
+        return out
+    }
+
     /// One sample line per row (hard edges, pixel-centre rule) or `subrows` lines per row with exact horizontal
     /// coverage mapped to 4-bit grey.
     static func rasterize(_ segments: [Segment], discs: [Disc], raster: PlateRaster, subrows n: Int) -> EncodedLayer {
@@ -230,16 +263,27 @@ public struct MeshSlicer: Sendable {
                 crossings[line].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))
             }
         }
-        var extra = [[(Double, Double)]](repeating: [], count: discs.isEmpty ? 0 : lines)
+        let hasSolidDiscs = discs.contains { $0.r > 0 && !$0.cuts }
+        let hasCutDiscs = discs.contains { $0.r > 0 && $0.cuts }
+        var extra = [[(Double, Double)]](repeating: [], count: hasSolidDiscs ? lines : 0)
+        var discCuts = [[(Double, Double)]](repeating: [], count: hasCutDiscs ? lines : 0)
         for d in discs where d.r > 0 {
             for line in sub.rows(d.y - d.r, d.y + d.r) {
                 let dy = sub.y(row: line) + pitch / 2 - d.y, half = (d.r * d.r - dy * dy).squareRoot()
-                if half > 0 { extra[line].append((d.x - half, d.x + half)) }
+                if half > 0 {
+                    if d.cuts { discCuts[line].append((d.x - half, d.x + half)) }
+                    else { extra[line].append((d.x - half, d.x + half)) }
+                }
             }
         }
         func filled(_ line: Int) -> [(Double, Double)] {
             let model = spans(crossings[line])
-            return extra.isEmpty || extra[line].isEmpty ? model : union(model + extra[line])
+            guard hasSolidDiscs, !extra[line].isEmpty else { return model }
+            var supportSpans = union(extra[line])
+            if hasCutDiscs, !discCuts[line].isEmpty {
+                supportSpans = subtract(supportSpans, removing: union(discCuts[line]))
+            }
+            return model.isEmpty ? supportSpans : union(model + supportSpans)
         }
         var runs: [(level: UInt8, count: Int)] = []
         func emit(_ level: UInt8, _ count: Int) {

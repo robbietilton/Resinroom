@@ -68,10 +68,10 @@ final class AutoPreparerTests: XCTestCase {
         }
     }
     func testSupportLiftIsIncludedInFitCheck() throws {
-        // Bare 112×112×225 fits, but the 5.5 mm support lift makes it too tall.
+        // Bare 112×112×226 fits, but the 5.0 mm support lift makes it too tall.
         // Its nearly full-depth footprint also prevents our tilted alternatives from fitting.
         let block = Mesh.calibrationBlock()
-        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x*(112/30),$0.y*(112/20),$0.z*(225/40)) },indices: block.indices)
+        let mesh = try Mesh(positions: block.positions.map { SIMD3($0.x*(112/30),$0.y*(112/20),$0.z*(226/40)) },indices: block.indices)
         let object = SceneObject(name: "Tall block",mesh: mesh)
         XCTAssertTrue(BuildPlate.contains(object.worldBounds))
         var lowLift = settings; lowLift.elevation = 0.5; lowLift.padThickness = 0.3

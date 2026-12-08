@@ -9,8 +9,9 @@ public enum SLASupports {
     public struct Settings: Sendable, Equatable, Codable {
         public var padRadius: Double { max(pillarRadius+padMargin,spacing*0.75) }
         public var elevation = 4.5      // mm between the pad top and the part's lowest point
-        public var padThickness = 1.0   // mm
-        public var padBevel = true      // a shallow scraper lip; solid pad, no perforations
+        public var padThickness = 0.5   // mm (matches Photon Workshop Light/Medium for easier flex/peel)
+        public var padBevel = true      // uniform ~40° scraper lip around every outer edge
+        public var padPerforated = true // circular holes through open base areas to cut adhesion and aid flex
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.75  // mm
         public var tipRadius = 0.175    // mm where a tip touches the part
@@ -46,7 +47,7 @@ public enum SLASupports {
         public init() {}
 
         enum CodingKeys: String, CodingKey {
-            case elevation, padThickness, padMargin, padBevel, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
+            case elevation, padThickness, padMargin, padBevel, padPerforated, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
             case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap, bottomCorrection, structure, latticeSize
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
@@ -63,6 +64,7 @@ public enum SLASupports {
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel
+            padPerforated = try c.decodeIfPresent(Bool.self, forKey: .padPerforated) ?? padPerforated
             insideHollow = try c.decodeIfPresent(Bool.self, forKey: .insideHollow) ?? insideHollow
             onPart = try c.decodeIfPresent(Bool.self, forKey: .onPart) ?? onPart
         }
@@ -80,13 +82,13 @@ public enum SLASupports {
             case .medium:
                 break
             case .heavy:
-                tipRadius = 0.225; tipDepth = 0.35; pillarRadius = 0.8; spacing = 2.5; braceRadius = 0.4; overhangAngle = 50
+                tipRadius = 0.225; tipDepth = 0.35; pillarRadius = 0.8; spacing = 2.5; braceRadius = 0.4; overhangAngle = 50; padThickness = 0.8
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
         public var displayName: String { preset?.rawValue ?? "Custom" }
         public var preset: Preset? {
-            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.bundling = bundling; candidate.insideHollow = insideHollow; candidate.onPart = onPart; candidate.structure = structure; return candidate == self }
+            Preset.allCases.first { var candidate = Settings(preset: $0); candidate.padBevel = padBevel; candidate.padPerforated = padPerforated; candidate.bundling = bundling; candidate.insideHollow = insideHollow; candidate.onPart = onPart; candidate.structure = structure; return candidate == self }
         }
         /// Ranges keep pillars printable and the tip narrower than the pillar.
         public var isValid: Bool {
@@ -482,10 +484,16 @@ public enum SLASupports {
             braces.removeAll { b in gone.contains { t in above(SIMD2(t.x, t.y), b.low) || above(SIMD2(t.x, t.y), b.high) } }
         }
         mutating func refreshPad() throws {
-            let centers = shafts.filter { !$0.onPart }.map { SIMD2($0.x,$0.y) }
+            let grounded = shafts.filter { !$0.onPart }
+            let centers = grounded.map { SIMD2($0.x, $0.y) }
+            let radii = grounded.map { $0.shaftRadius ?? settings.pillarRadius }
             pad = centers.isEmpty ? nil : try SupportRaft.layout(centers: centers,radius: settings.padRadius,height: settings.padThickness,
                                                                  pillarRadius: settings.pillarRadius,beveled: settings.padBevel,
-                                                                 footprints: pad?.footprints ?? [],isCancelled: { false })
+                                                                 perforated: settings.padPerforated,pillarRadii: radii,
+                                                                 footprints: pad?.footprints ?? [],
+                                                                 latticeOrigin: settings.structure == .lattice ? pad?.latticeOrigin : nil,
+                                                                 latticePitch: settings.structure == .lattice ? settings.latticeSize : nil,
+                                                                 isCancelled: { false })
         }
 
         /// The same supports where `placement` puts them: slid and turned about Z, as for a part that only moved on the
