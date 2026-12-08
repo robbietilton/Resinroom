@@ -624,7 +624,7 @@ struct ResinroomApp: App {
             WorkspaceView(workspace: workspace, printers: printers, preview: preview)
                 .ignoresSafeArea(.container, edges: .top)
                 .onAppear {
-                    delegate.workspace = workspace
+                    delegate.workspace = workspace; delegate.printers = printers
                     printers.resume(); workspace.usePrinter(printers.selected?.model)
                     if !delegate.hasPendingOpenRequests { workspace.offerRecovery() }
                 }
@@ -803,6 +803,7 @@ struct WindowDragArea: NSViewRepresentable {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var printers: PrinterStore?
     weak var workspace: Workspace? {
         didSet {
             if workspace != nil, !pendingOpenURLs.isEmpty {
@@ -857,24 +858,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func finishTerminating() -> NSApplication.TerminateReply {
+        guard let link = printers?.link, link.hasActiveConnection else { return .terminateNow }
+        link.disconnectAndFlush { NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if discarding { workspace?.cancelJob(); workspace?.clearRecovery(); return .terminateNow }
+        if discarding { workspace?.cancelJob(); workspace?.clearRecovery(); return finishTerminating() }
         if workspace?.busyMessage != nil {
             let alert = NSAlert(); alert.messageText = "An operation is still running"
             alert.informativeText = "Wait for it to finish, or cancel the import before quitting."
             alert.runModal(); return .terminateCancel
         }
-        guard let workspace else { return .terminateNow }
+        guard let workspace else { return finishTerminating() }
         switch workspace.askToSaveBeforeQuitting() {
         case .cancel: return .terminateCancel
         case .discard:
             workspace.clearRecovery() // Deliberately discarded: nothing to recover next launch.
-            return .terminateNow
+            return finishTerminating()
         case .save:
             Task { @MainActor in
                 let saved = await workspace.saveAndWait()
                 if saved { workspace.clearRecovery() }
-                NSApp.reply(toApplicationShouldTerminate: saved)
+                if saved, let link = self.printers?.link, link.hasActiveConnection {
+                    link.disconnectAndFlush { NSApp.reply(toApplicationShouldTerminate: true) }
+                } else {
+                    NSApp.reply(toApplicationShouldTerminate: saved)
+                }
             }
             return .terminateLater
         }

@@ -112,7 +112,29 @@ MainActor.assumeIsolated {
         precondition(camera.cameraURL?.absoluteString == "http://127.0.0.1:18088/flv")
         camera.setCameraEnabled(false)
         precondition(actions(camera) == ["startCapture","stopCapture"] && camera.cameraURL == nil)
-        print("PASS: fresh-job control gating, changed/offline job rejection, error acknowledgement, explicit camera lifecycle (captured sends only).")
+
+        // Clean disconnect payload flushes stopCapture before MQTT DISCONNECT when the camera was active.
+        let bareDisconnect = camera.cleanDisconnectPayload(stopCamera: false, credentials: c)
+        precondition(bareDisconnect == MQTT.disconnect, "Disconnect without active camera sends only MQTT DISCONNECT")
+        let camDisconnect = camera.cleanDisconnectPayload(stopCamera: true, credentials: c)
+        precondition(camDisconnect.suffix(MQTT.disconnect.count) == MQTT.disconnect && camDisconnect.count > MQTT.disconnect.count,
+                     "Disconnect with active camera appends MQTT DISCONNECT after stopCapture")
+        var stopParser = MQTT.Parser()
+        let stopActions = try stopParser.append(Data(camDisconnect.dropLast(MQTT.disconnect.count))).compactMap { packet -> String? in
+            if case .publish(_, let data) = packet { return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["action"] as? String }
+            return nil
+        }
+        precondition(stopActions == ["stopCapture"], "Active camera sends stopCapture before MQTT DISCONNECT")
+        var flushed = false
+        let closing = ready(); closing.cameraRequested = true
+        closing.disconnectAndFlush { flushed = true }
+        precondition(flushed && closing.phase == .off && !closing.cameraRequested, "disconnectAndFlush clears state and runs completion")
+
+        // Upload timeouts/drops explain the upload failure instead of claiming the printer IP is unreachable.
+        precondition(PrinterLink.explain(URLError(.timedOut)) == "Printer not reachable. Check the IP and that it’s on.")
+        precondition(PrinterLink.explain(URLError(.timedOut), uploading: true).contains("timed out"))
+        precondition(PrinterLink.explain(URLError(.networkConnectionLost), uploading: true).contains("closed the upload connection"))
+        print("PASS: fresh-job control gating, changed/offline job rejection, error acknowledgement, explicit camera lifecycle, clean disconnect payload, upload errors (captured sends only).")
 
         // Elegoo: status reports drive the job; pause/stop/resume go straight out and are confirmed by status.
         let saturn = PrinterLink(); saturn.model = .saturn4Ultra16K; saturn.mainboardID = "abc"; saturn.phase = .online

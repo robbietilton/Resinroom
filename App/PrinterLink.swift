@@ -223,7 +223,9 @@ final class PrinterLink: ObservableObject {
             } catch is CancellationError {
             } catch {
                 if (error as? URLError)?.code == .cancelled { return }
-                finishSending(failure: "Sending failed. " + Self.explain(error))
+                let ns = error as NSError
+                Self.log.notice("Anycubic upload failed at \(self.sending?.sent ?? 0, privacy: .public)/\(self.sending?.total ?? 0, privacy: .public): \(ns.domain, privacy: .public) \(ns.code, privacy: .public)")
+                finishSending(failure: "Sending failed. " + Self.explain(error, uploading: true))
             }
         }
     }
@@ -291,7 +293,9 @@ final class PrinterLink: ObservableObject {
             } catch is CancellationError {
             } catch {
                 if (error as? URLError)?.code == .cancelled { return }
-                finishSending(failure: "Sending failed. " + Self.explain(error))
+                let ns = error as NSError
+                Self.log.notice("Elegoo upload failed at \(self.sending?.sent ?? 0, privacy: .public)/\(self.sending?.total ?? 0, privacy: .public): \(ns.domain, privacy: .public) \(ns.code, privacy: .public)")
+                finishSending(failure: "Sending failed. " + Self.explain(error, uploading: true))
             }
         }
     }
@@ -341,7 +345,7 @@ final class PrinterLink: ObservableObject {
                 // A half-sent file stays tied to this connection and blocks the next upload until it's cancelled.
                 if announced { sendHalot(CrealityHalot.cancelFile(fileName, file: file)) }
                 if error is CancellationError { return }
-                finishSending(failure: "Sending failed. " + Self.explain(error))
+                finishSending(failure: "Sending failed. " + Self.explain(error, uploading: true))
             }
         }
     }
@@ -407,7 +411,7 @@ final class PrinterLink: ObservableObject {
             } catch {
                 if open { sendChitu(ChituNetwork.endUpload) } // Also ends an upload half done.
                 if error is CancellationError { return }
-                finishSending(failure: "Sending failed. " + Self.explain(error))
+                finishSending(failure: "Sending failed. " + Self.explain(error, uploading: true))
             }
         }
     }
@@ -513,7 +517,7 @@ final class PrinterLink: ObservableObject {
     private func beginConnectionAttempt() {
         let host = host.trimmingCharacters(in: .whitespaces)
         guard let address = IPv4Address(host) else { phase = .failed("Enter the printer’s IPv4 address."); return }
-        stop(); wantsConnection = true; phase = .connecting
+        stop(clean: phase == .online); wantsConnection = true; phase = .connecting
         attempts += 1; lastAttempt = Date(); nextAttempt = nil
         let revision = UUID(); generation = revision
         let deadline = DispatchWorkItem { [weak self] in
@@ -554,23 +558,101 @@ final class PrinterLink: ObservableObject {
         }
     }
 
-    func disconnect() { wantsConnection = false; retryPolicy.reset(); nextAttempt = nil; stop(); phase = .off }
+    /// True when an open session should flush a clean disconnect (or camera stop) before the app terminates.
+    var hasActiveConnection: Bool {
+        phase == .online && (connection != nil || (elegooSocket != nil && cameraRequested))
+    }
 
-    private func stop() {
+    func disconnect() {
+        wantsConnection = false; retryPolicy.reset(); nextAttempt = nil
+        stop(clean: true); phase = .off
+    }
+
+    /// Disconnects and waits briefly for the camera-stop and disconnect packets to flush onto the wire before `completion` runs.
+    func disconnectAndFlush(timeout: Double = 0.35, completion: @escaping () -> Void) {
+        wantsConnection = false; retryPolicy.reset(); nextAttempt = nil
+        stop(clean: true, flushTimeout: timeout, completion: completion)
+        phase = .off
+    }
+
+    /// Builds the bytes flushed on a clean Anycubic disconnect: `stopCapture` if the camera was active, followed by `MQTT.disconnect`.
+    private func cleanDisconnectPayload(stopCamera: Bool, credentials: AnycubicLAN.Credentials?) -> Data {
+        var payload = Data()
+        if stopCamera, let credentials,
+           let request = try? AnycubicLAN.deviceCommand(credentials, action: .stopCapture, taskID: nil,
+                                                        timestamp: Int(Date().timeIntervalSince1970 * 1000),
+                                                        msgid: UUID().uuidString.lowercased()) {
+            payload.append(MQTT.publish(topic: request.topic, payload: request.payload))
+        }
+        payload.append(MQTT.disconnect)
+        return payload
+    }
+
+    @MainActor
+    private final class FinishOnce {
+        private var done = false
+        func run(_ body: () -> Void) {
+            guard !done else { return }
+            done = true
+            body()
+        }
+    }
+
+    private func stop(clean: Bool = false, flushTimeout: Double = 0.35, completion: (() -> Void)? = nil) {
+        let wasOnline = phase == .online
+        let stopCamera = clean && wasOnline && cameraRequested
+        let savedConnection = connection, savedCredentials = credentials
+        let savedElegooSocket = elegooSocket, savedElegooSession = elegooSession, savedMainboardID = mainboardID
+
         connectionDeadline?.cancel(); connectionDeadline = nil
         generation = UUID(); handshake?.cancel(); handshake = nil
         timer?.invalidate(); timer = nil
-        if let connection { connection.send(content: MQTT.disconnect, completion: .idempotent); connection.cancel() }
-        elegooSocket?.cancel(with: .goingAway, reason: nil); elegooSocket = nil
-        elegooSession?.invalidateAndCancel(); elegooSession = nil; mainboardID = nil
+        connection = nil; credentials = nil; parser = MQTT.Parser()
+        elegooSocket = nil; elegooSession = nil; mainboardID = nil
         halotSocket?.cancel(with: .goingAway, reason: nil); halotSocket = nil
         halotSession?.invalidateAndCancel(); halotSession = nil; halotToken = nil; halotInbox = []
         chituConnection?.cancel(); chituConnection = nil; chituInbox = []; chituName = nil
         if let waiter = chituWaiter { chituWaiter = nil; waiter.resume(returning: nil) }
-        connection = nil; credentials = nil; parser = MQTT.Parser()
         workState = nil; resinTemperature = nil; printFields = [:]; lastUpdate = nil; printUpdated = nil; lightOn = nil; preprintChecks = [:]
         cameraRequested = false; cameraURL = nil; cameraError = nil; cameraRevision = UUID()
         queuedControl = nil; pendingControl = nil; controlRevision = UUID()
+
+        if clean, wasOnline, let mqtt = savedConnection {
+            savedElegooSocket?.cancel(with: .goingAway, reason: nil); savedElegooSession?.invalidateAndCancel()
+            let payload = cleanDisconnectPayload(stopCamera: stopCamera, credentials: savedCredentials)
+            let once = FinishOnce()
+            let finish = { once.run { mqtt.cancel(); completion?() } }
+            mqtt.send(content: payload, completion: .contentProcessed { _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
+            })
+            DispatchQueue.main.asyncAfter(deadline: .now() + flushTimeout) { MainActor.assumeIsolated { finish() } }
+            return
+        }
+
+        savedConnection?.cancel()
+
+        if stopCamera, let socket = savedElegooSocket, let id = savedMainboardID {
+            let text = ElegooSDCP.request(.video, mainboardID: id,
+                                          requestID: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(),
+                                          timestamp: Int(Date().timeIntervalSince1970), data: ["Enable": 0])
+            let once = FinishOnce()
+            let finish = {
+                once.run {
+                    socket.cancel(with: .goingAway, reason: nil)
+                    savedElegooSession?.invalidateAndCancel()
+                    completion?()
+                }
+            }
+            socket.send(.string(text)) { _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { finish() } }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + flushTimeout) { MainActor.assumeIsolated { finish() } }
+            return
+        }
+
+        savedElegooSocket?.cancel(with: .goingAway, reason: nil)
+        savedElegooSession?.invalidateAndCancel()
+        completion?()
     }
 
     private func fail(_ message: String, revision: UUID) {
@@ -619,7 +701,7 @@ final class PrinterLink: ObservableObject {
         return refused
     }
 
-    private static func explain(_ error: Error) -> String {
+    private static func explain(_ error: Error, uploading: Bool = false) -> String {
         if let error = error as? ModelError { return error.localizedDescription }
         let ns = error as NSError, underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
         // macOS reports a Local Network refusal as "not connected to the internet" or "host unreachable".
@@ -627,8 +709,20 @@ final class PrinterLink: ObservableObject {
             || [ns, underlying].contains { $0?.domain == NSPOSIXErrorDomain && $0?.code == Int(EHOSTUNREACH) }
             || { if case .posix(.EHOSTUNREACH)? = error as? NWError { return true }; return false }()
         if unreachable { return "Can’t reach the printer. If it’s on, allow Resinroom in System Settings → Privacy & Security → Local Network." }
-        if let code = (error as? URLError)?.code, [.timedOut, .cannotConnectToHost, .networkConnectionLost].contains(code) {
-            return "Printer not reachable. Check the IP and that it’s on."
+        if let code = (error as? URLError)?.code {
+            if uploading {
+                switch code {
+                case .timedOut:
+                    return "The printer stopped accepting the file (timed out). Check its storage or restart it, then try again."
+                case .networkConnectionLost:
+                    return "The printer closed the upload connection. Check its storage or restart it, then try again."
+                case .cannotConnectToHost:
+                    return "Couldn’t connect to the printer’s upload port. Check that it’s on and not busy."
+                default: break
+                }
+            } else if [.timedOut, .cannotConnectToHost, .networkConnectionLost].contains(code) {
+                return "Printer not reachable. Check the IP and that it’s on."
+            }
         }
         return "Connection failed: \(error.localizedDescription)"
     }
