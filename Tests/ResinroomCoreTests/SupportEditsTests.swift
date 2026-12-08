@@ -219,7 +219,7 @@ final class SupportEditsTests: XCTestCase {
         let both = try XCTUnwrap(SupportReport.make(parts: [a.id,b.id],entries: entries))
         XCTAssertEqual(both.supports,one.supports*2)
         XCTAssertEqual(both.resin,one.resin*2,accuracy: 0.001)
-        XCTAssertEqual(one.summary,"\(one.supports) supports · \(one.resin.formatted(.number.precision(.fractionLength(1)))) ml resin")
+        XCTAssertEqual(one.summary,"\(one.supports) touchpoints · \(one.resin.formatted(.number.precision(.fractionLength(1)))) ml resin")
         let flat = try XCTUnwrap(entries[0].plan.diagnostics)
         XCTAssertGreaterThan(flat.largestFlatStep,SupportReport.largeFlatLayer)
         XCTAssertNotNil(flat.largestFlatPoint)

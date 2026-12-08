@@ -318,7 +318,7 @@ public struct SupportReport: Equatable, Sendable {
     /// mm² added in one layer before it's called a big flat area. Provisional, not from test prints.
     public static let largeFlatLayer = 200.0
     public var summary: String {
-        "\(supports) \(supports == 1 ? "support" : "supports") · \(resin.formatted(.number.precision(.fractionLength(1)))) ml resin"
+        "\(supports) \(supports == 1 ? "touchpoint" : "touchpoints") · \(resin.formatted(.number.precision(.fractionLength(1)))) ml resin"
     }
     /// Nil when none of `parts` have supports. Parts planned together share one pad and one set of braces,
     /// so each gets a share of the resin by its number of supports.
