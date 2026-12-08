@@ -398,6 +398,14 @@ final class SupportPreviewTests: XCTestCase {
         custom.tipRadius = 0.8 // Wider than the 0.75 mm pillar.
         XCTAssertFalse(custom.isValid)
         XCTAssertTrue(SLASupports.Settings.Preset.allCases.allSatisfy { SLASupports.Settings(preset: $0).isValid })
+        let light = SLASupports.Settings(preset: .light), medium = SLASupports.Settings(preset: .medium), heavy = SLASupports.Settings(preset: .heavy)
+        XCTAssertLessThan(light.tipRadius, medium.tipRadius)
+        XCTAssertLessThan(medium.tipRadius, heavy.tipRadius)
+        XCTAssertLessThan(light.pillarRadius, medium.pillarRadius)
+        XCTAssertLessThan(medium.pillarRadius, heavy.pillarRadius)
+        XCTAssertGreaterThan(light.spacing, medium.spacing)
+        XCTAssertGreaterThan(medium.spacing, heavy.spacing)
+        XCTAssertLessThan(light.braceRadius, heavy.braceRadius)
     }
 
     func testPreviewMeshSitsBelowThePartInPlateSpace() throws {
@@ -501,7 +509,7 @@ final class BracingTests: XCTestCase {
         let saved = #"{"elevation":7,"padThickness":1,"padMargin":2,"pillarRadius":0.5,"tipRadius":0.2,"tipLength":1.2,"spacing":3.5,"overhangAngle":45}"#
         let settings = try JSONDecoder().decode(SLASupports.Settings.self, from: Data(saved.utf8))
         XCTAssertEqual(settings.spacing, 3.5); XCTAssertEqual(settings.elevation, 7)
-        XCTAssertTrue(settings.bracing); XCTAssertEqual(settings.braceRadius, 0.35); XCTAssertTrue(settings.isValid)
+        XCTAssertTrue(settings.bracing); XCTAssertEqual(settings.braceRadius, SLASupports.Settings().braceRadius); XCTAssertTrue(settings.isValid)
     }
 }
 
@@ -552,14 +560,19 @@ final class SupportLoadTests: XCTestCase {
 
     func testPresetsUseTheSizesKnownToWorkOnThePrinter() throws {
         let block = try box([30, 20, 40]) // 600 mm² flat underside.
-        let expected: [SLASupports.Settings.Preset: (tip: Double, depth: Double, pillar: Double)] =
-            [.light: (0.3, 0.3, 1.2), .medium: (0.35, 0.3, 1.5), .heavy: (0.35, 0.4, 1.6)]
+        let expected: [SLASupports.Settings.Preset: (tip: Double, depth: Double, pillar: Double, spacing: Double, brace: Double)] = [
+            .light: (0.3, 0.2, 1.2, 3.2, 0.6),
+            .medium: (0.35, 0.25, 1.5, 3.0, 0.65),
+            .heavy: (0.45, 0.35, 1.6, 2.5, 0.8),
+        ]
         for preset in SLASupports.Settings.Preset.allCases {
             let settings = SLASupports.Settings(preset: preset), want = try XCTUnwrap(expected[preset])
             XCTAssertEqual(settings.tipRadius * 2, want.tip, accuracy: 1e-9)
             XCTAssertEqual(settings.tipDepth, want.depth, accuracy: 1e-9)
             XCTAssertEqual(settings.pillarRadius * 2, want.pillar, accuracy: 1e-9)
-            XCTAssertEqual(settings.spacing, 3)
+            XCTAssertEqual(settings.spacing, want.spacing, accuracy: 1e-9)
+            XCTAssertEqual(settings.braceRadius * 2, want.brace, accuracy: 1e-9)
+            XCTAssertEqual(settings.edgeOffset, 0.5, accuracy: 1e-9)
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
             XCTAssertEqual(plan.settings, settings) // The chosen level is preserved for the panel and caches.
             XCTAssertEqual(plan.diagnostics?.largestFlatStep ?? 0, 600, accuracy: 40)
@@ -598,9 +611,13 @@ final class SupportLoadTests: XCTestCase {
         let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .init(preset: .light), thickness: 0.05)
         let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil && $0.role != .anchor })
         let surface = try XCTUnwrap(pillar.contactZ)
-        XCTAssertEqual(pillar.top - surface, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(pillar.top - surface, plan.settings.tipDepth, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(pillar.radius(at: surface, settings: plan.settings)), 0.15, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(pillar.radius(at: pillar.top, settings: plan.settings)), 0.15, accuracy: 1e-9)
+        // Below the surface, the tip tapers gently from its slimmed shoulder (~0.83× shaft) over tipLength.
+        let shoulderZ = surface - plan.settings.tipLength
+        XCTAssertEqual(try XCTUnwrap(pillar.radius(at: shoulderZ, settings: plan.settings)), pillar.tipShoulderRadius(settings: plan.settings), accuracy: 1e-9)
+        XCTAssertLessThan(pillar.tipShoulderRadius(settings: plan.settings), pillar.shaftRadius ?? plan.settings.pillarRadius)
     }
 
     func testSmallPartsAreNotInflatedAndTiltingReducesTheFlatStep() throws {

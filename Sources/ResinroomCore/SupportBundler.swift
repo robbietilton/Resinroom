@@ -12,8 +12,8 @@ enum SupportBundler {
     static let gridPitch = 9.0
     /// Tips lean at most this far from vertical on the way to a trunk.
     static let lean = 45.0 * .pi/180
-    /// How far off square to the surface a tip may arrive.
-    static let maximumOffSquare = 60.0 * .pi/180
+    /// How far off square to the surface a fallback tip may arrive (tightened to 45° so cones never graze slopes and weld tags).
+    static let maximumOffSquare = 45.0 * .pi/180
 
     static func bundle(_ pillars: [SLASupports.Pillar], keepAlone pinned: [SIMD3<Double>], objects: [SceneObject],
                        settings s: SLASupports.Settings, world: SupportGeometry)
@@ -41,7 +41,7 @@ enum SupportBundler {
         func route(_ p: SLASupports.Pillar, to axis: SIMD2<Double>) -> (tip: SLASupports.Pillar, rods: [SLASupports.Brace], trunkTop: Double)? {
             let f = SupportBranches.foot(p, settings: s)
             let run = hypot(axis.x - f.x, axis.y - f.y)
-            let stem = p.shaftRadius ?? s.pillarRadius
+            let stem = p.tipShoulderRadius(settings: s)
             let joinZ = f.z - max(run / tan(lean), run < 0.05 ? 0 : 0.8)
             if joinZ > s.padThickness + minimumHeight / 2 {
                 var rods: [SLASupports.Brace] = []
@@ -120,7 +120,7 @@ enum SupportBundler {
         let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
         let contact = p.contactPoint, surface = contact-down
         let reach = simd_distance(axis,SIMD2(contact.x,contact.y))
-        let stem = p.shaftRadius ?? s.pillarRadius, tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3)
+        let stem = p.tipShoulderRadius(settings: s), tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3.5)
         let drop = max(reach/tan(lean),sqrt(max(0,length*length-reach*reach)))
         let knee = SIMD3(axis.x,axis.y,surface.z-drop), out = simd_normalize(knee-surface)
         if let normal = world.surfaceNormal(near: surface), simd_dot(out, normal) < cos(maximumOffSquare) { return nil }

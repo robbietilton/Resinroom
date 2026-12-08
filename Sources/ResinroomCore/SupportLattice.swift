@@ -39,7 +39,7 @@ enum SupportLattice {
         /// too close to the pad for a separate rod (e.g. flat undersides at default 4.5 mm elevation).
         func route(_ p: SLASupports.Pillar, to axis: SIMD2<Double>) -> (tip: SLASupports.Pillar, rods: [SLASupports.Brace], trunkTop: Double)? {
             let f = SupportBranches.foot(p, settings: s)
-            let stem = p.shaftRadius ?? s.pillarRadius
+            let stem = p.tipShoulderRadius(settings: s)
             let run = hypot(axis.x - f.x, axis.y - f.y)
             let joinZ = run < 0.05 ? f.z : f.z - max(0.5, run / tan(branchLean))
             if joinZ >= s.padThickness + 1.0 {

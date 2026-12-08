@@ -236,8 +236,9 @@ enum AdaptiveSupportPlanner {
     private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
                                    settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:role,area:area,settings:s,world:world)
+        let shoulder=max(tip,min(stem,stem*0.83))
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
-        let length=max(s.tipLength,stem*3),knee=p+out*length
+        let length=max(s.tipLength,shoulder*3.5),knee=p+out*length
         // The tip's shoulder must fit above the pad.
         guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
         // Supports stand on the base, not on the part (it would scar that surface), except inside a hollow, on its floor,
@@ -247,7 +248,7 @@ enum AdaptiveSupportPlanner {
         if hit != nil && !onPart && !world.inCavity(knee) { return nil }
         if let hit,world.inHole(SIMD3(knee.x,knee.y,hit.z),margin:stem) { return nil }
         // Runs a little past the knee so the shaft and the leaning tip join solidly.
-        let top=knee.z+lift+stem*tan(lean/2),bottom=hit.map { $0.z+lift } ?? s.padThickness
+        let top=knee.z+lift+shoulder*tan(lean/2),bottom=hit.map { $0.z+lift } ?? s.padThickness
         if hit != nil && top-bottom<0.15 { return nil }
         guard top>bottom+1e-4 else { return nil }
         var pillar=SLASupports.Pillar(x:knee.x,y:knee.y,top:top,bottom:bottom,onPart:hit != nil)
@@ -260,7 +261,7 @@ enum AdaptiveSupportPlanner {
         }
         let cone=min(s.tipLength,(top-bottom)/(pillar.onPart ? 2:1))
         guard world.isClear(pillar,settings:s,lift:lift,lowerContact:bottom-lift,upperContact:top-lift+cone) else { return nil }
-        return tipIsClear(from:p,out:out,length:length,tip:tip,stem:stem,world:world) ? pillar:nil
+        return tipIsClear(from:p,out:out,length:length,tip:tip,stem:shoulder,world:world) ? pillar:nil
     }
     /// Checks a leaning tip against the part, except right at the surface it's meant to touch.
     static func tipIsClear(from p:SIMD3<Double>,out:SIMD3<Double>,length:Double,tip:Double,stem:Double,world:SupportGeometry) -> Bool {
@@ -633,7 +634,8 @@ enum AdaptiveSupportPlanner {
             // Keep flat-bottom coverage and its protected edge rows. Sloped starts ease out
             // continuously instead of a dense extra pass ending abruptly at 3 mm.
             let rise = c.downward < 0.98 ? startRise(c) : nil
-            let reach = SupportNeighborhood.transitionReach(ordinary: ordinary, start: startSpacing*faceRise(c.downward), rise: rise)
+            let startSpace = min(startSpacing, s.spacing * 0.65)
+            let reach = SupportNeighborhood.transitionReach(ordinary: ordinary, start: startSpace*faceRise(c.downward), rise: rise)
             localReach.append(reach*neighborhood.multiplier(at: c.point))
         }
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
@@ -691,7 +693,7 @@ enum AdaptiveSupportPlanner {
         // A lowest point carries the most pull for the least resin, so a ring of ordinary tips surrounds it. Exact points
         // rather than the sampling grid, so the ring stays even. It only reaches surfaces no steeper than its own tilt limit.
         if base == nil {
-            let ring=lowestPointRing
+            let ring=max(2*s.pillarRadius+shaftGap+0.05,min(lowestPointRing,s.spacing*0.75))
             // A lowest edge also gets a row up each face beside it, this far along the surface.
             for row in lowestRows {
                 let side=simd_normalize(SIMD3(-row.along.y,row.along.x,0))

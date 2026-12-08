@@ -235,7 +235,7 @@ enum SupportBranches {
     /// from the pillar to its foot (and its stub). Nil if none is clear of the part, of `avoiding` and of other pillars.
     static func lean(_ p: SLASupports.Pillar, onto trunks: [SLASupports.Pillar], avoiding others: [SLASupports.Pillar],
                      settings s: SLASupports.Settings, world: SupportGeometry, terminalStem: Double = 0) -> [SLASupports.Brace]? {
-        let lift = s.padThickness + s.elevation, f = foot(p, settings: s), stem = p.shaftRadius ?? s.pillarRadius
+        let lift = s.padThickness + s.elevation, f = foot(p, settings: s), stem = p.tipShoulderRadius(settings: s)
         let stub = stubRod(p, settings: s)
         if let stub {
             let l = simd_distance(stub.low, stub.high); var c = stub; c.high -= (stub.high - stub.low) / l * min(0.6, l / 2)
@@ -283,7 +283,7 @@ enum SupportBranches {
     static func stubRod(_ p: SLASupports.Pillar, settings s: SLASupports.Settings) -> SLASupports.Brace? {
         guard let head = p.head else { return nil }
         let f = foot(p, settings: s)
-        return simd_distance(f, head.knee) > 1e-6 ? SLASupports.Brace(low: f, high: head.knee, radius: p.shaftRadius ?? s.pillarRadius) : nil
+        return simd_distance(f, head.knee) > 1e-6 ? SLASupports.Brace(low: f, high: head.knee, radius: p.tipShoulderRadius(settings: s)) : nil
     }
 
     /// `p`'s tip as it was, held at its knee by a twig or branch instead of its own pillar.
@@ -321,7 +321,7 @@ enum SupportBranches {
         for _ in 0..<3 {
             guard members.count >= max(1, minimum) else { return nil }
             let feet = Dictionary(uniqueKeysWithValues: members.map { ($0, foot(pillars[$0], settings: s)) })
-            let radius = trunkRadius(for: members.count, settings: s), branchRadius = s.pillarRadius
+            let radius = trunkRadius(for: members.count, settings: s), branchRadius = max(s.tipRadius, min(s.pillarRadius, s.pillarRadius * 0.83))
             let axis = spot
             // Tips grouped by the direction they lie in from the pillar, a branch for each few.
             func direction(_ i: Int) -> Double { atan2(feet[i]!.y - axis.y, feet[i]!.x - axis.x) }
@@ -370,7 +370,7 @@ enum SupportBranches {
                         twigs.append(stub)
                     }
                     if fork.count > 1 {
-                        let twig = SLASupports.Brace(low: junction, high: f, radius: pillars[i].shaftRadius ?? s.pillarRadius)
+                        let twig = SLASupports.Brace(low: junction, high: f, radius: pillars[i].tipShoulderRadius(settings: s))
                         guard clear(twig, twig: pillars[i].head == nil) else { failed.append(i); continue }
                         twigs.append(twig)
                     }

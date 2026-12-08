@@ -14,13 +14,13 @@ public enum SLASupports {
         public var padMargin = 2.0      // mm the pad extends around each pillar
         public var pillarRadius = 0.75  // mm
         public var tipRadius = 0.175    // mm where a tip touches the part
-        public var tipDepth = 0.3       // mm a tip runs into the part, at its contact width
-        public var tipLength = 2.0      // mm of cone at each contact
+        public var tipDepth = 0.25      // mm a tip runs into the part, at its contact width
+        public var tipLength = 2.5      // mm of slender cone at each contact
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
         public var bundling = true      // nearby tall supports share one pillar
-        public var braceRadius = 0.35   // mm
+        public var braceRadius = 0.325  // mm
         public var braceSpan = 6.0      // mm; pillars farther apart are not braced
         public var braceMinHeight = 6.0  // mm of shared straight pillar needed before bracing: short pillars stand on their own
         public var insideHollow = false // supports inside a hollowed part's cavity; they can never be removed
@@ -28,7 +28,7 @@ public enum SLASupports {
         /// base or leaning around the part can get to. They mark the surface they stand on, so it's off by default.
         public var onPart = false
         /// mm a tip keeps in from the edge of the surface it touches, so taking it off doesn't chip the edge.
-        public var edgeOffset = 0.4
+        public var edgeOffset = 0.5
         /// mm bracing stays below the part, so cutters can get in to the supports right under it.
         public var braceGap = 3.0
         /// For a part printed straight on the plate (supports off): mm of extra height in its first layers, which squash
@@ -75,9 +75,12 @@ public enum SLASupports {
         public init(preset: Preset) {
             self.init()
             switch preset {
-            case .light: tipRadius = 0.15; pillarRadius = 0.6
-            case .medium: break
-            case .heavy: tipDepth = 0.4; pillarRadius = 0.8; overhangAngle = 50
+            case .light:
+                tipRadius = 0.15; tipDepth = 0.2; pillarRadius = 0.6; spacing = 3.2; braceRadius = 0.3
+            case .medium:
+                break
+            case .heavy:
+                tipRadius = 0.225; tipDepth = 0.35; pillarRadius = 0.8; spacing = 2.5; braceRadius = 0.4; overhangAngle = 50
             }
         }
         /// Short name for lists and menus: the preset, or Custom once edited.
@@ -118,29 +121,74 @@ public enum SLASupports {
         /// Where this support touches the part, in print coordinates.
         public var contactPoint: SIMD3<Double> { head?.contact ?? SIMD3(x,y,contactZ ?? top) }
 
+        /// Slimmed shoulder radius where the terminal tip cone starts (~0.83× shaft, matching ~1.0/1.24/1.33 mm
+        /// branch tops on 1.2/1.5/1.6 mm pillars) so the cone stays slender near the part and breaks cleanly without tags.
+        public func tipShoulderRadius(settings s: Settings) -> Double {
+            let tip = tipRadius ?? s.tipRadius, shaft = shaftRadius ?? s.pillarRadius
+            return max(tip, min(shaft, shaft * 0.83))
+        }
         public struct Section: Sendable { public let z: Double; public let radius: Double }
         /// The same piecewise-linear profile drives preview, slices and volume.
         public func sections(settings s: Settings) -> [Section] {
             let tip = tipRadius ?? s.tipRadius, shaft = shaftRadius ?? s.pillarRadius
-            let length = max(0,top-bottom), cone = min(s.tipLength,length/(onPart ? 2:1))
-            var result = [Section(z:bottom,radius:onPart ? tip:shaft)]
-            if onPart && cone > 0 { result.append(Section(z:bottom+cone,radius:shaft)) }
-            if head != nil || isTrunk {
-                if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:shaft)) }
+            let shoulder = tipShoulderRadius(settings: s)
+            let length = max(0, top - bottom), cone = min(s.tipLength, length / (onPart ? 2 : 1))
+            let flare = 0.8
+            var result = [Section(z: bottom, radius: onPart ? tip : shaft)]
+            if onPart && cone > 0 {
+                result.append(Section(z: bottom + cone, radius: shoulder))
+            }
+            if isTrunk {
+                if top > (result.last?.z ?? bottom) + 1e-8 { result.append(Section(z: top, radius: shaft)) }
                 return result
             }
-            // The taper finishes at the surface. What runs on into the part stays at the contact width.
-            let surface = min(top,contactZ ?? top)
-            if surface-cone > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:surface-cone,radius:shaft)) }
-            if surface > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:surface,radius:tip)) }
-            if top > (result.last?.z ?? bottom)+1e-8 { result.append(Section(z:top,radius:tip)) }
+            if head != nil {
+                // Narrow smoothly to `shoulder` at the knee so the shaft meets the leaning tip cone flush.
+                let start = result.last?.z ?? bottom
+                if top - start > 1e-8 {
+                    let neckStart = max(start, top - min(flare, (top - start) * 0.25))
+                    if onPart {
+                        let lowFlare = min(neckStart, start + min(flare, (neckStart - start) * 0.5))
+                        if lowFlare > start + 1e-8 && lowFlare < neckStart - 1e-8 {
+                            result.append(Section(z: lowFlare, radius: shaft))
+                            result.append(Section(z: neckStart, radius: shaft))
+                        }
+                    } else if neckStart > start + 1e-8 {
+                        result.append(Section(z: neckStart, radius: shaft))
+                    }
+                    result.append(Section(z: top, radius: shoulder))
+                }
+                return result
+            }
+            // The slender taper finishes at the surface. What runs on into the part stays at the contact width.
+            let surface = min(top, contactZ ?? top)
+            let coneBase = surface - cone
+            let start = result.last?.z ?? bottom
+            if coneBase > start + 1e-8 {
+                let neckStart = max(start, coneBase - min(flare, (coneBase - start) * 0.4))
+                if onPart {
+                    let lowFlare = min(neckStart, start + min(flare, (neckStart - start) * 0.5))
+                    if lowFlare > start + 1e-8 && lowFlare < neckStart - 1e-8 {
+                        result.append(Section(z: lowFlare, radius: shaft))
+                        result.append(Section(z: neckStart, radius: shaft))
+                    }
+                } else if neckStart > start + 1e-8 {
+                    result.append(Section(z: neckStart, radius: shaft))
+                }
+                result.append(Section(z: coneBase, radius: shoulder))
+            } else if !onPart, length > 1e-8 {
+                // Very short straight pillar: start straight at shoulder so it tapers cleanly into the tip.
+                result[0] = Section(z: bottom, radius: shoulder)
+            }
+            if surface > (result.last?.z ?? bottom) + 1e-8 { result.append(Section(z: surface, radius: tip)) }
+            if top > (result.last?.z ?? bottom) + 1e-8 { result.append(Section(z: top, radius: tip)) }
             return result
         }
-        /// A leaning tip is one straight taper, so it ends narrower inside the part for its width at the surface to be right.
+        /// A leaning tip is one straight taper from its slimmed shoulder through `contact` into the part.
         public func headEndRadius(settings s: Settings) -> Double {
-            let tip = tipRadius ?? s.tipRadius, shaft = shaftRadius ?? s.pillarRadius
+            let tip = tipRadius ?? s.tipRadius, shoulder = tipShoulderRadius(settings: s)
             guard let head else { return tip }
-            return max(0.05,tip-(shaft-tip)*simd_distance(head.contact,head.tip)/max(simd_distance(head.knee,head.contact),1e-9))
+            return max(0.05, tip - (shoulder - tip) * simd_distance(head.contact, head.tip) / max(simd_distance(head.knee, head.contact), 1e-9))
         }
         public func radius(at z: Double, settings s: Settings) -> Double? {
             guard z >= bottom, z <= top else { return nil }
@@ -198,7 +246,7 @@ public enum SLASupports {
             }
             for p in pillars {
                 if let head = p.head {
-                    let r0 = Float(p.shaftRadius ?? s.pillarRadius), r1 = Float(p.headEndRadius(settings: s))
+                    let r0 = Float(p.tipShoulderRadius(settings: s)), r1 = Float(p.headEndRadius(settings: s))
                     result.append(Frustum(
                         low: SIMD4(Float(head.knee.x), Float(head.knee.y), Float(head.knee.z - lift), r0),
                         high: SIMD4(Float(head.tip.x), Float(head.tip.y), Float(head.tip.z - lift), r1)))
@@ -327,7 +375,7 @@ public enum SLASupports {
                         }
                         return start
                     }
-                    let base = around(head.knee,p.shaftRadius ?? s.pillarRadius), end = around(head.tip,p.headEndRadius(settings:s))
+                    let base = around(head.knee,p.tipShoulderRadius(settings:s)), end = around(head.tip,p.headEndRadius(settings:s))
                     band(base,end)
                     cap(base,head.knee.x,head.knee.y,head.knee.z,up:false)
                     cap(end,head.tip.x,head.tip.y,head.tip.z,up:true)
@@ -495,7 +543,7 @@ public enum SLASupports {
             for p in pillars {
                 guard let head = p.head, z >= head.knee.z, z <= head.tip.z else { continue }
                 let axis = head.tip-head.knee, t = (z-head.knee.z)/axis.z, c = head.knee+axis*t
-                let shaft = p.shaftRadius ?? s.pillarRadius, r = shaft+(p.headEndRadius(settings:s)-shaft)*t
+                let shoulder = p.tipShoulderRadius(settings:s), r = shoulder+(p.headEndRadius(settings:s)-shoulder)*t
                 let run = SIMD2(axis.x,axis.y), length = simd_length(run)
                 let d = length > 1e-9 ? run/length*(simd_length(axis)/axis.z-1)*r : .zero
                 for k in [-1.0,0,1] { rods.append(MeshSlicer.Disc(x: c.x+d.x*k,y: c.y+d.y*k,r: r)) }
@@ -520,7 +568,7 @@ public enum SLASupports {
         }
         for p in plan.pillars {
             if let head = p.head {
-                let a = p.shaftRadius ?? s.pillarRadius, b = p.headEndRadius(settings:s)
+                let a = p.tipShoulderRadius(settings:s), b = p.headEndRadius(settings:s)
                 total += Double.pi*simd_distance(head.knee,head.tip)/3*(a*a+a*b+b*b)
             }
         }

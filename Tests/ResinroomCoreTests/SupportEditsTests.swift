@@ -339,7 +339,7 @@ final class SupportEditsTests: XCTestCase {
         // The widest slice of the tip spans the ellipse a 45° cut makes: longer along the lean.
         let z = head.knee.z+0.01, discs = result.discs(at: z).filter { abs($0.y-pillar.y) < 0.01 && abs($0.x-pillar.x) < 2 }
         let span = (discs.map { $0.x+$0.r }.max() ?? 0)-(discs.map { $0.x-$0.r }.min() ?? 0)
-        XCTAssertEqual(span,2*(pillar.shaftRadius ?? 0)/cos(AdaptiveSupportPlanner.maximumTipLean),accuracy: 0.03)
+        XCTAssertEqual(span,2*pillar.tipShoulderRadius(settings: result.settings)/cos(AdaptiveSupportPlanner.maximumTipLean),accuracy: 0.03)
     }
     func testLeaningTipIsInThePreviewMeshAndResinEstimate() throws {
         var object = tall()
