@@ -98,7 +98,7 @@ struct KeyboardSettingsView: View {
             .background(AppTheme.background).onDisappear { recorder.stop() }
     }
 }
-/// Which app's mouse controls the 3D view follows, and two options that apply to all of them.
+/// Which app's mouse controls the 3D view follows, and options that apply to all of them.
 struct NavigationSettingsView: View {
     @ObservedObject private var settings = NavigationSettings.shared
 
@@ -107,7 +107,8 @@ struct NavigationSettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Navigation").interfaceFont(20, weight: .semibold)
                 SettingsSection(title: "Options") {
-                    option("Zoom and rotate around cursor", isOn: $settings.aroundCursor)
+                    option("Zoom to cursor", isOn: $settings.zoomToCursor)
+                    option("Rotate around cursor", isOn: $settings.rotateAroundCursor)
                     option("Invert scroll zoom", isOn: $settings.invertScrollZoom)
                 }
                 SettingsSection(title: "Mouse controls") {
@@ -409,12 +410,15 @@ final class NavigationSettings: ObservableObject {
             if preset != oldValue { ShortcutSettings.shared.useFocusKey(preset.focusKey) }
         }
     }
-    @Published var aroundCursor: Bool { didSet { UserDefaults.standard.set(aroundCursor, forKey: "navigationRotateAroundCursor") } }
+    @Published var zoomToCursor: Bool { didSet { UserDefaults.standard.set(zoomToCursor, forKey: "navigationZoomToCursor") } }
+    @Published var rotateAroundCursor: Bool { didSet { UserDefaults.standard.set(rotateAroundCursor, forKey: "navigationRotateAroundCursor") } }
     @Published var invertScrollZoom: Bool { didSet { UserDefaults.standard.set(invertScrollZoom, forKey: "navigationInvertScrollZoom") } }
     private init() {
         let defaults = UserDefaults.standard
         preset = defaults.string(forKey: "navigationPreset").flatMap(NavigationPreset.init(rawValue:)) ?? .default
-        aroundCursor = defaults.object(forKey: "navigationRotateAroundCursor") as? Bool ?? true // On for a new install.
+        let rotateDefault = defaults.object(forKey: "navigationRotateAroundCursor") as? Bool ?? true // On for a new install.
+        rotateAroundCursor = rotateDefault
+        zoomToCursor = defaults.object(forKey: "navigationZoomToCursor") as? Bool ?? rotateDefault
         invertScrollZoom = defaults.bool(forKey: "navigationInvertScrollZoom")
     }
 }
