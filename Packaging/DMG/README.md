@@ -21,7 +21,7 @@ as in Editroom's and Compositor's DMGs, placed on this art):
 Each name sits just under its icon. New art should keep those centres, or the values in
 `Scripts/release.sh` should be measured from it.
 
-The current art is a desk of ivory resin prints and tools, lit warm by the printer, around an empty middle, with an arrow
+The current art is white resin prints along the left and right edges of a white desk, around an empty middle, with an arrow
 between the two icons. Finder draws the names in dark text on a background image in Light and Dark mode alike.
 
 To change the window size or the icon positions, edit the values at the top of `Scripts/release.sh`; they must match
