@@ -254,7 +254,7 @@ enum SupportRaft {
         // around every pillar at z = 0.
         let inset = beveled ? max(0, min(height * 1.2, radius - pillarRadius - 0.4)) : 0
         let rMin = max(0.2, radius - inset)
-        let rimMargin = inset + 1.0
+        let rimMargin = inset + 0.9
         func insideEdges(_ p: SIMD2<Double>, _ edges: [Edge]) -> Bool {
             var winding = 0
             for e in edges where (e.a.y <= p.y) != (e.b.y <= p.y) {
@@ -326,7 +326,7 @@ enum SupportRaft {
                     return true
                 }
                 if let latticeOrigin, let latticePitch, latticePitch >= 3.0 {
-                    let r = min(1.65, max(0.8, latticePitch * 0.34))
+                    let r = min(1.95, max(0.8, latticePitch * 0.39))
                     let ix0 = Int(floor((minX - latticeOrigin.x) / latticePitch))
                     let ix1 = Int(ceil((maxX - latticeOrigin.x) / latticePitch))
                     let iy0 = Int(floor((minY - latticeOrigin.y) / latticePitch))
@@ -340,7 +340,7 @@ enum SupportRaft {
                     }
                     if !holes.isEmpty { holeRadius = r }
                 } else {
-                    let r = 1.50, holePitch = 3.90, dy = holePitch * sqrt(3) / 2
+                    let r = 1.95, holePitch = 4.90, dy = holePitch * sqrt(3) / 2
                     var row = 0
                     var hy = minY + rimMargin + r
                     while hy <= maxY - rimMargin - r {

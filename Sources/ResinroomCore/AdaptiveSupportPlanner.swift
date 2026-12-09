@@ -120,8 +120,9 @@ enum AdaptiveSupportPlanner {
                 for d in sides { if let n=neighbour(k,d),seen.insert(n).inserted {face.append(n)} }
             }
             // Tips sit further apart along the edge of a tilted face, easing in from level.
+            let levelSpacing = level
             let slope=face.reduce(0) {$0+downward[cells[$1]!]}/Double(face.count)
-            let spacing=level+((tilted ?? level)-level)*min(1,max(0,(0.98-slope)/0.13))
+            let spacing=levelSpacing+((tilted ?? levelSpacing)-levelSpacing)*min(1,max(0,(0.98-slope)/0.13))
             guard Double(face.count)*pitch*pitch>=pow(spacing*3,2) else {continue}
             var depth:[Key:Int]=[:],layer=face.filter {k in sides.contains {neighbour(k,$0)==nil}}
             for k in layer {depth[k]=0}
@@ -175,10 +176,38 @@ enum AdaptiveSupportPlanner {
                     let next=stops[(k+1)%stops.count]
                     var run=along[next]-along[stop]
                     if run<=0 {run += total}
-                    var count=max(1,Int((run/spacing).rounded()))
+                    // Leading edges (printing into open resin, where moving inward onto the face rises in Z)
+                    // need tighter spacing when their own climb angle is shallow (< 40°), so compound-tilted
+                    // bottom edges stay razor-sharp without flexing across wide gaps. Trailing (upper) edges
+                    // already backed by cured resin keep the wider tilted spacing.
+                    var runSpacing = spacing
+                    if spacing > levelSpacing + 0.05 {
+                        var inwardSum = 0.0, inwardCount = 0
+                        let stepCount = next > stop ? next - stop : (n - stop) + next
+                        for m in 0...stepCount {
+                            let idx = (stop + m) % n
+                            let cellKey = chain[idx]
+                            let edgeZ = points[cells[cellKey]!].z
+                            for d in sides {
+                                if let nb = neighbour(cellKey, d), let nd = depth[nb], nd > (depth[cellKey] ?? 0) {
+                                    inwardSum += points[cells[nb]!].z - edgeZ
+                                    inwardCount += 1
+                                }
+                            }
+                        }
+                        if inwardCount > 0 && inwardSum / Double(inwardCount) > 0.05 * pitch {
+                            let p0 = path[stop], p1 = path[next]
+                            let dxy = max(1e-6, hypot(p1.x - p0.x, p1.y - p0.y))
+                            let climbDeg = atan(abs(p1.z - p0.z) / dxy) * 180 / .pi
+                            let leadMin = min(spacing, max(levelSpacing * 1.15, closest + 0.4))
+                            let u = min(1, max(0, (climbDeg - 15) / 25))
+                            runSpacing = leadMin + (spacing - leadMin) * u
+                        }
+                    }
+                    var count=max(1,Int((run/runSpacing).rounded()))
                     // Never closer than their pillars can stand: fewer, evenly spaced, not every other one dropped.
                     if closest>0 {count=max(1,min(count,Int(run/closest)))}
-                    for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),spacing))}
+                    for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),runSpacing))}
                 }
             }
         }
@@ -238,7 +267,7 @@ enum AdaptiveSupportPlanner {
         let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:role,area:area,settings:s,world:world)
         let shoulder=max(tip,min(stem,stem*0.83))
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
-        let length=max(s.tipLength,shoulder*3.5),knee=p+out*length
+        let length=max(s.tipLength,shoulder*3.0),knee=p+out*length
         // The tip's shoulder must fit above the pad.
         guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
         // Supports stand on the base, not on the part (it would scar that surface), except inside a hollow, on its floor,

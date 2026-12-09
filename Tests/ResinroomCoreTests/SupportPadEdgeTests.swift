@@ -46,8 +46,8 @@ final class SupportPadEdgeTests: XCTestCase {
         let perf = try SupportRaft.layout(centers: pillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,perforated: true,footprints: [footprint])
         let piece = try XCTUnwrap(perf.pieces.first)
         XCTAssertEqual(perf.pieces.count,1)
-        XCTAssertGreaterThan(piece.holes.count,20,"Open interior should get a hex-staggered circle grid")
-        XCTAssertEqual(piece.holeRadius,1.5,accuracy: 1e-6)
+        XCTAssertGreaterThan(piece.holes.count,12,"Open interior should get a hex-staggered circle grid")
+        XCTAssertEqual(piece.holeRadius,1.95,accuracy: 1e-6)
         XCTAssertLessThan(perf.volume,solid.volume*0.75,"Perforations should cut substantial raft area/volume")
         // Every hole stays clear of every pillar foot + solid collar.
         for hole in piece.holes {
@@ -71,6 +71,23 @@ final class SupportPadEdgeTests: XCTestCase {
         let latticePad = try SupportRaft.layout(centers: latticePillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,
                                                 perforated: true,latticeOrigin: .zero,latticePitch: 5.0)
         XCTAssertGreaterThanOrEqual(latticePad.pieces[0].holes.count, 10, "Lattice cells get centered circular perforations")
+        XCTAssertEqual(latticePad.pieces[0].holeRadius, 1.95, accuracy: 1e-6)
+    }
+    func testCompoundTiltedLeadingEdgeGetsTighterSupportThanTrailingEdge() throws {
+        // A 30 x 20 x 2 mm tile tilted 35° X and 15° Y: its shallow 15° leading edge should be well-supported (~2.5 mm spacing),
+        // while its upper trailing edge stays sparse.
+        let base = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions: base.positions.map { SIMD3($0.x, $0.y, $0.z * (2.0 / 40.0)) }, indices: base.indices)
+        var tile = SceneObject(name: "Tile", mesh: mesh)
+        tile.transform.rotation = SIMD3(35, 15, 0)
+        tile.dropToPlate()
+        let plan = try SLASupports.plan([tile], settings: .init(preset: .light), thickness: 0.05)
+        let contacts = plan.pillars.map { $0.contactPoint - SIMD3(0, 0, plan.lift) }
+        let minY = contacts.map(\.y).min() ?? 0, maxY = contacts.map(\.y).max() ?? 0
+        let leading = contacts.filter { $0.y <= minY + 3.0 }
+        let trailing = contacts.filter { $0.y >= maxY - 3.0 }
+        XCTAssertGreaterThanOrEqual(leading.count, 8, "Shallow 15° leading edge needs tighter support than 6.4 mm tilted spacing")
+        XCTAssertGreaterThan(leading.count, trailing.count, "Leading edge should be denser than the upper trailing edge")
     }
     func testDisconnectedPadsTaperAroundTheirOwnCenters() throws {
         let pad = try layout([[-20,0],[20,0]])

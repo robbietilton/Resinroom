@@ -120,7 +120,7 @@ enum SupportBundler {
         let lift = s.padThickness+s.elevation, down = SIMD3<Double>(0,0,lift)
         let contact = p.contactPoint, surface = contact-down
         let reach = simd_distance(axis,SIMD2(contact.x,contact.y))
-        let stem = p.tipShoulderRadius(settings: s), tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3.5)
+        let stem = p.tipShoulderRadius(settings: s), tip = p.tipRadius ?? s.tipRadius, length = max(s.tipLength,stem*3.0)
         let drop = max(reach/tan(lean),sqrt(max(0,length*length-reach*reach)))
         let knee = SIMD3(axis.x,axis.y,surface.z-drop), out = simd_normalize(knee-surface)
         if let normal = world.surfaceNormal(near: surface), simd_dot(out, normal) < cos(maximumOffSquare) { return nil }

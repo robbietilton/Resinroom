@@ -16,7 +16,7 @@ public enum SLASupports {
         public var pillarRadius = 0.75  // mm
         public var tipRadius = 0.175    // mm where a tip touches the part
         public var tipDepth = 0.25      // mm a tip runs into the part, at its contact width
-        public var tipLength = 2.5      // mm of slender cone at each contact
+        public var tipLength = 2.0      // mm of tapered cone at each contact (matches Photon Workshop 2.0 mm)
         public var spacing = 3.0        // mm between support points under an overhang
         public var overhangAngle = 45.0 // degrees from horizontal; steeper downward faces get sparser contacts
         public var bracing = true       // zig-zag rods between neighbouring tall pillars
