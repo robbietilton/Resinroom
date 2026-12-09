@@ -74,20 +74,45 @@ final class SupportPadEdgeTests: XCTestCase {
         XCTAssertEqual(latticePad.pieces[0].holeRadius, 1.95, accuracy: 1e-6)
     }
     func testCompoundTiltedLeadingEdgeGetsTighterSupportThanTrailingEdge() throws {
-        // A 30 x 20 x 2 mm tile tilted 35° X and 15° Y: its shallow 15° leading edge should be well-supported (~2.5 mm spacing),
-        // while its upper trailing edge stays sparse.
+        // A 22 x 16 x 2 mm tile tilted 35° X and 15° Y (projected area ~278 mm²): BOTH leading edges
+        // meeting at the lowest corner (~15° and ~35° climb) must get dense, unbroken support hugging
+        // the geometric edge, with no wide middle gap, while upper trailing edges stay sparse.
         let base = Mesh.calibrationBlock()
-        let mesh = try Mesh(positions: base.positions.map { SIMD3($0.x, $0.y, $0.z * (2.0 / 40.0)) }, indices: base.indices)
+        let mesh = try Mesh(positions: base.positions.map { SIMD3($0.x * (22.0 / 30.0), $0.y * (16.0 / 20.0), $0.z * (2.0 / 40.0)) }, indices: base.indices)
         var tile = SceneObject(name: "Tile", mesh: mesh)
         tile.transform.rotation = SIMD3(35, 15, 0)
         tile.dropToPlate()
         let plan = try SLASupports.plan([tile], settings: .init(preset: .light), thickness: 0.05)
-        let contacts = plan.pillars.map { $0.contactPoint - SIMD3(0, 0, plan.lift) }
-        let minY = contacts.map(\.y).min() ?? 0, maxY = contacts.map(\.y).max() ?? 0
-        let leading = contacts.filter { $0.y <= minY + 3.0 }
-        let trailing = contacts.filter { $0.y >= maxY - 3.0 }
-        XCTAssertGreaterThanOrEqual(leading.count, 8, "Shallow 15° leading edge needs tighter support than 6.4 mm tilted spacing")
-        XCTAssertGreaterThan(leading.count, trailing.count, "Leading edge should be denser than the upper trailing edge")
+        let inv = tile.transform.matrix.inverse
+        let localContacts: [SIMD3<Double>] = plan.pillars.map { p in
+            let w = p.contactPoint - SIMD3(0, 0, plan.lift)
+            let v = inv * SIMD4<Float>(Float(w.x), Float(w.y), Float(w.z), 1)
+            return SIMD3(Double(v.x), Double(v.y), Double(v.z))
+        }
+        // Under rotation (35° X, 15° Y), +Y rises steeply (~35°) and -X rises gently (~15°), so the
+        // lowest corner is (+11, -8) and the two leading edges are y = -8 (15° climb) and x = +11 (35° climb).
+        let underside = localContacts.filter { abs($0.z) < 0.3 }
+        let lead15 = underside.filter { $0.y <= -8 + 1.2 }.sorted { $0.x < $1.x }
+        let lead35 = underside.filter { $0.x >= 11 - 1.2 }.sorted { $0.y < $1.y }
+        let trailY = underside.filter { $0.y >= 8 - 1.2 }
+        let trailX = underside.filter { $0.x <= -11 + 1.2 }
+
+        XCTAssertGreaterThanOrEqual(lead15.count, 8, "15° leading edge needs dense support along its 22 mm span")
+        XCTAssertGreaterThanOrEqual(lead35.count, 7, "35° leading edge needs dense support along its 16 mm span")
+        XCTAssertGreaterThan(lead15.count, trailY.count, "15° leading edge should be denser than opposite trailing edge")
+        XCTAssertGreaterThan(lead35.count, trailX.count, "35° leading edge should be denser than opposite trailing edge")
+
+        // No wide middle gap along either leading edge.
+        let maxGap15 = zip(lead15, lead15.dropFirst()).map { $1.x - $0.x }.max() ?? .infinity
+        let maxGap35 = zip(lead35, lead35.dropFirst()).map { $1.y - $0.y }.max() ?? .infinity
+        XCTAssertLessThanOrEqual(maxGap15, 3.6, "15° leading edge should have no wide middle gap (got \(maxGap15) mm)")
+        XCTAssertLessThanOrEqual(maxGap35, 3.6, "35° leading edge should have no wide middle gap (got \(maxGap35) mm)")
+
+        // Tips on both leading edges hug the geometric edge (not stranded ~1.1 mm inward on the sampling grid).
+        let inset15 = lead15.map { $0.y - (-8) }.sorted()[lead15.count / 2]
+        let inset35 = lead35.map { 11 - $0.x }.sorted()[lead35.count / 2]
+        XCTAssertLessThanOrEqual(inset15, 0.5, "15° leading edge tips should hug the edge (median inset \(inset15) mm)")
+        XCTAssertLessThanOrEqual(inset35, 0.5, "35° leading edge tips should hug the edge (median inset \(inset35) mm)")
     }
     func testDisconnectedPadsTaperAroundTheirOwnCenters() throws {
         let pad = try layout([[-20,0],[20,0]])

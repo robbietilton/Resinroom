@@ -97,7 +97,7 @@ enum AdaptiveSupportPlanner {
     /// Samples for an evenly spaced row about half a millimetre inside every edge of each face, outer edges and the rims of
     /// openings alike. Faces steeper than `steepest` and small faces get none: they're reached by ordinary coverage.
     static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing level:Double,tilted:Double?=nil,
-                             steepest:Double=0.98,closest:Double=0) -> [(point:SIMD3<Double>,spacing:Double)] {
+                             steepest:Double=0.98,closest:Double=0) -> [(point:SIMD3<Double>,spacing:Double,leading:Bool)] {
         struct Key:Hashable { let x,y,patch:Int }
         var cells:[Key:Int]=[:]
         for i in points.indices where downward[i]>=steepest {
@@ -110,7 +110,7 @@ enum AdaptiveSupportPlanner {
             return n
         }
         // Each connected face, flood filled, with the distance of every cell from its edge.
-        var seen=Set<Key>(),row:[(point:SIMD3<Double>,spacing:Double)]=[]
+        var seen=Set<Key>(),row:[(point:SIMD3<Double>,spacing:Double,leading:Bool)]=[]
         let inset=max(1,Int((0.5/pitch).rounded()))
         for start in cells.keys.sorted(by:{($0.patch,$0.y,$0.x)<($1.patch,$1.y,$1.x)}) where !seen.contains(start) {
             seen.insert(start)
@@ -123,7 +123,7 @@ enum AdaptiveSupportPlanner {
             let levelSpacing = level
             let slope=face.reduce(0) {$0+downward[cells[$1]!]}/Double(face.count)
             let spacing=levelSpacing+((tilted ?? levelSpacing)-levelSpacing)*min(1,max(0,(0.98-slope)/0.13))
-            guard Double(face.count)*pitch*pitch>=pow(spacing*3,2) else {continue}
+            guard Double(face.count)*pitch*pitch>=pow(levelSpacing*3,2) else {continue}
             var depth:[Key:Int]=[:],layer=face.filter {k in sides.contains {neighbour(k,$0)==nil}}
             for k in layer {depth[k]=0}
             var level=0
@@ -150,7 +150,7 @@ enum AdaptiveSupportPlanner {
                 var along=[0.0]
                 for (a,b) in zip(path,path.dropFirst()) {along.append(along.last!+simd_distance(a,b))}
                 let closing=simd_distance(path[0],path[path.count-1]),total=along.last!+closing
-                guard total>=spacing*2 else {continue}
+                guard total>=levelSpacing*2 else {continue}
                 // Corners get a tip each, and every straight run between them divides evenly.
                 let window=max(2,Int((2/pitch).rounded())),n=path.count
                 var turn=[Double](repeating:0,count:n)
@@ -171,43 +171,59 @@ enum AdaptiveSupportPlanner {
                     }
                     return simd_mix(path[next-1],path[next],SIMD3(repeating:(d-along[next-1])/(along[next]-along[next-1])))
                 }
-                let stops=corners.isEmpty ? [0]:corners
+                let stops: [Int]
+                if corners.isEmpty && spacing > levelSpacing + 0.05 && n >= 16 {
+                    // Smooth tilted rims (circles, fillets) have no sharp corners: split into arcs so the
+                    // leading lower side tightens while the trailing upper side stays sparse.
+                    stops = (0..<8).map { $0 * n / 8 }
+                } else {
+                    stops = corners.isEmpty ? [0] : corners
+                }
                 for (k,stop) in stops.enumerated() {
                     let next=stops[(k+1)%stops.count]
                     var run=along[next]-along[stop]
                     if run<=0 {run += total}
                     // Leading edges (printing into open resin, where moving inward onto the face rises in Z)
-                    // need tighter spacing when their own climb angle is shallow (< 40°), so compound-tilted
-                    // bottom edges stay razor-sharp without flexing across wide gaps. Trailing (upper) edges
-                    // already backed by cured resin keep the wider tilted spacing.
+                    // need tight, uniform support up to ~35° climb, easing out toward tilted spacing by 55°.
+                    // Trailing (upper) edges already backed by cured resin keep the wider tilted spacing.
                     var runSpacing = spacing
+                    var isLeading = false
                     if spacing > levelSpacing + 0.05 {
                         var inwardSum = 0.0, inwardCount = 0
                         let stepCount = next > stop ? next - stop : (n - stop) + next
-                        for m in 0...stepCount {
+                        let mStart = stepCount >= 3 ? 1 : 0
+                        let mEnd = stepCount >= 3 ? stepCount - 1 : stepCount
+                        for m in mStart...mEnd {
                             let idx = (stop + m) % n
                             let cellKey = chain[idx]
                             let edgeZ = points[cells[cellKey]!].z
                             for d in sides {
-                                if let nb = neighbour(cellKey, d), let nd = depth[nb], nd > (depth[cellKey] ?? 0) {
+                                guard let nb = neighbour(cellKey, d) else { continue }
+                                if depth[nb] == nil {
+                                    // Interior cell deeper inside the face than the inset ring.
                                     inwardSum += points[cells[nb]!].z - edgeZ
+                                    inwardCount += 1
+                                } else if let nd = depth[nb], nd < inset {
+                                    // Outer border cell: moving inward reverses this delta.
+                                    inwardSum += edgeZ - points[cells[nb]!].z
                                     inwardCount += 1
                                 }
                             }
                         }
                         if inwardCount > 0 && inwardSum / Double(inwardCount) > 0.05 * pitch {
+                            isLeading = true
                             let p0 = path[stop], p1 = path[next]
                             let dxy = max(1e-6, hypot(p1.x - p0.x, p1.y - p0.y))
                             let climbDeg = atan(abs(p1.z - p0.z) / dxy) * 180 / .pi
-                            let leadMin = min(spacing, max(levelSpacing * 1.15, closest + 0.4))
-                            let u = min(1, max(0, (climbDeg - 15) / 25))
+                            let leadMin = min(spacing, max(levelSpacing, closest))
+                            let u = min(1, max(0, (climbDeg - 35) / 20))
                             runSpacing = leadMin + (spacing - leadMin) * u
                         }
                     }
                     var count=max(1,Int((run/runSpacing).rounded()))
                     // Never closer than their pillars can stand: fewer, evenly spaced, not every other one dropped.
                     if closest>0 {count=max(1,min(count,Int(run/closest)))}
-                    for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),runSpacing))}
+                    for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),runSpacing,isLeading))}
                 }
             }
         }
@@ -390,8 +406,8 @@ enum AdaptiveSupportPlanner {
                 return world.lowestSurface(aboveX:q.x,y:q.y,z:expected-0.15).map({ $0.facesUp || abs($0.z-expected)>0.1 }) ?? true
             }
             var best:(direction:SIMD2<Double>,distance:Double)?
-            for k in 0..<8 {
-                let angle=Double(k) * .pi/4,direction=SIMD2(cos(angle),sin(angle))
+            for k in 0..<16 {
+                let angle=Double(k) * .pi/8,direction=SIMD2(cos(angle),sin(angle))
                 // Most spots are nowhere near an edge: a look at the far end settles it, before stepping in.
                 guard ends(direction,reach) else { continue }
                 var d=0.1
@@ -405,35 +421,37 @@ enum AdaptiveSupportPlanner {
         /// The same spot moved along its surface by `offset` (x, y), put back on the surface. Nil if it isn't there.
         func shifted(_ p:SIMD3<Double>,by offset:SIMD2<Double>) -> SIMD3<Double>? {
             let q=SIMD2(p.x,p.y)+offset
-            guard let hit=world.lowestSurface(aboveX:q.x,y:q.y,z:p.z-1),!hit.facesUp,abs(hit.z-p.z)<1 else { return nil }
-            return SIMD3(q.x,q.y,hit.z)
+            let zSpan=max(1.0,simd_length(offset)*1.5)
+            guard let hit=world.lowestSurface(aboveX:q.x,y:q.y,z:p.z-zSpan),!hit.facesUp,abs(hit.z-p.z)<zSpan else { return nil }
+            let moved=SIMD3(q.x,q.y,hit.z)
+            if let n0=world.surfaceNormal(near:p),let n1=world.surfaceNormal(near:moved),simd_dot(n0,n1)<0.7 { return nil }
+            return moved
         }
-        /// Kept `s.edgeOffset` in from the edge of its surface, so taking the support off doesn't chip the edge.
-        func inFromEdge(_ p:SIMD3<Double>) -> SIMD3<Double> {
-            guard s.edgeOffset>0,let first=nearestEdge(p,within:s.edgeOffset) else { return p }
+        /// Kept `offset` in from the edge of its surface, so taking the support off doesn't chip the edge.
+        func inFromEdge(_ p:SIMD3<Double>,offset:Double) -> SIMD3<Double> {
+            guard offset>0,let first=nearestEdge(p,within:offset) else { return p }
             // In a corner, in from one edge can still be too close to the other: a few steps, each away from the nearest.
             var point=p,edge=first
             for _ in 0..<3 {
-                guard let moved=shifted(point,by:-edge.direction*(s.edgeOffset-edge.distance+0.05)) else { break }
+                guard let moved=shifted(point,by:-edge.direction*(offset-edge.distance+0.05)) else { break }
                 point=moved
-                guard let next=nearestEdge(point,within:s.edgeOffset) else { return point }
+                guard let next=nearestEdge(point,within:offset) else { return point }
                 edge=next
             }
             // Still too close somewhere: only worth it if it ended up further from an edge than it started.
-            return (nearestEdge(point,within:s.edgeOffset)?.distance ?? .infinity)>first.distance ? point:p
+            return (nearestEdge(point,within:offset)?.distance ?? .infinity)>first.distance ? point:p
         }
-        /// On a flat face, a tip with an edge or step close by goes to it (keeping the edge offset): marks there are hard
-        /// to see, and the middle of the face stays clean.
-        func towardEdge(_ p:SIMD3<Double>) -> SIMD3<Double> {
-            let pull=1.0
-            guard let edge=nearestEdge(p,within:pull+s.edgeOffset),edge.distance>s.edgeOffset+0.1,
-                  let moved=shifted(p,by:edge.direction*(edge.distance-s.edgeOffset-0.05)) else { return p }
+        /// Pulls a tip out to `offset` from a nearby geometric edge so coarse grid quantization doesn't strand it
+        /// far back inside the face.
+        func towardEdge(_ p:SIMD3<Double>,offset:Double,pull:Double=1.0) -> SIMD3<Double> {
+            guard let edge=nearestEdge(p,within:pull+offset),edge.distance>offset+0.1,
+                  let moved=shifted(p,by:edge.direction*(edge.distance-offset-0.05)) else { return p }
             return moved
         }
         /// Where the last support `add` placed actually touches (it can move a little toward or away from an edge).
         var lastPlaced=SIMD3<Double>.zero
         /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
-        @discardableResult func add(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false,preferEdge:Bool=false) -> Bool {
+        @discardableResult func add(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false,preferEdge:Bool=false,edgeMargin:Double?=nil,edgePull:Double=1.0) -> Bool {
             func allowed(_ p:SIMD3<Double>) -> Bool {
                 if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
                 // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
@@ -459,7 +477,8 @@ enum AdaptiveSupportPlanner {
             // support where the user put it. Others keep in from edges, and on a flat face go to a nearby one. Looked for
             // only once a support fits here, and kept only if one fits there too.
             if !pinned && !straight && role != .anchor {
-                let moved=inFromEdge(preferEdge ? towardEdge(spot):spot)
+                let margin=edgeMargin ?? s.edgeOffset
+                let moved=inFromEdge(preferEdge ? towardEdge(spot,offset:margin,pull:edgePull):spot,offset:margin)
                 if moved != spot,allowed(moved),let other=build(at:moved,pillar.onPart) { p=moved;pillar=other }
             }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
@@ -704,17 +723,22 @@ enum AdaptiveSupportPlanner {
             // An edge row belongs where the underside ends over open space, seen from above. Looking a little way out in
             // every direction, it's left out when all that's there is more underside: the same surface carrying on, a step
             // up to a face a few millimetres higher, or a face lower down whose wall holds this edge by the time it prints.
-            // So a part with stepped faces gets one border round the whole underside, not a row at every step.
+            // A 90° outer side wall overhanging a tilted leading edge has a perpendicular normal (dot < 0.5) and does NOT
+            // count as more underside carrying on.
             var free=false
             for k in 0..<8 where !free {
                 let angle=Double(k) * .pi/4,dx=1.6*cos(angle),dy=1.6*sin(angle)
                 let expected=point.z-(normal.x*dx+normal.y*dy)/min(normal.z,-0.2)
-                if world.lowestSurface(aboveX:point.x+dx,y:point.y+dy,z:expected-0.05).map({ !$0.facesUp && $0.z-expected<stepHeight }) ?? false { continue }
+                if let hit=world.lowestSurface(aboveX:point.x+dx,y:point.y+dy,z:expected-0.05),
+                   !hit.facesUp,hit.z-expected<stepHeight,
+                   let hitNormal=world.surfaceNormal(near:SIMD3(point.x+dx,point.y+dy,hit.z)),
+                   simd_dot(normal,hitNormal)>0.5 { continue }
                 if world.highestSurface(belowX:point.x+dx,y:point.y+dy,z:expected-0.05,radius:0)?.facesDown == true { continue }
                 free=true
             }
             if !free { continue }
-            if add(point,role:.stabilization,distance:level ? 0.02:row.spacing*0.6,flat:level,clear:!level) {
+            let margin = row.leading ? s.edgeOffset * 0.6 : s.edgeOffset
+            if add(point,role:.stabilization,distance:level ? 0.02:row.spacing*0.6,flat:level,clear:!level,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8) {
                 try coverage.register(lastPlaced,isCancelled:isCancelled)
                 if level {pillars[pillars.count-1].ownPillar=true}
             }
