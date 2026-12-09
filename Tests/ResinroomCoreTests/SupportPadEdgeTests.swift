@@ -91,28 +91,33 @@ final class SupportPadEdgeTests: XCTestCase {
         }
         // Under rotation (35° X, 15° Y), +Y rises steeply (~35°) and -X rises gently (~15°), so the
         // lowest corner is (+11, -8) and the two leading edges are y = -8 (15° climb) and x = +11 (35° climb).
+        let sideWalls = localContacts.filter { $0.z > 0.2 }
+        XCTAssertTrue(sideWalls.isEmpty, "Thin 55°/75° self-supporting side walls should receive zero automatic supports (got \(sideWalls.count))")
+
         let underside = localContacts.filter { abs($0.z) < 0.3 }
         let lead15 = underside.filter { $0.y <= -8 + 1.2 }.sorted { $0.x < $1.x }
         let lead35 = underside.filter { $0.x >= 11 - 1.2 }.sorted { $0.y < $1.y }
         let trailY = underside.filter { $0.y >= 8 - 1.2 }
         let trailX = underside.filter { $0.x <= -11 + 1.2 }
 
-        XCTAssertGreaterThanOrEqual(lead15.count, 8, "15° leading edge needs dense support along its 22 mm span")
-        XCTAssertGreaterThanOrEqual(lead35.count, 7, "35° leading edge needs dense support along its 16 mm span")
+        XCTAssertGreaterThanOrEqual(lead15.count, 9, "15° leading edge needs dense support along its 22 mm span")
+        XCTAssertGreaterThanOrEqual(lead35.count, 4, "35° leading edge needs moderate support along its 16 mm span")
+        XCTAssertLessThanOrEqual(lead35.count, 6, "35° leading edge should stay sparser than the shallow 15° edge")
         XCTAssertGreaterThan(lead15.count, trailY.count, "15° leading edge should be denser than opposite trailing edge")
         XCTAssertGreaterThan(lead35.count, trailX.count, "35° leading edge should be denser than opposite trailing edge")
 
-        // No wide middle gap along either leading edge.
+        // Shallow 15° edge has no wide gap; 35° edge keeps moderate spacing without a 7 mm middle gap.
         let maxGap15 = zip(lead15, lead15.dropFirst()).map { $1.x - $0.x }.max() ?? .infinity
         let maxGap35 = zip(lead35, lead35.dropFirst()).map { $1.y - $0.y }.max() ?? .infinity
-        XCTAssertLessThanOrEqual(maxGap15, 3.6, "15° leading edge should have no wide middle gap (got \(maxGap15) mm)")
-        XCTAssertLessThanOrEqual(maxGap35, 3.6, "35° leading edge should have no wide middle gap (got \(maxGap35) mm)")
+        XCTAssertLessThanOrEqual(maxGap15, 2.8, "15° leading edge should have no wide gap (got \(maxGap15) mm)")
+        XCTAssertLessThanOrEqual(maxGap35, 5.2, "35° leading edge should have no huge middle gap (got \(maxGap35) mm)")
 
-        // Tips on both leading edges hug the geometric edge (not stranded ~1.1 mm inward on the sampling grid).
+        // Shallow 15° leading edge hugs the 90° crease (~0.10 mm); steeper 35° edge stays inset on the underside (~0.5 mm).
         let inset15 = lead15.map { $0.y - (-8) }.sorted()[lead15.count / 2]
-        let inset35 = lead35.map { 11 - $0.x }.sorted()[lead35.count / 2]
-        XCTAssertLessThanOrEqual(inset15, 0.5, "15° leading edge tips should hug the edge (median inset \(inset15) mm)")
-        XCTAssertLessThanOrEqual(inset35, 0.5, "35° leading edge tips should hug the edge (median inset \(inset35) mm)")
+        let nonAnchor35 = lead35.filter { $0.y > -7.5 }
+        let inset35 = nonAnchor35.map { 11 - $0.x }.sorted()[nonAnchor35.count / 2]
+        XCTAssertLessThanOrEqual(inset15, 0.22, "15° leading edge tips should sit on the edge crease (median inset \(inset15) mm)")
+        XCTAssertGreaterThanOrEqual(inset35, 0.35, "35° leading edge tips should stay inset on the underside (median inset \(inset35) mm)")
     }
     func testDisconnectedPadsTaperAroundTheirOwnCenters() throws {
         let pad = try layout([[-20,0],[20,0]])

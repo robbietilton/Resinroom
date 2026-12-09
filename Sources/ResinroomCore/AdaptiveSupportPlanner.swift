@@ -88,7 +88,8 @@ enum AdaptiveSupportPlanner {
     /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
     static let maximumTipLean=45.0 * .pi/180
     /// Faces closer to vertical than this don't ask for automatic supports. Otherwise a part tilted a degree
-    /// or two would grow supports up its whole wall. An estimate until test prints say otherwise.
+    /// or two would grow supports up its whole wall. Narrow self-supporting side walls steeper than
+    /// `overhangAngle` are filtered separately by in-plane width so tall cantilevered steep slabs still get braced.
     static let selfSupportingFromVertical=10.0 * .pi/180
     /// Below this, a straight tip already meets the surface squarely enough.
     static let minimumTipLean=10.0 * .pi/180
@@ -97,7 +98,7 @@ enum AdaptiveSupportPlanner {
     /// Samples for an evenly spaced row about half a millimetre inside every edge of each face, outer edges and the rims of
     /// openings alike. Faces steeper than `steepest` and small faces get none: they're reached by ordinary coverage.
     static func perimeterRow(points:[SIMD3<Double>],downward:[Double],patches:[Int],pitch:Double,spacing level:Double,tilted:Double?=nil,
-                             steepest:Double=0.98,closest:Double=0) -> [(point:SIMD3<Double>,spacing:Double,leading:Bool)] {
+                             steepest:Double=0.98,closest:Double=0) -> [(point:SIMD3<Double>,spacing:Double,leading:Bool,crease:Double)] {
         struct Key:Hashable { let x,y,patch:Int }
         var cells:[Key:Int]=[:]
         for i in points.indices where downward[i]>=steepest {
@@ -110,7 +111,7 @@ enum AdaptiveSupportPlanner {
             return n
         }
         // Each connected face, flood filled, with the distance of every cell from its edge.
-        var seen=Set<Key>(),row:[(point:SIMD3<Double>,spacing:Double,leading:Bool)]=[]
+        var seen=Set<Key>(),row:[(point:SIMD3<Double>,spacing:Double,leading:Bool,crease:Double)]=[]
         let inset=max(1,Int((0.5/pitch).rounded()))
         for start in cells.keys.sorted(by:{($0.patch,$0.y,$0.x)<($1.patch,$1.y,$1.x)}) where !seen.contains(start) {
             seen.insert(start)
@@ -188,6 +189,7 @@ enum AdaptiveSupportPlanner {
                     // Trailing (upper) edges already backed by cured resin keep the wider tilted spacing.
                     var runSpacing = spacing
                     var isLeading = false
+                    var crease = 0.0
                     if spacing > levelSpacing + 0.05 {
                         var inwardSum = 0.0, inwardCount = 0
                         let stepCount = next > stop ? next - stop : (n - stop) + next
@@ -211,19 +213,29 @@ enum AdaptiveSupportPlanner {
                             }
                         }
                         if inwardCount > 0 && inwardSum / Double(inwardCount) > 0.05 * pitch {
-                            isLeading = true
                             let p0 = path[stop], p1 = path[next]
                             let dxy = max(1e-6, hypot(p1.x - p0.x, p1.y - p0.y))
                             let climbDeg = atan(abs(p1.z - p0.z) / dxy) * 180 / .pi
-                            let leadMin = min(spacing, max(levelSpacing, closest))
-                            let u = min(1, max(0, (climbDeg - 35) / 20))
-                            runSpacing = leadMin + (spacing - leadMin) * u
+                            // Horizontal lowest edges (climbDeg < 1°) already get a dedicated straight `lowestRows`
+                            // line right on the crease. Shallow tilted leading edges (≤ 20° climb) get tight spacing
+                            // right on the 90° crease; steeper leading edges (30°–35°+) ease out in spacing and step
+                            // back to normal underside inset so crisp side edges stay mark-free.
+                            if climbDeg >= 1.0 {
+                                isLeading = true
+                                let leadMin = min(spacing, max(levelSpacing, closest))
+                                let u = min(1, max(0, (climbDeg - 20) / 30))
+                                runSpacing = leadMin + (spacing - leadMin) * u
+                                crease = min(1, max(0, (30 - climbDeg) / 10))
+                            }
                         }
                     }
                     var count=max(1,Int((run/runSpacing).rounded()))
                     // Never closer than their pillars can stand: fewer, evenly spaced, not every other one dropped.
                     if closest>0 {count=max(1,min(count,Int(run/closest)))}
-                    for m in 0..<count {row.append((point(at:along[stop]+run*Double(m)/Double(count)),runSpacing,isLeading))}
+                    // Center leading-edge samples within each straight run so adjacent leading edges meeting at
+                    // the lowest corner don't fight over the same shrunk corner cell and both flank the corner evenly.
+                    let shift = isLeading ? 0.5 : 0.0
+                    for m in 0..<count {row.append((point(at:along[stop]+run*(Double(m)+shift)/Double(count)),runSpacing,isLeading,crease))}
                 }
             }
         }
@@ -412,7 +424,14 @@ enum AdaptiveSupportPlanner {
                 guard ends(direction,reach) else { continue }
                 var d=0.1
                 while d<=reach+1e-9 && d<(best?.distance ?? .infinity) {
-                    if ends(direction,d) { best=(direction,d);break }
+                    if ends(direction,d) {
+                        var lo=max(0,d-0.1),hi=d
+                        for _ in 0..<3 {
+                            let mid=(lo+hi)*0.5
+                            if ends(direction,mid) { hi=mid } else { lo=mid }
+                        }
+                        best=(direction,hi);break
+                    }
                     d += 0.1
                 }
             }
@@ -444,8 +463,8 @@ enum AdaptiveSupportPlanner {
         /// Pulls a tip out to `offset` from a nearby geometric edge so coarse grid quantization doesn't strand it
         /// far back inside the face.
         func towardEdge(_ p:SIMD3<Double>,offset:Double,pull:Double=1.0) -> SIMD3<Double> {
-            guard let edge=nearestEdge(p,within:pull+offset),edge.distance>offset+0.1,
-                  let moved=shifted(p,by:edge.direction*(edge.distance-offset-0.05)) else { return p }
+            guard let edge=nearestEdge(p,within:pull+offset),edge.distance>offset+0.04,
+                  let moved=shifted(p,by:edge.direction*(edge.distance-offset-0.02)) else { return p }
             return moved
         }
         /// Where the last support `add` placed actually touches (it can move a little toward or away from an edge).
@@ -615,6 +634,39 @@ enum AdaptiveSupportPlanner {
             }}
             guard samples.count<=1_000_000 else { throw ModelError.invalid("Adaptive surface coverage exceeds its work budget. Split the part or use a larger spacing.") }
         }
+        // Steep faces beyond `overhangAngle` (e.g. 45°–65° from horizontal) are self-supporting in SLA.
+        // Tall cantilevered steep slabs still need sparse stabilization, but thin side walls / rims
+        // (narrow in-plane width < 8 mm) should stay support-free so grazing side tips don't leave nibs.
+        var steepPatchSamples:[Int:[Candidate]]=[:]
+        for candidate in samples.values {
+            if candidate.downward >= sin(selfSupportingFromVertical) && candidate.downward < normalThreshold {
+                steepPatchSamples[candidate.patch,default:[]].append(candidate)
+            }
+        }
+        var skipSteepPatches=Set<Int>()
+        for (patch,pts) in steepPatchSamples {
+            let count=Double(pts.count)
+            guard count>0 else { continue }
+            var center=SIMD3<Double>.zero,avgNormal=SIMD3<Double>.zero
+            for c in pts { center += c.point; avgNormal += c.normal }
+            center /= count
+            let nLen=simd_length(avgNormal)
+            guard nLen>1e-9 else { continue }
+            let n=avgNormal/nLen
+            let ref=abs(n.z)<0.9 ? SIMD3<Double>(0,0,1) : SIMD3<Double>(1,0,0)
+            let u=simd_normalize(simd_cross(n,ref)),v=simd_cross(n,u)
+            var cxx=0.0,cxy=0.0,cyy=0.0
+            for c in pts {
+                let d=c.point-center
+                let x=simd_dot(d,u),y=simd_dot(d,v)
+                cxx += x*x; cxy += x*y; cyy += y*y
+            }
+            cxx /= count; cxy /= count; cyy /= count
+            let disc=sqrt(max(0,(cxx-cyy)*(cxx-cyy)+4*cxy*cxy))
+            let minVar=max(0,0.5*((cxx+cyy)-disc))
+            let approxWidth=2*sqrt(3*minVar)
+            if approxWidth < 8.0 { skipSteepPatches.insert(patch) }
+        }
         var eligible:[Candidate]=[],exempted:[Candidate]=[]
         for (i,candidate) in samples.values.enumerated() {
             if i.isMultiple(of:1024) {try check()}
@@ -623,7 +675,7 @@ enum AdaptiveSupportPlanner {
             // A painted side wall is reached by a leaning tip, so what's straight below it doesn't matter.
             if !painted,let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
             // Samples under a deleted support stay in: coverage paths run through them to the surface beyond.
-            if candidate.downward<sin(selfSupportingFromVertical) && !painted {continue}
+            if !painted && (candidate.downward<sin(selfSupportingFromVertical) || (candidate.downward<normalThreshold && skipSteepPatches.contains(candidate.patch))) {continue}
             if edits.holes.contains(p) {continue}
             // Left out of coverage too, so a cavity's ceiling isn't reported as an unsupported underside.
             if !s.insideHollow && world.inCavity(p) {continue}
@@ -737,8 +789,10 @@ enum AdaptiveSupportPlanner {
                 free=true
             }
             if !free { continue }
-            let margin = row.leading ? s.edgeOffset * 0.6 : s.edgeOffset
-            if add(point,role:.stabilization,distance:level ? 0.02:row.spacing*0.6,flat:level,clear:!level,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8) {
+            let creaseMargin = min(s.edgeOffset * 0.2, 0.08)
+            let margin = s.edgeOffset + (creaseMargin - s.edgeOffset) * row.crease
+            let edgeDist = level ? 0.02 : (row.leading ? max(1.0, min(row.spacing * 0.5, 1.05)) : row.spacing * 0.6)
+            if add(point,role:.stabilization,distance:edgeDist,flat:level,clear:!level,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8) {
                 try coverage.register(lastPlaced,isCancelled:isCancelled)
                 if level {pillars[pillars.count-1].ownPillar=true}
             }
@@ -747,6 +801,19 @@ enum AdaptiveSupportPlanner {
         // rather than the sampling grid, so the ring stays even. It only reaches surfaces no steeper than its own tilt limit.
         if base == nil {
             let ring=max(2*s.pillarRadius+shaftGap+0.05,min(lowestPointRing,s.spacing*0.75))
+            // Steep self-supporting narrow side walls (rising < 4 mm along their slope) don't get lowest-ring/flank tips.
+            func isThinSteepWall(at p:SIMD3<Double>,normal:SIMD3<Double>) -> Bool {
+                guard -normal.z < normalThreshold else { return false }
+                let up = SIMD3<Double>(0,0,1) - normal * normal.z
+                let uLen = simd_length(up)
+                guard uLen > 1e-6 else { return false }
+                let probe = p + (up / uLen) * 4.0
+                guard let hit = world.lowestSurface(aboveX: probe.x, y: probe.y, z: probe.z - 0.5),
+                      !hit.facesUp, abs(hit.z - probe.z) < 0.5,
+                      let n2 = world.surfaceNormal(near: SIMD3(probe.x, probe.y, hit.z)),
+                      simd_dot(normal, n2) > 0.8 else { return true }
+                return false
+            }
             // A lowest edge also gets a row up each face beside it, this far along the surface.
             for row in lowestRows {
                 let side=simd_normalize(SIMD3(-row.along.y,row.along.x,0))
@@ -757,7 +824,8 @@ enum AdaptiveSupportPlanner {
                     let target=point+side*sign*(ring/sqrt(1+pow((near.z-point.z)/0.5,2)))
                     guard let hit=world.lowestSurface(aboveX:target.x,y:target.y,z:point.z-0.001),!hit.facesUp else { continue }
                     let contact=SIMD3(target.x,target.y,hit.z)
-                    guard let normal=world.surfaceNormal(near:contact),-normal.z>=sin(selfSupportingFromVertical) else { continue }
+                    guard let normal=world.surfaceNormal(near:contact),-normal.z>=sin(selfSupportingFromVertical),
+                          !isThinSteepWall(at: contact, normal: normal) else { continue }
                     if add(contact,role:.stabilization,distance:ring*0.9,clear:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
                 } }
             }
@@ -766,7 +834,9 @@ enum AdaptiveSupportPlanner {
                 for k in 0..<6 {
                     let angle=Double(k) * .pi/3,x=anchor.x+ring*cos(angle),y=anchor.y+ring*sin(angle)
                     guard let hit=world.lowestSurface(aboveX:x,y:y,z:anchor.z-0.001),!hit.facesUp,hit.z-anchor.z<=ring,
-                          let normal=world.surfaceNormal(near:SIMD3(x,y,hit.z)) else { continue }
+                          let normal=world.surfaceNormal(near:SIMD3(x,y,hit.z)),
+                          -normal.z>=sin(selfSupportingFromVertical),
+                          !isThinSteepWall(at: SIMD3(x,y,hit.z), normal: normal) else { continue }
                     let point=SIMD3(x,y,hit.z)
                     if add(point,role:.stabilization,distance:ring*0.9,flat:normal.z <= -0.98,clear:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
                 }
