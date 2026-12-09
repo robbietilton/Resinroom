@@ -309,10 +309,20 @@ final class ViewportView: MTKView {
         let flags = event.modifierFlags
         return (flags.contains(.command) ? 1 : 0) + (flags.contains(.control) ? 2 : 0) + (flags.contains(.option) ? 4 : 0) + (flags.contains(.shift) ? 8 : 0)
     }
-    /// With "Zoom and rotate around cursor" on: the point under the pointer at the depth of the view centre.
+    /// With "Zoom and rotate around cursor" on: the point under the pointer on the build plate plane when the ray hits
+    /// it in front of the view within a reasonable radius, falling back to the camera-facing plane at the view centre
+    /// (for edge-on side views or pointing above the horizon).
     private func cursorPoint(_ point: NSPoint) -> SIMD3<Float>? {
         guard NavigationSettings.shared.aroundCursor, let renderer else { return nil }
         let (origin, direction) = renderer.ray(point: point, size: bounds.size), camera = renderer.camera
+        if abs(direction.z) > 0.08 {
+            let t = (renderer.plateZ - origin.z) / direction.z
+            if t > 0 {
+                let hit = origin + direction * t
+                let reach = max(camera.distance * 3, simd_length(BuildPlate.size) * 1.5)
+                if simd_distance(hit, camera.target) <= reach { return hit }
+            }
+        }
         let facing = simd_dot(direction, camera.back)
         guard abs(facing) > 1e-5 else { return nil }
         return origin + direction * (simd_dot(camera.target - origin, camera.back) / facing)
@@ -2074,6 +2084,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     var supportView: SupportEditView = .seeThrough
     var supportDots: [SIMD3<Float>] = []
     private var plateDrop: Float = 0
+    /// Z height of the visible build plate surface in scene space (drops by support lift when supports are shown).
+    var plateZ: Float { -plateDrop }
     private(set) var clipHeight: Float?
     private var sectionImage: CGImage?
     private var sectionTexture: MTLTexture?

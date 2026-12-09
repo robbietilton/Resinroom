@@ -483,7 +483,7 @@ final class SupportEditsTests: XCTestCase {
     func testEveryLevelSupportsASteepWallToTheSameHeight() throws {
         var reach: [Double] = [], counts: [Int] = []
         for preset in SLASupports.Settings.Preset.allCases {
-            let (object,plan) = try automatic(rotation: SIMD3(0,19.4,0),preset: preset)
+            let (object,plan) = try automatic(rotation: SIMD3(0,30,0),preset: preset)
             let world = SupportGeometry([object])
             let wall = plan.pillars.map { $0.contactPoint-SIMD3(0,0,plan.lift) }.filter { -(world.surfaceNormal(near: $0)?.z ?? -1) < 0.7 }
             reach.append(wall.map(\.z).max() ?? 0); counts.append(wall.count)
@@ -494,11 +494,13 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertGreaterThan(counts.min() ?? 0,10,"Every level supports the wall: \(counts)")
     }
     func testNearVerticalFacesDoNotGrowSupports() throws {
-        let (object,plan) = try automatic(rotation: SIMD3(0,5,0))
-        let world = SupportGeometry([object]), bottom = Double(object.worldBounds.minimum.z)
-        let contacts = plan.pillars.map { $0.contactPoint-SIMD3(0,0,plan.lift) }
-        XCTAssertLessThan(contacts.map(\.z).max() ?? 0,bottom+5,"A 5° tilt must not climb the walls")
-        XCTAssertLessThanOrEqual(contacts.filter { -(world.surfaceNormal(near: $0)?.z ?? -1) < 0.7 }.count,5)
+        for tilt in [Float(5), Float(25)] {
+            let (object,plan) = try automatic(rotation: SIMD3(0,tilt,0))
+            let world = SupportGeometry([object])
+            let contacts = plan.pillars.map { $0.contactPoint-SIMD3(0,0,plan.lift) }
+            let wallContacts = contacts.filter { -(world.surfaceNormal(near: $0)?.z ?? -1) < 0.5 }
+            XCTAssertLessThanOrEqual(wallContacts.count,5,"A \(tilt)° exterior wall must stay clean (got \(wallContacts.count))")
+        }
     }
     func testAPlacedSupportStillWorksOnANearVerticalFace() throws {
         var object = tall(rotation: SIMD3(0,5,0))

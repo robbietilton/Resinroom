@@ -87,10 +87,11 @@ enum AdaptiveSupportPlanner {
     static let smallestGap=6.0
     /// How far a tip may lean from vertical. A conservative start until test prints say otherwise.
     static let maximumTipLean=45.0 * .pi/180
-    /// Faces closer to vertical than this don't ask for automatic supports. Otherwise a part tilted a degree
-    /// or two would grow supports up its whole wall. Narrow self-supporting side walls steeper than
-    /// `overhangAngle` are filtered separately by in-plane width so tall cantilevered steep slabs still get braced.
-    static let selfSupportingFromVertical=10.0 * .pi/180
+    /// Faces within 28° of vertical (≥ 62° from horizontal) are self-supporting in SLA and don't ask for automatic
+    /// supports, keeping exterior housing walls clean on 15°–25° tilted enclosures. Wide 45°–60° cantilevered slabs
+    /// still get braced, while narrow (< 8 mm) 45°–62° rims are filtered by in-plane width. Users can still paint/place
+    /// supports manually on any wall.
+    static let selfSupportingFromVertical=28.0 * .pi/180
     /// Below this, a straight tip already meets the surface squarely enough.
     static let minimumTipLean=10.0 * .pi/180
     /// A support the user placed: the tip leans toward the surface, as far as is printable and clear of the
