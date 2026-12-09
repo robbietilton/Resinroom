@@ -1104,9 +1104,12 @@ struct WorkspaceView: View {
             Color.clear.frame(height: 1)
             objectsList
             AppTheme.propertySeparator.frame(height: 1)
-            // Temporary, for reviewing the printer states. Remove once the header design is settled.
-            PrinterStateDebugSwitcher(model: printers.status, clearResin: workspace.clearResinForDebug)
-            AppTheme.propertySeparator.frame(height: 1)
+            // Hidden by default while active printers work. Re-enable without rebuilding via:
+            // `defaults write com.robbietilton.Resinroom showPrinterDebugSwitcher -bool true`
+            if UserDefaults.standard.bool(forKey: "showPrinterDebugSwitcher") {
+                PrinterStateDebugSwitcher(model: printers.status, clearResin: workspace.clearResinForDebug)
+                AppTheme.propertySeparator.frame(height: 1)
+            }
             HStack(spacing: 8) {
                 stripButton("folder.badge.plus", "New folder, holding the selected parts (\(shortcuts.title(.newFolder)))",
                             action: workspace.newFolder)
