@@ -98,9 +98,14 @@ final class Workspace: ObservableObject {
     private var importUnitDialogActive = false
     private var importedIDs = Set<UUID>()
     @Published var busyMessage: String?
+    /// Non-blocking save progress shown in the bottom toast without disabling or hiding workspace controls.
+    @Published var savingMessage: String?
+    var isSaving: Bool { saveTask != nil }
+    private var saveTask: Task<Void, Never>?
+    private var dirtyRevision = 0
     /// How far the current model import has got, 0 to 1; nil while it can't tell (STEP).
     @Published private(set) var importProgress: Double?
-    @Published var isDirty = false { didSet { scheduleRecovery() } }
+    @Published var isDirty = false { didSet { if isDirty { dirtyRevision += 1 }; scheduleRecovery() } }
     @Published var projectURL: URL?
     /// File › Open Recent: projects opened or saved lately, newest first (kept by macOS, also in the Dock menu).
     @Published private(set) var recentProjects: [URL] = Workspace.currentRecents()
@@ -1209,7 +1214,7 @@ final class Workspace: ObservableObject {
 
     func save(asNew: Bool = false) {
         endVisibilityPaint()
-        guard busyMessage == nil else { return }
+        guard busyMessage == nil, saveTask == nil else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
         guard objects.allSatisfy({ $0.supports?.settings.isValid != false }) else { errorMessage = "Fix the support settings before saving the project."; return }
         var destination = asNew || projectURL?.pathExtension.lowercased() != "resin" ? nil : projectURL
@@ -1220,9 +1225,10 @@ final class Workspace: ObservableObject {
         }
         guard let destination else { return }
         let snapshot = Project(objects: objects, material: material, folders: folders, order: listOrder)
+        let savedVersion = dirtyRevision
         let thumbnailSupports = supportMeshes, thumbnailLift = supportPreviewLift, thumbnailObjects = SupportScene.displayObjects(snapshot.objects, defaults: nil)
-        busyMessage = "Saving project…"
-        job = Task {
+        savingMessage = "Saving project…"
+        saveTask = Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
                     var project = snapshot
@@ -1230,9 +1236,11 @@ final class Workspace: ObservableObject {
                     project.thumbnailPNG = try? ProjectThumbnailRenderer.render(objects: thumbnailObjects,supports: thumbnailSupports,lift: thumbnailLift)
                     try project.data().write(to: destination, options: .atomic)
                 }.value
-                projectURL = destination; isDirty = false; busyMessage = nil
+                projectURL = destination
+                if dirtyRevision == savedVersion { isDirty = false }
+                savingMessage = nil; saveTask = nil
                 noteRecent(destination)
-            } catch { busyMessage = nil; errorMessage = error.localizedDescription }
+            } catch { savingMessage = nil; saveTask = nil; errorMessage = error.localizedDescription }
         }
     }
     // MARK: Supports preview
@@ -1429,10 +1437,15 @@ final class Workspace: ObservableObject {
     }
 
     private var documentName: String { projectURL?.deletingPathExtension().lastPathComponent ?? "Untitled" }
+    /// Waits for any in-flight background save to finish.
+    func waitForSave() async { await saveTask?.value }
     /// Saves and waits for it to finish. False when the save was cancelled or failed, so nothing gets lost.
     func saveAndWait() async -> Bool {
-        save()
-        await job?.value
+        if let active = saveTask { await active.value }
+        if isDirty {
+            save()
+            await saveTask?.value
+        }
         return !isDirty
     }
     /// Before quitting: Save, Don't Save or Cancel. No question when there's nothing unsaved.

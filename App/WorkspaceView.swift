@@ -320,7 +320,7 @@ struct WorkspaceView: View {
                     LocalNetworkToastHost(model: printers.status)
                         .padding(.bottom, prepareMessageBottomInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    if let message = workspace.busyMessage {
+                    if let message = workspace.busyMessage ?? workspace.savingMessage {
                         let importing = message.hasPrefix("Importing")
                         HStack(spacing: 12) {
                             if !importing { ProgressView().controlSize(.small) }

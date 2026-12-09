@@ -875,6 +875,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch workspace.askToSaveBeforeQuitting() {
         case .cancel: return .terminateCancel
         case .discard:
+            if workspace.isSaving {
+                Task { @MainActor in
+                    await workspace.waitForSave()
+                    workspace.clearRecovery()
+                    if let link = self.printers?.link, link.hasActiveConnection {
+                        link.disconnectAndFlush { NSApp.reply(toApplicationShouldTerminate: true) }
+                    } else {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    }
+                }
+                return .terminateLater
+            }
             workspace.clearRecovery() // Deliberately discarded: nothing to recover next launch.
             return finishTerminating()
         case .save:
