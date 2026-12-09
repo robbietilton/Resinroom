@@ -18,11 +18,11 @@ as in Editroom's and Compositor's DMGs, placed on this art):
 - **Resinroom** centred at x 157, y 189 (points from the top-left of the content area), on the rounded square
 - **Applications** centred at x 436, y 189, on the folder
 
-Each name sits just under its outline. New art should keep those centres, or the values in
+Each name sits just under its icon. New art should keep those centres, or the values in
 `Scripts/release.sh` should be measured from it.
 
-The current art is an orange-lit resin vat with the two printed outlines and an arrow between them; each icon sits
-inside its outline. Finder chooses the name colour, so check the window in both Light and Dark mode.
+The current art is a light desk of printed parts and tools around an empty middle, with an arrow
+between the two icons. Finder draws the names in dark text on a background image in Light and Dark mode alike.
 
 To change the window size or the icon positions, edit the values at the top of `Scripts/release.sh`; they must match
 the art.
