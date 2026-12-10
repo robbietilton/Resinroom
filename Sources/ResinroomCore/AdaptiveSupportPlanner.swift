@@ -948,9 +948,11 @@ enum AdaptiveSupportPlanner {
         let gaps=try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:smallestGap,isCancelled:isCancelled)
         let tips=SupportEditRegions.Zones(pillars.map { ($0.contactPoint-SIMD3(0,0,lift),cover) })
         let skipped=exempted.filter { $0.downward>=normalThreshold && !tips.contains($0.point) }
+        let skippedClusters=try Self.skippedRegions(from:skipped,pitch:samplePitch,minimumArea:smallestGap,isCancelled:isCancelled)
         plan.objectIDs=Set(objects.map(\.id))
         plan.diagnostics = .init(analysisPitch:analysis.pitch,analyzedLayers:analysis.layers.count,unresolvedStarts:missingStarts,repairedStarts:repairs,unresolvedPoints:remaining.map(\.point),unresolvedSurfaceRegions:gaps.count,unresolvedSurfacePoints:gaps,prunedContacts:prunedCount)
-        plan.diagnostics?.skippedOverhangArea=Double(skipped.count)*samplePitch*samplePitch
+        plan.diagnostics?.skippedOverhangArea=skippedClusters.area
+        plan.diagnostics?.skippedOverhangPoints=skippedClusters.points
         plan.diagnostics?.rejectedPins=rejectedPins
         guard !pillars.isEmpty else { return plan }
         let groundedShafts = plan.shafts.filter { !$0.onPart }
@@ -1011,6 +1013,49 @@ enum AdaptiveSupportPlanner {
         var groups:[Int:[SIMD3<Double>]]=[:]
         for i in minima.points.indices { groups[root(i),default:[]].append(minima.points[i]) }
         return groups.keys.sorted().map { groups[$0]! }
+    }
+    /// Groups overhang samples left unsupported by user edits into connected patches, keeping only patches at least
+    /// `minimumArea` mm² (matching automatic overhang checks) and returning each patch's lowest point and total area.
+    private static func skippedRegions(from skipped: [Candidate], pitch: Double, minimumArea: Double,
+                                       isCancelled: () -> Bool) throws -> (points: [SIMD3<Double>], area: Double) {
+        guard !skipped.isEmpty else { return ([], 0) }
+        let ordered = skipped.sorted { ($0.point.z, $0.point.y, $0.point.x, $0.patch) < ($1.point.z, $1.point.y, $1.point.x, $1.patch) }
+        let link = max(pitch * 2.2, 0.5)
+        func cell(_ p: SIMD3<Double>) -> SIMD3<Int> {
+            SIMD3(Int(floor(p.x / link)), Int(floor(p.y / link)), Int(floor(p.z / link)))
+        }
+        var grid: [SIMD3<Int>: [Int]] = [:]
+        grid.reserveCapacity(ordered.count)
+        for (i, c) in ordered.enumerated() { grid[cell(c.point), default: []].append(i) }
+        var visited = Array(repeating: false, count: ordered.count)
+        var points: [SIMD3<Double>] = [], area = 0.0, steps = 0
+        for start in ordered.indices where !visited[start] {
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
+            visited[start] = true
+            var stack = [start], count = 0, lowest = ordered[start].point
+            while let i = stack.popLast() {
+                steps += 1
+                if steps.isMultiple(of: 1024) && (isCancelled() || Task.isCancelled) { throw CancellationError() }
+                count += 1
+                let a = ordered[i]
+                if (a.point.z, a.point.y, a.point.x) < (lowest.z, lowest.y, lowest.x) { lowest = a.point }
+                let g = cell(a.point)
+                for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
+                    for j in grid[SIMD3(g.x + dx, g.y + dy, g.z + dz)] ?? [] where !visited[j] {
+                        let b = ordered[j]
+                        if simd_distance(a.point, b.point) <= link && simd_dot(a.normal, b.normal) > 0.3 {
+                            visited[j] = true; stack.append(j)
+                        }
+                    }
+                } } }
+            }
+            let patchArea = Double(count) * pitch * pitch
+            if patchArea >= minimumArea {
+                points.append(lowest)
+                area += patchArea
+            }
+        }
+        return (points, area)
     }
 }
 

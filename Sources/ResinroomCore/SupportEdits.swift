@@ -339,14 +339,12 @@ public struct SupportReport: Equatable, Sendable {
     }
     /// What's wrong with `part`'s supports as a whole, with no one spot to point at.
     public static func notices(part: UUID, entries: [SupportPreviewCache.Entry]) -> [Notice] {
-        var rejected = 0, skipped = 0.0
+        var rejected = 0
         for entry in entries where entry.request.objects.contains(where: { $0.id == part }) {
             guard let d = entry.plan.diagnostics else { continue }
-            rejected += d.rejectedPins; skipped += d.skippedOverhangArea
+            rejected += d.rejectedPins
         }
         var notices: [Notice] = []
-        // Tiny leftovers around a deleted support aren't worth a warning.
-        if skipped >= 1 { notices.append(.init(title: "Overhang left unsupported", advice: "Your edits left about \(Int(skipped.rounded())) mm² with no support.")) }
         if rejected > 0 {
             notices.append(.init(title: "Support can't be built", advice: rejected == 1 ? "1 added support can't be built where it was placed." : "\(rejected) added supports can't be built where they were placed."))
         }

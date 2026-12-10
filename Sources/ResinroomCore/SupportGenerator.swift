@@ -445,6 +445,8 @@ public enum SLASupports {
             public var largeFlatPoints: [SIMD3<Double>] = []
             /// Overhang the user's edits left with no support nearby, in mm².
             public var skippedOverhangArea: Double = 0
+            /// Lowest point of each connected overhang patch (`>= smallestGap`) left unsupported by user edits.
+            public var skippedOverhangPoints: [SIMD3<Double>] = []
             /// Supports the user placed that can't be built where they are.
             public var rejectedPins: Int = 0
             /// Pockets that could pull like a suction cup, in part coordinates.
@@ -521,6 +523,7 @@ public enum SLASupports {
             plan.components = components.map { $0.placed(by: placement) }
             if var d = diagnostics {
                 d.unresolvedPoints = d.unresolvedPoints.map(move); d.unresolvedSurfacePoints = d.unresolvedSurfacePoints.map(move)
+                d.skippedOverhangPoints = d.skippedOverhangPoints.map(move)
                 d.largestFlatPoint = d.largestFlatPoint.map(move); d.largeFlatPoints = d.largeFlatPoints.map(move)
                 plan.diagnostics = d
             }
@@ -615,6 +618,7 @@ public enum SLASupports {
             diagnostics.largeFlatPoints += d.largeFlatPoints.map { $0 + delta }
             diagnostics.unresolvedPoints += d.unresolvedPoints.map { $0 + delta }
             diagnostics.unresolvedSurfacePoints += d.unresolvedSurfacePoints.map { $0 + delta }
+            diagnostics.skippedOverhangPoints += d.skippedOverhangPoints.map { $0 + delta }
         }
         result.diagnostics = hasDiagnostics ? diagnostics : nil
         return result

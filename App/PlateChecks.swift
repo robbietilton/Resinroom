@@ -5,7 +5,7 @@ import ResinroomCore
 /// One thing worth a look before printing: from the parts, their supports, or the sliced layers.
 /// Prepare shows these as marks on the model, ticks on the layer bar and the issues chip.
 struct PlateCheck: Identifiable, Equatable {
-    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, suctionCup, flatArea, screenEdge, emptyLayer, unreadable, plate, part, offPlate }
+    enum Kind: Equatable { case island, unattachedSupport, unreachedSurface, skippedOverhang, suctionCup, flatArea, screenEdge, emptyLayer, unreadable, plate, part, offPlate }
     var id: String
     let kind: Kind
     let title: String
@@ -75,6 +75,11 @@ enum PlateChecks {
             for (index, point) in diagnostics.unresolvedSurfacePoints.enumerated() {
                 result.append(.init(id: "support-surface-\(index)", kind: .unreachedSurface, title: "Underside not supported",
                                     advice: "Supports can't reach here. Add one or reorient the part.",
+                                    isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
+            }
+            for (index, point) in diagnostics.skippedOverhangPoints.enumerated() {
+                result.append(.init(id: "support-skipped-\(index)", kind: .skippedOverhang, title: "Overhang left unsupported",
+                                    advice: "Your edits left an overhang here with no support. Add one back or check the layers.",
                                     isError: false, layers: layerRange(point.z, plate), point: SIMD3<Float>(point)))
             }
             for (index, point) in diagnostics.cupPoints.enumerated() {

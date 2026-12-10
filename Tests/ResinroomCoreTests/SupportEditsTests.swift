@@ -71,7 +71,40 @@ final class SupportEditsTests: XCTestCase {
         let world = object.transform.matrix*SIMD4(center,1)
         let middle = SIMD3<Double>(Double(world.x),Double(world.y),Double(world.z))
         XCTAssertFalse(tips(result).contains { simd_distance($0,middle) < Double(radius)-0.01 })
-        XCTAssertGreaterThan(result.diagnostics?.skippedOverhangArea ?? 0,0)
+        XCTAssertGreaterThanOrEqual(result.diagnostics?.skippedOverhangArea ?? 0,AdaptiveSupportPlanner.smallestGap)
+        let skippedPoints = result.diagnostics?.skippedOverhangPoints ?? []
+        XCTAssertEqual(skippedPoints.count,1)
+        if let first = skippedPoints.first {
+            XCTAssertLessThan(simd_distance(first,middle),Double(radius)+1)
+        }
+    }
+    func testSmallSkippedEditPatchDoesNotWarnAndSeparatePatchesEachGetAPoint() throws {
+        // Removing a single tip on a dense flat underside leaves a tiny (< smallestGap) skipped patch: no warning.
+        var single = try part()
+        let before = try plan(single)
+        let target = before.pillars.first { $0.role == .overhang } ?? before.pillars[before.pillars.count/2]
+        let contact = SIMD3<Float>(target.contactPoint-SIMD3(0,0,before.lift))
+        let local = try XCTUnwrap(SupportEditing.owner(of: contact,among: [single])).local
+        single.supports?.edits.removeSupport(at: local)
+        let afterSingle = try plan(single)
+        XCTAssertEqual(afterSingle.diagnostics?.skippedOverhangPoints.count,0)
+        XCTAssertEqual(afterSingle.diagnostics?.skippedOverhangArea,0)
+
+        // Painting two separate large no-supports regions produces two distinct warning points.
+        var twoSpots = try part()
+        twoSpots.transform.scale = 2.0 // 40 mm wide underside so two radius-6 patches stay well separated.
+        twoSpots.transform.position = SIMD3(0,0,10)
+        let left = underside(twoSpots,x: 0.25,y: 0.5)
+        let right = underside(twoSpots,x: 0.75,y: 0.5)
+        twoSpots.supports?.edits.paint([
+            .init(center: left,radius: 3.5,kind: .noSupports),
+            .init(center: right,radius: 3.5,kind: .noSupports),
+        ])
+        let afterTwo = try plan(twoSpots)
+        XCTAssertEqual(afterTwo.diagnostics?.skippedOverhangPoints.count,2)
+        if let pts = afterTwo.diagnostics?.skippedOverhangPoints, pts.count == 2 {
+            XCTAssertGreaterThan(simd_distance(pts[0],pts[1]),10)
+        }
     }
     func testPlacedSupportWinsInsideNoSupportPaint() throws {
         var object = try part()
@@ -111,6 +144,7 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertNil(try result.mesh())
         XCTAssertGreaterThan(result.diagnostics?.unresolvedStarts ?? 0,0)
         XCTAssertGreaterThan(result.diagnostics?.skippedOverhangArea ?? 0,0)
+        XCTAssertFalse(result.diagnostics?.skippedOverhangPoints.isEmpty ?? true)
     }
     func testPlanningIsDeterministicWithEdits() throws {
         var object = try part()
@@ -243,11 +277,11 @@ final class SupportEditsTests: XCTestCase {
     }
     func testReportWarnsAboutEditsInPlainWords() throws {
         var object = try part()
-        let center = underside(object)
-        object.supports?.edits.paint([.init(center: center,radius: 5,kind: .noSupports)])
+        let b = object.mesh.bounds
+        object.supports?.edits.addPin(SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.maximum.z))
         let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
         let notices = SupportReport.notices(part: object.id,entries: [entry])
-        XCTAssertTrue(notices.contains { $0.advice.hasPrefix("Your edits left about ") })
+        XCTAssertTrue(notices.contains { $0.title == "Support can't be built" })
     }
     /// Samples across a square 20 mm plane that faces down by `down`, with no supports registered.
     private func uncovered(down: Double, size: Double = 20) throws -> Int {
