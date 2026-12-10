@@ -2477,7 +2477,8 @@ struct TransformBar: View {
                             field(shown[axis], axis: axis, unit: insetAxisMarkers ? unit.rawValue : nil,
                                   perPoint: unit == .inches ? 0.005 : 0.1,
                                   grain: unit == .inches ? 0.01 : 0.1,
-                                  fineGrain: unit == .inches ? 0.001 : 0.01) { source, value, _ in
+                                  fineGrain: unit == .inches ? 0.001 : 0.01,
+                                  smallest: axis == 2 ? 0 : -.infinity) { source, value, _ in
                                 SelectionTransform.moving(source, axis: axis, to: value / unit.perMillimeter)
                             }
                         }
@@ -2561,7 +2562,10 @@ private struct CommitTransformField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
         let field = Editor()
-        field.didFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focusChanged(true) }
+        field.didFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.startArrowMonitor()
+            coordinator?.parent.focusChanged(true)
+        }
         field.scrubbing = { [weak coordinator = context.coordinator] phase, distance, fine in coordinator?.scrubbed(phase, distance, fine) }
         field.isBezeled = false; field.drawsBackground = false
         field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
@@ -2593,17 +2597,21 @@ private struct CommitTransformField: NSViewRepresentable {
         var didFocus: (() -> Void)?
         /// Set while the field can be dragged: the phase, points moved since the press, and whether Shift is held.
         var scrubbing: ((ScrubPhase, CGFloat, Bool) -> Void)?
+        private var allowingClickFocus = false
 
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
-            if accepted { reportFocus() }
+            if accepted {
+                ShortcutSettings.shared.setEditingText(true)
+                reportFocus()
+            }
             return accepted
         }
 
         /// A press would otherwise focus the field (and start typing) before mouseDown runs, so a drag could never
         /// begin. On a press it waits for mouseDown to tell a drag from a click; Tab and clicks still focus it.
         override var acceptsFirstResponder: Bool {
-            if scrubbing != nil, currentEditor() == nil, NSApp.currentEvent?.type == .leftMouseDown { return false }
+            if !allowingClickFocus, scrubbing != nil, currentEditor() == nil, NSApp.currentEvent?.type == .leftMouseDown { return false }
             return super.acceptsFirstResponder
         }
 
@@ -2626,12 +2634,17 @@ private struct CommitTransformField: NSViewRepresentable {
                 if dragging { scrubbing(.change, distance, next.modifierFlags.contains(.shift)) }
             }
             if dragging { scrubbing(.end, 0, false) }
-            else { window.makeFirstResponder(self) }
+            else {
+                allowingClickFocus = true
+                window.makeFirstResponder(self)
+                allowingClickFocus = false
+            }
         }
 
         override func textDidEndEditing(_ notification: Notification) {
             super.textDidEndEditing(notification)
             window?.invalidateCursorRects(for: self)
+            DispatchQueue.main.async { ShortcutSettings.shared.syncEditingText() }
         }
 
         private func reportFocus() {
@@ -2652,7 +2665,25 @@ private struct CommitTransformField: NSViewRepresentable {
         private var scrubDecimals: Int?
         var isScrubbing: Bool { scrubStart != nil }
         weak var field: NSTextField?
+        private var arrowMonitor: Any?
         init(_ parent: CommitTransformField) { self.parent = parent }
+        deinit { if let arrowMonitor { NSEvent.removeMonitor(arrowMonitor) } }
+        func startArrowMonitor() {
+            guard arrowMonitor == nil else { return }
+            arrowMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let field = self.field, event.window === field.window,
+                      let editor = field.currentEditor() as? NSTextView,
+                      field.window?.firstResponder === editor,
+                      (event.keyCode == 126 || event.keyCode == 125),
+                      event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
+                let mag: Float = event.modifierFlags.contains(.shift) ? 5 : 1
+                self.stepValue(by: event.keyCode == 126 ? mag : -mag, field: field, textView: editor)
+                return nil
+            }
+        }
+        func stopArrowMonitor() {
+            if let arrowMonitor { NSEvent.removeMonitor(arrowMonitor) }; arrowMonitor = nil
+        }
         func shown(_ value: Float) -> String {
             if let scrubDecimals { return value.formatted(.number.precision(.fractionLength(scrubDecimals))) }
             return value.formatted(.number.precision(.fractionLength(0...2)))
@@ -2693,8 +2724,12 @@ private struct CommitTransformField: NSViewRepresentable {
             parent.value = number
             parent.commit(number)
         }
-        func controlTextDidBeginEditing(_ notification: Notification) { parent.focusChanged(true) }
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            startArrowMonitor()
+            parent.focusChanged(true)
+        }
         func controlTextDidEndEditing(_ notification: Notification) {
+            stopArrowMonitor()
             parent.focusChanged(false)
             if let field = notification.object as? NSTextField { finish(field) }
         }
@@ -2702,12 +2737,48 @@ private struct CommitTransformField: NSViewRepresentable {
             finish(field)
             field.window?.focusViewport()
         }
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-            guard command == #selector(NSResponder.cancelOperation(_:)), let field = control as? NSTextField else { return false }
+        private func stepValue(by step: Float, field: NSTextField, textView: NSTextView) {
+            let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let base: Float
+            if let parsed = try? Float(text, format: .number), parsed.isFinite {
+                base = parsed
+            } else {
+                base = parent.value ?? parent.scrub?.mixedStart ?? 0
+            }
+            let smallest = parent.scrub?.smallest ?? -.infinity
+            let next = max(smallest, ((base + step) * 1000).rounded() / 1000)
+            let formatted = shown(next)
             dirty = false
-            field.stringValue = parent.value.map(shown) ?? ""
-            field.window?.focusViewport()
-            return true
+            field.stringValue = formatted
+            textView.string = formatted
+            textView.selectAll(nil)
+            parent.value = next
+            parent.commit(next)
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard let field = control as? NSTextField else { return false }
+            if command == #selector(NSResponder.cancelOperation(_:)) {
+                dirty = false
+                field.stringValue = parent.value.map(shown) ?? ""
+                field.window?.focusViewport()
+                return true
+            }
+            switch command {
+            case #selector(NSResponder.moveUp(_:)):
+                stepValue(by: (NSApp.currentEvent?.modifierFlags.contains(.shift) == true) ? 5 : 1, field: field, textView: textView)
+                return true
+            case #selector(NSResponder.moveDown(_:)):
+                stepValue(by: (NSApp.currentEvent?.modifierFlags.contains(.shift) == true) ? -5 : -1, field: field, textView: textView)
+                return true
+            case #selector(NSResponder.moveUpAndModifySelection(_:)):
+                stepValue(by: 5, field: field, textView: textView)
+                return true
+            case #selector(NSResponder.moveDownAndModifySelection(_:)):
+                stepValue(by: -5, field: field, textView: textView)
+                return true
+            default:
+                return false
+            }
         }
     }
 }

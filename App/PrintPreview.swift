@@ -493,14 +493,15 @@ private struct LayerScrollArea: NSViewRepresentable {
 struct PrintPreviewCommands: Commands {
     let preview: PrintPreview
     let workspace: Workspace
+    private var editingText: Bool { NSApp.keyWindow?.firstResponder is NSTextView }
     var body: some Commands {
         CommandGroup(after: .sidebar) {
-            Button("Layer Up") { preview.step(1) }.configuredShortcut(.nextLayer)
-            Button("Layer Down") { preview.step(-1) }.configuredShortcut(.previousLayer)
+            Button("Layer Up") { if !editingText { preview.step(1) } }.configuredShortcut(.nextLayer)
+            Button("Layer Down") { if !editingText { preview.step(-1) } }.configuredShortcut(.previousLayer)
             Divider()
-            Button("Issue Above") { PlateChecks.jumpToIssue(direction: 1, workspace: workspace, preview: preview) }
+            Button("Issue Above") { if !editingText { PlateChecks.jumpToIssue(direction: 1, workspace: workspace, preview: preview) } }
                 .configuredShortcut(.nextIssue)
-            Button("Issue Below") { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) }
+            Button("Issue Below") { if !editingText { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) } }
                 .configuredShortcut(.previousIssue)
             Divider()
         }

@@ -6,14 +6,37 @@ import ResinroomCore
 final class ShortcutSettings: ObservableObject {
     static let shared = ShortcutSettings()
     @Published private(set) var preferences: ShortcutPreferences
+    /// True whenever any text field's field editor has focus, including right after click/Tab before a character is typed.
+    @Published private(set) var editingText = false
     private let storageKey = "keyboardShortcuts.v1"
     private let defaults: UserDefaults
+    private var focusObservers: [NSObjectProtocol] = []
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let saved = defaults.data(forKey:"keyboardShortcuts.v1").flatMap { try? JSONDecoder().decode(ShortcutPreferences.self,from:$0) }
         if let saved,ShortcutAction.allCases.allSatisfy({ action in saved.binding(action).map { saved.problem(for:action,binding:$0) == nil } ?? true }) {
             preferences = saved
         } else { preferences = .init() }
+        let center = NotificationCenter.default
+        let sync: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.syncEditingText() }
+        }
+        focusObservers = [
+            center.addObserver(forName: NSTextView.didChangeSelectionNotification, object: nil, queue: .main, using: sync),
+            center.addObserver(forName: NSControl.textDidBeginEditingNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.setEditingText(true) }
+            },
+            center.addObserver(forName: NSControl.textDidEndEditingNotification, object: nil, queue: .main, using: sync),
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.setEditingText(false) }
+            },
+        ]
+    }
+    func setEditingText(_ editing: Bool) {
+        if editingText != editing { editingText = editing }
+    }
+    func syncEditingText() {
+        setEditingText(NSApp?.keyWindow?.firstResponder is NSTextView)
     }
     func binding(_ action: ShortcutAction) -> ShortcutBinding? { preferences.binding(action) }
     func title(_ action: ShortcutAction) -> String { binding(action)?.display ?? "Unassigned" }
@@ -73,16 +96,13 @@ extension ShortcutBinding {
 private struct ConfiguredShortcut: ViewModifier {
     @ObservedObject var settings = ShortcutSettings.shared
     let action: ShortcutAction
-    @State private var editingText = false
     func body(content: Content) -> some View {
         let binding = settings.binding(action)
-        let editing = editingText || NSApp.keyWindow?.firstResponder is NSTextView
+        let editing = settings.editingText || NSApp.keyWindow?.firstResponder is NSTextView
         // Plain keys belong to the field editor while typing, including decimal points,
         // camera digits and custom letter/arrow bindings. Command menu actions remain.
         let shortcut = editing && (binding?.modifiers ?? 0)&1 == 0 ? nil : binding?.equivalent
         return content.keyboardShortcut(shortcut)
-            .onReceive(NotificationCenter.default.publisher(for:NSControl.textDidBeginEditingNotification)) { _ in editingText = true }
-            .onReceive(NotificationCenter.default.publisher(for:NSControl.textDidEndEditingNotification)) { _ in editingText = false }
     }
 }
 extension View {
