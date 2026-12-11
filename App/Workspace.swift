@@ -157,9 +157,10 @@ final class Workspace: ObservableObject {
     /// Entering the slice view puts the move/rotate/scale gizmo away so the issue dots and the cut stay clear.
     /// Picking a transform tool again (toolbar or key) brings it back; leaving the slice view does too.
     @Published var transformHidden = false
-    /// The toolbar's axes switch: the gizmo follows the selected part's own axes (Local, the default) or the plate's
-    /// (Global). Only the gizmo: the X/Y/Z boxes stay in plate coordinates either way.
-    @Published var gizmoLocal = UserDefaults.standard.object(forKey: "gizmoLocal") as? Bool ?? true {
+    /// The toolbar's axes switch: the gizmo follows the selected part's own axes (Local) or the plate's (Global, the
+    /// default for a new install, so its arrows match the X/Y/Z boxes). Only the gizmo: the boxes stay in plate
+    /// coordinates either way. The last choice is remembered.
+    @Published var gizmoLocal = UserDefaults.standard.object(forKey: "gizmoLocal") as? Bool ?? false {
         didSet { UserDefaults.standard.set(gizmoLocal, forKey: "gizmoLocal") }
     }
     /// Parts were moved, added or removed since the last slice; the cut view draws its cut faces from the parts until
