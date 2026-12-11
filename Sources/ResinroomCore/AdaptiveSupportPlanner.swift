@@ -265,13 +265,24 @@ enum AdaptiveSupportPlanner {
         return leaningPillar(at:p,normal:normal,role:.stabilization,area:nil,settings:s,world:world,onPart:onPart,clearance:0.05)
             ?? pillar(at:p,role:.stabilization,area:nil,settings:s,world:world,onPart:onPart,clearance:0.05)
     }
-    /// An automatic support. The tip leans first, because a straight tip's width decides whether it fits a steep
-    /// face, and every level must reach the same surfaces. Starts and reinforcement carry the most load and
-    /// stay straight until a test print says otherwise.
+    /// An automatic support. The tip leans first for overhangs/stabilization so every preset reaches steep faces equally.
+    /// Starts and reinforcement prefer a straight vertical load path, falling back to a leaning tip / detour when a
+    /// wall or lip blocks the straight path underneath (preventing floating islands on recessed bosses and button slots).
     private static func automaticPillar(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
                                         world:SupportGeometry,onPart:Bool=false) -> SLASupports.Pillar? {
         guard role == .overhang || role == .stabilization,let normal=world.surfaceNormal(near:p),normal.z<=0.05 else {
-            return pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
+            if let straight=pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart) { return straight }
+            if let normal=world.surfaceNormal(near:p),normal.z<=0.05,
+               let leaned=leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,onPart:onPart) { return leaned }
+            if let bent=detour(at:p,role:role,area:area,settings:s,world:world,onPart:onPart) { return bent }
+            guard role == .anchor else { return nil }
+            // A real floating island inside a tight pocket (e.g. extruded button slot) still needs a clear anchor:
+            // try a tighter but non-fusing 0.20 mm wall clearance before giving up.
+            let tight = 0.20
+            if let straight=pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight) { return straight }
+            if let normal=world.surfaceNormal(near:p),normal.z<=0.05,
+               let leaned=leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight) { return leaned }
+            return detour(at:p,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight)
         }
         return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,onPart:onPart)
             ?? pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
@@ -280,10 +291,11 @@ enum AdaptiveSupportPlanner {
     /// When something stands in the way straight below, such as a post or a wall, the tip leans out to the first side
     /// that has room for its pillar.
     private static func detour(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,settings s:SLASupports.Settings,
-                               world:SupportGeometry,onPart:Bool=false,accept:(SLASupports.Pillar) -> Bool={ _ in true }) -> SLASupports.Pillar? {
+                               world:SupportGeometry,onPart:Bool=false,clearance:Double=SupportGeometry.wallClearance,
+                               accept:(SLASupports.Pillar) -> Bool={ _ in true }) -> SLASupports.Pillar? {
         for lean in [30.0,45.0] { for k in 0..<8 {
             let angle=Double(k) * .pi/4
-            if let bent=bentPillar(at:p,toward:SIMD2(cos(angle),sin(angle)),lean:lean * .pi/180,role:role,area:area,settings:s,world:world,onPart:onPart),accept(bent) { return bent }
+            if let bent=bentPillar(at:p,toward:SIMD2(cos(angle),sin(angle)),lean:lean * .pi/180,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:clearance),accept(bent) { return bent }
         } }
         return nil
     }
@@ -612,19 +624,18 @@ enum AdaptiveSupportPlanner {
         } else {
         // Collapse flat minimum patches before placing their first anchor. Triangle
         // tessellation vertices on one plateau must not become independent anchors.
-        // Also collapse closely spaced tessellation minima along the same continuous curved rim (keeping genuine
-        // disconnected pins across empty air, and relying on layer validation below to repair any missed start).
+        // Also collapse closely spaced tessellation minima along the same continuous curved rim (sorted lowest-Z
+        // first so a higher minimum never suppresses a lower island start).
         let anchorClusterGap = max(2 * s.pillarRadius + 0.5, 1.8)
         func sameContinuousRim(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool {
             let dxy = hypot(a.x - b.x, a.y - b.y)
-            guard dxy < anchorClusterGap, abs(a.z - b.z) < 0.8 else { return false }
+            guard dxy < anchorClusterGap, a.z <= b.z + 0.05, b.z - a.z < 0.20 else { return false }
             let mid = (a + b) * 0.5
             guard let hit = world.lowestSurface(aboveX: mid.x, y: mid.y, z: min(a.z, b.z) - 0.5),
-                  !hit.facesUp, abs(hit.z - mid.z) < 0.5 else { return false }
+                  !hit.facesUp, abs(hit.z - mid.z) < 0.35 else { return false }
             return true
         }
-        for cluster in minimumClusters(world,minima:minima,welded:welded) {
-            try check()
+        let sortedClusters = minimumClusters(world,minima:minima,welded:welded).map { cluster -> (rep: SIMD3<Double>, footprint: Double) in
             let lo=cluster.reduce(cluster[0],simd_min),hi=cluster.reduce(cluster[0],simd_max)
             let center=(lo+hi)/2
             let representative:SIMD3<Double>
@@ -633,8 +644,12 @@ enum AdaptiveSupportPlanner {
             } else {
                 representative=cluster.min { ($0.z,$0.y,$0.x)<($1.z,$1.y,$1.x) }!
             }
+            return (representative, (hi.x-lo.x)*(hi.y-lo.y))
+        }.sorted { ($0.rep.z, $0.rep.y, $0.rep.x) < ($1.rep.z, $1.rep.y, $1.rep.x) }
+        for item in sortedClusters {
+            try check()
+            let representative = item.rep, footprint = item.footprint
             if anchorPoints.contains(where: { sameContinuousRim($0, representative) }) { continue }
-            let footprint=(hi.x-lo.x)*(hi.y-lo.y)
             if add(representative,role:.anchor,distance:0.02,area:footprint>1e-8 ? footprint:nil) { anchorPoints.append(representative) }
             else { unreachedStarts.append((representative,footprint>1e-8 ? footprint:nil,false)) }
         }
@@ -979,9 +994,9 @@ enum AdaptiveSupportPlanner {
         var routeAttempts=0
         for attempt in 0..<3 {
             let strict=attempt==0
-            for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<20_000 {
+            for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<30_000 {
                 try check()
-                for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(32) {
+                for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(96) {
                     routeAttempts += 1
                     let p=ordered[j].point,level=strict && ordered[j].downward>=0.98
                     // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
@@ -989,21 +1004,34 @@ enum AdaptiveSupportPlanner {
                         try coverage.register(lastPlaced,sample:lastPlaced==p ? j:nil,isCancelled:isCancelled)
                         if coverage.counts[i]>0 {break}
                     }
-                    if routeAttempts>=20_000 {break}
+                    if routeAttempts>=30_000 {break}
                 }
             }
         }
         // With Supports on the part on, an underside nothing from the base reaches, big enough to warn about, is held from
-        // the part below. Smaller spots join the part around them as they print, so they're left alone.
+        // the part below. Try each uncovered spot and its nearby alternatives so a tight corner still finds open room on a lip.
         if s.onPart {
             for gap in try coverage.unresolvedRegions(overhangDown:normalThreshold,minimumArea:smallestGap,isCancelled:isCancelled) {
                 try check()
                 if add(gap,role:.overhang,distance:1,lastResort:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
             }
+            var onPartAttempts = 0
+            for i in ordered.indices where coverage.counts[i]==0 && ordered[i].downward>=normalThreshold && onPartAttempts<8_000 {
+                try check()
+                for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(48) {
+                    onPartAttempts += 1
+                    let p=ordered[j].point
+                    if add(p,role:.overhang,distance:1,lastResort:true) {
+                        try coverage.register(lastPlaced,sample:lastPlaced==p ? j:nil,isCancelled:isCancelled)
+                        if coverage.counts[i]>0 { break }
+                    }
+                    if onPartAttempts>=8_000 { break }
+                }
+            }
         }
         for start in unreachedStarts {
             try check()
-            if points.all.contains(where:{ simd_distance($0,start.point)<s.spacing }) { continue }
+            if points.all.contains(where:{ hypot($0.x-start.point.x,$0.y-start.point.y)<0.5 && $0.z<=start.point.z+0.10 }) { continue }
             if add(start.point,role:.anchor,distance:0.02,area:start.area,lastResort:true) {
                 anchorPoints.append(start.point); try coverage.register(start.point,isCancelled:isCancelled)
             } else if start.counted { missingStarts += 1 }

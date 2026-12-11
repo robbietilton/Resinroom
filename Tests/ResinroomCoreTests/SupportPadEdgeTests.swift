@@ -216,16 +216,16 @@ final class SupportPadEdgeTests: XCTestCase {
         XCTAssertFalse(braces.isEmpty)
         XCTAssertTrue(braces.allSatisfy { $0.low.z >= light.padThickness + 3.0 })
     }
+    private func box(_ size: SIMD3<Float>, at center: SIMD3<Float>) throws -> SceneObject {
+        let unit = Mesh.calibrationBlock()
+        let mesh = try Mesh(positions: unit.positions.map { p in
+            SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + SIMD3(center.x, center.y, center.z - size.z / 2)
+        }, indices: unit.indices)
+        return SceneObject(name: "part", mesh: mesh)
+    }
     func testConcaveInsideWallInsetKeepsRecessedCeilingTipsClearAndStraight() throws {
         // An inverted U-channel casing: flat underside ceiling at z = 10 spanning x in -14...14, flanked by
         // descending 10 mm vertical walls at x <= -12 and x >= 12 (inner wall faces at x = ±12).
-        let unit = Mesh.calibrationBlock()
-        func box(_ size: SIMD3<Float>, at center: SIMD3<Float>) throws -> SceneObject {
-            let mesh = try Mesh(positions: unit.positions.map { p in
-                SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + SIMD3(center.x, center.y, center.z - size.z / 2)
-            }, indices: unit.indices)
-            return SceneObject(name: "part", mesh: mesh)
-        }
         let leftWall = try box([2, 24, 10], at: [-13, 0, 5])
         let rightWall = try box([2, 24, 10], at: [13, 0, 5])
         let ceiling = try box([28, 24, 2], at: [0, 0, 11])
@@ -242,5 +242,26 @@ final class SupportPadEdgeTests: XCTestCase {
             let c = tip.contactPoint - SIMD3(0, 0, plan.lift)
             XCTAssertLessThanOrEqual(abs(c.x), 12.0 - 1.1, "Ceiling tip at x=\(c.x) sits too close to descending inner wall at ±12")
         }
+    }
+
+    func testBlockedAnchorFallsBackToLeaningSupportBesideWall() throws {
+        // A vertical side wall (x = -12..-10, z = 0..14) with a small hanging lug (x = -9.6..-8.4, z = 12..14)
+        // protruding inward beside it. Straight down from the lug's center (x = -9.0) is only 1.0 mm from the
+        // wall (< pillarRadius 0.6 + wallClearance 0.5 = 1.1 mm), so a straight vertical anchor is blocked,
+        // while leaning in +X into open air catches the island cleanly with zero unsupported islands.
+        let wall = try box([2, 16, 14], at: [-11, 0, 7])
+        let roof = try box([24, 16, 2], at: [0, 0, 15])
+        let lug = try box([1.2, 4, 2], at: [-9.0, 0, 13])
+        let light = SLASupports.Settings(preset: .light)
+        let plan = try SLASupports.plan([wall, roof, lug], settings: light, thickness: 0.05)
+        XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
+        // Verify at least one support touches the bottom of the lug (z ≈ 12) and leans away from the wall (+X).
+        let lugTips = plan.pillars.filter {
+            let c = $0.contactPoint - SIMD3(0, 0, plan.lift)
+            return c.x >= -9.7 && c.x <= -8.3 && abs(c.y) <= 2.2 && abs(c.z - 12.0) < 0.25
+        }
+        XCTAssertFalse(lugTips.isEmpty, "Hanging lug beside wall must receive a leaning anchor support")
+        XCTAssertTrue(lugTips.contains { $0.head != nil && $0.x > $0.contactPoint.x + 0.3 },
+                      "Lug anchor should lean in +X away from the blocking wall")
     }
 }
