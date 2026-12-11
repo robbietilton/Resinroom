@@ -74,6 +74,7 @@ struct MetalViewport: NSViewRepresentable {
         view.renderer?.supportDots = supportView.showsDots && workspace.showSupports ? workspace.supportPlacements.flatMap { placed in
             placed.plan.pillars.map { placed.display.apply(SIMD3<Float>($0.contactPoint - SIMD3(0, 0, placed.plan.lift))) }
         } : []
+        view.renderer?.gizmoLocal = workspace.gizmoLocal
         view.renderer?.update(objects: hidesObjects ? [] : workspace.displayObjects, selection: hidesObjects ? [] : workspace.selection,
                               tool: hidesObjects || workspace.transformHidden ? .select : workspace.tool, command: workspace.cameraCommand,
                               supports: slicedSupports ? (previewSupports ?? []) : (workspace.showSupports ? workspace.supportMeshes : []),
@@ -421,7 +422,10 @@ final class ViewportView: MTKView {
            !workspace.selection.isEmpty, let pivot = renderer.gizmoPivot {
             picking?.cancel()
             let starts = Dictionary(uniqueKeysWithValues: workspace.displaySelectedObjects.map { ($0.id, $0.transform) })
-            drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot, viewNormal: renderer.camera.back)
+            // The axes are held where the drag started: in Local they'd otherwise turn with the part mid-drag.
+            let frame = renderer.gizmoFrame
+            drag = GizmoDrag(tool: workspace.tool, axis: axis, starts: starts, pivot: pivot, viewNormal: renderer.camera.back, frame: frame)
+            renderer.dragFrame = frame
             // Compute before assigning: `drag?.reference = dragParameter(…)` holds write access to `drag`
             // while dragParameter reads it, which traps at runtime (exclusivity violation).
             let reference = dragParameter(point: point)
@@ -513,7 +517,7 @@ final class ViewportView: MTKView {
     private func showGuide(_ guide: TransformGuideOverlay.Guide) { transformGuide.guide = guide }
     private func finishDrag() {
         guard drag != nil else { return }
-        drag = nil; renderer?.dragPivot = nil; renderer?.activeConstraint = nil; transformGuide.guide = nil
+        drag = nil; renderer?.dragPivot = nil; renderer?.dragFrame = nil; renderer?.activeConstraint = nil; transformGuide.guide = nil
         renderer?.highlightedAxis = nil; workspace?.endInteraction(); needsDisplay = true
     }
     /// Evaluate in a fixed world plane for the entire interaction (also in perspective).
@@ -521,7 +525,7 @@ final class ViewportView: MTKView {
         guard let renderer, let drag, let handle = GizmoConstraint(rawValue: drag.axis) else { return nil }
         let (o,d) = renderer.ray(point: point,size: bounds.size)
         if drag.tool == .rotate {
-            let normal = handle.axisIndex.map(axisVector) ?? drag.viewNormal
+            let normal = handle.axisIndex.map { drag.frame[$0] } ?? drag.viewNormal
             let denominator = simd_dot(d,normal)
             if abs(denominator) < 0.08, let axis = handle.axisIndex {
                 return renderer.edgeOnRotationVector(point: point,pivot: drag.pivot,axis: axis,size: bounds.size)
@@ -530,7 +534,7 @@ final class ViewportView: MTKView {
             let v = o+d*(simd_dot(drag.pivot-o,normal)/denominator)-drag.pivot
             return simd_length_squared(v) > 1e-8 ? v : nil
         }
-        return handle.point(origin: o,direction: d,pivot: drag.pivot,viewNormal: drag.viewNormal).map { $0-drag.pivot }
+        return handle.point(origin: o,direction: d,pivot: drag.pivot,viewNormal: drag.viewNormal,frame: drag.frame).map { $0-drag.pivot }
     }
     private func updateDrag(point: NSPoint, snap: Bool) {
         guard var drag, let workspace, let handle = GizmoConstraint(rawValue: drag.axis),
@@ -539,12 +543,13 @@ final class ViewportView: MTKView {
         switch drag.tool {
         case .move:
             var delta = value-reference
-            if handle != .view { delta *= handle.mask }
-            if snap { delta = delta.rounded(.toNearestOrAwayFromZero) }
+            if handle != .view { delta = handle.constrain(delta, in: drag.frame) }
+            // Whole millimetres along the gizmo's own axes.
+            if snap { delta = drag.frame * (drag.frame.transpose * delta).rounded(.toNearestOrAwayFromZero) }
             update = { var t = $0; t.position += delta; return t }
             // Along one axis: how far, with its direction. A move in a plane or the view has no single value to show.
             if let axis = handle.axisIndex {
-                showGuide(TransformGuideOverlay.Guide(label: InterfaceUnit.current.format(Double(simd_dot(delta, axisVector(axis)))), pointer: point))
+                showGuide(TransformGuideOverlay.Guide(label: InterfaceUnit.current.format(Double(simd_dot(delta, drag.frame[axis]))), pointer: point))
             } else { transformGuide.guide = nil }
         case .scale:
             let denominator = simd_length_squared(reference)
@@ -555,13 +560,13 @@ final class ViewportView: MTKView {
                 update = { $0.scaled(by: factor,about: drag.pivot) }
             } else {
                 let factors = SIMD3<Float>(repeating: 1)+handle.mask*(factor-1)
-                update = { $0.scaled(by: factors,about: drag.pivot) }
+                update = { $0.scaled(by: factors,along: drag.frame,about: drag.pivot) }
             }
             // A dashed line from the centre of the resize to the pointer: further out grows, closer in shrinks.
             showGuide(TransformGuideOverlay.Guide(label: TransformGuideOverlay.percent(factor), pointer: point,
                                                   center: screenPoint(drag.pivot), dashedToPointer: true))
         case .rotate:
-            let normal = handle.axisIndex.map(axisVector) ?? drag.viewNormal
+            let normal = handle.axisIndex.map { drag.frame[$0] } ?? drag.viewNormal
             drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)
             drag.lastVector = value; self.drag = drag
             var angle = drag.accumulated
@@ -994,7 +999,7 @@ final class ViewportView: MTKView {
             switch readout {
             case .move(let delta):
                 if let axis = modal.input.constraint.axisIndex {
-                    showGuide(.init(label: InterfaceUnit.current.format(Double(simd_dot(delta, axisVector(axis)))), pointer: pointer))
+                    showGuide(.init(label: InterfaceUnit.current.format(Double(simd_dot(delta, GizmoConstraint.axis(axis)))), pointer: pointer))
                 } else { transformGuide.guide = nil }
             case .rotate(let radians):
                 // The same wedge as turning with the gizmo, out to that axis's ring: from the side the pointer started
@@ -1446,12 +1451,12 @@ private struct GizmoDrag {
     let starts: [UUID: Transform] // Every selected object's transform when the drag began.
     let pivot: SIMD3<Float>
     let viewNormal: SIMD3<Float>
+    /// The gizmo's axes (columns) when the drag began: the plate's, or in Local the part's own.
+    let frame: simd_float3x3
     var reference: SIMD3<Float>?
     var lastVector: SIMD3<Float>?
     var accumulated: Float = 0
 }
-
-private func axisVector(_ axis: Int) -> SIMD3<Float> { GizmoConstraint.axis(axis) }
 
 /// What a move, turn or resize looks like while it happens: for a resize, a dashed line from its centre to the pointer;
 /// for a turn with the gizmo, a wedge from where it started to where it is now; and (Viewport › Show Transform Values)
@@ -1924,6 +1929,15 @@ final class Renderer: NSObject, MTKViewDelegate {
     var highlightedAxis: Int?
     /// While turning or resizing: where the drag started, so the gizmo holds still as the part settles on the plate.
     var dragPivot: SIMD3<Float>?
+    /// Settings › the toolbar's axes switch: the gizmo follows the selected part's own axes rather than the plate's.
+    var gizmoLocal = false
+    /// The selection's shared orientation, nil when its parts are turned differently (the gizmo then follows the plate).
+    private var localFrame: simd_float3x3?
+    /// While dragging the gizmo: its axes when the drag began, so a turn in Local doesn't turn the handles under it.
+    var dragFrame: simd_float3x3?
+    /// The gizmo's axes as columns: the plate's, or the part's own in Local.
+    var gizmoFrame: simd_float3x3 { dragFrame ?? (gizmoLocal ? localFrame : nil) ?? matrix_identity_float3x3 }
+    private func gizmoAxis(_ axis: Int) -> SIMD3<Float> { gizmoFrame[axis] }
     /// Brush ring position and radius on the part being edited.
     var supportBrush: SIMD4<Float>?
     var supportBrushColor = SIMD3<Float>(0.18,0.62,0.30)
@@ -2117,6 +2131,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 supports: [SupportPreviewCache.MeshInstance] = [], plateDrop: Float = 0, reviewedObjects: Set<UUID> = []) {
         self.objects = objects; self.selection = selection; self.reviewedObjects = reviewedObjects
         self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
+        localFrame = GizmoConstraint.localFrame(of: objects.filter { selection.contains($0.id) })
         // Finding how deep each hole goes tests every triangle, so it's only redone when something changes.
         var known: [UUID:HoleCache] = [:]
         for object in objects where object.adjustments.holes != nil {
@@ -2784,7 +2799,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     /// When a rotation plane is edge-on, ray/plane intersection is singular. Project the
     /// visible semicircle instead and choose its closest segment; never jump to its rear half.
     func edgeOnRotationVector(point: NSPoint,pivot: SIMD3<Float>,axis: Int,size: CGSize) -> SIMD3<Float>? {
-        let u = axisVector((axis+1)%3), v = axisVector((axis+2)%3)
+        let u = gizmoAxis((axis+1)%3), v = gizmoAxis((axis+2)%3)
         let radius = Self.ringRadius*worldPerPoint(at: pivot,height: size.height)
         let p = SIMD2(Float(point.x),Float(point.y)), back = toCamera(from: pivot)
         var best: Float = .infinity, vector: SIMD3<Float>?
@@ -2822,17 +2837,17 @@ final class Renderer: NSObject, MTKViewDelegate {
             (0...96).map { i in let a = Float(i)/96*2 * .pi; return pivot+(u*cos(a)+v*sin(a))*radius*unit }
         }
         for axis in 0..<3 {
-            let u = axisVector((axis+1)%3), v = axisVector((axis+2)%3)
+            let u = gizmoAxis((axis+1)%3), v = gizmoAxis((axis+2)%3)
             if tool == .rotate {
                 // Only the front semicircle is interactive, as in Blender. Break hidden segments.
                 let full = ring(u,v,radius: Self.ringRadius)
                 shapes[axis].path = full
             } else {
-                if abs(simd_dot(axisVector(axis),back)) < 0.98 {
-                    shapes[axis].path = [pivot+axisVector(axis)*12*innerUnit,pivot+axisVector(axis)*Self.handleLength*innerUnit]
+                if abs(simd_dot(gizmoAxis(axis),back)) < 0.98 {
+                    shapes[axis].path = [pivot+gizmoAxis(axis)*12*innerUnit,pivot+gizmoAxis(axis)*Self.handleLength*innerUnit]
                 }
                 // Plane handles exclude their color axis: red=YZ, green=ZX, blue=XY.
-                if abs(simd_dot(axisVector(axis),back)) > 0.12 {
+                if abs(simd_dot(gizmoAxis(axis),back)) > 0.12 {
                     let corners: [SIMD3<Float>] = [pivot+(u*27+v*27)*innerUnit,pivot+(u*42+v*27)*innerUnit,
                                                  pivot+(u*42+v*42)*innerUnit,pivot+(u*27+v*42)*innerUnit]
                     shapes[axis+3] = HandleShape(path: corners+[corners[0]],face: corners)
@@ -2852,7 +2867,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         var best: (axis: Int,distance: Float)?
         for (handle,shape) in gizmo.shapes.enumerated() {
             if tool != .rotate, handle < 3, let tip = shape.path.last,
-               let pTip = screen(tip+axisVector(handle)*(tool == .move ? 7*gizmo.unit : 0),size: size) {
+               let pTip = screen(tip+gizmoAxis(handle)*(tool == .move ? 7*gizmo.unit : 0),size: size) {
                 let distance = simd_distance(p,pTip)
                 if distance < 10, distance < best?.distance ?? .infinity { best = (handle,distance) }
             }
@@ -2892,7 +2907,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 let origin = NSPoint(x:CGFloat((p.x/p.w+1)*0.5)*size.width,
                                      y:CGFloat((p.y/p.w+1)*0.5)*size.height)
                 for axis in axes {
-                    let d = matrix*SIMD4(axisVector(axis),0)
+                    let d = matrix*SIMD4(gizmoAxis(axis),0)
                     // Homogeneous derivative stays correct for perspective and orthographic views.
                     let direction = NSPoint(x:CGFloat(d.x*p.w-p.x*d.w)*size.width,
                                             y:CGFloat(d.y*p.w-p.y*d.w)*size.height)
@@ -2927,10 +2942,10 @@ final class Renderer: NSObject, MTKViewDelegate {
                 appendRun()
             }
             guard tool != .rotate, handle < 3, let tip = shape.path.last else { continue }
-            let direction = axisVector(handle)
+            let direction = gizmoAxis(handle)
             if tool == .scale {
                 let tipUnit = gizmo.unit*Self.scaleHandleRatio
-                let u = axisVector((handle+1)%3)*4*tipUnit, v = axisVector((handle+2)%3)*4*tipUnit
+                let u = gizmoAxis((handle+1)%3)*4*tipUnit, v = gizmoAxis((handle+2)%3)*4*tipUnit
                 let w = direction*4*tipUnit
                 let corners = [tip-u-v-w,tip+u-v-w,tip+u+v-w,tip-u+v-w,
                                tip-u-v+w,tip+u-v+w,tip+u+v+w,tip-u+v+w]

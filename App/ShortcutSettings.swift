@@ -108,3 +108,19 @@ private struct ConfiguredShortcut: ViewModifier {
 extension View {
     func configuredShortcut(_ action: ShortcutAction) -> some View { modifier(ConfiguredShortcut(action:action)) }
 }
+extension NSEvent.ModifierFlags {
+    init(_ binding: ShortcutBinding) {
+        self = []
+        if binding.modifiers&1 != 0 { insert(.command) }; if binding.modifiers&2 != 0 { insert(.control) }
+        if binding.modifiers&4 != 0 { insert(.option) }; if binding.modifiers&8 != 0 { insert(.shift) }
+    }
+}
+extension ShortcutAction {
+    /// The Edit menu's name for a reset, also shown in the transform boxes' right-click menu.
+    var menuTitle: String {
+        switch self {
+        case .resetPosition: "Reset Position"; case .resetRotation: "Reset Rotation"; case .resetScale: "Reset Scale"
+        default: title
+        }
+    }
+}

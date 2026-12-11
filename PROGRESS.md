@@ -2753,3 +2753,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 
 
+
+- 2026-12-11 (Claude): Gizmo Global/Local switch (axes icon right after the X/Y/Z boxes, where Reset was; shown with a selection for Move/Rotate/Scale; default Local, saved as gizmoLocal). Local: handles, rings and scale handles follow the part's own axes (GizmoConstraint.localFrame; falls back to plate axes when selected parts are turned differently); axes held from drag start; Local scale stretches along the part's axes (Transform.scaled(by:along:about:)). Boxes stay in plate coordinates. Reset moved to Edit › Reset Position/Rotation/Scale (⌥G/⌥R/⌥S, rebindable) and the boxes' right-click menu, which now holds only the reset, Copy Values and Paste Values (opened directly on right-click so the system text menu never builds or flashes). Note: Scripts/check-transform-fields.swift and check-project-loading.swift already failed to compile before this change.

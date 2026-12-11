@@ -157,6 +157,11 @@ final class Workspace: ObservableObject {
     /// Entering the slice view puts the move/rotate/scale gizmo away so the issue dots and the cut stay clear.
     /// Picking a transform tool again (toolbar or key) brings it back; leaving the slice view does too.
     @Published var transformHidden = false
+    /// The toolbar's axes switch: the gizmo follows the selected part's own axes (Local, the default) or the plate's
+    /// (Global). Only the gizmo: the X/Y/Z boxes stay in plate coordinates either way.
+    @Published var gizmoLocal = UserDefaults.standard.object(forKey: "gizmoLocal") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(gizmoLocal, forKey: "gizmoLocal") }
+    }
     /// Parts were moved, added or removed since the last slice; the cut view draws its cut faces from the parts until
     /// the plate has been sliced again (WorkspaceView clears it).
     @Published var cutMoved = false
@@ -812,10 +817,17 @@ final class Workspace: ObservableObject {
         }
     }
     /// Centres the selection as a group, keeping the parts' relative positions, with its lowest point on the plate.
-    func resetTransform(_ tool: TransformTool) {
+    /// What a tool's reset puts back: Move centres and drops, Rotate turns back to 0°, Scale returns to 100%.
+    static func resetComponent(_ tool: TransformTool) -> TransformReset.Component {
+        tool == .rotate ? .rotate : (tool == .scale ? .scale : .move)
+    }
+    /// Whether a reset would change anything (for menus).
+    func canReset(_ component: TransformReset.Component) -> Bool {
+        busyMessage == nil && !selectedObjects.isEmpty && TransformReset.canApply(to: objects, selection: selection, component: component)
+    }
+    func resetTransform(_ component: TransformReset.Component) {
         guard busyMessage == nil,interactionStart == nil,!selectedObjects.isEmpty else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
-        let component: TransformReset.Component = tool == .rotate ? .rotate : (tool == .scale ? .scale : .move)
         guard TransformReset.canApply(to: objects, selection: selection, component: component) else { return }
         let next = TransformReset.applying(to:objects,selection:selection,component:component)
         guard zip(objects,next).contains(where:{ $0.transform != $1.transform }) else { return }

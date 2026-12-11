@@ -61,4 +61,53 @@ final class GizmoConstraintTests: XCTestCase {
         XCTAssertFalse(old.scaled(by: SIMD3<Float>(0,1,1),about: .zero).isValid)
         XCTAssertFalse(old.scaled(by: SIMD3<Float>(-1,1,1),about: .zero).isValid)
     }
+
+    private func part(rotation: SIMD3<Float>) throws -> SceneObject {
+        var t = Transform(); t.rotation = rotation
+        let mesh = try Mesh(positions: [[0,0,0],[1,0,0],[0,1,0],[0,0,1]], indices: [0,2,1, 0,1,3, 0,3,2, 1,2,3])
+        return SceneObject(name: "Part", mesh: mesh, transform: t)
+    }
+    func testLocalFrameFollowsASharedTurnAndGivesUpOnMixedOnes() throws {
+        let a = try part(rotation: [0,30,0]), b = try part(rotation: [0,30,0]), c = try part(rotation: [0,0,45])
+        let frame = try XCTUnwrap(GizmoConstraint.localFrame(of: [a,b]))
+        let expected = simd_float3x3(a.transform.orientation)
+        for i in 0..<3 { XCTAssertLessThan(simd_distance(frame[i],expected[i]),1e-5) }
+        XCTAssertNil(GizmoConstraint.localFrame(of: [a,c]))
+        XCTAssertNil(GizmoConstraint.localFrame(of: []))
+    }
+    func testConstraintsKeepOnlyTheFrameAxesFreeDirections() {
+        let q = simd_quatf(angle: .pi/6, axis: [0,1,0]), frame = simd_float3x3(q)
+        let v = SIMD3<Float>(3,-2,5)
+        let alongX = GizmoConstraint.x.constrain(v, in: frame)
+        XCTAssertLessThan(simd_length(simd_cross(alongX, frame[0])),1e-5)
+        XCTAssertEqual(simd_dot(alongX, frame[0]), simd_dot(v, frame[0]), accuracy: 1e-5)
+        let inPlane = GizmoConstraint.xy.constrain(v, in: frame)
+        XCTAssertEqual(simd_dot(inPlane, frame[2]), 0, accuracy: 1e-5)
+        XCTAssertEqual(GizmoConstraint.xy.constrain(v), [3,-2,0])
+        // The axis handle's drag point lies on the frame's axis through the pivot.
+        let p = GizmoConstraint.x.point(origin: [4,1,30], direction: [0,0,-1], pivot: .zero, viewNormal: [0,0,1], frame: frame)!
+        XCTAssertLessThan(simd_length(simd_cross(p, frame[0])),1e-4)
+    }
+    func testLocalStretchKeepsATurnedPartsShape() throws {
+        let turned = try part(rotation: [0,30,0]).transform
+        let frame = simd_float3x3(turned.orientation)
+        let local = turned.scaled(by: [2,1,1], along: frame, about: .zero)
+        // Along its own X: twice as long there, unchanged across, and no shear between its own axes.
+        let m = local.matrix, own = simd_float3x3(SIMD3(m.columns.0.x,m.columns.0.y,m.columns.0.z),
+                                                  SIMD3(m.columns.1.x,m.columns.1.y,m.columns.1.z),
+                                                  SIMD3(m.columns.2.x,m.columns.2.y,m.columns.2.z))
+        let inOwn = frame.transpose * own
+        XCTAssertEqual(inOwn[0][0], 2, accuracy: 1e-4); XCTAssertEqual(inOwn[1][1], 1, accuracy: 1e-4); XCTAssertEqual(inOwn[2][2], 1, accuracy: 1e-4)
+        XCTAssertEqual(inOwn[0][1], 0, accuracy: 1e-4); XCTAssertEqual(inOwn[1][0], 0, accuracy: 1e-4); XCTAssertEqual(inOwn[2][0], 0, accuracy: 1e-4)
+        XCTAssertTrue(local.isValid)
+        // The identity frame is the plate-axis stretch it always was.
+        XCTAssertEqual(turned.scaled(by: [2,1,1], along: matrix_identity_float3x3, about: [1,2,3]),
+                       turned.scaled(by: [2,1,1], about: [1,2,3]))
+    }
+    func testResetShortcutsAreOptionAndTheToolKeys() {
+        let prefs = ShortcutPreferences()
+        XCTAssertEqual(prefs.binding(.resetPosition), ShortcutBinding("g",4))
+        XCTAssertEqual(prefs.binding(.resetRotation), ShortcutBinding("r",4))
+        XCTAssertEqual(prefs.binding(.resetScale), ShortcutBinding("s",4))
+    }
 }

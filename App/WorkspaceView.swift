@@ -974,8 +974,8 @@ struct WorkspaceView: View {
                 TransformToolbarInputs(workspace: workspace, tool: workspace.tool)
                     .frame(width: 284 + 16 * interfaceSize.extra, alignment: .leading)
             }
-            if workspace.tool.isTransform, !workspace.transformHidden, !workspace.instantTransformActive, canResetTransform {
-                TransformResetButton(tool: workspace.tool) { workspace.resetTransform(workspace.tool) }
+            if workspace.tool.isTransform && !workspace.transformHidden && !workspace.selectedObjects.isEmpty {
+                GizmoAxesButton(local: workspace.gizmoLocal) { workspace.gizmoLocal.toggle() }
                     .padding(.leading, -6)
             }
             Spacer(minLength: 0)
@@ -1001,11 +1001,6 @@ struct WorkspaceView: View {
         .disabled(workspace.busyMessage != nil)
         .padding(.horizontal, toolbarEdgeInset)
         .frame(height: prepareToolbarHeight)
-    }
-
-    private var canResetTransform: Bool {
-        let component: TransformReset.Component = workspace.tool == .scale ? .scale : (workspace.tool == .rotate ? .rotate : .move)
-        return TransformReset.canApply(to: workspace.objects, selection: workspace.selection, component: component)
     }
 
     private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
@@ -2323,28 +2318,67 @@ private struct SupportToolPanel: View {
 /// The fixed row shares the existing numeric editor and G/R/S readout.
 /// Puts all three values of the current transform back. Kept small and quiet: it only appears when there's
 /// something to reset, and only brightens on hover.
-private struct TransformResetButton: View {
+/// The gizmo's axes: the selected part's own (Local) or the plate's (Global). Only the gizmo; the boxes stay in plate
+/// coordinates. Reset, which used to sit here, is in the boxes' right-click menu and Edit › Reset (⌥G, ⌥R, ⌥S).
+private struct GizmoAxesButton: View {
     @Environment(\.interfaceSize) private var interfaceSize
-    let tool: TransformTool
+    let local: Bool
     let action: () -> Void
     @State private var hovered = false
-    private var help: String {
-        switch tool {
-        case .rotate: "Reset rotation to 0°"
-        case .scale: "Reset size to 100%"
-        default: "Center on plate and drop"
-        }
-    }
+    private var help: String { local ? "Local: the gizmo follows the part. Click for Global" : "Global: the gizmo follows the plate. Click for Local" }
     var body: some View {
         Button(action: action) {
-            ResetGlyph()
+            GizmoAxesGlyph(local: local)
                 .frame(width: 14 + interfaceSize.extra, height: 14 + interfaceSize.extra)
                 .frame(width: 20 + interfaceSize.extra, height: 20 + interfaceSize.extra)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .foregroundStyle(hovered ? AppTheme.label : AppTheme.secondaryLabel.opacity(0.7))
             .onHover { hovered = $0 }
-            .help(help).accessibilityLabel(help)
+            .help(help).accessibilityLabel(local ? "Gizmo axes: Local" : "Gizmo axes: Global")
+    }
+}
+/// Three axes from one corner, each with a solid point (two of them; the third runs toward the viewer): square for
+/// Global, tilted for Local. Drawn on the reset glyph's 24-unit grid with the same line weight.
+private struct GizmoAxesGlyph: View {
+    let local: Bool
+    var body: some View {
+        GeometryReader { g in
+            let unit = g.size.width/24
+            ZStack {
+                GizmoAxesLines(local: local).stroke(style: StrokeStyle(lineWidth: 1.5*unit, lineCap: .round, lineJoin: .round))
+                GizmoAxesPoints(local: local).fill()
+            }
+        }
+    }
+    /// The glyph's tilt for Local, about the axes' middle.
+    static func tilt(_ local: Bool, _ r: CGRect) -> CGAffineTransform {
+        guard local else { return .identity }
+        let u = r.width/24, cx = r.minX+11*u, cy = r.minY+13*u
+        return CGAffineTransform(translationX: cx, y: cy).rotated(by: -35 * .pi/180).translatedBy(x: -cx, y: -cy)
+    }
+}
+private struct GizmoAxesLines: Shape {
+    let local: Bool
+    func path(in r: CGRect) -> Path {
+        let u = r.width/24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX+x*u, y: r.minY+y*u) }
+        var path = Path()
+        path.move(to: p(8,17)); path.addLine(to: p(18,17))
+        path.move(to: p(8,17)); path.addLine(to: p(8,7))
+        path.move(to: p(8,17)); path.addLine(to: p(4.5,20.5))
+        return path.applying(GizmoAxesGlyph.tilt(local, r))
+    }
+}
+private struct GizmoAxesPoints: Shape {
+    let local: Bool
+    func path(in r: CGRect) -> Path {
+        let u = r.width/24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX+x*u, y: r.minY+y*u) }
+        var path = Path()
+        path.move(to: p(17.5,14.6)); path.addLine(to: p(21.5,17)); path.addLine(to: p(17.5,19.4)); path.closeSubpath()
+        path.move(to: p(5.6,7.5)); path.addLine(to: p(8,3.5)); path.addLine(to: p(10.4,7.5)); path.closeSubpath()
+        return path.applying(GizmoAxesGlyph.tilt(local, r))
     }
 }
 
@@ -2413,11 +2447,17 @@ private struct TransformToolbarInputs: View {
                          drag: TransformBar.Drag(begin: workspace.beginInteraction,
                                                  preview: { workspace.preview($0, restOnPlate: $1) },
                                                  end: workspace.endInteraction),
-                         insetAxisMarkers: true)
+                         insetAxisMarkers: true,
+                         reset: TransformBar.Reset(action: Self.resetAction(tool),
+                                                   enabled: workspace.canReset(Workspace.resetComponent(tool)),
+                                                   perform: { workspace.resetTransform(Workspace.resetComponent(tool)) }))
                 .id(workspace.selectedObjects.map(\.id))
         }
     }
 
+    private static func resetAction(_ tool: TransformTool) -> ShortcutAction {
+        tool == .rotate ? .resetRotation : (tool == .scale ? .resetScale : .resetPosition)
+    }
     private func readout(_ number: Float, unit: String, axis: Int? = nil) -> some View {
         Text("\(number.formatted(.number.precision(.fractionLength(2)))) \(unit)")
             .font(.system(size: 11 + interfaceSize.extra, design: .monospaced))
@@ -2463,55 +2503,77 @@ struct TransformBar: View {
     }
     var drag: Drag?
     var insetAxisMarkers = false
+    /// The boxes' right-click menu: the tool's reset, named and keyed as in Edit › Reset.
+    struct Reset {
+        var action: ShortcutAction, enabled: Bool, perform: () -> Void
+    }
+    var reset: Reset?
+    private var unit: InterfaceUnit { InterfaceUnit(rawValue: unitRaw) ?? .millimeters }
+    /// What the boxes show: the position in the interface's units, the turn in degrees or the size in percent.
+    private var shownValues: [Float?] {
+        switch tool {
+        case .rotate: return (0..<3).map { SelectionTransform.rotation(of: objects, axis: $0) }
+        case .scale: return (0..<3).map { SelectionTransform.scalePercent(of: objects, axis: $0) }
+        default:
+            let shown = SelectionTransform.placement(of: objects) * unit.perMillimeter
+            return [shown.x, shown.y, shown.z]
+        }
+    }
+    /// Typing `value` into an axis's box: the parts' new transforms. `relative`: a drag over mixed values.
+    private func setter(_ axis: Int) -> ([SceneObject], Float, Bool) -> [UUID: Transform] {
+        switch tool {
+        case .rotate: return { source, value, relative in SelectionTransform.rotating(source, axis: axis, to: value, relative: relative) }
+        case .scale: return { source, value, relative in SelectionTransform.scaling(source, axis: axis, to: value, relative: relative) }
+        default:
+            let perMillimeter = unit.perMillimeter
+            return { source, value, _ in SelectionTransform.moving(source, axis: axis, to: value / perMillimeter) }
+        }
+    }
+    private var unitLabel: String { tool == .rotate ? "°" : (tool == .scale ? "%" : unit.rawValue) }
+    /// Right-click on any box: the tool's reset, then copying all three values as text and pasting three back.
+    private var fieldMenu: CommitTransformField.Menu {
+        let values = shownValues
+        return CommitTransformField.Menu(reset: reset, copy: values.contains(where: { $0 == nil }) ? nil : {
+            let text = values.compactMap { $0 }.map { $0.formatted(.number.precision(.fractionLength(0...4)).grouping(.never)) }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text.joined(separator: ", "), forType: .string)
+        }, paste: Self.pastedValues() == nil ? nil : {
+            guard let pasted = Self.pastedValues() else { return }
+            // All three as one change: each axis set in turn on the result of the last.
+            var current = objects
+            for axis in 0..<3 {
+                let next = setter(axis)(current, pasted[axis], false)
+                current = current.map { object in var object = object; if let t = next[object.id] { object.transform = t }; return object }
+            }
+            apply(Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0.transform) }))
+        })
+    }
+    /// Three numbers on the clipboard (as Copy Values writes them, or any text holding exactly three).
+    static func pastedValues() -> [Float]? {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return nil }
+        let numbers = text.matches(of: /-?(?:\d+\.?\d*|\.\d+)/).compactMap { Float($0.output) }
+        return numbers.count == 3 && numbers.allSatisfy(\.isFinite) ? numbers : nil
+    }
     var body: some View {
         HStack(spacing: 8) {
-            switch tool {
-            case .select, .move, .supports, .holes:
-                // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
-                let unit = InterfaceUnit(rawValue: unitRaw) ?? .millimeters
-                let shown = SelectionTransform.placement(of: objects) * unit.perMillimeter
-                HStack(spacing: 8) {
-                    ForEach(0..<3) { axis in
-                        HStack(spacing: 6) {
-                            if !insetAxisMarkers { axisLabel(axis) }
-                            field(shown[axis], axis: axis, unit: insetAxisMarkers ? unit.rawValue : nil,
-                                  perPoint: unit == .inches ? 0.005 : 0.1,
-                                  grain: unit == .inches ? 0.01 : 0.1,
-                                  fineGrain: unit == .inches ? 0.001 : 0.01,
-                                  smallest: axis == 2 ? 0 : -.infinity) { source, value, _ in
-                                SelectionTransform.moving(source, axis: axis, to: value / unit.perMillimeter)
-                            }
-                        }
+            ForEach(0..<3) { axis in
+                HStack(spacing: 6) {
+                    if !insetAxisMarkers { axisLabel(axis) }
+                    switch tool {
+                    case .rotate:
+                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? "°" : nil, perPoint: 0.5, transforms: setter(axis))
+                    case .scale:
+                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? "%" : nil, perPoint: 0.5, smallest: 0.01,
+                              mixedStart: 100, transforms: setter(axis))
+                    default:
+                        // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
+                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? unit.rawValue : nil,
+                              perPoint: unit == .inches ? 0.005 : 0.1, grain: unit == .inches ? 0.01 : 0.1,
+                              fineGrain: unit == .inches ? 0.001 : 0.01, smallest: axis == 2 ? 0 : -.infinity, transforms: setter(axis))
                     }
-                    if !insetAxisMarkers { Text(unit.rawValue).font(.caption).foregroundStyle(.secondary) }
-                }
-            case .rotate:
-                HStack(spacing: 8) {
-                    ForEach(0..<3) { axis in
-                        HStack(spacing: 6) {
-                            if !insetAxisMarkers { axisLabel(axis) }
-                            field(SelectionTransform.rotation(of: objects, axis: axis), axis: axis,
-                                  unit: insetAxisMarkers ? "°" : nil, perPoint: 0.5) { source, value, relative in
-                                SelectionTransform.rotating(source, axis: axis, to: value, relative: relative)
-                            }
-                        }
-                    }
-                    if !insetAxisMarkers { Text("°").font(.caption).foregroundStyle(.secondary) }
-                }
-            case .scale:
-                HStack(spacing: 8) {
-                    ForEach(0..<3) { axis in
-                        HStack(spacing: 6) {
-                            if !insetAxisMarkers { axisLabel(axis) }
-                            field(SelectionTransform.scalePercent(of: objects, axis: axis), axis: axis,
-                                  unit: insetAxisMarkers ? "%" : nil, perPoint: 0.5, smallest: 0.01, mixedStart: 100) { source, value, relative in
-                                SelectionTransform.scaling(source, axis: axis, to: value, relative: relative)
-                            }
-                        }
-                    }
-                    if !insetAxisMarkers { Text("%").font(.caption).foregroundStyle(.secondary) }
                 }
             }
+            if !insetAxisMarkers { Text(unitLabel).font(.caption).foregroundStyle(.secondary) }
         }
     }
     private func axisLabel(_ axis: Int) -> some View {
@@ -2527,7 +2589,7 @@ struct TransformBar: View {
         let rests = tool == .rotate || tool == .scale
         let session = scrubSession
         return HStack(spacing: 3) {
-            CommitTransformField(value: value, commit: { apply(transforms(objects, $0, false)) }, focusChanged: { focused in
+            CommitTransformField(value: value, commit: { apply(transforms(objects, $0, false)) }, menu: fieldMenu, focusChanged: { focused in
                 if focused { focusedAxis = axis }
                 else if focusedAxis == axis { focusedAxis = nil }
             }, scrub: drag.map { drag in
@@ -2552,6 +2614,13 @@ private struct CommitTransformField: NSViewRepresentable {
     private var fontSize: CGFloat { NSFont.smallSystemFontSize + interfaceSize.extra }
     var value: Float?
     let commit: (Float) -> Void
+    /// The right-click menu, in place of the text menu (Writing Tools, Speech, AutoFill and so on).
+    struct Menu {
+        var reset: TransformBar.Reset?
+        /// Nil when there's nothing to copy (mixed values) or no three numbers to paste.
+        var copy: (() -> Void)?, paste: (() -> Void)?
+    }
+    var menu: Menu?
     var focusChanged: (Bool) -> Void = { _ in }
     /// Dragging left or right changes the value, like the other number fields; a click without dragging types.
     struct Scrub {
@@ -2567,6 +2636,7 @@ private struct CommitTransformField: NSViewRepresentable {
             coordinator?.parent.focusChanged(true)
         }
         field.scrubbing = { [weak coordinator = context.coordinator] phase, distance, fine in coordinator?.scrubbed(phase, distance, fine) }
+        field.contextMenu = { [weak coordinator = context.coordinator] in coordinator?.contextMenu() ?? NSMenu() }
         field.isBezeled = false; field.drawsBackground = false
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
@@ -2601,6 +2671,28 @@ private struct CommitTransformField: NSViewRepresentable {
         /// Set while the field can be dragged: the phase, points moved since the press, and whether Shift is held.
         var scrubbing: ((ScrubPhase, CGFloat, Bool) -> Void)?
         private var allowingClickFocus = false
+        /// Replaces both the field's menu and, while typing, the field editor's.
+        var contextMenu: (() -> NSMenu)?
+
+        override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
+        /// A right-click (or Control-click) comes here even while typing, rather than to the field editor, so our menu
+        /// opens straight away: the system's text menu is never built, so it can't flash first.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let hit = super.hitTest(point)
+            guard hit != nil, contextMenu != nil, let event = NSApp.currentEvent else { return hit }
+            if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) { return self }
+            return hit
+        }
+        override func rightMouseDown(with event: NSEvent) {
+            guard let contextMenu else { super.rightMouseDown(with: event); return }
+            NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
+        }
+        /// The field editor asks its delegate (this field) for its menu while typing.
+        /// Named for AppKit: Swift would otherwise export it as textView:menu:for:at:, which the field editor never calls.
+        @objc(textView:menu:forEvent:atIndex:)
+        func textView(_ textView: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+            contextMenu?() ?? menu
+        }
 
         override func becomeFirstResponder() -> Bool {
             let accepted = super.becomeFirstResponder()
@@ -2624,6 +2716,9 @@ private struct CommitTransformField: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control), let contextMenu {
+                NSMenu.popUpContextMenu(contextMenu(), with: event, for: self); return
+            }
             // Not typing yet: a drag of 3 points or more changes the value; a plain click starts typing.
             guard let scrubbing, currentEditor() == nil, let window else {
                 super.mouseDown(with: event); reportFocus(); return
@@ -2661,6 +2756,32 @@ private struct CommitTransformField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: CommitTransformField
+        @MainActor func contextMenu() -> NSMenu {
+            let menu = NSMenu()
+            menu.allowsContextMenuPlugIns = false // No Services.
+            menu.autoenablesItems = false
+            guard let contents = parent.menu else { return menu }
+            if let reset = contents.reset {
+                let item = NSMenuItem(title: reset.action.menuTitle, action: #selector(resetChosen), keyEquivalent: "")
+                item.target = self; item.isEnabled = reset.enabled
+                if let binding = ShortcutSettings.shared.binding(reset.action), binding.key.count == 1 {
+                    item.keyEquivalent = binding.key
+                    item.keyEquivalentModifierMask = NSEvent.ModifierFlags(binding)
+                }
+                menu.addItem(item)
+                menu.addItem(.separator())
+            }
+            for (title, action, enabled) in [("Copy Values", #selector(copyChosen), contents.copy != nil),
+                                             ("Paste Values", #selector(pasteChosen), contents.paste != nil)] {
+                let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                item.target = self; item.isEnabled = enabled
+                menu.addItem(item)
+            }
+            return menu
+        }
+        @objc private func resetChosen() { parent.menu?.reset?.perform() }
+        @objc private func copyChosen() { parent.menu?.copy?() }
+        @objc private func pasteChosen() { field?.window?.makeFirstResponder(nil); parent.menu?.paste?() }
         var dirty = false
         /// The value when a drag began; each step is worked out from it, so rounding doesn't add up.
         private var scrubStart: Float?

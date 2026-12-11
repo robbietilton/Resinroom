@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ResinroomCore
 
 /// Lengths shown in the interface: millimetres or inches (Settings > Appearance). Everything is stored in millimetres;
 /// only what's shown and typed changes. Fine process settings (layer height, support sizes) stay in millimetres.
@@ -682,6 +683,13 @@ struct ResinroomApp: App {
                     .disabled(workspace.selection.isEmpty || workspace.busyMessage != nil)
                 Button("New Folder",action: workspace.newFolder).configuredShortcut(.newFolder)
                     .disabled(!workspace.canMakeFolder || workspace.busyMessage != nil)
+                Divider()
+                Button(ShortcutAction.resetPosition.menuTitle) { workspace.resetTransform(TransformReset.Component.move) }.configuredShortcut(.resetPosition)
+                    .disabled(!workspace.canReset(.move))
+                Button(ShortcutAction.resetRotation.menuTitle) { workspace.resetTransform(TransformReset.Component.rotate) }.configuredShortcut(.resetRotation)
+                    .disabled(!workspace.canReset(.rotate))
+                Button(ShortcutAction.resetScale.menuTitle) { workspace.resetTransform(TransformReset.Component.scale) }.configuredShortcut(.resetScale)
+                    .disabled(!workspace.canReset(.scale))
             }
             CommandMenu("Viewport") {
                 // Camera angles, then how the view is shown.

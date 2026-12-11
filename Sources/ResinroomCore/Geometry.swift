@@ -155,11 +155,16 @@ public struct Transform: Codable, Sendable, Equatable {
     /// Exact world-axis scale about a shared pivot. A rotated object may acquire shear;
     /// retaining the full linear map preserves the intended geometry and group spacing.
     public func scaled(by factors: SIMD3<Float>, about pivot: SIMD3<Float>) -> Transform {
+        scaled(by: factors, along: matrix_identity_float3x3, about: pivot)
+    }
+    /// Stretch along a frame's axes (its columns, orthonormal) about a shared pivot. Along the part's own axes
+    /// (Local) a turned part keeps its shape; along the plate's (identity) it may shear, as above.
+    public func scaled(by factors: SIMD3<Float>, along frame: simd_float3x3, about pivot: SIMD3<Float>) -> Transform {
         var result = self
         let r = simd_float3x3(orientation)
-        let stretch = simd_float3x3(diagonal: factors)
+        let stretch = frame * simd_float3x3(diagonal: factors) * frame.transpose
         result.deformation = LinearDeformation(r.transpose * stretch * r * (deformation?.matrix ?? matrix_identity_float3x3))
-        result.position = pivot + (position-pivot)*factors
+        result.position = pivot + stretch * (position-pivot)
         return result
     }
     /// Euler angles (degrees) for the Z·Y·X convention used by `matrix`.
