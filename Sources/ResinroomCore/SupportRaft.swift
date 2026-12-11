@@ -380,7 +380,7 @@ enum SupportRaft {
                 if !holes.isEmpty {
                     holeRadius = r
                     feet = candidateFeet
-                    cutEdges = honeycombCutEdges(holes: holes, holeRadius: r, feet: feet)
+                    cutEdges = try honeycombCutEdges(holes: holes, holeRadius: r, feet: feet)
                     cutArea = max(0, -cutEdges.reduce(0.0) { $0 + $1.a.x * $1.b.y - $1.b.x * $1.a.y } / 2)
                 }
             }
@@ -628,64 +628,79 @@ enum SupportRaft {
     }
 
     /// Builds CW perforation cut loops (CCW enclosed foot islands) from hex holes minus localized pillar footings.
-    private static func honeycombCutEdges(holes: [SIMD2<Double>], holeRadius r: Double, feet: [Foot]) -> [Edge] {
+    /// Non-overlapping hexes emit their 6 exact edges directly; only hexes touched by a nearby foot run CoreGraphics
+    /// boolean subtraction (in parallel, against just those local feet), avoiding a single large global CGPath op.
+    private static func honeycombCutEdges(holes: [SIMD2<Double>], holeRadius r: Double, feet: [Foot]) throws -> [Edge] {
         guard r > 0, !holes.isEmpty else { return [] }
-        let holesPath = CGMutablePath()
-        for c in holes {
-            for k in 0..<6 {
-                let a = .pi / 6 + Double(k) * (.pi / 3)
-                let p = CGPoint(x: c.x + r * cos(a), y: c.y + r * sin(a))
-                if k == 0 { holesPath.move(to: p) } else { holesPath.addLine(to: p) }
-            }
-            holesPath.closeSubpath()
+        let hexOffsets: [SIMD2<Double>] = (0..<6).map { k in
+            let a = .pi / 6 + Double(k) * (.pi / 3)
+            return SIMD2(r * cos(a), r * sin(a))
         }
-        let resultPath: CGPath
-        if feet.isEmpty {
-            resultPath = holesPath
-        } else {
+        let activeFeet = feet.filter { $0.radius > 0 }
+        let unitCircle: [SIMD2<Double>] = (0..<16).map { k in
+            let a = Double(k) * 2 * .pi / 16.0
+            return SIMD2(cos(a), sin(a))
+        }
+        let perHole = try Parallel.map(count: holes.count) { idx -> [Edge] in
+            let c = holes[idx]
+            let nearby = activeFeet.filter { f in
+                let reach = r + f.radius + 0.02
+                return simd_length_squared(f.center - c) < reach * reach
+            }
+            if nearby.isEmpty {
+                // CW loop (-1 winding) for an unobstructed hex hole.
+                return (0..<6).reversed().map { k in
+                    Edge(a: c + hexOffsets[(k + 1) % 6], b: c + hexOffsets[k])
+                }
+            }
+            let hexPath = CGMutablePath()
+            for k in 0..<6 {
+                let pt = c + hexOffsets[k]
+                let p = CGPoint(x: pt.x, y: pt.y)
+                if k == 0 { hexPath.move(to: p) } else { hexPath.addLine(to: p) }
+            }
+            hexPath.closeSubpath()
             let feetPath = CGMutablePath()
-            let sides = 16
-            for f in feet where f.radius > 0 {
-                for k in 0..<sides {
-                    let a = Double(k) * 2 * .pi / Double(sides)
-                    let p = CGPoint(x: f.center.x + f.radius * cos(a), y: f.center.y + f.radius * sin(a))
+            for f in nearby {
+                for k in 0..<unitCircle.count {
+                    let pt = f.center + unitCircle[k] * f.radius
+                    let p = CGPoint(x: pt.x, y: pt.y)
                     if k == 0 { feetPath.move(to: p) } else { feetPath.addLine(to: p) }
                 }
                 feetPath.closeSubpath()
             }
-            resultPath = holesPath.subtracting(feetPath.normalized(using: .winding), using: .winding).flattened(threshold: 0.03)
-        }
-        var raw: [Edge] = [], start = SIMD2<Double>.zero, previous = start
-        resultPath.applyWithBlock { element in
-            let e = element.pointee
-            switch e.type {
-            case .moveToPoint:
-                start = SIMD2(Double(e.points[0].x), Double(e.points[0].y)); previous = start
-            case .addLineToPoint:
-                let next = SIMD2(Double(e.points[0].x), Double(e.points[0].y))
-                if simd_length_squared(next - previous) > 1e-16 { raw.append(Edge(a: previous, b: next)) }
-                previous = next
-            case .closeSubpath:
-                if simd_length_squared(start - previous) > 1e-16 { raw.append(Edge(a: previous, b: start)) }
-                previous = start
-            default: break
+            let resultPath = hexPath.subtracting(feetPath.normalized(using: .winding), using: .winding).flattened(threshold: 0.03)
+            var raw: [Edge] = [], start = SIMD2<Double>.zero, previous = start
+            resultPath.applyWithBlock { element in
+                let e = element.pointee
+                switch e.type {
+                case .moveToPoint:
+                    start = SIMD2(Double(e.points[0].x), Double(e.points[0].y)); previous = start
+                case .addLineToPoint:
+                    let next = SIMD2(Double(e.points[0].x), Double(e.points[0].y))
+                    if simd_length_squared(next - previous) > 1e-16 { raw.append(Edge(a: previous, b: next)) }
+                    previous = next
+                case .closeSubpath:
+                    if simd_length_squared(start - previous) > 1e-16 { raw.append(Edge(a: previous, b: start)) }
+                    previous = start
+                default: break
+                }
             }
-        }
-        // Reverse each loop so outer hole boundaries become CW (-1 winding, subtracting from the raft) and any
-        // completely enclosed pillar-foot island inside a hole becomes CCW (+1 winding, filling back in).
-        var out: [Edge] = []
-        for pts in edgeLoops(raw) {
-            var loopArea = 0.0
-            for i in pts.indices {
-                let a = pts[i], b = pts[(i + 1) % pts.count]
-                loopArea += a.x * b.y - b.x * a.y
+            var out: [Edge] = []
+            for pts in edgeLoops(raw) {
+                var loopArea = 0.0
+                for i in pts.indices {
+                    let a = pts[i], b = pts[(i + 1) % pts.count]
+                    loopArea += a.x * b.y - b.x * a.y
+                }
+                guard abs(loopArea) * 0.5 >= 0.15 else { continue }
+                for i in pts.indices.reversed() {
+                    out.append(Edge(a: pts[(i + 1) % pts.count], b: pts[i]))
+                }
             }
-            guard abs(loopArea) * 0.5 >= 0.15 else { continue }
-            for i in pts.indices.reversed() {
-                out.append(Edge(a: pts[(i + 1) % pts.count], b: pts[i]))
-            }
+            return out
         }
-        return out
+        return perHole.flatMap { $0 }
     }
 
     private static func extrude(_ topEdges: [Edge], bottomEdges: [Edge], cutEdges: [Edge],

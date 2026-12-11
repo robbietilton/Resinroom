@@ -531,8 +531,11 @@ enum AdaptiveSupportPlanner {
         }
         /// Where the last support `add` placed actually touches (it can move a little toward or away from an edge).
         var lastPlaced=SIMD3<Double>.zero
+        /// Set when `add` failed purely because no pillar from the build plate could geometrically clear the part at `spot`.
+        var lastBuildBlocked=false
         /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
         @discardableResult func add(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false,preferEdge:Bool=false,edgeMargin:Double?=nil,edgePull:Double=1.0) -> Bool {
+            lastBuildBlocked=false
             func allowed(_ p:SIMD3<Double>) -> Bool {
                 if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
                 // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
@@ -553,7 +556,10 @@ enum AdaptiveSupportPlanner {
                         ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
             }
             var p=spot
-            guard var pillar=build(at:spot,false) ?? ((lastResort || pinned) && s.onPart ? build(at:spot,true):nil) else { return false }
+            guard var pillar=build(at:spot,false) ?? ((lastResort || pinned) && s.onPart ? build(at:spot,true):nil) else {
+                if !lastResort && !pinned { lastBuildBlocked=true }
+                return false
+            }
             // A start stays exactly at its lowest point, a row along a lowest edge right on it (`straight`), and a placed
             // support where the user put it. Others keep in from edges, and on a flat face go to a nearby one. Looked for
             // only once a support fits here, and kept only if one fits there too.
@@ -969,6 +975,9 @@ enum AdaptiveSupportPlanner {
             let p=ordered[a].point,q=ordered[b].point,pz=(p.z/0.2).rounded(.down),qz=(q.z/0.2).rounded(.down)
             return (pz,p.y,p.x,a)<(qz,q.y,q.x,b)
         }
+        // Samples already proven unreachable by any build-plate overhang pillar (straight, leaning, or detour)
+        // never need to be re-probed across neighboring uncovered samples or subsequent fallback attempts.
+        var blockedFromBase=Array(repeating:false,count:ordered.count)
         try coverage.fill(inOrder:printOrder,isCancelled:isCancelled) { index in
             let p=ordered[index].point,demand=analysis.demand(at:p)
             let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
@@ -983,6 +992,7 @@ enum AdaptiveSupportPlanner {
             let painted=edits.moreSupports.contains(p)
             // A shaft that would overlap a neighbour waits: the fallback below still reaches anything left uncovered.
             let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? min(flatDistance,localReach[index]*0.85):max(1,localReach[index]/(faceRise(downward)*(1+1.5*max(0,1-downward/normalThreshold)))*0.85),flat:flat,clear:true,preferEdge:flat && !painted)
+            if !placed && lastBuildBlocked && role == .overhang { blockedFromBase[index] = true }
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed ? lastPlaced:nil
         }
@@ -994,15 +1004,20 @@ enum AdaptiveSupportPlanner {
         var routeAttempts=0
         for attempt in 0..<3 {
             let strict=attempt==0
+            var tried=Array(repeating:false,count:ordered.count)
             for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<30_000 {
                 try check()
                 for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(96) {
+                    if blockedFromBase[j] || tried[j] { continue }
+                    tried[j] = true
                     routeAttempts += 1
                     let p=ordered[j].point,level=strict && ordered[j].downward>=0.98
                     // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
                     if add(p,role:.overhang,distance:level ? flatDistance:1,flat:level,clear:attempt==1) {
                         try coverage.register(lastPlaced,sample:lastPlaced==p ? j:nil,isCancelled:isCancelled)
                         if coverage.counts[i]>0 {break}
+                    } else if lastBuildBlocked {
+                        blockedFromBase[j] = true
                     }
                     if routeAttempts>=30_000 {break}
                 }
@@ -1016,9 +1031,12 @@ enum AdaptiveSupportPlanner {
                 if add(gap,role:.overhang,distance:1,lastResort:true) { try coverage.register(lastPlaced,isCancelled:isCancelled) }
             }
             var onPartAttempts = 0
+            var triedOnPart = Array(repeating: false, count: ordered.count)
             for i in ordered.indices where coverage.counts[i]==0 && ordered[i].downward>=normalThreshold && onPartAttempts<8_000 {
                 try check()
                 for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(48) {
+                    if triedOnPart[j] { continue }
+                    triedOnPart[j] = true
                     onPartAttempts += 1
                     let p=ordered[j].point
                     if add(p,role:.overhang,distance:1,lastResort:true) {
