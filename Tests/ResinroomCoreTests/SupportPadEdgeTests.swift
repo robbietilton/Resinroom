@@ -216,4 +216,31 @@ final class SupportPadEdgeTests: XCTestCase {
         XCTAssertFalse(braces.isEmpty)
         XCTAssertTrue(braces.allSatisfy { $0.low.z >= light.padThickness + 3.0 })
     }
+    func testConcaveInsideWallInsetKeepsRecessedCeilingTipsClearAndStraight() throws {
+        // An inverted U-channel casing: flat underside ceiling at z = 10 spanning x in -14...14, flanked by
+        // descending 10 mm vertical walls at x <= -12 and x >= 12 (inner wall faces at x = ±12).
+        let unit = Mesh.calibrationBlock()
+        func box(_ size: SIMD3<Float>, at center: SIMD3<Float>) throws -> SceneObject {
+            let mesh = try Mesh(positions: unit.positions.map { p in
+                SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + SIMD3(center.x, center.y, center.z - size.z / 2)
+            }, indices: unit.indices)
+            return SceneObject(name: "part", mesh: mesh)
+        }
+        let leftWall = try box([2, 24, 10], at: [-13, 0, 5])
+        let rightWall = try box([2, 24, 10], at: [13, 0, 5])
+        let ceiling = try box([28, 24, 2], at: [0, 0, 11])
+        let light = SLASupports.Settings(preset: .light)
+        let plan = try SLASupports.plan([leftWall, rightWall, ceiling], settings: light, thickness: 0.05)
+        let ceilingTips = plan.pillars.filter {
+            let c = $0.contactPoint - SIMD3(0, 0, plan.lift)
+            return c.z > 9.5 && abs(c.x) < 12.0 && $0.role != .anchor
+        }
+        XCTAssertGreaterThan(ceilingTips.count, 10)
+        // Automatic ceiling tips should pull >= 1.1 mm inward from the descending inner walls at x = ±12
+        // instead of jamming 45° oblique tips right into the tight 90° corner.
+        for tip in ceilingTips {
+            let c = tip.contactPoint - SIMD3(0, 0, plan.lift)
+            XCTAssertLessThanOrEqual(abs(c.x), 12.0 - 1.1, "Ceiling tip at x=\(c.x) sits too close to descending inner wall at ±12")
+        }
+    }
 }

@@ -123,6 +123,7 @@ enum AdaptiveSupportPlanner {
             }
             // Tips sit further apart along the edge of a tilted face, easing in from level.
             let levelSpacing = level
+            let patchMinZ = face.map { points[cells[$0]!].z }.min() ?? 0
             let slope=face.reduce(0) {$0+downward[cells[$1]!]}/Double(face.count)
             let spacing=levelSpacing+((tilted ?? levelSpacing)-levelSpacing)*min(1,max(0,(0.98-slope)/0.13))
             guard Double(face.count)*pitch*pitch>=pow(levelSpacing*3,2) else {continue}
@@ -224,8 +225,14 @@ enum AdaptiveSupportPlanner {
                             if climbDeg >= 1.0 {
                                 isLeading = true
                                 let leadMin = min(spacing, max(levelSpacing, closest))
+                                // Tighten the very lowest 3–8 mm of shallow leading edges (closest ~1.5 mm on Light)
+                                // to suppress L⁴ peel-scalloping on thin starting rims.
+                                let segMidZ = (p0.z + p1.z) * 0.5
+                                let lowBlend = min(1, max(0, (segMidZ - patchMinZ - 3.0) / 5.0))
+                                let tightLead = min(leadMin, max(closest, levelSpacing * 0.72))
+                                let baseLead = tightLead + (leadMin - tightLead) * lowBlend
                                 let u = min(1, max(0, (climbDeg - 20) / 30))
-                                runSpacing = leadMin + (spacing - leadMin) * u
+                                runSpacing = baseLead + (spacing - baseLead) * u
                                 crease = min(1, max(0, (30 - climbDeg) / 10))
                             }
                         }
@@ -475,6 +482,41 @@ enum AdaptiveSupportPlanner {
                   let moved=shifted(p,by:edge.direction*(edge.distance-offset-0.02)) else { return p }
             return moved
         }
+        let normalThreshold=cos(s.overhangAngle * .pi/180)
+        /// Distance and direction to the nearest descending vertical wall below an overhang underside (a concave
+        /// inside corner, like the inside of a housing lip), within `reach` mm. Nil over open air / outside edges.
+        func nearestConcaveWall(_ p:SIMD3<Double>,within reach:Double) -> (direction:SIMD2<Double>,distance:Double)? {
+            guard reach>0,let normal=world.surfaceNormal(near:p),-normal.z>=normalThreshold else { return nil }
+            func hitsWall(_ direction:SIMD2<Double>,_ d:Double) -> Bool {
+                let q=SIMD2(p.x,p.y)+direction*d
+                let expected=p.z-(normal.x*(q.x-p.x)+normal.y*(q.y-p.y))/normal.z
+                return world.contains(SIMD3(q.x,q.y,expected-0.8)) || world.contains(SIMD3(q.x,q.y,expected-1.6))
+            }
+            var best:(direction:SIMD2<Double>,distance:Double)?
+            for k in 0..<16 {
+                let angle=Double(k) * .pi/8,direction=SIMD2(cos(angle),sin(angle))
+                guard hitsWall(direction,reach) || hitsWall(direction,reach*0.5) else { continue }
+                var d=0.15
+                while d<=reach+1e-9 && d<(best?.distance ?? .infinity) {
+                    if hitsWall(direction,d) { best=(direction,d); break }
+                    d += 0.15
+                }
+            }
+            return best
+        }
+        /// Moves an underside tip inward from a descending concave inside wall so its pillar stands straight with
+        /// full wall clearance (instead of leaning 45° into a tight corner where removal leverage is poor).
+        func awayFromConcaveWall(_ p:SIMD3<Double>,clearance:Double) -> SIMD3<Double> {
+            guard clearance>0,let first=nearestConcaveWall(p,within:clearance) else { return p }
+            var point=p,wall=first
+            for _ in 0..<3 {
+                guard let moved=shifted(point,by:-wall.direction*(clearance-wall.distance+0.05)) else { break }
+                point=moved
+                guard let next=nearestConcaveWall(point,within:clearance) else { return point }
+                wall=next
+            }
+            return (nearestConcaveWall(point,within:clearance)?.distance ?? .infinity)>first.distance ? point:p
+        }
         /// Where the last support `add` placed actually touches (it can move a little toward or away from an edge).
         var lastPlaced=SIMD3<Double>.zero
         /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
@@ -505,8 +547,20 @@ enum AdaptiveSupportPlanner {
             // only once a support fits here, and kept only if one fits there too.
             if !pinned && !straight && role != .anchor {
                 let margin=edgeMargin ?? s.edgeOffset
-                let moved=inFromEdge(preferEdge ? towardEdge(spot,offset:margin,pull:edgePull):spot,offset:margin)
-                if moved != spot,allowed(moved),let other=build(at:moved,pillar.onPart) { p=moved;pillar=other }
+                let wallInset=s.pillarRadius+SupportGeometry.wallClearance+0.15
+                var moved=inFromEdge(preferEdge ? towardEdge(spot,offset:margin,pull:edgePull):spot,offset:margin)
+                var wasInWallCorner=false
+                if !edits.moreSupports.contains(moved) {
+                    let cleared=awayFromConcaveWall(moved,clearance:wallInset)
+                    if cleared != moved {
+                        wasInWallCorner=true
+                        moved=inFromEdge(cleared,offset:margin)
+                    }
+                }
+                if moved != spot {
+                    if allowed(moved),let other=build(at:moved,pillar.onPart) { p=moved;pillar=other }
+                    else if wasInWallCorner && !allowed(moved) { return false }
+                }
             }
             // Only flat faces are spaced. A start still gets its anchor, and where the user placed or painted, they decide.
             if !pinned && role != .anchor && !edits.moreSupports.contains(p) {
@@ -533,6 +587,16 @@ enum AdaptiveSupportPlanner {
         var deleted:[SIMD3<Double>]=[]
         var lowestRows:[(points:[SIMD3<Double>],along:SIMD3<Double>)]=[]
         let welded=world.weldedCorners()
+        let minima=world.localMinima(welded)
+        let hasLowestCrease = minima.edges.contains { (a, b) in
+            guard simd_distance(a, b) >= 2 * lowestPointRing else { return false }
+            let middle = (a + b) / 2, along = SIMD2(b.x - a.x, b.y - a.y)
+            guard simd_length(along) > 1e-9 else { return true }
+            let side = SIMD2(-along.y, along.x) / simd_length(along) * 0.3
+            return ![side, -side].contains { offset in
+                world.lowestSurface(aboveX: middle.x + offset.x, y: middle.y + offset.y, z: middle.z - 0.05).map { abs($0.z - middle.z) < 0.02 } ?? false
+            }
+        }
         if let base {
             // Keep everything the edits don't touch. Coverage below fills only what's newly uncovered.
             for pillar in base {
@@ -559,7 +623,6 @@ enum AdaptiveSupportPlanner {
                   !hit.facesUp, abs(hit.z - mid.z) < 0.5 else { return false }
             return true
         }
-        let minima=world.localMinima(welded)
         for cluster in minimumClusters(world,minima:minima,welded:welded) {
             try check()
             let lo=cluster.reduce(cluster[0],simd_min),hi=cluster.reduce(cluster[0],simd_max)
@@ -616,7 +679,7 @@ enum AdaptiveSupportPlanner {
 
         // Physical surface sampling, not one seed per triangle.
         // Same planar surface with a different triangulation gets the same samples.
-        let samplePitch=min(0.75,cover/2),normalThreshold=cos(s.overhangAngle * .pi/180)
+        let samplePitch=min(0.75,cover/2)
         let patches=try downwardPatches(world,welded:welded,isCancelled:isCancelled)
         struct SampleKey:Hashable {var point:SIMD3<Int64>;var patch:Int}
         var samples:[SampleKey:Candidate]=[:],sampleWork=0
@@ -771,10 +834,15 @@ enum AdaptiveSupportPlanner {
             let slope = 1+1.5*max(0,1-c.downward/normalThreshold)
             let ordinary = faceCover(c.downward)*slope
             // Keep flat-bottom coverage and its protected edge rows. Sloped starts ease out
-            // continuously instead of a dense extra pass ending abruptly at 3 mm.
+            // continuously instead of a dense extra pass ending abruptly at 3 mm. On tilted curved starts
+            // (without a straight horizontal `lowestRows` crease), cap sideways start reach so thin curved
+            // leading rims don't scallop between widely spaced tips.
             let rise = c.downward < 0.98 ? startRise(c) : nil
-            let startSpace = min(startSpacing, s.spacing * 0.65)
-            let reach = SupportNeighborhood.transitionReach(ordinary: ordinary, start: startSpace*faceRise(c.downward), rise: rise)
+            let startSpace = !hasLowestCrease
+                ? min(startSpacing, max(2 * s.pillarRadius + shaftGap, s.spacing * 0.52))
+                : min(startSpacing, s.spacing * 0.65)
+            let startSpread = !hasLowestCrease ? 1 + (faceRise(c.downward) - 1) * 0.5 : faceRise(c.downward)
+            let reach = SupportNeighborhood.transitionReach(ordinary: ordinary, start: startSpace * startSpread, rise: rise)
             localReach.append(reach*neighborhood.multiplier(at: c.point))
         }
         // Peeling starts at a flat face's edge, so each gets an even row of tips just inside it. Automatic supports that
@@ -830,7 +898,7 @@ enum AdaptiveSupportPlanner {
             if !free { continue }
             let creaseMargin = min(s.edgeOffset * 0.2, 0.08)
             let margin = s.edgeOffset + (creaseMargin - s.edgeOffset) * row.crease
-            let edgeDist = level ? 0.02 : (row.leading ? max(1.0, min(row.spacing * 0.5, 1.05)) : row.spacing * 0.6)
+            let edgeDist = level ? 0.02 : (row.leading ? max(0.85, min(row.spacing * 0.55, 1.05)) : row.spacing * 0.6)
             if add(point,role:.stabilization,distance:edgeDist,flat:level,clear:!level,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8) {
                 try coverage.register(lastPlaced,isCancelled:isCancelled)
                 if level {pillars[pillars.count-1].ownPillar=true}
