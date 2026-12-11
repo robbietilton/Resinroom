@@ -988,24 +988,30 @@ struct SupportGeometry {
     /// Minimum radial clearance (mm) between automatic support shafts/trunks and nearby model walls so UV bleed
     /// and capillary resin never fuse pillars into adjacent walls, narrow slots, or screw holes.
     static let wallClearance = 0.5
+    private static let ring12: [(Double, Double)] = (0..<12).map { k in
+        let angle = Double(k) * Double.pi / 6
+        return (cos(angle), sin(angle))
+    }
+    private static let braceOffsets: [(Double, Double)] = [
+        (0.0, 0.0), (0.5, 0), (-0.5, 0), (0, 0.5), (0, -0.5),
+        (1.0, 0), (-1.0, 0), (0, 1.0), (0, -1.0),
+        (0.7071, 0.7071), (-0.7071, 0.7071), (0.7071, -0.7071), (-0.7071, -0.7071)
+    ]
 
     /// True when a rod (print coordinates) keeps `margin` from the part: sampled along its length and around it,
     /// no sample is inside a part or has a part surface within `margin` above or below (part z = print z − lift).
     /// Single-pass over `fine` per probe point (equivalent to testing inside-part + within `±margin` vertically).
     func isClear(_ b: SLASupports.Brace, radius margin: Double, lift: Double) -> Bool {
         let steps = max(Int((simd_distance(b.low, b.high) / 0.4).rounded(.up)), 1)
-        let halfM = margin * 0.5, diagM = margin * 0.7071
-        let offsets = [(0.0, 0.0), (halfM, 0), (-halfM, 0), (0, halfM), (0, -halfM),
-                       (margin, 0), (-margin, 0), (0, margin), (0, -margin),
-                       (diagM, diagM), (-diagM, diagM), (diagM, -diagM), (-diagM, -diagM)]
         for i in 0...steps {
             let p = b.low + (b.high - b.low) * (Double(i) / Double(steps))
             let z = p.z - lift, zLo = z - margin, zHi = z + margin
-            for (dx, dy) in offsets {
-                let x = p.x + dx, y = p.y + dy
+            for (ux, uy) in Self.braceOffsets {
+                let x = p.x + ux * margin, y = p.y + uy * margin
                 guard let c = fine.cellIndex(x, y) else { continue }
-                // If every triangle in this column lies strictly below zLo, neither inside-part nor ±margin hit can occur.
-                if fine.maxZ[c] <= zLo { continue }
+                // If every triangle in this column lies strictly below zLo or strictly above zHi, neither inside-part
+                // nor ±margin hit can occur.
+                if fine.maxZ[c] <= zLo || fine.minZ[c] >= zHi { continue }
                 var aboveZ = Double.infinity, aboveUp = false
                 for j in fine.range(cell: c) {
                     let idx = Int(fine.items[j])
@@ -1059,6 +1065,34 @@ struct SupportGeometry {
         }
         return winding != 0
     }
+    /// Checks whether the vertical column `(rawX, rawY)` is inside the solid at any height in `sortedHeights` (ascending).
+    /// Scans the `FineGrid` cell's triangles once instead of once per Z height, matching `contains(_:)` identically.
+    private func columnContainsAny(x rawX: Double, y rawY: Double, sortedHeights: [Double]) -> Bool {
+        guard let maxZ = sortedHeights.last else { return false }
+        let x = rawX + 1.234e-7, y = rawY + 2.345e-7
+        guard let c = fine.cellIndex(x, y), fine.minZ[c] < maxZ - 1e-6 else { return false }
+        let limit = maxZ - 1e-6
+        var events: [(Double, Int)] = []
+        events.reserveCapacity(8)
+        for j in fine.range(cell: c) {
+            let idx = Int(fine.items[j])
+            if let z = Self.height(of: triangles[idx], x: x, y: y), z < limit {
+                events.append((z, normalSign[idx] < 0 ? 1 : -1))
+            }
+        }
+        guard !events.isEmpty else { return false }
+        if events.count > 1 { events.sort { $0.0 < $1.0 } }
+        var winding = 0, ei = 0
+        for h in sortedHeights {
+            let cutoff = h - 1e-6
+            while ei < events.count && events[ei].0 < cutoff {
+                winding += events[ei].1
+                ei += 1
+            }
+            if winding != 0 { return true }
+        }
+        return false
+    }
     func isClear(_ p:SLASupports.Pillar,settings:SLASupports.Settings,lift:Double,
                  lowerContact:Double,upperContact:Double,clearance:Double=SupportGeometry.wallClearance) -> Bool {
         // The very tip at each selected contact intentionally intersects that surface. Test the full shaft with
@@ -1068,23 +1102,50 @@ struct SupportGeometry {
         let cone=min(settings.tipLength,(upperContact-lowerContact)/(p.onPart ? 2:1))
         let low=p.onPart ? lowerContact+cone:p.bottom-lift+0.05
         let high=p.head != nil ? min(upperContact-cone, p.top-lift) : upperContact-cone
+        let profile = p.sections(settings: settings)
+        func radius(at printZ: Double) -> Double? {
+            guard printZ >= p.bottom, printZ <= p.top else { return nil }
+            for i in 0..<(profile.count - 1) where printZ <= profile[i + 1].z {
+                let a = profile[i], b = profile[i + 1]
+                return a.radius + (b.radius - a.radius) * (printZ - a.z) / max(b.z - a.z, 1e-12)
+            }
+            return profile.last?.radius
+        }
         func ringClear(at z: Double, radius: Double, extra: Double) -> Bool {
             let rOuter = radius + extra
-            for k in 0..<12 {
-                let angle=Double(k)*Double.pi/6, cx=cos(angle), sy=sin(angle)
+            for (cx, sy) in Self.ring12 {
                 if contains(SIMD3(p.x+rOuter*cx,p.y+rOuter*sy,z)) { return false }
                 if extra > 0.15, contains(SIMD3(p.x+radius*cx,p.y+radius*sy,z)) { return false }
             }
             return true
         }
         if high > low {
+            let stem = p.shaftRadius ?? settings.pillarRadius
             var heights=[low,high]
-            heights += p.sections(settings:settings).map { $0.z-lift }.filter { $0>low && $0<high }
+            heights.reserveCapacity(Int(ceil((high - low) / 0.5)) + profile.count + 2)
+            for sec in profile {
+                let sz = sec.z - lift
+                if sz > low && sz < high { heights.append(sz) }
+            }
             let steps=max(1,Int(ceil((high-low)/0.5)))
             for i in 1..<steps { heights.append(low+(high-low)*Double(i)/Double(steps)) }
+            heights.sort()
+            var constHeights: [Double] = []
+            constHeights.reserveCapacity(heights.count)
             for z in heights {
-                guard let radius=p.radius(at:z+lift,settings:settings) else { continue }
-                if !ringClear(at: z, radius: radius, extra: clearance) { return false }
+                guard let r = radius(at: z + lift) else { continue }
+                if abs(r - stem) <= 1e-9 {
+                    constHeights.append(z)
+                } else if !ringClear(at: z, radius: r, extra: clearance) {
+                    return false
+                }
+            }
+            if !constHeights.isEmpty {
+                let rOuter = stem + clearance
+                for (cx, sy) in Self.ring12 {
+                    if columnContainsAny(x: p.x + rOuter * cx, y: p.y + rOuter * sy, sortedHeights: constHeights) { return false }
+                    if clearance > 0.15, columnContainsAny(x: p.x + stem * cx, y: p.y + stem * sy, sortedHeights: constHeights) { return false }
+                }
             }
         }
         if !p.isTrunk && p.head == nil && clearance > 0 {
@@ -1094,7 +1155,7 @@ struct SupportGeometry {
                 let cSteps = max(1, Int(ceil((coneHigh - coneLow) / 0.25)))
                 for i in 1...cSteps {
                     let z = coneLow + (coneHigh - coneLow) * Double(i) / Double(cSteps)
-                    guard let radius = p.radius(at: z + lift, settings: settings) else { continue }
+                    guard let radius = radius(at: z + lift) else { continue }
                     let dz = upperContact - z
                     let extra = min(clearance, max(min(0.20, clearance), (dz - 0.35) * 0.45))
                     if !ringClear(at: z, radius: radius, extra: extra) { return false }

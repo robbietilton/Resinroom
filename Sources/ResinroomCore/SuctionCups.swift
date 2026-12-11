@@ -27,46 +27,52 @@ enum SuctionCups {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
             let frames = try Parallel.map(count: batch.count) { offset -> (labels: [Int32],regions: [SupportAnalysisGrid.Component]) in
                 let z = (Double(layers[batch.lowerBound+offset])+0.5)*thickness
-                let voids = grid.mask(segments: slicer.segments(at: z)).map { UInt8($0 == 0 ? 1:0) }
-                return try grid.components(voids,isCancelled: isCancelled)
+                let solid = grid.mask(segments: slicer.segments(at: z))
+                return try grid.voidComponents(solid,isCancelled: isCancelled)
             }
             for (offset,frame) in frames.enumerated() {
                 let z = (Double(layers[batch.lowerBound+offset])+0.5)*thickness
                 var open = [Bool](repeating: true,count: frame.regions.count), owner = [Int?](repeating: nil,count: frame.regions.count)
                 var touched = [Bool](repeating: false,count: previousOpen.count)
-                for (i,void) in frame.regions.enumerated() {
-                    let edge = void.minX == 0 || void.minY == 0 || void.maxX == grid.width-1 || void.maxY == grid.height-1
-                    // Below the first layer there's nothing, so a void there leads to the outside.
-                    if edge || first { continue }
-                    // Each void below is noted once, however many pixels touch it.
-                    var below: [Int32] = []
-                    for pixel in void.pixels {
-                        let label = previous[pixel]
-                        if label > 0 && !touched[Int(label)-1] { touched[Int(label)-1] = true; below.append(label) }
-                    }
-                    for label in below { touched[Int(label)-1] = false }
-                    if below.contains(where: { previousOpen[Int($0)-1] }) { continue }
-                    open[i] = false
-                    let area = Double(void.pixels.count)*grid.pitch*grid.pitch
-                    let inherited = below.compactMap { previousPocket[Int($0)-1] }.sorted()
-                    let pixel = void.pixels[void.pixels.count/2], p = grid.point(pixel%grid.width,pixel/grid.width)
-                    let index: Int
-                    if let keep = inherited.first {
-                        index = keep
-                        for other in inherited.dropFirst() where other != keep {
-                            pockets[keep].start = min(pockets[keep].start,pockets[other].start)
-                            pockets[keep].peak = max(pockets[keep].peak,pockets[other].peak)
-                            pockets[keep].volume += pockets[other].volume
-                            pockets[other].merged = true
+                // Every region in `frame.regions` is strictly interior (border-connected air has label 1).
+                if !first {
+                    for (i,void) in frame.regions.enumerated() {
+                        // Each enclosed void below is noted once; touching border-open air (label 1) or an open void vents it.
+                        var below: [Int] = []
+                        var vented = false
+                        for pixel in void.pixels {
+                            let label = previous[pixel]
+                            if label == 1 { vented = true; break }
+                            if label >= 2 {
+                                let idx = Int(label) - 2
+                                if previousOpen[idx] { vented = true; break }
+                                if !touched[idx] { touched[idx] = true; below.append(idx) }
+                            }
                         }
-                    } else {
-                        index = pockets.count
-                        pockets.append(Pocket(start: z,end: z,peak: 0,point: SIMD3(p.x,p.y,z)))
+                        for idx in below { touched[idx] = false }
+                        if vented { continue }
+                        open[i] = false
+                        let area = Double(void.pixels.count)*grid.pitch*grid.pitch
+                        let inherited = below.compactMap { previousPocket[$0] }.sorted()
+                        let pixel = void.pixels[void.pixels.count/2], p = grid.point(pixel%grid.width,pixel/grid.width)
+                        let index: Int
+                        if let keep = inherited.first {
+                            index = keep
+                            for other in inherited.dropFirst() where other != keep {
+                                pockets[keep].start = min(pockets[keep].start,pockets[other].start)
+                                pockets[keep].peak = max(pockets[keep].peak,pockets[other].peak)
+                                pockets[keep].volume += pockets[other].volume
+                                pockets[other].merged = true
+                            }
+                        } else {
+                            index = pockets.count
+                            pockets.append(Pocket(start: z,end: z,peak: 0,point: SIMD3(p.x,p.y,z)))
+                        }
+                        pockets[index].end = z
+                        pockets[index].volume += area*Double(stride)*thickness
+                        if area > pockets[index].peak { pockets[index].peak = area; pockets[index].point = SIMD3(p.x,p.y,z) }
+                        owner[i] = index
                     }
-                    pockets[index].end = z
-                    pockets[index].volume += area*Double(stride)*thickness
-                    if area > pockets[index].peak { pockets[index].peak = area; pockets[index].point = SIMD3(p.x,p.y,z) }
-                    owner[i] = index
                 }
                 previous = frame.labels; previousOpen = open; previousPocket = owner; first = false
             }

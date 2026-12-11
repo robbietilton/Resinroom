@@ -214,25 +214,149 @@ struct SupportAnalysisGrid {
         return result
     }
     func components(_ mask:[UInt8],isCancelled:@Sendable () -> Bool) throws -> (labels:[Int32],regions:[Component]) {
-        var labels = [Int32](repeating:0,count:mask.count),regions:[Component] = []
-        for seed in mask.indices where mask[seed]>0 && labels[seed]==0 {
-            let label = Int32(regions.count+1)
-            var queue = [seed],head = 0,x0=width,y0=height,x1=0,y1=0
-            labels[seed] = label
-            while head<queue.count {
-                if head.isMultiple(of:4096), isCancelled() || Task.isCancelled { throw CancellationError() }
-                let p = queue[head]; head += 1
-                let x=p%width,y=p/width
-                x0=min(x0,x);x1=max(x1,x);y0=min(y0,y);y1=max(y1,y)
-                for yy in max(0,y-1)...min(height-1,y+1) {
-                    for xx in max(0,x-1)...min(width-1,x+1) {
-                        let q=yy*width+xx
-                        if mask[q]>0 && labels[q]==0 { labels[q]=label;queue.append(q) }
+        let w = width, h = height, count = mask.count
+        var labels = [Int32](repeating:0,count:count), regions:[Component] = []
+        try mask.withUnsafeBufferPointer { mBuf in
+            try labels.withUnsafeMutableBufferPointer { lBuf in
+                guard let m = mBuf.baseAddress, let l = lBuf.baseAddress else { return }
+                var seed = 0
+                for sy in 0..<h {
+                    for sx in 0..<w {
+                        if m[seed] > 0 && l[seed] == 0 {
+                            let label = Int32(regions.count + 1)
+                            var queue = [seed], ys = [sy], xs = [sx]
+                            queue.reserveCapacity(64); ys.reserveCapacity(64); xs.reserveCapacity(64)
+                            var head = 0, x0 = sx, y0 = sy, x1 = sx, y1 = sy
+                            l[seed] = label
+                            while head < queue.count {
+                                if head.isMultiple(of: 4096), isCancelled() || Task.isCancelled { throw CancellationError() }
+                                let x = xs[head], y = ys[head]
+                                head += 1
+                                if x < x0 { x0 = x } else if x > x1 { x1 = x }
+                                if y < y0 { y0 = y } else if y > y1 { y1 = y }
+                                let yLo = y > 0 ? y - 1 : 0, yHi = y + 1 < h ? y + 1 : h - 1
+                                let xLo = x > 0 ? x - 1 : 0, xHi = x + 1 < w ? x + 1 : w - 1
+                                var yy = yLo
+                                while yy <= yHi {
+                                    let row = yy * w
+                                    var xx = xLo
+                                    while xx <= xHi {
+                                        let q = row + xx
+                                        if m[q] > 0 && l[q] == 0 {
+                                            l[q] = label
+                                            queue.append(q); xs.append(xx); ys.append(yy)
+                                        }
+                                        xx += 1
+                                    }
+                                    yy += 1
+                                }
+                            }
+                            regions.append(Component(pixels: queue, minX: x0, minY: y0, maxX: x1, maxY: y1))
+                        }
+                        seed += 1
                     }
                 }
             }
-            regions.append(Component(pixels:queue,minX:x0,minY:y0,maxX:x1,maxY:y1))
         }
-        return (labels,regions)
+        return (labels, regions)
+    }
+
+    /// Labels voids (`solidMask[i] == 0`) for suction-cup detection: all 8-connected border-reachable outside air
+    /// gets `label = 1` via a fast horizontal scanline flood fill (no pixel array allocated), while only enclosed
+    /// interior voids are collected into `regions` with labels `2, 3, ...` (`regions[label - 2]`).
+    func voidComponents(_ solidMask: [UInt8], isCancelled: @Sendable () -> Bool) throws -> (labels: [Int32], regions: [Component]) {
+        let w = width, h = height, count = solidMask.count
+        var labels = [Int32](repeating: 0, count: count), regions: [Component] = []
+        guard w > 0, h > 0 else { return (labels, regions) }
+        try solidMask.withUnsafeBufferPointer { mBuf in
+            try labels.withUnsafeMutableBufferPointer { lBuf in
+                guard let m = mBuf.baseAddress, let l = lBuf.baseAddress else { return }
+                var spans: [(Int, Int, Int)] = []
+                spans.reserveCapacity(256)
+                func floodBorderSeed(_ sx: Int, _ sy: Int) {
+                    let row = sy * w
+                    guard m[row + sx] == 0 && l[row + sx] == 0 else { return }
+                    var rl = sx, rr = sx
+                    while rl > 0 && m[row + rl - 1] == 0 && l[row + rl - 1] == 0 { rl -= 1 }
+                    while rr + 1 < w && m[row + rr + 1] == 0 && l[row + rr + 1] == 0 { rr += 1 }
+                    var k = rl
+                    while k <= rr { l[row + k] = 1; k += 1 }
+                    let nL = rl > 0 ? rl - 1 : 0, nR = rr + 1 < w ? rr + 1 : w - 1
+                    if sy > 0 { spans.append((sy - 1, nL, nR)) }
+                    if sy + 1 < h { spans.append((sy + 1, nL, nR)) }
+                    while let (y, x0, x1) = spans.popLast() {
+                        let r = y * w
+                        var x = x0
+                        while x <= x1 {
+                            if m[r + x] == 0 && l[r + x] == 0 {
+                                var a = x, b = x
+                                while a > 0 && m[r + a - 1] == 0 && l[r + a - 1] == 0 { a -= 1 }
+                                while b + 1 < w && m[r + b + 1] == 0 && l[r + b + 1] == 0 { b += 1 }
+                                var j = a
+                                while j <= b { l[r + j] = 1; j += 1 }
+                                let pL = a > 0 ? a - 1 : 0, pR = b + 1 < w ? b + 1 : w - 1
+                                if y > 0 { spans.append((y - 1, pL, pR)) }
+                                if y + 1 < h { spans.append((y + 1, pL, pR)) }
+                                x = b + 1
+                            } else {
+                                x += 1
+                            }
+                        }
+                    }
+                }
+                for x in 0..<w {
+                    floodBorderSeed(x, 0)
+                    if h > 1 { floodBorderSeed(x, h - 1) }
+                }
+                if h > 2 {
+                    for y in 1..<(h - 1) {
+                        floodBorderSeed(0, y)
+                        if w > 1 { floodBorderSeed(w - 1, y) }
+                    }
+                }
+                if isCancelled() || Task.isCancelled { throw CancellationError() }
+                // Any remaining unlabeled void pixel is strictly interior (enclosed).
+                if h > 2 && w > 2 {
+                    for sy in 1..<(h - 1) {
+                        let row = sy * w
+                        for sx in 1..<(w - 1) {
+                            let seed = row + sx
+                            if m[seed] == 0 && l[seed] == 0 {
+                                let label = Int32(regions.count + 2)
+                                var queue = [seed], xs = [sx], ys = [sy]
+                                queue.reserveCapacity(64); xs.reserveCapacity(64); ys.reserveCapacity(64)
+                                var head = 0, x0 = sx, y0 = sy, x1 = sx, y1 = sy
+                                l[seed] = label
+                                while head < queue.count {
+                                    if head.isMultiple(of: 4096), isCancelled() || Task.isCancelled { throw CancellationError() }
+                                    let x = xs[head], y = ys[head]
+                                    head += 1
+                                    if x < x0 { x0 = x } else if x > x1 { x1 = x }
+                                    if y < y0 { y0 = y } else if y > y1 { y1 = y }
+                                    let yLo = y > 0 ? y - 1 : 0, yHi = y + 1 < h ? y + 1 : h - 1
+                                    let xLo = x > 0 ? x - 1 : 0, xHi = x + 1 < w ? x + 1 : w - 1
+                                    var yy = yLo
+                                    while yy <= yHi {
+                                        let rr = yy * w
+                                        var xx = xLo
+                                        while xx <= xHi {
+                                            let q = rr + xx
+                                            if m[q] == 0 && l[q] == 0 {
+                                                l[q] = label
+                                                queue.append(q); xs.append(xx); ys.append(yy)
+                                            }
+                                            xx += 1
+                                        }
+                                        yy += 1
+                                    }
+                                }
+                                regions.append(Component(pixels: queue, minX: x0, minY: y0, maxX: x1, maxY: y1))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return (labels, regions)
     }
 }
