@@ -846,6 +846,9 @@ final class ViewportView: MTKView {
         if ShortcutSettings.shared.matches(.xray,event), !event.isARepeat {
             workspace?.xrayEnabled.toggle(); needsDisplay = true; return true
         }
+        if ShortcutSettings.shared.matches(.gizmoAxes,event), !event.isARepeat, let workspace {
+            workspace.gizmoLocal.toggle(); return true
+        }
         let shortcuts = ShortcutSettings.shared
         guard shortcuts.matches(.cycleTool,event) || shortcuts.reverseCycle(event),
               !isSlicePreview, drag == nil, boxDrag == nil, !cameraDrag.isActive,

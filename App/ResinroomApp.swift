@@ -701,6 +701,8 @@ struct ResinroomApp: App {
                 Button("Frame Selected", action: workspace.frameSelection).configuredShortcut(.frame)
                 Button("Perspective / Orthographic") { workspace.cameraCommand = .init(action: .toggleProjection) }.configuredShortcut(.projection)
                 Toggle("X-Ray", isOn: Binding(get: { workspace.xrayEnabled }, set: { workspace.xrayEnabled = $0 })).configuredShortcut(.xray)
+                Toggle("Local Gizmo Axes", isOn: Binding(get: { workspace.gizmoLocal }, set: { workspace.gizmoLocal = $0 }))
+                    .configuredShortcut(.gizmoAxes)
                 Toggle("Show Build Volume", isOn: $showBuildVolume)
                 Toggle("Show Transform Values", isOn: $showTransformValues)
             }

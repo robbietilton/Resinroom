@@ -265,7 +265,7 @@ struct WorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
                     if showsTransformGuide {
-                        TransformKeyGuide(tool: workspace.tool, instant: workspace.instantTransformActive)
+                        TransformKeyGuide(tool: workspace.tool, instant: workspace.instantTransformActive, local: workspace.gizmoLocal)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -1644,6 +1644,8 @@ private struct PrintSettingsCard<Header: View, Content: View>: View {
 private struct TransformKeyGuide: View {
     let tool: TransformTool
     let instant: Bool
+    /// The gizmo's axes, shown under the tool with the key that flips them (as the toolbar's axes switch does).
+    let local: Bool
     @ObservedObject private var shortcuts = ShortcutSettings.shared
     var body: some View {
         VStack(alignment:.leading,spacing:5) {
@@ -1657,8 +1659,9 @@ private struct TransformKeyGuide: View {
                 hint(["0–9"],"Value")
                 hint(["↵"],"Confirm")
                 hint(["Esc"],"Cancel")
-            } else if let binding = shortcuts.binding(tool.shortcutAction) {
-                hint([binding.display],tool.rawValue)
+            } else {
+                if let binding = shortcuts.binding(tool.shortcutAction) { hint([binding.display],tool.rawValue) }
+                if let binding = shortcuts.binding(.gizmoAxes) { hint([binding.display],local ? "Local axes" : "Global axes") }
             }
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }

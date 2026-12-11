@@ -11,7 +11,7 @@ public struct ShortcutBinding: Codable, Equatable, Sendable {
     }
 }
 public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiable {
-    case move, rotate, scale, cycleTool, frame, cameraFront, cameraRight, cameraTop, projection, xray
+    case move, rotate, scale, cycleTool, gizmoAxes, frame, cameraFront, cameraRight, cameraTop, projection, xray
     case resetPosition, resetRotation, resetScale
     case duplicate, newFolder, deleteSelection, previousLayer, nextLayer, previousIssue, nextIssue, toggleIssueMarks
     case newProject, importModel, openProject, saveProject, saveAs, exportPrint, openPrint, undo, redo
@@ -19,7 +19,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
     public var title: String {
         switch self {
         case .move: "Move tool / instant move"; case .rotate: "Rotate tool / instant rotate"; case .scale: "Scale tool / instant scale"
-        case .cycleTool: "Cycle transform tools"; case .frame: "Focus selected objects"
+        case .cycleTool: "Cycle transform tools"; case .gizmoAxes: "Global / local gizmo axes"; case .frame: "Focus selected objects"
         case .cameraFront: "Front view"; case .cameraRight: "Right view"; case .cameraTop: "Top view"; case .projection: "Perspective / orthographic"
         case .xray: "Toggle X-Ray"
         case .resetPosition: "Reset position (center and drop)"; case .resetRotation: "Reset rotation"; case .resetScale: "Reset scale"
@@ -31,7 +31,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
     }
     public var group: String {
         switch self {
-        case .move,.rotate,.scale,.cycleTool,.frame,.cameraFront,.cameraRight,.cameraTop,.projection,.xray: "Viewport"
+        case .move,.rotate,.scale,.cycleTool,.gizmoAxes,.frame,.cameraFront,.cameraRight,.cameraTop,.projection,.xray: "Viewport"
         case .resetPosition,.resetRotation,.resetScale,.duplicate,.newFolder,.deleteSelection,.undo,.redo: "Editing"
         case .previousLayer,.nextLayer,.previousIssue,.nextIssue,.toggleIssueMarks: "Layers"
         default: "Files"
@@ -39,7 +39,7 @@ public enum ShortcutAction: String, Codable, CaseIterable, Sendable, Identifiabl
     }
     public var defaultBinding: ShortcutBinding {
         switch self {
-        case .move: .init("g"); case .rotate: .init("r"); case .scale: .init("s"); case .cycleTool: .init("tab")
+        case .move: .init("g"); case .rotate: .init("r"); case .scale: .init("s"); case .cycleTool: .init("tab"); case .gizmoAxes: .init(",") // As Blender's orientation key; neutral, since it flips both ways.
         case .frame: .init("."); case .cameraFront: .init("1"); case .cameraRight: .init("3"); case .cameraTop: .init("7"); case .projection: .init("5")
         case .xray: .init("z",4)
         // Option plus the tool's own key, as Blender's Alt+G/R/S clear location, rotation and scale.

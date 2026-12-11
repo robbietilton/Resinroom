@@ -109,5 +109,6 @@ final class GizmoConstraintTests: XCTestCase {
         XCTAssertEqual(prefs.binding(.resetPosition), ShortcutBinding("g",4))
         XCTAssertEqual(prefs.binding(.resetRotation), ShortcutBinding("r",4))
         XCTAssertEqual(prefs.binding(.resetScale), ShortcutBinding("s",4))
+        XCTAssertEqual(prefs.binding(.gizmoAxes), ShortcutBinding(","))
     }
 }
