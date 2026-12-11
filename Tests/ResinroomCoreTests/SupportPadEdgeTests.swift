@@ -49,8 +49,16 @@ final class SupportPadEdgeTests: XCTestCase {
         XCTAssertGreaterThan(piece.holes.count,25,"Open interior should get a dense hex honeycomb")
         XCTAssertEqual(piece.holeRadius,2.0,accuracy: 1e-6)
         XCTAssertLessThan(perf.volume,solid.volume*0.60,"Hex honeycomb should remove at least 40% of raft volume")
-        // Localized pillar feet keep solid resin directly under every pillar even over honeycomb cells.
+        // Localized pillar feet keep solid resin directly under every pillar and never float detached inside a hex hole.
         XCTAssertEqual(piece.feet.count,pillars.count)
+        let inradius = piece.holeRadius * sqrt(3) / 2
+        for hole in piece.holes {
+            for f in piece.feet {
+                let dx = abs(f.center.x - hole.x), dy = abs(f.center.y - hole.y)
+                let proj = max(dx, 0.5 * dx + sqrt(3) / 2 * dy)
+                XCTAssertLessThanOrEqual(inradius - proj, f.radius - 0.29, "Pillar foot must solidly connect to hex web instead of floating inside a hole")
+            }
+        }
         let discsAtMid = perf.discs(at: 0.25)
         for p in pillars {
             XCTAssertTrue(discsAtMid.contains { $0.foot && !$0.cuts && simd_distance(SIMD2($0.x,$0.y),p) < 1e-6 && $0.r >= 0.75 + 0.25 })

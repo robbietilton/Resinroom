@@ -339,18 +339,29 @@ enum SupportRaft {
                 // flexible webs) plus localized solid circular footings directly under each pillar so pillars never
                 // wipe out surrounding holes. Keeps a continuous beveled solid rim (`rimMargin`) around the outside.
                 let minX = from.x - radius, maxX = to.x + radius, minY = from.y - radius, maxY = to.y + radius
-                let r = 2.0, web = 0.45
+                let r = 2.0, web = 0.45, halfSqrt3 = sqrt(3) / 2, inradius = r * halfSqrt3
                 let hexPitch = r * sqrt(3) + web
-                let dy = hexPitch * sqrt(3) / 2
+                let dy = hexPitch * halfSqrt3
                 let hexOffsets: [SIMD2<Double>] = (0..<6).map { k in
                     let a = .pi / 6 + Double(k) * (.pi / 3)
                     return SIMD2(r * cos(a), r * sin(a))
+                }
+                let candidateFeet = pillars.map { (p, pr) in
+                    Foot(center: p, radius: min(pr + 0.35, max(pr + 0.25, rMin - 0.05)))
                 }
                 func acceptHex(_ candidate: SIMD2<Double>) -> Bool {
                     guard clearOfRim(candidate, margin: rimMargin), insideEdges(candidate, edges) else { return false }
                     for v in hexOffsets {
                         let corner = candidate + v
                         if !clearOfRim(corner, margin: rimMargin) || !insideEdges(corner, edges) { return false }
+                    }
+                    // Keep any hex cell solid if a pillar foot would sit detached inside it (or weld by < 0.30 mm to the web)
+                    // so no floating circular island can remain stuck to the build plate when peeling the base.
+                    for f in candidateFeet {
+                        let dx = abs(f.center.x - candidate.x), fdy = abs(f.center.y - candidate.y)
+                        guard dx < inradius, fdy < r else { continue }
+                        let proj = max(dx, 0.5 * dx + halfSqrt3 * fdy)
+                        if inradius - proj > f.radius - 0.30 { return false }
                     }
                     return true
                 }
@@ -368,10 +379,7 @@ enum SupportRaft {
                 }
                 if !holes.isEmpty {
                     holeRadius = r
-                    feet = pillars.map { (p, pr) in
-                        let footR = min(pr + 0.35, max(pr + 0.25, rMin - 0.05))
-                        return Foot(center: p, radius: footR)
-                    }
+                    feet = candidateFeet
                     cutEdges = honeycombCutEdges(holes: holes, holeRadius: r, feet: feet)
                     cutArea = max(0, -cutEdges.reduce(0.0) { $0 + $1.a.x * $1.b.y - $1.b.x * $1.a.y } / 2)
                 }
