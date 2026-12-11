@@ -103,3 +103,147 @@ public enum SelectionTransform {
         })
     }
 }
+
+/// Evaluates simple arithmetic typed into numeric transform/inspector fields (e.g. `180-10`, `(90+15)/2`, `1,000-50`).
+/// Supports `+`, `-`, `*`, `/`, unary `+`/`-`, parentheses, Unicode `−`/`×`/`÷`, thousands/decimal commas, and
+/// harmless `°`/`%` suffixes. Returns `nil` for empty, malformed, or non-finite results.
+public enum NumericExpression {
+    public static func evaluate(_ input: String) -> Double? {
+        let chars = Array(input)
+        var parser = Parser(chars: chars)
+        guard let value = parser.parseExpression(depth: 0), parser.isAtEnd, value.isFinite else { return nil }
+        // Avoid displaying "-0" from expressions like "-0" or "0*-5".
+        return value == 0 ? 0 : value
+    }
+
+    private struct Parser {
+        let chars: [Character]
+        var index = 0
+        static let maxDepth = 64
+
+        var isAtEnd: Bool {
+            var i = index
+            while i < chars.count, chars[i].isWhitespace || chars[i] == "°" || chars[i] == "%" { i += 1 }
+            return i >= chars.count
+        }
+
+        mutating func skipIgnorable() {
+            while index < chars.count, chars[index].isWhitespace { index += 1 }
+        }
+
+        mutating func skipTrailingUnit() {
+            while index < chars.count, chars[index] == "°" || chars[index] == "%" { index += 1 }
+        }
+
+        mutating func peek() -> Character? {
+            skipIgnorable()
+            return index < chars.count ? chars[index] : nil
+        }
+
+        mutating func parseExpression(depth: Int) -> Double? {
+            guard depth <= Self.maxDepth, var lhs = parseTerm(depth: depth + 1) else { return nil }
+            while let op = peek() {
+                if op == "+" {
+                    index += 1
+                    guard let rhs = parseTerm(depth: depth + 1) else { return nil }
+                    lhs += rhs
+                } else if op == "-" || op == "−" {
+                    index += 1
+                    guard let rhs = parseTerm(depth: depth + 1) else { return nil }
+                    lhs -= rhs
+                } else {
+                    break
+                }
+            }
+            return lhs
+        }
+
+        mutating func parseTerm(depth: Int) -> Double? {
+            guard depth <= Self.maxDepth, var lhs = parseUnary(depth: depth + 1) else { return nil }
+            while let op = peek() {
+                if op == "*" || op == "×" {
+                    index += 1
+                    guard let rhs = parseUnary(depth: depth + 1) else { return nil }
+                    lhs *= rhs
+                } else if op == "/" || op == "÷" {
+                    index += 1
+                    guard let rhs = parseUnary(depth: depth + 1), rhs != 0 else { return nil }
+                    lhs /= rhs
+                } else {
+                    break
+                }
+            }
+            return lhs
+        }
+
+        mutating func parseUnary(depth: Int) -> Double? {
+            guard depth <= Self.maxDepth, let ch = peek() else { return nil }
+            if ch == "+" {
+                index += 1
+                return parseUnary(depth: depth + 1)
+            }
+            if ch == "-" || ch == "−" {
+                index += 1
+                guard let value = parseUnary(depth: depth + 1) else { return nil }
+                return -value
+            }
+            return parsePrimary(depth: depth + 1)
+        }
+
+        mutating func parsePrimary(depth: Int) -> Double? {
+            guard depth <= Self.maxDepth, let ch = peek() else { return nil }
+            if ch == "(" {
+                index += 1
+                guard let value = parseExpression(depth: depth + 1), peek() == ")" else { return nil }
+                index += 1
+                skipTrailingUnit()
+                return value
+            }
+            return parseNumber()
+        }
+
+        mutating func parseNumber() -> Double? {
+            skipIgnorable()
+            let start = index
+            var digits = ""
+            var sawDigit = false
+            var sawDecimal = false
+
+            while index < chars.count {
+                let c = chars[index]
+                if c.isASCII && c.isNumber {
+                    digits.append(c)
+                    sawDigit = true
+                    index += 1
+                } else if c == "." {
+                    guard !sawDecimal else { return nil }
+                    sawDecimal = true
+                    digits.append(".")
+                    index += 1
+                } else if c == "," {
+                    // Treat `,` followed by exactly 3 digits (and not another digit) as a thousands separator
+                    // (e.g. `1,000-50`); otherwise treat it as a locale decimal point (e.g. `1,5+2,5`).
+                    let isThousands = sawDigit && !sawDecimal
+                        && index + 3 < chars.count
+                        && chars[index + 1].isASCII && chars[index + 1].isNumber
+                        && chars[index + 2].isASCII && chars[index + 2].isNumber
+                        && chars[index + 3].isASCII && chars[index + 3].isNumber
+                        && (index + 4 >= chars.count || !(chars[index + 4].isASCII && chars[index + 4].isNumber))
+                    if isThousands {
+                        index += 1
+                    } else {
+                        guard !sawDecimal else { return nil }
+                        sawDecimal = true
+                        digits.append(".")
+                        index += 1
+                    }
+                } else {
+                    break
+                }
+            }
+            guard sawDigit, index > start, let value = Double(digits), value.isFinite else { return nil }
+            skipTrailingUnit()
+            return value
+        }
+    }
+}

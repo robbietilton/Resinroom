@@ -158,4 +158,27 @@ final class TransformResetTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(unified[aScaled.id]).worldAxisScale.x, 1.2, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(unified[bScaled.id]).worldAxisScale.x, 1.2, accuracy: 0.001)
     }
+
+    func testNumericExpressionEvaluatesArithmeticAndRejectsMalformedInput() throws {
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("180-10")), 170, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("180 - 10")), 170, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("180 + 15.5")), 195.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("-20 + 5")), -15, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("10--5")), 15, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("10 + 2 * 5")), 20, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("(180 - 10) / 2")), 85, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("1,000 - 50")), 950, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("1,5 + 2,5")), 4.0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("180° − 10°")), 170, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("50% × 2")), 100, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate("90 ÷ 2")), 45, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(NumericExpression.evaluate(".5 * 4")), 2, accuracy: 1e-9)
+        // Invalid / unsafe inputs must return nil cleanly.
+        XCTAssertNil(NumericExpression.evaluate(""))
+        XCTAssertNil(NumericExpression.evaluate("180-"))
+        XCTAssertNil(NumericExpression.evaluate("10/0"))
+        XCTAssertNil(NumericExpression.evaluate("(180-10"))
+        XCTAssertNil(NumericExpression.evaluate("180abc"))
+        XCTAssertNil(NumericExpression.evaluate("1.2.3"))
+    }
 }

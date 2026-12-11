@@ -2568,6 +2568,9 @@ private struct CommitTransformField: NSViewRepresentable {
         }
         field.scrubbing = { [weak coordinator = context.coordinator] phase, distance, fine in coordinator?.scrubbed(phase, distance, fine) }
         field.isBezeled = false; field.drawsBackground = false
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
         field.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .regular)
         field.textColor = AppTheme.fieldTextColor; field.focusRingType = .none
         field.delegate = context.coordinator; context.coordinator.field = field
@@ -2715,10 +2718,18 @@ private struct CommitTransformField: NSViewRepresentable {
             guard dirty else { return }
             dirty = false
             let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let number = try? Float(text, format: .number), number.isFinite else {
+            guard let evaluated = NumericExpression.evaluate(text), evaluated.isFinite else {
                 field.stringValue = parent.value.map(shown) ?? ""
                 return
             }
+            let raw = Float(evaluated)
+            guard raw.isFinite else {
+                field.stringValue = parent.value.map(shown) ?? ""
+                return
+            }
+            let smallest = parent.scrub?.smallest ?? -.infinity
+            let number = max(smallest, raw)
+            field.stringValue = shown(number)
             guard parent.value == nil || number != parent.value else { return }
             // Set the local value first so Enter followed by focus loss commits only once.
             parent.value = number
@@ -2740,8 +2751,8 @@ private struct CommitTransformField: NSViewRepresentable {
         private func stepValue(by step: Float, field: NSTextField, textView: NSTextView) {
             let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
             let base: Float
-            if let parsed = try? Float(text, format: .number), parsed.isFinite {
-                base = parsed
+            if let evaluated = NumericExpression.evaluate(text), evaluated.isFinite, Float(evaluated).isFinite {
+                base = Float(evaluated)
             } else {
                 base = parent.value ?? parent.scrub?.mixedStart ?? 0
             }
@@ -3350,8 +3361,8 @@ struct DragNumberField: View {
 
     /// Writes what was typed, if it's a number. Empty or unchanged text in a field that wasn't Mixed leaves it alone.
     private func commitTyped() {
-        let text = typed.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let typedNumber = Double(text), typedNumber.isFinite else { return }
+        let text = typed.trimmingCharacters(in: .whitespaces)
+        guard let typedNumber = NumericExpression.evaluate(text), typedNumber.isFinite else { return }
         // Outside what the setting allows, it goes to the nearest end of its range.
         let number = min(range.upperBound, max(range.lowerBound, typedNumber))
         if !mixed && number == value { return }
