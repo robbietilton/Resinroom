@@ -2361,7 +2361,8 @@ private struct GizmoAxesGlyph: View {
     static func tilt(_ local: Bool, _ r: CGRect) -> CGAffineTransform {
         let u = r.width/24, cx = r.minX+11*u, cy = r.minY+13*u
         let turn = local ? CGAffineTransform(translationX: cx, y: cy).rotated(by: -35 * .pi/180).translatedBy(x: -cx, y: -cy) : .identity
-        let (dx, dy): (CGFloat, CGFloat) = local ? (-0.5, -3.65) : (-1, -0.75)
+        // 1½ units right of the outline's middle too, both ways: centred exactly, it looked left of centre.
+        let (dx, dy): (CGFloat, CGFloat) = local ? (1.0, -3.65) : (0.5, -0.75)
         return turn.concatenating(CGAffineTransform(translationX: dx*u, y: dy*u))
     }
 }
