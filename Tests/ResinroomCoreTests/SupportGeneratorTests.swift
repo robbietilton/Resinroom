@@ -147,7 +147,7 @@ final class SupportGeneratorTests: XCTestCase {
     func testLatticeStandsTipsOnABracedGrid() throws {
         // A plate 25 mm up: with Lattice, tips branch to pillars on the grid via full-width rods and short normal-aligned
         // tips, grid pillars are braced all the way up toward braceGap, and tall anchors tie directly into the grid.
-        var lattice = s; lattice.structure = .lattice
+        var lattice = s; lattice.structure = .lattice; lattice.latticeSize = 5
         let part = try box([30, 20, 3], at: [0, 0, 25])
         let classic = try SLASupports.plan([part], settings: s, thickness: 0.1)
         let plan = try SLASupports.plan([part], settings: lattice, thickness: 0.1)
@@ -183,7 +183,7 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0)
     }
     func testLatticeTiltedPartStaysClearAndTiesLowStarts() throws {
-        var lattice = s; lattice.structure = .lattice
+        var lattice = s; lattice.structure = .lattice; lattice.latticeSize = 5
         var tilted = try box([30, 20, 12])
         tilted.transform.rotation = [30, 15, 0]
         tilted.dropToPlate(); tilted.centerOnPlate()
@@ -304,7 +304,7 @@ final class SupportGeneratorTests: XCTestCase {
         XCTAssertFalse(toward(9, 0.5), "One neighbour per side: the nearer one on that side")
     }
     func testLatticeBracingSurvivesTranslationAcrossHalfCellTies() {
-        var lattice = s; lattice.structure = .lattice
+        var lattice = s; lattice.structure = .lattice; lattice.latticeSize = 5
         let world = SupportGeometry([]), lift = s.padThickness+s.elevation
         func braces(offset: Double) -> [SLASupports.Brace] {
             let trunks = [0.0, lattice.latticeSize].map {
@@ -325,7 +325,7 @@ final class SupportGeneratorTests: XCTestCase {
     }
 
     func testRejectedLatticeGroupsKeepTheirShaftsAsObstacles() throws {
-        var lattice = s; lattice.structure = .lattice
+        var lattice = s; lattice.structure = .lattice; lattice.latticeSize = 5
         // Model bounds anchor grid nodes at 0, 5, 10. Empty collision world isolates
         // support-to-support routing: the protected anchor blocks the first node.
         let object = try box([20,10,1],at: [10,5,30])
@@ -481,10 +481,10 @@ final class BracingTests: XCTestCase {
         ]
         let rowBraces = SLASupports.braces(for: row, settings: s, lift: 5.5, world: SupportGeometry([]))
         XCTAssertTrue(rowBraces.contains { abs($0.high.y - $0.low.y) > 3 }, "Middle edge pillar should tie inward in Y")
-        // Slender 11 mm tall pillars (previously unbraced under braceMinHeight = 12) now receive stabilizing braces.
+        // Slender 13 mm tall pillars (with 3 mm flexible base zone + top tip gap) still receive stabilizing braces.
         let mediumHeight = [
-            SLASupports.Pillar(x: 0, y: 0, top: 12, bottom: 1, onPart: false),
-            SLASupports.Pillar(x: 3, y: 0, top: 12, bottom: 1, onPart: false),
+            SLASupports.Pillar(x: 0, y: 0, top: 14, bottom: 1, onPart: false),
+            SLASupports.Pillar(x: 3, y: 0, top: 14, bottom: 1, onPart: false),
         ]
         XCTAssertFalse(SLASupports.braces(for: mediumHeight, settings: s, lift: 5.5, world: SupportGeometry([])).isEmpty)
     }

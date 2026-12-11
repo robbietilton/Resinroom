@@ -46,32 +46,33 @@ final class SupportPadEdgeTests: XCTestCase {
         let perf = try SupportRaft.layout(centers: pillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,perforated: true,footprints: [footprint])
         let piece = try XCTUnwrap(perf.pieces.first)
         XCTAssertEqual(perf.pieces.count,1)
-        XCTAssertGreaterThan(piece.holes.count,12,"Open interior should get a hex-staggered circle grid")
-        XCTAssertEqual(piece.holeRadius,1.95,accuracy: 1e-6)
-        XCTAssertLessThan(perf.volume,solid.volume*0.75,"Perforations should cut substantial raft area/volume")
-        // Every hole stays clear of every pillar foot + solid collar.
-        for hole in piece.holes {
-            for p in pillars {
-                XCTAssertGreaterThanOrEqual(simd_distance(hole,p),piece.holeRadius+0.75+0.349)
-            }
+        XCTAssertGreaterThan(piece.holes.count,25,"Open interior should get a dense hex honeycomb")
+        XCTAssertEqual(piece.holeRadius,2.0,accuracy: 1e-6)
+        XCTAssertLessThan(perf.volume,solid.volume*0.60,"Hex honeycomb should remove at least 40% of raft volume")
+        // Localized pillar feet keep solid resin directly under every pillar even over honeycomb cells.
+        XCTAssertEqual(piece.feet.count,pillars.count)
+        let discsAtMid = perf.discs(at: 0.25)
+        for p in pillars {
+            XCTAssertTrue(discsAtMid.contains { $0.foot && !$0.cuts && simd_distance(SIMD2($0.x,$0.y),p) < 1e-6 && $0.r >= 0.75 + 0.25 })
         }
         // Preview 3D mesh and analytic slicer agree on perforated layers (both pixel and PWSZ outline).
         let mesh = try XCTUnwrap(perf.mesh(bottom: 0))
         let slicer = try MeshSlicer(objects: [SceneObject(name: "PerfPad",mesh: mesh)])
         let raster = PlateRaster(width: 512,height: 512,pitchX: 0.1,pitchY: 0.1)
         let preview = slicer.layer(2,thickness: 0.1,raster: raster)
-        let sliced = MeshSlicer.rasterize([],discs: perf.discs(at: 0.25),raster: raster,subrows: 1)
+        let sliced = MeshSlicer.rasterize([],discs: discsAtMid,raster: raster,subrows: 1)
         XCTAssertLessThan(abs(Double(preview.litPixels)-Double(sliced.litPixels))/Double(sliced.litPixels),0.025)
-        let pwsz = MeshSlicer.outline([],discs: perf.discs(at: 0.25),raster: raster)
+        let pwsz = MeshSlicer.outline([],discs: discsAtMid,raster: raster)
         let decoded = try PWSZ.rasterize(PWSZ.encode(pwsz.edges,loops: pwsz.loops),on: raster)
         XCTAssertLessThan(abs(Double(decoded.litPixels)-Double(sliced.litPixels))/Double(sliced.litPixels),0.02)
 
-        // Lattice grid aligns circular holes cleanly to the center of each lattice cell.
-        let latticePillars = (0...4).flatMap { ix in (0...3).map { iy in SIMD2(Double(ix)*5, Double(iy)*5) } }
+        // Dense lattice pillars still preserve high-openness honeycomb around localized pillar feet.
+        let latticePillars = (0...4).flatMap { ix in (0...3).map { iy in SIMD2(Double(ix)*7, Double(iy)*7) } }
         let latticePad = try SupportRaft.layout(centers: latticePillars,radius: 2.75,height: 0.5,pillarRadius: 0.75,beveled: true,
-                                                perforated: true,latticeOrigin: .zero,latticePitch: 5.0)
-        XCTAssertGreaterThanOrEqual(latticePad.pieces[0].holes.count, 10, "Lattice cells get centered circular perforations")
-        XCTAssertEqual(latticePad.pieces[0].holeRadius, 1.95, accuracy: 1e-6)
+                                                perforated: true,latticeOrigin: .zero,latticePitch: 7.0)
+        XCTAssertGreaterThanOrEqual(latticePad.pieces[0].holes.count, 20, "Lattice base should stay richly perforated")
+        XCTAssertEqual(latticePad.pieces[0].holeRadius, 2.0, accuracy: 1e-6)
+        XCTAssertGreaterThan(latticePad.pieces[0].cutArea / latticePad.pieces[0].bottomArea, 0.35)
     }
     func testCompoundTiltedLeadingEdgeGetsTighterSupportThanTrailingEdge() throws {
         // A 22 x 16 x 2 mm tile tilted 35° X and 15° Y (projected area ~278 mm²): BOTH leading edges
@@ -170,5 +171,41 @@ final class SupportPadEdgeTests: XCTestCase {
         let low = try slice.layer(0), high = try slice.layer(topPadLayer)
         XCTAssertLessThan(low.pixels.filter { $0 > 0 }.count,high.pixels.filter { $0 > 0 }.count)
         XCTAssertFalse(tapered.discs(at: -0.01).contains { $0.r > 0 })
+    }
+    func testWallClearanceRejectsNarrowSlotsAndGroundBracesStartAboveFlexibleZone() throws {
+        // Two parallel vertical walls forming a 1.6 mm narrow slot (x in -0.8...0.8) beneath a ceiling at z = 10.
+        let unit = Mesh.calibrationBlock()
+        func box(_ size: SIMD3<Float>, at center: SIMD3<Float>) throws -> SceneObject {
+            let mesh = try Mesh(positions: unit.positions.map { p in
+                SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + SIMD3(center.x, center.y, center.z - size.z / 2)
+            }, indices: unit.indices)
+            return SceneObject(name: "wall", mesh: mesh)
+        }
+        let leftWall = try box([4, 20, 10], at: [-2.8, 0, 5])
+        let rightWall = try box([4, 20, 10], at: [2.8, 0, 5])
+        let ceiling = try box([10, 20, 2], at: [0, 0, 11])
+        let world = SupportGeometry([leftWall, rightWall, ceiling])
+        let light = SLASupports.Settings(preset: .light)
+        let lift = light.padThickness + light.elevation
+        // Straight pillar centered inside the 1.6 mm slot (0.6 mm shaft + 0.5 mm clearance > 0.8 mm half-slot) must be rejected.
+        var inSlot = SLASupports.Pillar(x: 0, y: 0, top: 10 + lift, bottom: light.padThickness, onPart: false)
+        inSlot.shaftRadius = light.pillarRadius; inSlot.tipRadius = light.tipRadius
+        XCTAssertFalse(world.isClear(inSlot, settings: light, lift: lift, lowerContact: light.padThickness - lift, upperContact: 10))
+        // Straight pillar 0.25 mm away from the outer wall (x = 4.8 + 0.6 + 0.25 = 5.65) must also be rejected,
+        // while one with >= 0.6 mm gap (x = 4.8 + 0.6 + 0.65 = 6.05) passes.
+        var hugging = SLASupports.Pillar(x: 5.65, y: 0, top: 10 + lift, bottom: light.padThickness, onPart: false)
+        hugging.shaftRadius = light.pillarRadius; hugging.tipRadius = light.tipRadius
+        XCTAssertFalse(world.isClear(hugging, settings: light, lift: lift, lowerContact: light.padThickness - lift, upperContact: 10))
+        var clear = SLASupports.Pillar(x: 6.05, y: 0, top: 10 + lift, bottom: light.padThickness, onPart: false)
+        clear.shaftRadius = light.pillarRadius; clear.tipRadius = light.tipRadius
+        XCTAssertTrue(world.isClear(clear, settings: light, lift: lift, lowerContact: light.padThickness - lift, upperContact: 10))
+        // Ground braces must start at least 3.0 mm above the pad so the raft can flex when scraped.
+        let tall = [
+            SLASupports.Pillar(x: 0, y: 0, top: 25, bottom: light.padThickness, onPart: false),
+            SLASupports.Pillar(x: 6, y: 0, top: 25, bottom: light.padThickness, onPart: false),
+        ]
+        let braces = SLASupports.braces(between: tall[0], tall[1], settings: light, lift: lift, world: SupportGeometry([]), minimumHeight: 4)
+        XCTAssertFalse(braces.isEmpty)
+        XCTAssertTrue(braces.allSatisfy { $0.low.z >= light.padThickness + 3.0 })
     }
 }

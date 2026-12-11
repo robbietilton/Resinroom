@@ -114,13 +114,39 @@ public struct MeshSlicer: Sendable {
         return out
     }
 
-    /// A filled circle drawn with the part (support pillars, tips and pad), in plate mm.
-    /// When `cuts` is true, it punches a circular hole through the support layer (e.g. perforated base) without cutting the part.
+    /// A filled circle or hexagon drawn with the part (support pillars, tips and pad), in plate mm.
+    /// When `cuts` is true, it punches a hole through the support layer (e.g. perforated base) without cutting the part.
+    /// When `foot` is true, it is unioned back on top of `cuts` (localized solid pillar footing on a honeycomb base).
     public struct Disc: Sendable, Equatable {
         public var x, y, r: Double
         public var cuts: Bool
-        public init(x: Double, y: Double, r: Double, cuts: Bool = false) {
-            self.x = x; self.y = y; self.r = r; self.cuts = cuts
+        public var hex: Bool
+        public var foot: Bool
+        public var rotation: Double
+        public init(x: Double, y: Double, r: Double, cuts: Bool = false, hex: Bool = false, foot: Bool = false, rotation: Double = 0) {
+            self.x = x; self.y = y; self.r = r; self.cuts = cuts; self.hex = hex; self.foot = foot; self.rotation = rotation
+        }
+        /// Horizontal span `(x0, x1)` of this disc (or regular 6-sided hex) at scanline `y`, or nil if `y` misses it.
+        func span(at y: Double) -> (Double, Double)? {
+            guard r > 0, abs(y - self.y) < r else { return nil }
+            if !hex {
+                let dy = y - self.y, half = (r * r - dy * dy).squareRoot()
+                return half > 0 ? (x - half, x + half) : nil
+            }
+            var lo = Double.infinity, hi = -Double.infinity
+            let start = rotation + .pi / 6
+            var px = x + r * cos(start), py = self.y + r * sin(start)
+            for k in 1...6 {
+                let angle = start + Double(k) * (.pi / 3)
+                let qx = x + r * cos(angle), qy = self.y + r * sin(angle)
+                if (py <= y) != (qy <= y) {
+                    let hit = px + (qx - px) * (y - py) / (qy - py)
+                    if hit < lo { lo = hit }
+                    if hit > hi { hi = hit }
+                }
+                px = qx; py = qy
+            }
+            return hi > lo ? (lo, hi) : nil
         }
     }
 
@@ -137,7 +163,7 @@ public struct MeshSlicer: Sendable {
         if form == .outlines {
             // Half a turn: same handedness, so outlines keep their direction.
             segments = segments.map { Segment(p: -$0.p, q: -$0.q, cuts: $0.cuts) }
-            discs = discs.map { Disc(x: -$0.x, y: -$0.y, r: $0.r, cuts: $0.cuts) }
+            discs = discs.map { Disc(x: -$0.x, y: -$0.y, r: $0.r, cuts: $0.cuts, hex: $0.hex, foot: $0.foot, rotation: $0.rotation + .pi) }
         }
         let pixels = Self.rasterize(segments, discs: discs, raster: raster, subrows: antialias ? Self.subrows : 1)
         guard form == .outlines else { return pixels }
@@ -159,9 +185,10 @@ public struct MeshSlicer: Sendable {
     /// its weight, which an outline can't carry, so a layer with one is outlined from the fill itself instead: a
     /// rectangle per run of filled spans, a pixel row tall, exact to the row.
     static func outline(_ segments: [Segment], discs: [Disc], raster: PlateRaster) -> (edges: [PWSZ.Edge], loops: Int) {
-        let round = discs.filter { $0.r > 0 && !$0.cuts }
+        let round = discs.filter { $0.r > 0 && !$0.cuts && !$0.foot }
         let holeDiscs = discs.filter { $0.r > 0 && $0.cuts }
-        if !segments.contains(where: \.cuts) && holeDiscs.isEmpty {
+        let footDiscs = discs.filter { $0.r > 0 && $0.foot && !$0.cuts }
+        if !segments.contains(where: \.cuts) && holeDiscs.isEmpty && footDiscs.isEmpty {
             return (segments.map { PWSZ.Edge($0.p, $0.q) } + round.flatMap(PWSZ.circle), loops(segments) + round.count)
         }
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: raster.height)
@@ -182,15 +209,20 @@ public struct MeshSlicer: Sendable {
             let y0 = raster.y(row: row), y1 = y0 + raster.pitchY, mid = y0 + raster.pitchY / 2
             let modelSpans = spans(crossings[row])
             var discSpans: [(Double, Double)] = []
-            for d in round where abs(mid - d.y) < d.r {
-                let half = (d.r * d.r - (mid - d.y) * (mid - d.y)).squareRoot(); discSpans.append((d.x - half, d.x + half))
+            for d in round {
+                if let span = d.span(at: mid) { discSpans.append(span) }
             }
             if !holeDiscs.isEmpty && !discSpans.isEmpty {
                 var cutSpans: [(Double, Double)] = []
-                for d in holeDiscs where abs(mid - d.y) < d.r {
-                    let half = (d.r * d.r - (mid - d.y) * (mid - d.y)).squareRoot(); cutSpans.append((d.x - half, d.x + half))
+                for d in holeDiscs {
+                    if let span = d.span(at: mid) { cutSpans.append(span) }
                 }
                 if !cutSpans.isEmpty { discSpans = subtract(union(discSpans), removing: union(cutSpans)) }
+            }
+            if !footDiscs.isEmpty {
+                for d in footDiscs {
+                    if let span = d.span(at: mid) { discSpans.append(span) }
+                }
             }
             let filled = union(modelSpans + discSpans)
             var next: [Double: (x1: Double, y0: Double)] = [:]
@@ -263,26 +295,32 @@ public struct MeshSlicer: Sendable {
                 crossings[line].append((s.p.x + (s.q.x - s.p.x) * (y - s.p.y) / (s.q.y - s.p.y), winding))
             }
         }
-        let hasSolidDiscs = discs.contains { $0.r > 0 && !$0.cuts }
+        let hasSolidDiscs = discs.contains { $0.r > 0 && !$0.cuts && !$0.foot }
         let hasCutDiscs = discs.contains { $0.r > 0 && $0.cuts }
+        let hasFootDiscs = discs.contains { $0.r > 0 && $0.foot && !$0.cuts }
         var extra = [[(Double, Double)]](repeating: [], count: hasSolidDiscs ? lines : 0)
         var discCuts = [[(Double, Double)]](repeating: [], count: hasCutDiscs ? lines : 0)
+        var feet = [[(Double, Double)]](repeating: [], count: hasFootDiscs ? lines : 0)
         for d in discs where d.r > 0 {
             for line in sub.rows(d.y - d.r, d.y + d.r) {
-                let dy = sub.y(row: line) + pitch / 2 - d.y, half = (d.r * d.r - dy * dy).squareRoot()
-                if half > 0 {
-                    if d.cuts { discCuts[line].append((d.x - half, d.x + half)) }
-                    else { extra[line].append((d.x - half, d.x + half)) }
+                if let span = d.span(at: sub.y(row: line) + pitch / 2) {
+                    if d.cuts { discCuts[line].append(span) }
+                    else if d.foot { feet[line].append(span) }
+                    else { extra[line].append(span) }
                 }
             }
         }
         func filled(_ line: Int) -> [(Double, Double)] {
             let model = spans(crossings[line])
-            guard hasSolidDiscs, !extra[line].isEmpty else { return model }
-            var supportSpans = union(extra[line])
-            if hasCutDiscs, !discCuts[line].isEmpty {
+            guard hasSolidDiscs || hasFootDiscs else { return model }
+            var supportSpans = hasSolidDiscs && !extra[line].isEmpty ? union(extra[line]) : []
+            if hasCutDiscs, !discCuts[line].isEmpty, !supportSpans.isEmpty {
                 supportSpans = subtract(supportSpans, removing: union(discCuts[line]))
             }
+            if hasFootDiscs, !feet[line].isEmpty {
+                supportSpans = supportSpans.isEmpty ? union(feet[line]) : union(supportSpans + feet[line])
+            }
+            if supportSpans.isEmpty { return model }
             return model.isEmpty ? supportSpans : union(model + supportSpans)
         }
         var runs: [(level: UInt8, count: Int)] = []

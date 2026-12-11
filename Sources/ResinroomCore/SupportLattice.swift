@@ -49,7 +49,7 @@ enum SupportLattice {
                     let l = simd_distance(stub.low, stub.high)
                     var checked = stub
                     if l > 1e-6 { checked.high -= (stub.high - stub.low) / l * min(0.6, l / 2) }
-                    if world.isClear(checked, radius: stem + 0.3, lift: lift) { rods.append(stub) }
+                    if world.isClear(checked, radius: stem + 0.45, lift: lift) { rods.append(stub) }
                     else { clear = false }
                 }
                 if clear && (run >= 0.05 || f.z - joinZ > 1e-6) {
@@ -57,7 +57,7 @@ enum SupportLattice {
                     let l = simd_distance(rod.low, rod.high)
                     var checked = rod
                     if p.head == nil, l > 1e-6 { checked.high -= (rod.high - rod.low) / l * min(0.6, l / 2) }
-                    if world.isClear(checked, radius: stem + 0.3, lift: lift) { rods.append(rod) }
+                    if world.isClear(checked, radius: stem + 0.45, lift: lift) { rods.append(rod) }
                     else { clear = false }
                 }
                 if clear {
@@ -90,11 +90,16 @@ enum SupportLattice {
             return [primary] + others
         }
 
-        // Each tip that can branches to its nearest clear grid pillar, the row along an edge too. Starts carry the most,
-        // so they keep their own vertical load path (and get braced directly into the adjacent grid trunks below), as do
-        // placed supports, supports standing on the part, and ones too low to branch.
+        // Each tip that can branches to its nearest clear grid pillar, the row along an edge too. Primary lowest
+        // starts keep their own straight load path; high secondary starts (>= 4 mm above the lowest contact and
+        // >= 10 mm above the pad) branch onto the braced lattice grid just like Branched does, preventing walls of
+        // unbundled vertical needles along tall upper rims.
+        let firstContact = pillars.map { $0.contactPoint.z }.min() ?? 0
+        func isSecondaryAnchor(_ p: SLASupports.Pillar) -> Bool {
+            p.role == .anchor && p.contactPoint.z >= firstContact + 4.0 && p.contactPoint.z - s.padThickness >= 10.0
+        }
         var members: [SIMD2<Int>: [RoutedMember]] = [:]
-        for (i, p) in pillars.enumerated() where !p.onPart && p.role != .anchor && !p.joined && !p.isTrunk {
+        for (i, p) in pillars.enumerated() where !p.onPart && !p.joined && !p.isTrunk && (p.role != .anchor || isSecondaryAnchor(p)) {
             let contact = p.contactPoint
             guard contact.z - s.padThickness >= minimumHeight,
                   !pinned.contains(where: { simd_distance($0, contact - down) < 0.01 }) else { continue }
@@ -160,6 +165,41 @@ enum SupportLattice {
                 result[member.index] = member.tip
                 result[member.index].ownPillar = false
                 branches += member.rods
+            }
+        }
+        // Any tall non-pinned tip whose local grid node couldn't host a trunk (e.g. blocked by a wall or rejected
+        // by a nearby fixed start) leans onto the nearest already-accepted lattice trunk rather than dropping a
+        // redundant full-height standalone shaft beside the grid.
+        if !trunks.isEmpty {
+            let leftovers = result.indices.filter { i in
+                let p = result[i]
+                return !p.onPart && !p.joined && !p.isTrunk
+                    && (p.role != .anchor || isSecondaryAnchor(p))
+                    && p.contactPoint.z - s.padThickness >= 6.0
+                    && !pinned.contains(where: { simd_distance($0, p.contactPoint - down) < 0.01 })
+            }
+            for i in leftovers {
+                let p = result[i]
+                let f = SupportBranches.foot(p, settings: s)
+                let obstacles = result.indices.compactMap { j -> SLASupports.Pillar? in
+                    j != i && !result[j].onPart && !result[j].joined ? result[j] : nil
+                }
+                guard let rods = SupportBranches.lean(p, onto: trunks, avoiding: obstacles, settings: s, world: world,
+                                                      terminalStem: p.role == .anchor ? 3 : 0),
+                      !rods.isEmpty else { continue }
+                // Extend the target trunk if the lean attaches above its current top, only if still clear.
+                let attach = rods[0].low
+                if let ti = trunks.firstIndex(where: { hypot($0.x - attach.x, $0.y - attach.y) < 1e-4 }) {
+                    let needed = attach.z + (trunks[ti].shaftRadius ?? s.pillarRadius) * 0.5
+                    if needed > trunks[ti].top {
+                        var taller = trunks[ti]; taller.top = needed
+                        guard world.isClear(taller, settings: s, lift: lift, lowerContact: s.padThickness - lift, upperContact: needed - lift + s.tipLength) else { continue }
+                        trunks[ti] = taller
+                    }
+                }
+                result[i] = SupportBranches.joined(p, at: f, settings: s)
+                result[i].ownPillar = false
+                branches += rods
             }
         }
         return (result, trunks, branches)

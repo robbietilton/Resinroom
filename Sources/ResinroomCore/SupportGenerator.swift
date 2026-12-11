@@ -43,7 +43,7 @@ public enum SLASupports {
         }
         public var structure = Structure.classic
         /// mm between lattice pillars, and the height of each braced cell.
-        public var latticeSize = 5.0
+        public var latticeSize = 7.0
         public init() {}
 
         enum CodingKeys: String, CodingKey {
@@ -519,7 +519,7 @@ public enum SLASupports {
             plan.pillars = pillars.map(move); plan.trunks = trunks.map(move); plan.unbundled = unbundled.map(move)
             plan.braces = braces.map { Brace(low: move($0.low), high: move($0.high), radius: $0.radius) }
             plan.branches = branches.map { Brace(low: move($0.low), high: move($0.high), radius: $0.radius) }
-            plan.pad = pad?.placed(move, shift: turn == 0 ? shift : nil)
+            plan.pad = pad?.placed(move, shift: turn == 0 ? shift : nil, angle: turn)
             plan.components = components.map { $0.placed(by: placement) }
             if var d = diagnostics {
                 d.unresolvedPoints = d.unresolvedPoints.map(move); d.unresolvedSurfacePoints = d.unresolvedSurfacePoints.map(move)
@@ -709,15 +709,21 @@ extension SLASupports {
                        minimumAngle: Double = .pi / 6) -> [Brace] {
         let clearance = 1.0
         var braces: [Brace] = []
-        let low = max(a.bottom + (a.onPart ? s.tipLength : 0.5), b.bottom + (b.onPart ? s.tipLength : 0.5)) + s.braceRadius
+        // Start ground braces 3 mm above the raft (matching Photon Workshop's crsStartHeight) so the bottom of the
+        // support cage can flex slightly when peeling the base off the build plate.
+        let low = max(a.bottom + (a.onPart ? s.tipLength : 3.0), b.bottom + (b.onPart ? s.tipLength : 3.0)) + s.braceRadius
         let run = hypot(a.x - b.x, a.y - b.y)
         // The lowest the part comes anywhere over the strip between these two pillars. Every brace that stays below
         // that, with its margin, is clear of the part, so only the ones reaching up near it are tested point by point.
-        let margin = s.braceRadius + clearance, strides = max(Int((run / 0.35).rounded(.up)), 1)
+        let margin = s.braceRadius + clearance, halfM = margin * 0.5, diagM = margin * 0.7071
+        let strides = max(Int((run / 0.35).rounded(.up)), 1)
+        let probeOffsets = [(0.0, 0.0), (halfM, 0), (-halfM, 0), (0, halfM), (0, -halfM),
+                            (margin, 0), (-margin, 0), (0, margin), (0, -margin),
+                            (diagM, diagM), (-diagM, diagM), (diagM, -diagM), (-diagM, -diagM)]
         var underside = Double.infinity
         for i in 0...strides {
             let t = Double(i) / Double(strides), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
-            for (dx, dy) in [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)] {
+            for (dx, dy) in probeOffsets {
                 if let hit = world.lowestSurface(aboveX: x + dx, y: y + dy, z: -1e9) { underside = min(underside, hit.z) }
             }
         }
@@ -737,13 +743,13 @@ extension SLASupports {
         } else {
             rise = max(0.1, min(run, max(run * tan(minimumAngle), maximumCellHeight ?? run)))
         }
+        let braceRadius = scaffoldPitch == nil ? margin : max(margin, s.braceGap)
         var z = low, fromA = true
         while z + rise <= high {
             let (p, q) = fromA ? (a, b) : (b, a)
             let brace = Brace(low: SIMD3(p.x, p.y, z), high: SIMD3(q.x, q.y, z + rise))
             let attached = scaffoldPitch == nil || (z <= p.top-s.tipLength-1 && z+rise <= q.top-s.tipLength-1)
-            if attached && (z + rise - lift + margin + 0.05 < underside
-                || world.isClear(brace, radius: scaffoldPitch == nil ? margin : max(margin,s.braceGap), lift: lift)) { braces.append(brace) }
+            if attached && world.isClear(brace, radius: braceRadius, lift: lift) { braces.append(brace) }
             z += rise; fromA.toggle()
         }
         return braces
@@ -979,12 +985,19 @@ struct SupportGeometry {
         return best
     }
 
+    /// Minimum radial clearance (mm) between automatic support shafts/trunks and nearby model walls so UV bleed
+    /// and capillary resin never fuse pillars into adjacent walls, narrow slots, or screw holes.
+    static let wallClearance = 0.5
+
     /// True when a rod (print coordinates) keeps `margin` from the part: sampled along its length and around it,
     /// no sample is inside a part or has a part surface within `margin` above or below (part z = print z − lift).
     /// Single-pass over `fine` per probe point (equivalent to testing inside-part + within `±margin` vertically).
     func isClear(_ b: SLASupports.Brace, radius margin: Double, lift: Double) -> Bool {
-        let steps = max(Int((simd_distance(b.low, b.high) / 0.5).rounded(.up)), 1)
-        let offsets = [(0.0, 0.0), (margin, 0), (-margin, 0), (0, margin), (0, -margin)]
+        let steps = max(Int((simd_distance(b.low, b.high) / 0.4).rounded(.up)), 1)
+        let halfM = margin * 0.5, diagM = margin * 0.7071
+        let offsets = [(0.0, 0.0), (halfM, 0), (-halfM, 0), (0, halfM), (0, -halfM),
+                       (margin, 0), (-margin, 0), (0, margin), (0, -margin),
+                       (diagM, diagM), (-diagM, diagM), (diagM, -diagM), (-diagM, -diagM)]
         for i in 0...steps {
             let p = b.low + (b.high - b.low) * (Double(i) / Double(steps))
             let z = p.z - lift, zLo = z - margin, zHi = z + margin
@@ -1047,22 +1060,45 @@ struct SupportGeometry {
         return winding != 0
     }
     func isClear(_ p:SLASupports.Pillar,settings:SLASupports.Settings,lift:Double,
-                 lowerContact:Double,upperContact:Double) -> Bool {
-        // The cone at each selected contact intentionally intersects that
-        // surface. Test the shaft/shoulders between those engagement zones.
+                 lowerContact:Double,upperContact:Double,clearance:Double=SupportGeometry.wallClearance) -> Bool {
+        // The very tip at each selected contact intentionally intersects that surface. Test the full shaft with
+        // `clearance` against nearby walls (0.5 mm Z steps so thin lips can't slip between probes), and for straight
+        // pillars also test the upper tip cone up to 0.55 mm below contact with ramped clearance so shoulders never
+        // fuse into vertical walls, narrow slots, or small screw holes.
         let cone=min(settings.tipLength,(upperContact-lowerContact)/(p.onPart ? 2:1))
-        let low=p.onPart ? lowerContact+cone:p.bottom-lift+0.01
-        let high=upperContact-cone
-        guard high>low else { return true }
-        var heights=[low,high]
-        heights += p.sections(settings:settings).map { $0.z-lift }.filter { $0>low && $0<high }
-        let steps=max(1,Int(ceil((high-low)/2)))
-        for i in 1..<steps { heights.append(low+(high-low)*Double(i)/Double(steps)) }
-        for z in heights {
-            guard let radius=p.radius(at:z+lift,settings:settings) else { continue }
-            for k in 0..<8 {
-                let angle=Double(k)*Double.pi/4
-                if contains(SIMD3(p.x+radius*cos(angle),p.y+radius*sin(angle),z)) { return false }
+        let low=p.onPart ? lowerContact+cone:p.bottom-lift+0.05
+        let high=p.head != nil ? min(upperContact-cone, p.top-lift) : upperContact-cone
+        func ringClear(at z: Double, radius: Double, extra: Double) -> Bool {
+            let rOuter = radius + extra
+            for k in 0..<12 {
+                let angle=Double(k)*Double.pi/6, cx=cos(angle), sy=sin(angle)
+                if contains(SIMD3(p.x+rOuter*cx,p.y+rOuter*sy,z)) { return false }
+                if extra > 0.15, contains(SIMD3(p.x+radius*cx,p.y+radius*sy,z)) { return false }
+            }
+            return true
+        }
+        if high > low {
+            var heights=[low,high]
+            heights += p.sections(settings:settings).map { $0.z-lift }.filter { $0>low && $0<high }
+            let steps=max(1,Int(ceil((high-low)/0.5)))
+            for i in 1..<steps { heights.append(low+(high-low)*Double(i)/Double(steps)) }
+            for z in heights {
+                guard let radius=p.radius(at:z+lift,settings:settings) else { continue }
+                if !ringClear(at: z, radius: radius, extra: clearance) { return false }
+            }
+        }
+        if !p.isTrunk && p.head == nil && clearance > 0 {
+            let coneLow = max(low, high)
+            let coneHigh = upperContact - 0.55
+            if coneHigh > coneLow {
+                let cSteps = max(1, Int(ceil((coneHigh - coneLow) / 0.25)))
+                for i in 1...cSteps {
+                    let z = coneLow + (coneHigh - coneLow) * Double(i) / Double(cSteps)
+                    guard let radius = p.radius(at: z + lift, settings: settings) else { continue }
+                    let dz = upperContact - z
+                    let extra = min(clearance, max(min(0.20, clearance), (dz - 0.35) * 0.45))
+                    if !ringClear(at: z, radius: radius, extra: extra) { return false }
+                }
             }
         }
         return true

@@ -50,7 +50,7 @@ enum SupportBundler {
                     let l = simd_distance(stub.low, stub.high)
                     var checked = stub
                     if l > 1e-6 { checked.high -= (stub.high - stub.low) / l * min(0.6, l / 2) }
-                    if world.isClear(checked, radius: stem + 0.3, lift: lift) { rods.append(stub) }
+                    if world.isClear(checked, radius: stem + 0.45, lift: lift) { rods.append(stub) }
                     else { clear = false }
                 }
                 if clear && (run >= 0.05 || f.z - joinZ > 1e-6) {
@@ -58,7 +58,7 @@ enum SupportBundler {
                     let l = simd_distance(rod.low, rod.high)
                     var checked = rod
                     if p.head == nil, l > 1e-6 { checked.high -= (rod.high - rod.low) / l * min(0.6, l / 2) }
-                    if world.isClear(checked, radius: stem + 0.3, lift: lift) { rods.append(rod) }
+                    if world.isClear(checked, radius: stem + 0.45, lift: lift) { rods.append(rod) }
                     else { clear = false }
                 }
                 if clear {

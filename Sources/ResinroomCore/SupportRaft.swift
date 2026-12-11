@@ -9,15 +9,26 @@ enum SupportRaft {
         let a, b: SIMD2<Double>
         func x(_ y: Double) -> Double { a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y) }
     }
+    struct Foot: Sendable {
+        let center: SIMD2<Double>
+        let radius: Double
+    }
     struct Piece: Sendable {
         let centers: [SIMD2<Double>]
         let edges: [Edge]
         let bottomEdges: [Edge]
         /// Uniform inward bevel inset in mm at z = 0 (0 when not beveled).
         let inset: Double
-        /// Circular perforations punched vertically through this piece, and their radius.
+        /// Hexagonal honeycomb perforations punched vertically through this piece, their circumradius and rotation.
         let holes: [SIMD2<Double>]
         let holeRadius: Double
+        let holeRotation: Double
+        /// Localized solid circular footings directly under each pillar, unioned back over honeycomb holes.
+        let feet: [Foot]
+        /// Precomputed CW perforation cut loops (honeycomb holes minus localized pillar feet) for 3D extrusion.
+        let cutEdges: [Edge]
+        /// Exact punched-out area of `cutEdges` in mm².
+        let cutArea: Double
         let area: Double
         let bottomArea: Double
     }
@@ -56,7 +67,7 @@ enum SupportRaft {
     }
     struct Layout: Sendable {
         /// The same pad slid and turned about Z. Footprints keep a slide; a turn drops them (they only guide redraws).
-        func placed(_ move: (SIMD2<Double>) -> SIMD2<Double>, shift: SIMD2<Double>?) -> Layout {
+        func placed(_ move: (SIMD2<Double>) -> SIMD2<Double>, shift: SIMD2<Double>?, angle: Double = 0) -> Layout {
             let moved = pieces.map { piece in
                 Piece(centers: piece.centers.map(move),
                       edges: piece.edges.map { Edge(a: move($0.a), b: move($0.b)) },
@@ -64,6 +75,10 @@ enum SupportRaft {
                       inset: piece.inset,
                       holes: piece.holes.map(move),
                       holeRadius: piece.holeRadius,
+                      holeRotation: piece.holeRotation + angle,
+                      feet: piece.feet.map { Foot(center: move($0.center), radius: $0.radius) },
+                      cutEdges: piece.cutEdges.map { Edge(a: move($0.a), b: move($0.b)) },
+                      cutArea: piece.cutArea,
                       area: piece.area,
                       bottomArea: piece.bottomArea)
             }
@@ -82,8 +97,7 @@ enum SupportRaft {
         var volume: Double {
             pieces.reduce(0) { sum, piece in
                 let solid = height * (piece.area + (piece.area * piece.bottomArea).squareRoot() + piece.bottomArea) / 3
-                let cut = Double(piece.holes.count) * .pi * piece.holeRadius * piece.holeRadius * height
-                return sum + max(0, solid - cut)
+                return sum + max(0, solid - piece.cutArea * height)
             }
         }
         func discs(at z: Double) -> [MeshSlicer.Disc] {
@@ -92,8 +106,9 @@ enum SupportRaft {
                 let r = radius - piece.inset * (1 - t)
                 guard r > 0 else { return [] }
                 var out = piece.centers.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: r) }
-                if piece.holeRadius > 0 {
-                    out += piece.holes.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: piece.holeRadius, cuts: true) }
+                if piece.holeRadius > 0 && !piece.holes.isEmpty {
+                    out += piece.holes.map { MeshSlicer.Disc(x: $0.x, y: $0.y, r: piece.holeRadius, cuts: true, hex: true, rotation: piece.holeRotation) }
+                    out += piece.feet.map { MeshSlicer.Disc(x: $0.center.x, y: $0.center.y, r: $0.radius, foot: true) }
                 }
                 return out
             }
@@ -103,7 +118,7 @@ enum SupportRaft {
             for piece in pieces {
                 try Task.checkCancellation()
                 let mesh = try SupportRaft.extrude(piece.edges, bottomEdges: piece.bottomEdges,
-                                                   holes: piece.holes, holeRadius: piece.holeRadius,
+                                                   cutEdges: piece.cutEdges,
                                                    bottom: bottom, top: bottom+height)
                 let offset = UInt32(positions.count)
                 positions += mesh.positions; indices += mesh.indices.map { $0+offset }
@@ -254,7 +269,7 @@ enum SupportRaft {
         // around every pillar at z = 0.
         let inset = beveled ? max(0, min(height * 1.2, radius - pillarRadius - 0.4)) : 0
         let rMin = max(0.2, radius - inset)
-        let rimMargin = inset + 0.9
+        let rimMargin = inset + 0.70
         func insideEdges(_ p: SIMD2<Double>, _ edges: [Edge]) -> Bool {
             var winding = 0
             for e in edges where (e.a.y <= p.y) != (e.b.y <= p.y) {
@@ -266,7 +281,7 @@ enum SupportRaft {
             let fx = (p.x - low.x) / pitch, fy = (p.y - low.y) / pitch
             let x0 = Int(floor(fx)), y0 = Int(floor(fy))
             guard x0 >= 0, y0 >= 0, x0 + 1 < width, y0 + 1 < rows else { return false }
-            let need = cells(margin + pitch)
+            let need = cells(margin)
             return inward[y0*width+x0] >= need && inward[y0*width+x0+1] >= need
                 && inward[(y0+1)*width+x0] >= need && inward[(y0+1)*width+x0+1] >= need
         }
@@ -280,7 +295,8 @@ enum SupportRaft {
                 let bottomEdges = offsetEdges(edges, inset: inset)
                 let area = polygonArea(edges), bottomArea = polygonArea(bottomEdges)
                 pieces.append(Piece(centers: [p0],edges: edges,bottomEdges: bottomEdges,inset: inset,
-                                    holes: [],holeRadius: 0,area: area,bottomArea: bottomArea))
+                                    holes: [],holeRadius: 0,holeRotation: 0,feet: [],cutEdges: [],cutArea: 0,
+                                    area: area,bottomArea: bottomArea))
                 continue
             }
             // Discs along every edge, close enough to read as a straight line even at z = 0,
@@ -315,49 +331,54 @@ enum SupportRaft {
             let area = polygonArea(edges), bottomArea = polygonArea(bottomEdges)
             var holes: [SIMD2<Double>] = []
             var holeRadius = 0.0
+            var feet: [Foot] = []
+            var cutEdges: [Edge] = []
+            var cutArea = 0.0
             if perforated {
+                // Continuous high-openness hex honeycomb (matching Photon Workshop's 2.0 mm hex cells with thin
+                // flexible webs) plus localized solid circular footings directly under each pillar so pillars never
+                // wipe out surrounding holes. Keeps a continuous beveled solid rim (`rimMargin`) around the outside.
                 let minX = from.x - radius, maxX = to.x + radius, minY = from.y - radius, maxY = to.y + radius
-                func acceptHole(_ candidate: SIMD2<Double>, r: Double) -> Bool {
-                    guard clearOfRim(candidate, margin: r + rimMargin), insideEdges(candidate, edges) else { return false }
-                    for (p, pr) in pillars {
-                        let minDist = r + pr + 0.35
-                        if simd_distance_squared(candidate, p) < minDist * minDist { return false }
+                let r = 2.0, web = 0.45
+                let hexPitch = r * sqrt(3) + web
+                let dy = hexPitch * sqrt(3) / 2
+                let hexOffsets: [SIMD2<Double>] = (0..<6).map { k in
+                    let a = .pi / 6 + Double(k) * (.pi / 3)
+                    return SIMD2(r * cos(a), r * sin(a))
+                }
+                func acceptHex(_ candidate: SIMD2<Double>) -> Bool {
+                    guard clearOfRim(candidate, margin: rimMargin), insideEdges(candidate, edges) else { return false }
+                    for v in hexOffsets {
+                        let corner = candidate + v
+                        if !clearOfRim(corner, margin: rimMargin) || !insideEdges(corner, edges) { return false }
                     }
                     return true
                 }
-                if let latticeOrigin, let latticePitch, latticePitch >= 3.0 {
-                    let r = min(1.95, max(0.8, latticePitch * 0.39))
-                    let ix0 = Int(floor((minX - latticeOrigin.x) / latticePitch))
-                    let ix1 = Int(ceil((maxX - latticeOrigin.x) / latticePitch))
-                    let iy0 = Int(floor((minY - latticeOrigin.y) / latticePitch))
-                    let iy1 = Int(ceil((maxY - latticeOrigin.y) / latticePitch))
-                    for iy in iy0...iy1 {
-                        let hy = latticeOrigin.y + (Double(iy) + 0.5) * latticePitch
-                        for ix in ix0...ix1 {
-                            let h = SIMD2(latticeOrigin.x + (Double(ix) + 0.5) * latticePitch, hy)
-                            if acceptHole(h, r: r) { holes.append(h) }
-                        }
+                var row = 0
+                var hy = minY + rimMargin + r
+                while hy <= maxY - rimMargin - r {
+                    let offsetX = (row % 2 == 1) ? hexPitch * 0.5 : 0
+                    var hx = minX + rimMargin + r + offsetX
+                    while hx <= maxX - rimMargin - r {
+                        let h = SIMD2(hx, hy)
+                        if acceptHex(h) { holes.append(h) }
+                        hx += hexPitch
                     }
-                    if !holes.isEmpty { holeRadius = r }
-                } else {
-                    let r = 1.95, holePitch = 4.90, dy = holePitch * sqrt(3) / 2
-                    var row = 0
-                    var hy = minY + rimMargin + r
-                    while hy <= maxY - rimMargin - r {
-                        let offsetX = (row % 2 == 1) ? holePitch * 0.5 : 0
-                        var hx = minX + rimMargin + r + offsetX
-                        while hx <= maxX - rimMargin - r {
-                            let h = SIMD2(hx, hy)
-                            if acceptHole(h, r: r) { holes.append(h) }
-                            hx += holePitch
-                        }
-                        hy += dy; row += 1
+                    hy += dy; row += 1
+                }
+                if !holes.isEmpty {
+                    holeRadius = r
+                    feet = pillars.map { (p, pr) in
+                        let footR = min(pr + 0.35, max(pr + 0.25, rMin - 0.05))
+                        return Foot(center: p, radius: footR)
                     }
-                    if !holes.isEmpty { holeRadius = r }
+                    cutEdges = honeycombCutEdges(holes: holes, holeRadius: r, feet: feet)
+                    cutArea = max(0, -cutEdges.reduce(0.0) { $0 + $1.a.x * $1.b.y - $1.b.x * $1.a.y } / 2)
                 }
             }
             pieces.append(Piece(centers: discs,edges: edges,bottomEdges: bottomEdges,inset: inset,
-                                holes: holes,holeRadius: holeRadius,area: area,bottomArea: bottomArea))
+                                holes: holes,holeRadius: holeRadius,holeRotation: 0,feet: feet,
+                                cutEdges: cutEdges,cutArea: cutArea,area: area,bottomArea: bottomArea))
         }
         return Layout(pieces: pieces,radius: radius,height: height,footprints: footprints,
                       latticeOrigin: latticeOrigin,latticePitch: latticePitch)
@@ -498,7 +519,7 @@ enum SupportRaft {
     static func mesh(centers: [SIMD2<Double>], radius: Double, bottom: Double, top: Double, sides: Int) throws -> Mesh? {
         guard !centers.isEmpty else { return nil }
         let edges = cleanEdges(try boundary(centers: centers,radius: radius,sides: sides))
-        return try extrude(edges,bottomEdges: edges,holes: [],holeRadius: 0,bottom: bottom,top: top)
+        return try extrude(edges,bottomEdges: edges,cutEdges: [],bottom: bottom,top: top)
     }
     private static func boundary(centers: [SIMD2<Double>],radius: Double,sides: Int) throws -> [Edge] {
         let path = CGMutablePath()
@@ -598,23 +619,68 @@ enum SupportRaft {
         max(0, edges.reduce(0.0) { $0 + $1.a.x * $1.b.y - $1.b.x * $1.a.y } / 2)
     }
 
-    /// Clockwise circular hole loops (solid on left, hole interior on right).
-    private static func holeLoops(_ centers: [SIMD2<Double>], radius: Double, sides: Int = 16) -> [Edge] {
-        guard radius > 0, !centers.isEmpty else { return [] }
+    /// Builds CW perforation cut loops (CCW enclosed foot islands) from hex holes minus localized pillar footings.
+    private static func honeycombCutEdges(holes: [SIMD2<Double>], holeRadius r: Double, feet: [Foot]) -> [Edge] {
+        guard r > 0, !holes.isEmpty else { return [] }
+        let holesPath = CGMutablePath()
+        for c in holes {
+            for k in 0..<6 {
+                let a = .pi / 6 + Double(k) * (.pi / 3)
+                let p = CGPoint(x: c.x + r * cos(a), y: c.y + r * sin(a))
+                if k == 0 { holesPath.move(to: p) } else { holesPath.addLine(to: p) }
+            }
+            holesPath.closeSubpath()
+        }
+        let resultPath: CGPath
+        if feet.isEmpty {
+            resultPath = holesPath
+        } else {
+            let feetPath = CGMutablePath()
+            let sides = 16
+            for f in feet where f.radius > 0 {
+                for k in 0..<sides {
+                    let a = Double(k) * 2 * .pi / Double(sides)
+                    let p = CGPoint(x: f.center.x + f.radius * cos(a), y: f.center.y + f.radius * sin(a))
+                    if k == 0 { feetPath.move(to: p) } else { feetPath.addLine(to: p) }
+                }
+                feetPath.closeSubpath()
+            }
+            resultPath = holesPath.subtracting(feetPath.normalized(using: .winding), using: .winding).flattened(threshold: 0.03)
+        }
+        var raw: [Edge] = [], start = SIMD2<Double>.zero, previous = start
+        resultPath.applyWithBlock { element in
+            let e = element.pointee
+            switch e.type {
+            case .moveToPoint:
+                start = SIMD2(Double(e.points[0].x), Double(e.points[0].y)); previous = start
+            case .addLineToPoint:
+                let next = SIMD2(Double(e.points[0].x), Double(e.points[0].y))
+                if simd_length_squared(next - previous) > 1e-16 { raw.append(Edge(a: previous, b: next)) }
+                previous = next
+            case .closeSubpath:
+                if simd_length_squared(start - previous) > 1e-16 { raw.append(Edge(a: previous, b: start)) }
+                previous = start
+            default: break
+            }
+        }
+        // Reverse each loop so outer hole boundaries become CW (-1 winding, subtracting from the raft) and any
+        // completely enclosed pillar-foot island inside a hole becomes CCW (+1 winding, filling back in).
         var out: [Edge] = []
-        out.reserveCapacity(centers.count * sides)
-        for c in centers {
-            for k in 0..<sides {
-                let a0 = -Double(k) * 2 * .pi / Double(sides)
-                let a1 = -Double((k + 1) % sides) * 2 * .pi / Double(sides)
-                out.append(Edge(a: SIMD2(c.x + radius * cos(a0), c.y + radius * sin(a0)),
-                                b: SIMD2(c.x + radius * cos(a1), c.y + radius * sin(a1))))
+        for pts in edgeLoops(raw) {
+            var loopArea = 0.0
+            for i in pts.indices {
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                loopArea += a.x * b.y - b.x * a.y
+            }
+            guard abs(loopArea) * 0.5 >= 0.15 else { continue }
+            for i in pts.indices.reversed() {
+                out.append(Edge(a: pts[(i + 1) % pts.count], b: pts[i]))
             }
         }
         return out
     }
 
-    private static func extrude(_ topEdges: [Edge], bottomEdges: [Edge], holes: [SIMD2<Double>], holeRadius: Double,
+    private static func extrude(_ topEdges: [Edge], bottomEdges: [Edge], cutEdges: [Edge],
                                 bottom: Double, top: Double) throws -> Mesh {
         var points: [SIMD3<Float>] = [], indices: [UInt32] = []
         func triangle(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ c: SIMD3<Double>) {
@@ -629,8 +695,7 @@ enum SupportRaft {
             let c = SIMD3(te.b.x, te.b.y, top), d = SIMD3(te.a.x, te.a.y, top)
             triangle(a, b, c); triangle(a, c, d)
         }
-        // Vertical cylindrical walls for circular perforations.
-        let cutEdges = holeLoops(holes, radius: holeRadius)
+        // Vertical walls for hex honeycomb perforations (and any enclosed pillar-foot islands).
         for e in cutEdges {
             let a = SIMD3(e.a.x, e.a.y, bottom), b = SIMD3(e.b.x, e.b.y, bottom)
             let c = SIMD3(e.b.x, e.b.y, top), d = SIMD3(e.a.x, e.a.y, top)

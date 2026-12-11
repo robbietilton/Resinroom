@@ -239,14 +239,14 @@ enum SupportBranches {
         let stub = stubRod(p, settings: s)
         if let stub {
             let l = simd_distance(stub.low, stub.high); var c = stub; c.high -= (stub.high - stub.low) / l * min(0.6, l / 2)
-            guard world.isClear(c, radius: stem + 0.3, lift: lift) else { return nil }
+            guard world.isClear(c, radius: stem + 0.45, lift: lift) else { return nil }
         }
         // High secondary starts keep their original tip and a straight stem below it. Only the lower load path
         // moves onto the scaffold; the first layers attached to that start see the same contact geometry.
         let end = f - SIMD3<Double>(0, 0, terminalStem)
         let terminal = terminalStem > 0 ? SLASupports.Brace(low: end, high: f, radius: stem) : nil
         if let terminal {
-            guard world.isClear(terminal, radius: stem + 0.3, lift: lift),
+            guard world.isClear(terminal, radius: stem + 0.45, lift: lift),
                   !others.contains(where: { rodMeetsShaft(terminal, $0, settings: s) }),
                   !trunks.contains(where: { rodMeetsShaft(terminal, $0, settings: s) }) else { return nil }
         }
@@ -257,7 +257,7 @@ enum SupportBranches {
             let z = min(trunk.top, end.z - max(1, run / tan(branchLean)))
             guard z - s.padThickness >= 2 else { continue }
             let rod = SLASupports.Brace(low: SIMD3(trunk.x, trunk.y, z), high: end, radius: stem)
-            guard world.isClear(rod, radius: stem + 0.3, lift: lift),
+            guard world.isClear(rod, radius: stem + 0.45, lift: lift),
                   !others.contains(where: { rodMeetsShaft(rod, $0, settings: s) }),
                   !trunks.indices.contains(where: { $0 != t && rodMeetsShaft(rod, trunks[$0], settings: s) }) else { continue }
             return [rod] + (terminal.map { [$0] } ?? []) + (stub.map { [$0] } ?? [])
