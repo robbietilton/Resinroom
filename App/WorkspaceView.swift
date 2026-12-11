@@ -16,6 +16,9 @@ struct WorkspaceView: View {
     private var prepareToolbarHeight: CGFloat { 40 + 2 * interfaceSize.extra }
     private var toolbarButtonWidth: CGFloat { 27 + 2 * interfaceSize.extra }
     private var toolbarButtonHeight: CGFloat { 24 + 2 * interfaceSize.extra }
+    /// Everything standing alone in the Prepare toolbar (the X/Y/Z boxes, the axes switch, Arrange, Center, Drop,
+    /// Auto-Prepare) is as tall as the tool group's strip: its 24-point buttons plus 2 points of strip above and below.
+    private var toolbarControlHeight: CGFloat { 28 + 2 * interfaceSize.extra }
     private var headerControlHeight: CGFloat { HeaderControlMetrics.height + 2 * interfaceSize.extra }
     @GestureState private var partRailDrag: DragGesture.Value?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -976,7 +979,6 @@ struct WorkspaceView: View {
             }
             if workspace.tool.isTransform && !workspace.transformHidden && !workspace.selectedObjects.isEmpty {
                 GizmoAxesButton(local: workspace.gizmoLocal) { workspace.gizmoLocal.toggle() }
-                    .padding(.leading, -6)
             }
             Spacer(minLength: 0)
             if !workspace.selection.isEmpty {
@@ -984,13 +986,13 @@ struct WorkspaceView: View {
                     // Dimmed rather than hidden with one part selected, so the buttons don't shift.
                     stripButton(workspace.selectedObjects.count < 2 ? "Select 2 or more parts to arrange"
                                     : "Arrange the selected parts on the plate with support clearance. Other parts stay where they are.",
-                                action: workspace.arrange) {
+                                height: toolbarControlHeight, action: workspace.arrange) {
                         // This symbol fills its box more than its neighbours, so it's drawn 1.5 pt smaller to match them.
                         Image(systemName: "rectangle.3.group").interfaceFont(11.5)
                     }
                         .disabled(workspace.selectedObjects.count < 2)
-                    stripButton("Center selection on plate",action:workspace.center) { CenterOnPlateIcon() }
-                    stripButton("arrow.down.to.line","Drop each selected part to the plate",action:workspace.drop)
+                    stripButton("Center selection on plate",height:toolbarControlHeight,action:workspace.center) { CenterOnPlateIcon() }
+                    stripButton("arrow.down.to.line","Drop each selected part to the plate",height:toolbarControlHeight,action:workspace.drop)
                 }
                 // Sets the selection tools apart from Auto-Prepare, which works on the whole plate.
                 AppTheme.propertySeparator.frame(width: 1, height: toolbarButtonHeight)
@@ -1003,19 +1005,19 @@ struct WorkspaceView: View {
         .frame(height: prepareToolbarHeight)
     }
 
-    private func stripButton(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
-        stripButton(help, action: action) { Image(systemName: symbol) }
+    private func stripButton(_ symbol: String, _ help: String, height: CGFloat? = nil, action: @escaping () -> Void) -> some View {
+        stripButton(help, height: height, action: action) { Image(systemName: symbol) }
     }
 
     private func stripButton<Label: View>(
-        _ help: String, accessibilityLabel: String? = nil, action: @escaping () -> Void,
+        _ help: String, accessibilityLabel: String? = nil, height: CGFloat? = nil, action: @escaping () -> Void,
         @ViewBuilder label: () -> Label
     ) -> some View {
         Button(action: action) {
             label()
                 .interfaceFont(13)
                 .modifier(DimmedWhenDisabled())
-                .frame(width: toolbarButtonWidth, height: toolbarButtonHeight)
+                .frame(width: height ?? toolbarButtonWidth, height: height ?? toolbarButtonHeight) // Square when given a height.
         }
         .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
         .help(help)
@@ -1032,7 +1034,8 @@ struct WorkspaceView: View {
 
     /// Orients, arranges and supports the plate. An icon at the tool strip's right end, like the other plate tools.
     private var autoPrepareButton: some View {
-        stripButton("Auto-Prepare: choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.", action: {
+        stripButton("Auto-Prepare: choose orientations, arrange parts, and apply adaptive supports. Undo restores the previous plate.",
+                    height: toolbarControlHeight, action: {
             preview.setCut(nil) // Same as Esc: the plate is about to change.
             NSApp.keyWindow?.focusViewport()
             workspace.autoPrepare()
@@ -2324,18 +2327,17 @@ private struct GizmoAxesButton: View {
     @Environment(\.interfaceSize) private var interfaceSize
     let local: Bool
     let action: () -> Void
-    @State private var hovered = false
     private var help: String { local ? "Local: the gizmo follows the part. Click for Global" : "Global: the gizmo follows the plate. Click for Local" }
     var body: some View {
+        // Styled as the toolbar's other buttons (Center, Drop, Auto-Prepare): a setting you flip, not a quiet extra.
         Button(action: action) {
             GizmoAxesGlyph(local: local)
                 .frame(width: 14 + interfaceSize.extra, height: 14 + interfaceSize.extra)
-                .frame(width: 20 + interfaceSize.extra, height: 20 + interfaceSize.extra)
+                .frame(width: 28 + 2 * interfaceSize.extra, height: 28 + 2 * interfaceSize.extra) // Square, as the toolbar's other buttons.
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-            .foregroundStyle(hovered ? AppTheme.label : AppTheme.secondaryLabel.opacity(0.7))
-            .onHover { hovered = $0 }
-            .help(help).accessibilityLabel(local ? "Gizmo axes: Local" : "Gizmo axes: Global")
+        }
+        .buttonStyle(SurfaceButtonStyle(background: AppTheme.panelBackground, cornerRadius: 6))
+        .help(help).accessibilityLabel(local ? "Gizmo axes: Local" : "Gizmo axes: Global")
     }
 }
 /// Three axes from one corner, each with a solid point (two of them; the third runs toward the viewer): square for
@@ -2351,11 +2353,13 @@ private struct GizmoAxesGlyph: View {
             }
         }
     }
-    /// The glyph's tilt for Local, about the axes' middle.
+    /// The glyph's tilt for Local, about the axes' middle, then centred in its box: the outline's middle on the
+    /// grid's (upright it sits at (13, 12), tilted at (12.5, 14.9)), raised ¾ unit more since the corner's weight sits low.
     static func tilt(_ local: Bool, _ r: CGRect) -> CGAffineTransform {
-        guard local else { return .identity }
         let u = r.width/24, cx = r.minX+11*u, cy = r.minY+13*u
-        return CGAffineTransform(translationX: cx, y: cy).rotated(by: -35 * .pi/180).translatedBy(x: -cx, y: -cy)
+        let turn = local ? CGAffineTransform(translationX: cx, y: cy).rotated(by: -35 * .pi/180).translatedBy(x: -cx, y: -cy) : .identity
+        let (dx, dy): (CGFloat, CGFloat) = local ? (-0.5, -3.65) : (-1, -0.75)
+        return turn.concatenating(CGAffineTransform(translationX: dx*u, y: dy*u))
     }
 }
 private struct GizmoAxesLines: Shape {
@@ -2464,7 +2468,7 @@ private struct TransformToolbarInputs: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 8)
-            .frame(height: 26 + 2 * interfaceSize.extra)
+            .frame(height: 28 + 2 * interfaceSize.extra) // As the boxes it stands in for.
             .background(AppTheme.panelInputBackground.opacity(0.8), in: RoundedRectangle(cornerRadius: 7))
             .modifier(AxisInputMarker(axis: axis))
     }
@@ -2601,7 +2605,7 @@ struct TransformBar: View {
             if let unit { Text(unit).interfaceFont(10).foregroundStyle(.secondary) }
         }.padding(.leading, insetAxisMarkers ? 10 : 6).padding(.trailing, 6)
             .frame(width: insetAxisMarkers ? nil : 64 + 4 * interfaceSize.extra,
-                   height: (insetAxisMarkers ? 26 : 22) + 2 * interfaceSize.extra)
+                   height: (insetAxisMarkers ? 28 : 22) + 2 * interfaceSize.extra) // The toolbar's: as tall as the tool group.
             .frame(maxWidth: insetAxisMarkers ? .infinity : nil)
             .modifier(PanelInputSurface(focused: focusedAxis == axis, backgroundOpacity: insetAxisMarkers ? 0.8 : 1))
             .modifier(AxisInputMarker(axis: insetAxisMarkers ? axis : nil))
