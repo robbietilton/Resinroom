@@ -1661,7 +1661,7 @@ private struct TransformKeyGuide: View {
                 hint(["Esc"],"Cancel")
             } else {
                 if let binding = shortcuts.binding(tool.shortcutAction) { hint([binding.display],tool.rawValue) }
-                if let binding = shortcuts.binding(.gizmoAxes) { hint([binding.display],local ? "Local axes" : "Global axes") }
+                if let binding = shortcuts.binding(.gizmoAxes) { hint([binding.display],local ? "Switch to global" : "Switch to local") }
             }
         }.interfaceFont(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }

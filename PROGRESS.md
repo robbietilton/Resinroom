@@ -2759,3 +2759,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-12-11 (Claude): Comma flips the gizmo between Global and Local (ShortcutAction.gizmoAxes, rebindable; as Blender's orientation key, neutral since it flips both ways). Viewport menu › Local Gizmo Axes toggle. The corner key hint adds ", Local axes" / ", Global axes" under the tool line whenever the toolbar switch shows (transform tool, part selected; not during instant transforms).
 - 2026-12-11 (Claude): Gizmo axes default to Global for a new install (arrows match the plate-coordinate X/Y/Z boxes); the last choice is still remembered.
 - 2026-12-11 (Claude): Axes switch icon nudged right for optical centre: both upright and tilted sit 1.5 grid units right of the outline's exact middle (user checked by eye).
+- 2026-12-11 (Claude): Gizmo axes corner hint names the action ("Switch to local"/"Switch to global") instead of the current mode.
