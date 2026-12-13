@@ -43,7 +43,14 @@ final class PrintPreview: ObservableObject {
     private var plateRevision: UUID?
     private var plateTask: Task<Void, Never>?
     var layerCount: Int { plate?.count ?? file?.layers.count ?? 0 }
-    var aspect: CGSize { if let file { return CGSize(width: file.machine.printSize.x, height: file.machine.printSize.y) }; return CGSize(width: 223, height: 126) }
+    var aspect: CGSize {
+        if let file { return CGSize(width: file.machine.printSize.x, height: file.machine.printSize.y) }
+        if let plate {
+            return CGSize(width: Double(plate.raster.width) * plate.raster.pitchX,
+                          height: Double(plate.raster.height) * plate.raster.pitchY)
+        }
+        return CGSize(width: Double(BuildPlate.size.x), height: Double(BuildPlate.size.y))
+    }
 
     @Published private(set) var name = ""
     /// Changing layer draws the coarse slice straight away; islands and the sharp area follow once you pause.
@@ -115,7 +122,11 @@ final class PrintPreview: ObservableObject {
                     sliceSupports = pieces.map { SupportPreviewCache.MeshInstance(raft: $0.raft, rods: $0.rods, objectIDs: $0.objectIDs) }
                     // Pads and leaning supports can reach past the parts.
                     let boxes = pieces.compactMap(\.bounds)
-                    if !boxes.isEmpty { contentRect = Self.plateFraction(footprint + boxes) }
+                    if !boxes.isEmpty {
+                        contentRect = Self.plateFraction(footprint + boxes,
+                                                         width: Double(result.raster.width) * result.raster.pitchX,
+                                                         height: Double(result.raster.height) * result.raster.pitchY)
+                    }
                 }
                 checkLayers(plate: result, revision: token)
                 // A cut stays where it was across a re-slice; otherwise the whole plate shows.
@@ -131,9 +142,8 @@ final class PrintPreview: ObservableObject {
     }
 
     /// World XY boxes as fractions of the plate image: the image spans the plate, centred on the origin.
-    private static func plateFraction(_ boxes: [Bounds]) -> CGRect? {
-        guard !boxes.isEmpty else { return nil }
-        let w = Double(BuildPlate.size.x), h = Double(BuildPlate.size.y)
+    private static func plateFraction(_ boxes: [Bounds], width w: Double = Double(BuildPlate.size.x), height h: Double = Double(BuildPlate.size.y)) -> CGRect? {
+        guard !boxes.isEmpty, w > 0, h > 0 else { return nil }
         let x0 = boxes.map { Double($0.minimum.x) }.min()!, x1 = boxes.map { Double($0.maximum.x) }.max()!
         let y0 = boxes.map { Double($0.minimum.y) }.min()!, y1 = boxes.map { Double($0.maximum.y) }.max()!
         return CGRect(x: x0 / w + 0.5, y: y0 / h + 0.5, width: (x1 - x0) / w, height: (y1 - y0) / h)
@@ -200,7 +210,9 @@ final class PrintPreview: ObservableObject {
     /// A point on a layer, given as fractions of the slice image, in model space (mm). Nil for an opened file.
     func modelPoint(_ location: SIMD2<Double>?, layer: Int) -> SIMD3<Float>? {
         guard let location, let plate else { return nil }
-        return SIMD3(Float((location.x - 0.5) * Double(BuildPlate.size.x)), Float((location.y - 0.5) * Double(BuildPlate.size.y)),
+        let w = Double(plate.raster.width) * plate.raster.pitchX
+        let h = Double(plate.raster.height) * plate.raster.pitchY
+        return SIMD3(Float((location.x - 0.5) * w), Float((location.y - 0.5) * h),
                      Float((Double(layer) + 0.5) * plate.thickness - plate.lift))
     }
 
