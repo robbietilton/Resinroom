@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// The Branched structure (Supports › Advanced › Structure): a few thick pillars whose tops fork out, two levels, to
+/// The Branched structure (unused by the app for now; Lattice is fixed): a few thick pillars whose tops fork out, two levels, to
 /// the tips, much as a tree. Pillars stand on even grids under the part (finer where it comes close to the plate);
 /// branches spread from a pillar's top, one for each direction its tips lie in; at the end of each branch short twigs
 /// run up to the tips. Each tip is exactly

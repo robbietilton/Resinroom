@@ -168,7 +168,7 @@ final class SupportPadEdgeTests: XCTestCase {
     }
     func testSliceEngineUsesTaperWithoutChangingSupportContacts() throws {
         let objects = [SceneObject(name: "Block",mesh: .calibrationBlock())]
-        let taperedSettings = SLASupports.Settings()
+        let taperedSettings = SLASupports.Settings.classic()
         var straightSettings = taperedSettings; straightSettings.padBevel = false
         let tapered = try SLASupports.plan(objects,settings: taperedSettings,thickness: 0.05)
         let straight = try SLASupports.plan(objects,settings: straightSettings,thickness: 0.05)

@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// The Lattice structure (Supports › Advanced › Structure): pillars stand on an even square grid under the part, each
+/// The Lattice structure, the only one the app uses: pillars stand on an even square grid under the part, each
 /// tip branches to its nearest clear grid pillar (keeping its crisp normal-aligned tip cone whenever height allows),
 /// neighbouring grid pillars are braced all the way up to `braceGap` below the part, and tall standalone pillars
 /// (anchors, manual pins) are tied directly into the adjacent grid trunks.

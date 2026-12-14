@@ -3205,7 +3205,6 @@ struct SupportSettingsView: View {
         } content: {
             VStack(alignment: .leading, spacing: 8) {
                 presetPicker.modifier(DimWhenDisabled()).disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
-                structurePicker.modifier(DimWhenDisabled()).disabled(!workspace.editedSupportsEnabled && !workspace.selectedSupportsMixed)
                 groupDivider
                 // With Supports off there's nothing here to change, so the section folds away and fades. It opens again as
                 // it was once Supports is back on.
@@ -3351,26 +3350,6 @@ struct SupportSettingsView: View {
     }
 
     /// How the supports are arranged, whatever the preset: beside it, since it changes the whole result as much.
-    private var structurePicker: some View {
-        let structures = Set(workspace.selectedObjects.compactMap { $0.supports?.settings.structure.label })
-        let label = structures.count > 1 ? "Mixed" : workspace.editedSupportSettings.structure.label
-        let options = SLASupports.Settings.Structure.allCases.map { DropdownOption($0.label) }
-        return HStack {
-            Text("Structure")
-            Spacer()
-            NeutralDropdown(selection: Binding(get: { label }, set: { value in
-                guard let structure = SLASupports.Settings.Structure.allCases.first(where: { $0.label == value }) else { return }
-                NSApp.keyWindow?.focusViewport()
-                workspace.editSupportSettings { $0.structure = structure }
-            }), options: label == "Mixed" ? [DropdownOption(label)] + options : options, label: "Support structure",
-            fontSize: 12, singleChevron: true)
-            .frame(width: 88)
-        }
-        .interfaceFont(12)
-        .padding(.leading, 4)
-        .help("Classic: a pillar for each tip. Branched: fewer, thicker pillars that fork out to the tips, for less resin. Lattice: pillars on an even grid, braced to each other all the way up. It crushes and snaps off easily.")
-    }
-
     private var presetLabel: String {
         let names = Set(workspace.selectedObjects.compactMap { $0.supports?.settings.displayName })
         return names.count > 1 ? "Mixed" : workspace.editedSupportSettings.displayName

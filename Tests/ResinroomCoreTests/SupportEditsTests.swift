@@ -7,7 +7,7 @@ final class SupportEditsTests: XCTestCase {
     private func part(_ edits: SupportEdits = .init(), position: SIMD3<Float> = SIMD3(0,0,10)) throws -> SceneObject {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.position = position
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .medium),edits: edits)
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .medium),edits: edits)
         return object
     }
     private func plan(_ object: SceneObject) throws -> SLASupports.Plan {
@@ -49,7 +49,7 @@ final class SupportEditsTests: XCTestCase {
         let local = underside(object,x: 0.37,y: 0.41)
         object.supports?.edits.addPin(local)
         for preset in [SLASupports.Settings.Preset.light,.medium,.heavy] {
-            object.supports?.settings = .init(preset: preset)
+            object.supports?.settings = .classic(preset: preset)
             object.transform.position = SIMD3(5,-3,12)
             let world = object.transform.matrix*SIMD4(local,1)
             let result = try plan(object)
@@ -245,7 +245,7 @@ final class SupportEditsTests: XCTestCase {
         var a = SceneObject(name: "A",mesh: .calibrationBlock()), b = SceneObject(name: "B",mesh: .calibrationBlock())
         a.centerOnPlate(); b.centerOnPlate()
         a.transform.position.x -= 60; b.transform.position.x += 60
-        let settings = SLASupports.Settings(preset: .light)
+        let settings = SLASupports.Settings.classic(preset: .light)
         a.supports = ObjectSupports(enabled: true,settings: settings); b.supports = a.supports
         let entries = try SupportPreviewCache.requests(objects: [a,b],settings: settings,thickness: 0.05).map { try SupportPreviewCache.build($0) }
         XCTAssertEqual(entries.count,2,"Far apart, so planned separately")
@@ -264,7 +264,7 @@ final class SupportEditsTests: XCTestCase {
         a.centerOnPlate(); b.centerOnPlate()
         let width = a.worldBounds.size.x
         a.transform.position.x -= width/2+1; b.transform.position.x += width/2+1
-        let settings = SLASupports.Settings(preset: .light)
+        let settings = SLASupports.Settings.classic(preset: .light)
         a.supports = ObjectSupports(enabled: true,settings: settings); b.supports = a.supports
         let entries = try SupportPreviewCache.requests(objects: [a,b],settings: settings,thickness: 0.05).map { try SupportPreviewCache.build($0) }
         XCTAssertEqual(entries.count,1,"Close together, so planned as one group")
@@ -302,7 +302,7 @@ final class SupportEditsTests: XCTestCase {
     func testLeaningPartDoesNotWarnAboutItsWalls() throws {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation.x = 15; object.centerOnPlate()
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         XCTAssertEqual(try plan(object).diagnostics?.unresolvedSurfaceRegions,0)
     }
     func testNoBlankLayerAtTheTop() throws {
@@ -329,7 +329,7 @@ final class SupportEditsTests: XCTestCase {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = rotation
         object.centerOnPlate(); object.transform.position.z += 12
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         return object
     }
     /// A point on the +X side wall, halfway up, in the part's own coordinates.
@@ -409,7 +409,7 @@ final class SupportEditsTests: XCTestCase {
         // Too close to the plate for the tip's shoulder and the pad: no support, and it's reported.
         var low = SceneObject(name: "Block",mesh: .calibrationBlock())
         low.dropToPlate()
-        low.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        low.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         let b = low.mesh.bounds
         low.supports?.edits.addPin(SIMD3(b.maximum.x,(b.minimum.y+b.maximum.y)/2,b.minimum.z+0.01))
         XCTAssertNoThrow(try plan(low))
@@ -446,7 +446,7 @@ final class SupportEditsTests: XCTestCase {
     private func automatic(rotation: SIMD3<Float>, preset: SLASupports.Settings.Preset = .light) throws -> (SceneObject,SLASupports.Plan) {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = rotation; object.centerOnPlate()
-        return (object,try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05))
+        return (object,try SLASupports.plan([object],settings: .classic(preset: preset),thickness: 0.05))
     }
     func testAutomaticSupportsLeanOnSlopesAndStayStraightOnFlats() throws {
         XCTAssertTrue(try automatic(rotation: .zero).1.pillars.allSatisfy { $0.head == nil },"A flat underside needs no bend")
@@ -504,7 +504,7 @@ final class SupportEditsTests: XCTestCase {
     func testRemovingAnAutomaticLeaningSupportTakesOnlyThatOne() throws {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = SIMD3(35,0,0); object.centerOnPlate()
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         let before = try plan(object), all = tips(before)
         let target = try XCTUnwrap(before.pillars.first { $0.head != nil && $0.role == .overhang })
         let contact = SIMD3<Float>(target.contactPoint-SIMD3(0,0,before.lift))
@@ -546,7 +546,7 @@ final class SupportEditsTests: XCTestCase {
     private func supportedBlock() -> SceneObject {
         var object = SceneObject(name: "Block", mesh: .calibrationBlock())
         object.centerOnPlate(); object.transform.position.z += 5
-        object.supports = ObjectSupports(enabled: true, settings: SLASupports.Settings(preset: .light))
+        object.supports = ObjectSupports(enabled: true, settings: SLASupports.Settings.classic(preset: .light))
         return object
     }
     func testIslandFixIsPlacedAsAnAutomaticSupport() throws {
@@ -624,9 +624,9 @@ final class SupportEditsTests: XCTestCase {
     func testAutoPrepareChoosesAnOrientationThatDoesNotTrapResin() throws {
         var object = SceneObject(name: "Cup",mesh: try cupMesh())
         object.centerOnPlate()
-        let asImported = try SLASupports.plan([object],settings: .init(preset: .light),thickness: 0.05)
+        let asImported = try SLASupports.plan([object],settings: .classic(preset: .light),thickness: 0.05)
         XCTAssertFalse(try XCTUnwrap(asImported.diagnostics).cupPoints.isEmpty,"As imported, this part traps resin")
-        let prepared = try AutoPreparer.prepare([object],settings: .init(preset: .light))
+        let prepared = try AutoPreparer.prepare([object],settings: .classic(preset: .light))
         let diagnostics = try XCTUnwrap(prepared.supports.diagnostics)
         XCTAssertTrue(diagnostics.cupPoints.isEmpty,"Auto-prepare turns it so it drains")
         XCTAssertEqual(diagnostics.unresolvedStarts,0)
@@ -651,7 +651,7 @@ final class SupportEditsTests: XCTestCase {
     func testCupIsReportedWithItsLocation() throws {
         var object = SceneObject(name: "Cup",mesh: try cupMesh())
         object.centerOnPlate()
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         let entry = try SupportPreviewCache.build(.init(objects: [object],settings: object.supports!.settings,thickness: 0.05))
         XCTAssertFalse(try XCTUnwrap(entry.plan.diagnostics).cupPoints.isEmpty)
     }
@@ -659,7 +659,7 @@ final class SupportEditsTests: XCTestCase {
     private func bundled(rotation: SIMD3<Float> = SIMD3(35,0,0), preset: SLASupports.Settings.Preset = .medium, x: Float = 0) throws -> (SceneObject,SLASupports.Plan) {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = rotation; object.centerOnPlate(); object.transform.position.x += x
-        var settings = SLASupports.Settings(preset: preset); settings.bundling = true
+        var settings = SLASupports.Settings.classic(preset: preset); settings.bundling = true
         settings.spacing = 1.5 // Close enough together for neighbours to share.
         object.supports = ObjectSupports(enabled: true,settings: settings)
         return (object,try SLASupports.plan([object],settings: settings,thickness: 0.05))
@@ -668,7 +668,7 @@ final class SupportEditsTests: XCTestCase {
         for preset in SLASupports.Settings.Preset.allCases {
             var object = SceneObject(name: "Block",mesh: .calibrationBlock())
             object.transform.rotation = SIMD3(45,0,0); object.centerOnPlate()
-            let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
+            let plan = try SLASupports.plan([object],settings: .classic(preset: preset),thickness: 0.05)
             XCTAssertTrue((60...160).contains(plan.pillars.count),"\(preset): \(plan.pillars.count) tips")
             XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions,0,"\(preset)")
             XCTAssertEqual(plan.diagnostics?.unresolvedStarts,0,"\(preset)")
@@ -677,7 +677,7 @@ final class SupportEditsTests: XCTestCase {
     func testATiltedFaceIsHeldEveryFewMillimetresOfHeight() throws {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = SIMD3(45,0,0); object.centerOnPlate()
-        let plan = try SLASupports.plan([object],settings: .init(preset: .medium),thickness: 0.05)
+        let plan = try SLASupports.plan([object],settings: .classic(preset: .medium),thickness: 0.05)
         let middle = Double(object.worldBounds.center.y)
         for side in [1.0,-1.0] {
             let heights = plan.pillars.map(\.contactPoint).filter { ($0.y-middle)*side > 0.01 }.map(\.z).sorted()
@@ -689,7 +689,7 @@ final class SupportEditsTests: XCTestCase {
     func testWhereATiltedPartStartsGetsCloserTips() throws {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = SIMD3(20,10,0); object.centerOnPlate()
-        let plan = try SLASupports.plan([object],settings: .init(preset: .medium),thickness: 0.05)
+        let plan = try SLASupports.plan([object],settings: .classic(preset: .medium),thickness: 0.05)
         XCTAssertGreaterThanOrEqual(plan.pillars.filter { $0.contactPoint.z-plan.lift < 3 }.count,12,"The first 3 mm above the lowest corner")
         let shafts = plan.shafts.filter { !$0.onPart }
         for (i,a) in shafts.enumerated() { for b in shafts[(i+1)...] {
@@ -701,7 +701,7 @@ final class SupportEditsTests: XCTestCase {
         for (rotation,preset) in [(SIMD3<Float>(45,0,0),SLASupports.Settings.Preset.light),(SIMD3(20,10,0),.medium),(SIMD3(12,30,0),.heavy)] {
             var object = SceneObject(name: "Block",mesh: .calibrationBlock())
             object.transform.rotation = rotation; object.centerOnPlate()
-            let plan = try SLASupports.plan([object],settings: .init(preset: preset),thickness: 0.05)
+            let plan = try SLASupports.plan([object],settings: .classic(preset: preset),thickness: 0.05)
             let shafts = plan.shafts.filter { !$0.onPart }
             XCTAssertEqual(Set(shafts.compactMap(\.shaftRadius)),[plan.settings.pillarRadius],"\(preset)")
             let world = SupportGeometry([object])
@@ -830,7 +830,7 @@ final class SupportEditsTests: XCTestCase {
         XCTAssertEqual(try bundled().1.trunks.map(\.x),try bundled().1.trunks.map(\.x))
         let data = Data(#"{"spacing":3}"#.utf8)
         XCTAssertTrue(try JSONDecoder().decode(SLASupports.Settings.self,from: data).bundling)
-        var off = SLASupports.Settings(preset: .light); off.bundling = false
+        var off = SLASupports.Settings.classic(preset: .light); off.bundling = false
         XCTAssertEqual(off.preset,.light,"Turning it off doesn't make the level Custom")
     }
     // MARK: Holes
@@ -872,7 +872,7 @@ final class SupportEditsTests: XCTestCase {
         let block = Mesh.calibrationBlock(), b = block.bounds
         let center = SIMD3((b.minimum.x+b.maximum.x)/2,(b.minimum.y+b.maximum.y)/2,b.minimum.z)
         var object = holed(block,.init(point: center,axis: SIMD3(0,0,1),diameter: 8))
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .heavy))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .heavy))
         let plan = try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
         let cylinder = try XCTUnwrap(object.holeCylinders().first)
         for tip in tips(plan) {
@@ -910,7 +910,7 @@ final class SupportEditsTests: XCTestCase {
     }
     func testNoSupportsInsideTheHollowUnlessAskedFor() throws {
         var object = try hollowed()
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .medium))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .medium))
         let floor = Double(object.worldBounds.minimum.z)
         func inside(_ plan: SLASupports.Plan) -> Int { tips(plan).filter { $0.z > floor+1 }.count }
         let sealed = try plan(object)
@@ -979,7 +979,7 @@ final class SupportEditsTests: XCTestCase {
     func testNoSupportStandsWhereADrainHoleIsCut() throws {
         var object = try hollowed()
         object.transform.position.z += 8
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         object.supports?.settings.insideHollow = true
         // Holes through the floor of the cavity, right where its ceiling supports would otherwise stand.
         let b = object.mesh.bounds
@@ -997,7 +997,7 @@ final class SupportEditsTests: XCTestCase {
     func testInsideHollowSupportsTheCavityFromItsFloor() throws {
         var object = try hollowed()
         object.transform.position.z += 8
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: .light))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: .light))
         object.supports?.settings.insideHollow = true
         let plan = try SLASupports.plan([object],settings: object.supports!.settings,thickness: 0.05)
         let top = Double(object.worldBounds.maximum.z)
@@ -1010,7 +1010,7 @@ final class SupportEditsTests: XCTestCase {
     private func paintedWall(angle: Float, preset: SLASupports.Settings.Preset) throws -> (added: Int, plan: SLASupports.Plan, world: SIMD3<Double>) {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.transform.rotation = SIMD3(0,angle,0); object.centerOnPlate(); object.transform.position.z += 12
-        object.supports = ObjectSupports(enabled: true,settings: .init(preset: preset))
+        object.supports = ObjectSupports(enabled: true,settings: .classic(preset: preset))
         let before = try plan(object)
         let local = wallPoint(object), w = object.transform.matrix*SIMD4(local,1)
         let center = SIMD3<Double>(Double(w.x),Double(w.y),Double(w.z))
@@ -1034,7 +1034,7 @@ final class SupportEditsTests: XCTestCase {
     func testUnpaintedSidesStillGetNone() throws {
         var object = SceneObject(name: "Block",mesh: .calibrationBlock())
         object.centerOnPlate(); object.transform.position.z += 12
-        let plan = try SLASupports.plan([object],settings: .init(preset: .light),thickness: 0.05)
+        let plan = try SLASupports.plan([object],settings: .classic(preset: .light),thickness: 0.05)
         let bottom = Double(object.worldBounds.minimum.z)
         XCTAssertTrue(tips(plan).allSatisfy { abs($0.z-bottom) < 0.01 },"Only the underside")
     }
@@ -1050,7 +1050,7 @@ final class SupportEditsTests: XCTestCase {
         for preset in SLASupports.Settings.Preset.allCases {
             var object = SceneObject(name: "Block",mesh: .calibrationBlock())
             object.centerOnPlate(); object.transform.position.z += 20
-            var settings = SLASupports.Settings(preset: preset); settings.bundling = true
+            var settings = SLASupports.Settings.classic(preset: preset); settings.bundling = true
             let plan = try SLASupports.plan([object],settings: settings,thickness: 0.05)
             XCTAssertFalse(plan.trunks.isEmpty)
             XCTAssertEqual(plan.pad?.pieces.count,1,"\(preset)")

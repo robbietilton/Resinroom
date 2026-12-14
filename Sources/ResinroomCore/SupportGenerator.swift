@@ -36,19 +36,20 @@ public enum SLASupports {
         /// against the plate. 0 until a test print says how much a resin squashes.
         public var bottomCorrection = 0.0
         /// Classic: each support its own pillar (nearby tall ones may share). Lattice: pillars on an even grid, braced
-        /// to each other all the way up, which crushes and snaps off easily.
+        /// to each other all the way up, which crushes and snaps off easily. The app always uses Lattice: there's no
+        /// picker, and saved files don't carry a structure. Classic and Branched stay in the code for later.
         public enum Structure: String, Codable, Sendable, CaseIterable {
             case classic, branched, lattice
             public var label: String { switch self { case .classic: "Classic"; case .branched: "Branched"; case .lattice: "Lattice" } }
         }
-        public var structure = Structure.classic
+        public var structure = Structure.lattice
         /// mm between lattice pillars, and the height of each braced cell.
         public var latticeSize = 7.0
         public init() {}
 
         enum CodingKeys: String, CodingKey {
             case elevation, padThickness, padMargin, padBevel, padPerforated, pillarRadius, tipRadius, tipDepth, tipLength, spacing, overhangAngle
-            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap, bottomCorrection, structure, latticeSize
+            case bracing, bundling, braceRadius, braceSpan, braceMinHeight, insideHollow, onPart, edgeOffset, braceGap, bottomCorrection, latticeSize
         }
         /// Missing keys keep their defaults, so settings saved by older builds still load.
         public init(from decoder: any Decoder) throws {
@@ -60,7 +61,6 @@ public enum SLASupports {
             try load(.spacing, &spacing); try load(.overhangAngle, &overhangAngle)
             try load(.braceRadius, &braceRadius); try load(.braceSpan, &braceSpan); try load(.braceMinHeight, &braceMinHeight)
             try load(.tipDepth, &tipDepth); try load(.edgeOffset, &edgeOffset); try load(.braceGap, &braceGap); try load(.bottomCorrection, &bottomCorrection); try load(.latticeSize, &latticeSize)
-            structure = try c.decodeIfPresent(Structure.self, forKey: .structure) ?? structure
             bracing = try c.decodeIfPresent(Bool.self, forKey: .bracing) ?? bracing
             bundling = try c.decodeIfPresent(Bool.self, forKey: .bundling) ?? bundling
             padBevel = try c.decodeIfPresent(Bool.self,forKey: .padBevel) ?? padBevel

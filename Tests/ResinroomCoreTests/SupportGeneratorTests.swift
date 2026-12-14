@@ -8,7 +8,7 @@ final class SupportGeneratorTests: XCTestCase {
         let positions = unit.positions.map { p in SIMD3(p.x / 30 * size.x, p.y / 20 * size.y, p.z / 40 * size.z) + offset }
         return SceneObject(name: "box", mesh: try Mesh(positions: positions, indices: unit.indices))
     }
-    private let s = SLASupports.Settings()
+    private let s = SLASupports.Settings.classic()
 
     func testCompoundRotationsRetainDistributedSupportContacts() throws {
         // None of the downward faces of a corner-balanced box need be flatter than 45°.
@@ -391,14 +391,14 @@ final class SupportGeneratorTests: XCTestCase {
 
 final class SupportPreviewTests: XCTestCase {
     func testPresetsAndValidation() {
-        XCTAssertEqual(SLASupports.Settings(preset: .medium), SLASupports.Settings())
-        XCTAssertEqual(SLASupports.Settings(preset: .heavy).preset, .heavy)
-        var custom = SLASupports.Settings(); custom.spacing = 3.3
+        XCTAssertEqual(SLASupports.Settings.classic(preset: .medium), SLASupports.Settings.classic())
+        XCTAssertEqual(SLASupports.Settings.classic(preset: .heavy).preset, .heavy)
+        var custom = SLASupports.Settings.classic(); custom.spacing = 3.3
         XCTAssertNil(custom.preset); XCTAssertTrue(custom.isValid)
         custom.tipRadius = 0.8 // Wider than the 0.75 mm pillar.
         XCTAssertFalse(custom.isValid)
-        XCTAssertTrue(SLASupports.Settings.Preset.allCases.allSatisfy { SLASupports.Settings(preset: $0).isValid })
-        let light = SLASupports.Settings(preset: .light), medium = SLASupports.Settings(preset: .medium), heavy = SLASupports.Settings(preset: .heavy)
+        XCTAssertTrue(SLASupports.Settings.Preset.allCases.allSatisfy { SLASupports.Settings.classic(preset: $0).isValid })
+        let light = SLASupports.Settings.classic(preset: .light), medium = SLASupports.Settings.classic(preset: .medium), heavy = SLASupports.Settings.classic(preset: .heavy)
         XCTAssertLessThan(light.tipRadius, medium.tipRadius)
         XCTAssertLessThan(medium.tipRadius, heavy.tipRadius)
         XCTAssertLessThan(light.pillarRadius, medium.pillarRadius)
@@ -410,16 +410,16 @@ final class SupportPreviewTests: XCTestCase {
 
     func testPreviewMeshSitsBelowThePartInPlateSpace() throws {
         let cap = SceneObject(name: "cap", mesh: .calibrationBlock()) // 30 × 20 × 40, resting on the plate.
-        let plan = try SLASupports.plan([cap], settings: .init(), thickness: 0.05)
+        let plan = try SLASupports.plan([cap], settings: .classic(), thickness: 0.05)
         let mesh = try XCTUnwrap(try plan.mesh())
         XCTAssertEqual(mesh.bounds.minimum.z, Float(-plan.lift), accuracy: 1e-4) // Pad bottom at the lowered plate.
         XCTAssertEqual(mesh.bounds.maximum.z, Float(plan.settings.tipDepth), accuracy: 0.01) // Tips run into the underside.
         XCTAssertGreaterThan(SLASupports.volume(plan), 0)
-        XCTAssertNil(try SLASupports.Plan(settings: .init(), lift: 6, pillars: []).mesh())
+        XCTAssertNil(try SLASupports.Plan(settings: .classic(), lift: 6, pillars: []).mesh())
     }
 
     func testShortPillarsStillMakeAValidMesh() throws {
-        let s = SLASupports.Settings()
+        let s = SLASupports.Settings.classic()
         let plan = SLASupports.Plan(settings: s, lift: 6, pillars: [
             .init(x: 0, y: 0, top: 1.5, bottom: 1, onPart: false),        // Shorter than a tip.
             .init(x: 5, y: 0, top: 8.2, bottom: 7, onPart: true),         // Exactly one tip length.
@@ -429,8 +429,8 @@ final class SupportPreviewTests: XCTestCase {
 
     func testPlanningIsDeterministic() throws {
         var tilted = SceneObject(name: "t", mesh: .calibrationBlock()); tilted.transform.rotation = SIMD3(25, 10, 5); tilted.dropToPlate()
-        let first = try SLASupports.plan([tilted], settings: .init(), thickness: 0.05)
-        for _ in 0..<3 { XCTAssertEqual(try SLASupports.plan([tilted], settings: .init(), thickness: 0.05).pillars, first.pillars) }
+        let first = try SLASupports.plan([tilted], settings: .classic(), thickness: 0.05)
+        for _ in 0..<3 { XCTAssertEqual(try SLASupports.plan([tilted], settings: .classic(), thickness: 0.05).pillars, first.pillars) }
     }
 }
 
@@ -442,7 +442,7 @@ final class BracingTests: XCTestCase {
     }
 
     func testTallPillarsAreBracedAt45Degrees() throws {
-        let plan = try SLASupports.plan([try box([20, 20, 2], at: [0, 0, 20])], settings: .init(), thickness: 0.1)
+        let plan = try SLASupports.plan([try box([20, 20, 2], at: [0, 0, 20])], settings: .classic(), thickness: 0.1)
         XCTAssertFalse(plan.braces.isEmpty)
         let s = plan.settings, positions = Set(plan.shafts.map { SIMD2($0.x, $0.y) })
         for b in plan.braces {
@@ -461,7 +461,7 @@ final class BracingTests: XCTestCase {
 
     func testClassicHexTrunksBraceEachOtherAndAvoidFlatFins() throws {
         // 30 × 30 floating plate produces multiple 9 mm hex trunks plus an edge perimeter.
-        let plan = try SLASupports.plan([try box([30, 30, 2], at: [0, 0, 22])], settings: .init(), thickness: 0.1)
+        let plan = try SLASupports.plan([try box([30, 30, 2], at: [0, 0, 22])], settings: .classic(), thickness: 0.1)
         let s = plan.settings
         XCTAssertGreaterThanOrEqual(plan.trunks.count, 2)
         XCTAssertFalse(plan.branches.isEmpty, "Classic bundled tips should connect via full-diameter branch rods")
@@ -490,13 +490,13 @@ final class BracingTests: XCTestCase {
     }
 
     func testShortPillarsAndDisabledBracingHaveNoBraces() throws {
-        XCTAssertTrue(try SLASupports.plan([try box([20, 20, 2])], settings: .init(), thickness: 0.1).braces.isEmpty)
-        var off = SLASupports.Settings(); off.bracing = false
+        XCTAssertTrue(try SLASupports.plan([try box([20, 20, 2])], settings: .classic(), thickness: 0.1).braces.isEmpty)
+        var off = SLASupports.Settings.classic(); off.bracing = false
         XCTAssertTrue(try SLASupports.plan([try box([20, 20, 2], at: [0, 0, 20])], settings: off, thickness: 0.1).braces.isEmpty)
     }
 
     func testBracesKeepClearOfThePart() throws {
-        let plan = try SLASupports.plan([try box([4, 4, 20]), try box([20, 20, 2], at: [0, 0, 20])], settings: .init(), thickness: 0.1)
+        let plan = try SLASupports.plan([try box([4, 4, 20]), try box([20, 20, 2], at: [0, 0, 20])], settings: .classic(), thickness: 0.1)
         XCTAssertFalse(plan.braces.isEmpty)
         let reach = 2 + plan.settings.braceRadius
         for b in plan.braces { for i in 0...20 {
@@ -509,7 +509,7 @@ final class BracingTests: XCTestCase {
         let saved = #"{"elevation":7,"padThickness":1,"padMargin":2,"pillarRadius":0.5,"tipRadius":0.2,"tipLength":1.2,"spacing":3.5,"overhangAngle":45}"#
         let settings = try JSONDecoder().decode(SLASupports.Settings.self, from: Data(saved.utf8))
         XCTAssertEqual(settings.spacing, 3.5); XCTAssertEqual(settings.elevation, 7)
-        XCTAssertTrue(settings.bracing); XCTAssertEqual(settings.braceRadius, SLASupports.Settings().braceRadius); XCTAssertTrue(settings.isValid)
+        XCTAssertTrue(settings.bracing); XCTAssertEqual(settings.braceRadius, SLASupports.Settings.classic().braceRadius); XCTAssertTrue(settings.isValid)
     }
 }
 
@@ -526,7 +526,7 @@ final class SupportLoadTests: XCTestCase {
     func testALowestEdgeGetsAStraightEvenRowRightUnderIt() throws {
         var object = SceneObject(name: "Block", mesh: .calibrationBlock())
         object.transform.rotation = SIMD3(45, 0, 0); object.centerOnPlate()
-        let plan = try SLASupports.plan([object], settings: .init(preset: .medium), thickness: 0.05)
+        let plan = try SLASupports.plan([object], settings: .classic(preset: .medium), thickness: 0.05)
         let low = (object.worldBounds.minimum.z, plan.lift)
         let row = plan.pillars.filter { abs($0.contactPoint.z - Double(low.0) - low.1) < 0.01 }.sorted { $0.x < $1.x }
         XCTAssertGreaterThanOrEqual(row.count, 13)
@@ -543,7 +543,7 @@ final class SupportLoadTests: XCTestCase {
     func testEdgeRowFollowsTheSpacingSetting() throws {
         let block = try box([30, 30, 10])
         func side(_ spacing: Double) throws -> (count: Int, gap: Double) {
-            var settings = SLASupports.Settings(preset: .medium); settings.spacing = spacing
+            var settings = SLASupports.Settings.classic(preset: .medium); settings.spacing = spacing
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
             let ys = plan.pillars.filter { $0.ownPillar && $0.contactPoint.x < Double(block.worldBounds.minimum.x) + 2 }.map(\.contactPoint.y).sorted()
             let gaps = zip(ys, ys.dropFirst()).map { $1 - $0 }
@@ -566,7 +566,7 @@ final class SupportLoadTests: XCTestCase {
             .heavy: (0.45, 0.35, 1.6, 2.5, 0.8),
         ]
         for preset in SLASupports.Settings.Preset.allCases {
-            let settings = SLASupports.Settings(preset: preset), want = try XCTUnwrap(expected[preset])
+            let settings = SLASupports.Settings.classic(preset: preset), want = try XCTUnwrap(expected[preset])
             XCTAssertEqual(settings.tipRadius * 2, want.tip, accuracy: 1e-9)
             XCTAssertEqual(settings.tipDepth, want.depth, accuracy: 1e-9)
             XCTAssertEqual(settings.pillarRadius * 2, want.pillar, accuracy: 1e-9)
@@ -585,7 +585,7 @@ final class SupportLoadTests: XCTestCase {
         let blocks = try [-50, 0, 50].map { x in
             var block = try box([30, 20, 40]); block.transform.position.x = Float(x); return block
         }
-        let plan = try SLASupports.plan(blocks, settings: SLASupports.Settings(), thickness: 0.05)
+        let plan = try SLASupports.plan(blocks, settings: SLASupports.Settings.classic(), thickness: 0.05)
         let points = try XCTUnwrap(plan.diagnostics?.largeFlatPoints)
         XCTAssertEqual(points.count, 3)
         XCTAssertEqual(Set(points.map { Int(($0.x / 50).rounded()) }), [-1, 0, 1])
@@ -594,7 +594,7 @@ final class SupportLoadTests: XCTestCase {
     func testSeparatePartsKeepTheirOwnPadsWhenSliced() throws {
         // Two blocks close together but planned as separate groups: slicing prints each group's own pad, as the
         // preview shows them, rather than one pad laid out again that joins them.
-        let settings = SLASupports.Settings()
+        let settings = SLASupports.Settings.classic()
         let blocks = try [-25.0, 25.0].map { x in
             var block = try box([30, 20, 40]); block.transform.position.x = Float(x); return block
         }
@@ -608,7 +608,7 @@ final class SupportLoadTests: XCTestCase {
     }
 
     func testATipStaysAtItsContactWidthThroughThePart() throws {
-        let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .init(preset: .light), thickness: 0.05)
+        let plan = try SLASupports.plan([try box([20, 20, 10])], settings: .classic(preset: .light), thickness: 0.05)
         let pillar = try XCTUnwrap(plan.pillars.first { $0.head == nil && $0.role != .anchor })
         let surface = try XCTUnwrap(pillar.contactZ)
         XCTAssertEqual(pillar.top - surface, plan.settings.tipDepth, accuracy: 1e-9)
@@ -621,11 +621,11 @@ final class SupportLoadTests: XCTestCase {
     }
 
     func testSmallPartsAreNotInflatedAndTiltingReducesTheFlatStep() throws {
-        let small = try SLASupports.plan([try box([5, 5, 5])], settings: .init(preset: .light), thickness: 0.05)
+        let small = try SLASupports.plan([try box([5, 5, 5])], settings: .classic(preset: .light), thickness: 0.05)
         XCTAssertLessThan(small.pillars.count, 15)
         XCTAssertFalse(small.pillars.contains { $0.role == .reinforcement })
         var tilted = try box([30, 20, 40]); tilted.transform.rotation.x = 35; tilted.dropToPlate()
-        let plan = try SLASupports.plan([tilted], settings: .init(), thickness: 0.05)
+        let plan = try SLASupports.plan([tilted], settings: .classic(), thickness: 0.05)
         XCTAssertLessThan(plan.diagnostics?.largestFlatStep ?? 1000, 50)
     }
 
@@ -644,7 +644,7 @@ final class SupportLoadTests: XCTestCase {
     func testAutomaticPillarsNeverTouchOnAFlatFace() throws {
         let block = try box([30, 30, 10])
         for preset in SLASupports.Settings.Preset.allCases {
-            let settings = SLASupports.Settings(preset: preset)
+            let settings = SLASupports.Settings.classic(preset: preset)
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
             let shafts = plan.pillars.filter { !$0.joined }
             for (i, a) in shafts.enumerated() { for b in shafts[(i+1)...] {
@@ -658,14 +658,14 @@ final class SupportLoadTests: XCTestCase {
         for preset in SLASupports.Settings.Preset.allCases { for angle: Float in [20, 30, 45, 60] {
             var cube = SceneObject(name: "Cube", mesh: try box([30, 30, 30]).mesh)
             cube.transform.rotation = SIMD3(angle, 0, 0); cube.centerOnPlate(); cube.dropToPlate()
-            let plan = try SLASupports.plan([cube], settings: .init(preset: preset), thickness: 0.05)
+            let plan = try SLASupports.plan([cube], settings: .classic(preset: preset), thickness: 0.05)
             XCTAssertEqual(plan.diagnostics?.unresolvedSurfaceRegions, 0, "\(preset.rawValue) at \(angle)°")
             XCTAssertEqual(plan.diagnostics?.unresolvedStarts, 0, "\(preset.rawValue) at \(angle)°")
         } }
     }
     func testSlightlyTiltedCubeHasNoIslands() throws {
         for preset in SLASupports.Settings.Preset.allCases { for rotation: SIMD3<Float> in [[8, 3, 0], [3, 8, 0], [10, 0, 0], [6, 6, 0]] {
-            let settings = SLASupports.Settings(preset: preset)
+            let settings = SLASupports.Settings.classic(preset: preset)
             var cube = SceneObject(name: "Cube", mesh: try box([30, 30, 30]).mesh)
             cube.transform.rotation = rotation; cube.centerOnPlate(); cube.dropToPlate()
             cube.supports = ObjectSupports(enabled: true, settings: settings)
@@ -681,7 +681,7 @@ final class SupportLoadTests: XCTestCase {
     func testInteriorTipsOnAFlatFaceAreSpreadOut() throws {
         let block = try box([30, 30, 10])
         for preset in SLASupports.Settings.Preset.allCases {
-            let settings = SLASupports.Settings(preset: preset)
+            let settings = SLASupports.Settings.classic(preset: preset)
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
             let inner = plan.pillars.filter { $0.role == .overhang || $0.role == .reinforcement }
             XCTAssertFalse(inner.isEmpty, preset.rawValue)
@@ -692,7 +692,7 @@ final class SupportLoadTests: XCTestCase {
     }
     func testFlatFaceGetsAnEvenRowOfTipsAlongItsEdge() throws {
         let block = try box([30, 30, 10])
-        let plan = try SLASupports.plan([block], settings: .init(preset: .light), thickness: 0.05)
+        let plan = try SLASupports.plan([block], settings: .classic(preset: .light), thickness: 0.05)
         let b = block.worldBounds
         func edge(_ p: SIMD3<Double>) -> Double {
             min(p.x - Double(b.minimum.x), Double(b.maximum.x) - p.x, p.y - Double(b.minimum.y), Double(b.maximum.y) - p.y)
@@ -713,7 +713,7 @@ final class SupportLoadTests: XCTestCase {
     func testStartsGetLargerTipsAndLowestPointsGetMoreTips() throws {
         let block = try box([30, 20, 40])
         for preset in SLASupports.Settings.Preset.allCases {
-            let settings = SLASupports.Settings(preset: preset)
+            let settings = SLASupports.Settings.classic(preset: preset)
             let plan = try SLASupports.plan([block], settings: settings, thickness: 0.05)
             XCTAssertEqual(Set(plan.pillars.compactMap(\.shaftRadius)), [settings.pillarRadius], "\(preset)")
             XCTAssertEqual(Set(plan.pillars.filter { $0.role != .anchor }.compactMap(\.tipRadius)), [settings.tipRadius], "\(preset)")

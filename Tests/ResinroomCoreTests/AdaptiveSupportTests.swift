@@ -3,14 +3,17 @@ import simd
 @testable import ResinroomCore
 
 final class AdaptiveSupportTests: XCTestCase {
-    private let settings=SLASupports.Settings(preset:.medium)
+    private let settings=SLASupports.Settings.classic(preset:.medium)
     private func box(_ size:SIMD3<Float>,at offset:SIMD3<Float> = .zero) throws -> SceneObject {
         let block=Mesh.calibrationBlock()
         return SceneObject(name:"Box",mesh:try Mesh(positions:block.positions.map { SIMD3($0.x*size.x/30,$0.y*size.y/20,$0.z*size.z/40)+offset },indices:block.indices))
     }
     func testSettingsRoundTrip() throws {
-        XCTAssertEqual(try JSONDecoder().decode(SLASupports.Settings.self,from:JSONEncoder().encode(settings)),settings)
-        XCTAssertEqual(settings.preset,.medium)
+        // Files don't store a structure: whatever was saved comes back as Lattice, the only one the app uses.
+        let lattice=SLASupports.Settings(preset:.medium)
+        XCTAssertEqual(try JSONDecoder().decode(SLASupports.Settings.self,from:JSONEncoder().encode(lattice)),lattice)
+        XCTAssertEqual(try JSONDecoder().decode(SLASupports.Settings.self,from:JSONEncoder().encode(settings)).structure,.lattice)
+        XCTAssertEqual(lattice.preset,.medium)
     }
     func testPerContactProfileDrivesSliceMeshAndVolume() throws {
         var p=SLASupports.Pillar(x:0,y:0,top:12,bottom:2,onPart:true)
@@ -111,7 +114,7 @@ final class AdaptiveSupportTests: XCTestCase {
         object.transform.position.x += 7.25
         let moved=SupportPreviewCache.requests(objects:[object],settings:settings,thickness:0.1)[0]
         XCTAssertEqual(cache.entry(for:moved)?.mesh?.id,entry.mesh?.id)
-        let heavier=SupportPreviewCache.requests(objects:[object],settings:.init(preset:.heavy),thickness:0.1)[0]
+        let heavier=SupportPreviewCache.requests(objects:[object],settings: .classic(preset: .heavy),thickness:0.1)[0]
         XCTAssertNil(cache.entry(for:heavier))
     }
 

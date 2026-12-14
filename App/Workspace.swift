@@ -210,7 +210,7 @@ final class Workspace: ObservableObject {
     }() { didSet { UserDefaults.standard.set(try? JSONEncoder().encode(lastUsedSupportSettings), forKey: Self.lastUsedSupportsKey) } }
     /// Change the version when presets gain fields, so values saved by an older build can't read as Custom.
     private static let lastUsedSupportsKey = "lastUsedSupportSettings.v1"
-    /// New parts, in this project or the next, start with the preset and structure last chosen. Saved only while the
+    /// New parts, in this project or the next, start with the preset last chosen. Saved only while the
     /// preset is a named one (not Custom), so a one-off tweak doesn't become everyone's starting point.
     private static let newPartSupportsKey = "newPartSupports.v1"
     private var newObjectSupports: ObjectSupports {
@@ -218,13 +218,11 @@ final class Workspace: ObservableObject {
     }
     static func newPartSettings(_ defaults: UserDefaults = .standard) -> SLASupports.Settings {
         let saved = defaults.dictionary(forKey: newPartSupportsKey) as? [String: String] ?? [:]
-        var settings = SLASupports.Settings(preset: saved["preset"].flatMap(SLASupports.Settings.Preset.init(rawValue:)) ?? .light)
-        if let structure = saved["structure"].flatMap(SLASupports.Settings.Structure.init(rawValue:)) { settings.structure = structure }
-        return settings
+        return SLASupports.Settings(preset: saved["preset"].flatMap(SLASupports.Settings.Preset.init(rawValue:)) ?? .light)
     }
     static func rememberForNewParts(_ settings: SLASupports.Settings, _ defaults: UserDefaults = .standard) {
         guard let preset = settings.preset else { return }
-        defaults.set(["preset": preset.rawValue, "structure": settings.structure.rawValue], forKey: newPartSupportsKey)
+        defaults.set(["preset": preset.rawValue], forKey: newPartSupportsKey)
     }
     var displayObjects: [SceneObject] { SupportScene.displayObjects(visibleObjects, defaults: nil) }
     var displaySelectedObjects: [SceneObject] { displayObjects.filter { selection.contains($0.id) } }

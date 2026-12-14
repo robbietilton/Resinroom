@@ -2762,3 +2762,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-12-11 (Claude): Gizmo axes default to Global for a new install (arrows match the plate-coordinate X/Y/Z boxes); the last choice is still remembered.
 - 2026-12-11 (Claude): Axes switch icon nudged right for optical centre: both upright and tilted sit 1.5 grid units right of the outline's exact middle (user checked by eye).
 - 2026-12-11 (Claude): Gizmo axes corner hint names the action ("Switch to local"/"Switch to global") instead of the current mode.
+- 2026-12-13 (Claude): Supports are always Lattice for launch. Removed the Structure picker; `SLASupports.Settings.structure` defaults to `.lattice` and is no longer encoded/decoded (saved parts load as Lattice); new-part memory keeps only the preset. Classic and Branched stay in the code; their tests pin Classic via `Settings.classic(preset:)` (Tests/ResinroomCoreTests/ClassicSettings.swift). 450 tests pass, 4 skipped.
