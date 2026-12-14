@@ -54,13 +54,6 @@ changes.
 Projects save as `.resin` files, with thumbnails in Finder. Printer passwords are kept in your Mac's Keychain and are
 never saved in projects.
 
-## Status
-
-Resinroom is new. Supports have been tuned with test prints on an Anycubic Photon P1; the other printers' file formats
-and connections follow their makers' specifications but haven't yet been tested on the real hardware. Island and
-overhang checks are geometric, not a guarantee that a print will succeed. Please
-[open an issue](https://github.com/robbietilton/Resinroom/issues) if something doesn't print the way it should.
-
 The [user guide](docs/GUIDE.md) covers every tool in detail.
 
 ## Build from source
