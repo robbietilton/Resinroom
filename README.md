@@ -12,37 +12,21 @@ for Apple silicon. No Electron, no Rosetta, no Windows-first port.
 **[Download Resinroom for Mac](https://github.com/robbietilton/Resinroom/releases/latest)**: Apple-silicon Mac,
 macOS 14 or later.
 
-## Why Resinroom
+## Features
 
-**It feels like a Mac app, because it is one.** Built in Swift and Metal, the whole app is about 7 MB. It opens
-instantly and stays smooth with large models.
-
-**Opens what you already have.** STL, OBJ, FBX and STEP, straight from CAD, with no converter or extra software. Drop
-files on the window or the Dock icon.
-
-**Supports that keep up with you.** Every part gets supports the moment it lands, and they update live as you move,
-rotate or scale it. Lattice supports stand on an even, braced grid that holds the part steady, then crushes and snaps
-off cleanly. Pick Light, Medium or Heavy, or fine-tune any value.
-
-**Edit supports by hand when you want to.** Click to add or remove a support, or paint areas that need more support or
-none at all. Your edits stay with the part as it moves.
-
-**One-click Auto-prepare.** It tries dozens of orientations, packs the plate, and supports everything in one step,
-which you can undo.
-
-**Catch failures before you print.** Preview slices the plate and lets you scrub through every layer. It flags floating
-islands, unsupported overhangs and suction cups, and estimates print time, resin use and cost.
-
-**Hollow and vent.** Turn a part into a shell, then click to add drain holes. The original model is never changed.
-
-**Send, start and watch prints.** Send a job to a networked printer and start it. Then follow its progress, pause or stop
-it, and watch the printer's camera live.
-
-**Made for keyboard people.** Blender-style G / R / S to move, rotate and scale, X / Y / Z to lock an axis, typed values
-and arithmetic (`180-10`), Global or Local gizmo axes, and every shortcut can be changed.
-
-<!-- Screenshot: Preview scrubbed to a layer with an island flagged. Save as docs/images/preview.png and replace this
-line with: ![Layer preview flagging an island](docs/images/preview.png) -->
+- Supports generate in realtime and update live as you move, rotate or scale
+- Lattice supports that snap off cleanly with no nibs
+- Light, Medium and Heavy support presets, with every value adjustable
+- Add, remove or paint supports by hand
+- Opens STL, OBJ, FBX and STEP, straight from CAD
+- One-click Auto-prepare: orientation, packing and supports
+- Automatic slicing checks for islands, unsupported overhangs and suction cups
+- Layer-by-layer preview with print time, resin and cost estimates
+- Hollow parts and add vent holes
+- Objects panel with folders and drag-and-drop organization
+- Send prints over your network, then monitor, pause or stop them, with live camera
+- Blender-style G / R / S keys, Global or Local axes, typed math, and editable shortcuts
+- Native Apple-silicon app, about 7 MB
 
 ## Supported printers
 
