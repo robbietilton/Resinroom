@@ -7,8 +7,7 @@ Fast, native resin slicing for Mac. Free, open source, and always yours.
 Drop in a model, get supports in seconds, check every layer, and send it to your printer, all from one small app built
 for Apple silicon. No Electron, no Rosetta, no Windows-first port.
 
-<!-- Screenshot: Prepare, a part on Lattice supports. Save as docs/screenshot.webp and replace this line with:
-![Resinroom](docs/screenshot.webp) -->
+![Resinroom](docs/screenshot.webp)
 
 **[Download Resinroom for Mac](https://github.com/robbietilton/Resinroom/releases/latest)**: Apple-silicon Mac,
 macOS 14 or later.
