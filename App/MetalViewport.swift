@@ -467,7 +467,7 @@ final class ViewportView: MTKView {
         if leftLockedOut { if let navigationButton { navigationDragged(event, button: navigationButton) }; return }
         if navigationButton == .left { navigationDragged(event, button: .left); return }
         if stroke != nil { updateSupportHover(convert(event.locationInWindow, from: nil)) }
-        else if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.shift)) }
+        else if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.control)) }
         else if event.modifierFlags.contains(.option), backgroundNavigationActive || boxDrag != nil {
             backgroundNavigationActive = true
             boxDrag = nil; selectionMarquee.rectangle = nil; navigate(event)
@@ -570,7 +570,7 @@ final class ViewportView: MTKView {
             drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)
             drag.lastVector = value; self.drag = drag
             var angle = drag.accumulated
-            if snap { let increment: Float = .pi/12; angle = (angle/increment).rounded()*increment }
+            if snap { let increment: Float = .pi/36; angle = (angle/increment).rounded()*increment }
             let rotation = simd_quatf(angle: angle,axis: normal)
             update = { $0.rotated(by: rotation,about: drag.pivot) }
             // A wedge in the ring's plane from where the turn started to where it is now, a dashed line to where it

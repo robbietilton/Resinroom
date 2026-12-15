@@ -105,7 +105,7 @@ public struct KeyboardTransform: Sendable {
             let viewNormal = simd_normalize(simd_cross(right,up))
             let facing: Float = simd_dot(normal,viewNormal) >= 0 ? 1 : -1
             var radians = numeric.map { $0 * .pi/180 } ?? (turnsOnPlane ? planeAngle : angle*facing)
-            if snapping { let step: Float = .pi/12; radians = (radians/step).rounded()*step }
+            if snapping { let step: Float = .pi/36; radians = (radians/step).rounded()*step }
             return .rotate(radians)
         case .scale:
             let radius = simd_length(start-center)
