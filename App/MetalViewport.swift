@@ -467,7 +467,8 @@ final class ViewportView: MTKView {
         if leftLockedOut { if let navigationButton { navigationDragged(event, button: navigationButton) }; return }
         if navigationButton == .left { navigationDragged(event, button: .left); return }
         if stroke != nil { updateSupportHover(convert(event.locationInWindow, from: nil)) }
-        else if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.control)) }
+        else if drag != nil { updateDrag(point: convert(event.locationInWindow, from: nil), snap: event.modifierFlags.contains(.control),
+                                          precision: event.modifierFlags.contains(.shift)) }
         else if event.modifierFlags.contains(.option), backgroundNavigationActive || boxDrag != nil {
             backgroundNavigationActive = true
             boxDrag = nil; selectionMarquee.rectangle = nil; navigate(event)
@@ -536,14 +537,19 @@ final class ViewportView: MTKView {
         }
         return handle.point(origin: o,direction: d,pivot: drag.pivot,viewNormal: drag.viewNormal,frame: drag.frame).map { $0-drag.pivot }
     }
-    private func updateDrag(point: NSPoint, snap: Bool) {
+    /// `snap` (Control): whole steps. `precision` (Shift): the pointer moves the part a tenth as far, from where Shift
+    /// went down, as in Blender and Plasticity.
+    private func updateDrag(point: NSPoint, snap: Bool, precision: Bool) {
         guard var drag, let workspace, let handle = GizmoConstraint(rawValue: drag.axis),
               let reference = drag.reference, let value = dragParameter(point: point) else { return }
         let update: (Transform) -> Transform
+        let rate: Float = precision ? 0.1 : 1
         switch drag.tool {
         case .move:
-            var delta = value-reference
-            if handle != .view { delta = handle.constrain(delta, in: drag.frame) }
+            var pointer = value-reference
+            if handle != .view { pointer = handle.constrain(pointer, in: drag.frame) }
+            drag.moved += (pointer-drag.lastPointer)*rate; drag.lastPointer = pointer
+            var delta = drag.moved
             // Whole millimetres along the gizmo's own axes.
             if snap { delta = drag.frame * (drag.frame.transpose * delta).rounded(.toNearestOrAwayFromZero) }
             update = { var t = $0; t.position += delta; return t }
@@ -554,7 +560,9 @@ final class ViewportView: MTKView {
         case .scale:
             let denominator = simd_length_squared(reference)
             guard denominator > 1e-6 else { return }
-            var factor = max(simd_dot(value,reference)/denominator,0.01)
+            let pointer = max(simd_dot(value,reference)/denominator,0.01)
+            drag.factor = max(drag.factor+(pointer-drag.lastFactor)*rate,0.01); drag.lastFactor = pointer
+            var factor = drag.factor
             if snap { factor = max((factor*20).rounded()/20,0.05) }
             if handle == .view {
                 update = { $0.scaled(by: factor,about: drag.pivot) }
@@ -567,8 +575,8 @@ final class ViewportView: MTKView {
                                                   center: screenPoint(drag.pivot), dashedToPointer: true))
         case .rotate:
             let normal = handle.axisIndex.map { drag.frame[$0] } ?? drag.viewNormal
-            drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)
-            drag.lastVector = value; self.drag = drag
+            drag.accumulated += GizmoConstraint.signedAngle(from: drag.lastVector ?? reference,to: value,normal: normal)*rate
+            drag.lastVector = value
             var angle = drag.accumulated
             if snap { let increment: Float = .pi/36; angle = (angle/increment).rounded()*increment }
             let rotation = simd_quatf(angle: angle,axis: normal)
@@ -583,6 +591,7 @@ final class ViewportView: MTKView {
                                                   center: screenPoint(drag.pivot), dashedToPointer: true, wedge: wedge))
         case .select, .supports, .holes: return
         }
+        self.drag = drag
         workspace.previewDisplayed(drag.starts.mapValues(update), restOnPlate: drag.tool != .move)
     }
     // MARK: Supports tool
@@ -1459,6 +1468,9 @@ private struct GizmoDrag {
     var reference: SIMD3<Float>?
     var lastVector: SIMD3<Float>?
     var accumulated: Float = 0
+    /// Moving and resizing add up step by step, so Shift slows what comes next without jumping back.
+    var lastPointer = SIMD3<Float>(repeating: 0), moved = SIMD3<Float>(repeating: 0)
+    var lastFactor: Float = 1, factor: Float = 1
 }
 
 /// What a move, turn or resize looks like while it happens: for a resize, a dashed line from its centre to the pointer;

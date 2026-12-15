@@ -2569,15 +2569,15 @@ struct TransformBar: View {
                     if !insetAxisMarkers { axisLabel(axis) }
                     switch tool {
                     case .rotate:
-                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? "°" : nil, perPoint: 0.5, transforms: setter(axis))
+                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? "°" : nil, perPoint: 0.5, snapStep: 5, transforms: setter(axis))
                     case .scale:
-                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? "%" : nil, perPoint: 0.5, smallest: 0.01,
+                        field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? "%" : nil, perPoint: 0.5, snapStep: 5, smallest: 0.01,
                               mixedStart: 100, transforms: setter(axis))
                     default:
                         // Shown and typed in the interface's units; an untouched axis keeps its exact millimetres.
                         field(shownValues[axis], axis: axis, unit: insetAxisMarkers ? unit.rawValue : nil,
                               perPoint: unit == .inches ? 0.005 : 0.1, grain: unit == .inches ? 0.01 : 0.1,
-                              fineGrain: unit == .inches ? 0.001 : 0.01, smallest: axis == 2 ? 0 : -.infinity, transforms: setter(axis))
+                              fineGrain: unit == .inches ? 0.001 : 0.01, snapStep: unit == .inches ? 0.1 : 1, smallest: axis == 2 ? 0 : -.infinity, transforms: setter(axis))
                     }
                 }
             }
@@ -2590,8 +2590,9 @@ struct TransformBar: View {
             .fixedSize().frame(width: 12 + interfaceSize.extra).layoutPriority(1)
     }
     /// `perPoint`: how much a one-point drag changes the value (a tenth of that with Shift held). `grain` and
-    /// `fineGrain`: what a drag lands on, and with Shift.
+    /// `fineGrain`: what a drag lands on, and with Shift. `snapStep`: what it lands on with Control (1 mm, 5°, 5%).
     private func field(_ value: Float?, axis: Int, unit: String?, perPoint: Float, grain: Float = 1, fineGrain: Float = 0.1,
+                       snapStep: Float,
                        smallest: Float = -.infinity, mixedStart: Float = 0,
                        transforms: @escaping ([SceneObject], Float, Bool) -> [UUID: Transform]) -> some View {
         let rests = tool == .rotate || tool == .scale
@@ -2601,7 +2602,7 @@ struct TransformBar: View {
                 if focused { focusedAxis = axis }
                 else if focusedAxis == axis { focusedAxis = nil }
             }, scrub: drag.map { drag in
-                CommitTransformField.Scrub(perPoint: perPoint, grain: grain, fineGrain: fineGrain, smallest: smallest, mixedStart: mixedStart,
+                CommitTransformField.Scrub(perPoint: perPoint, grain: grain, fineGrain: fineGrain, snapStep: snapStep, smallest: smallest, mixedStart: mixedStart,
                                            begin: { session.baseline = objects; session.isMixed = value == nil; drag.begin() },
                                            change: { drag.preview(transforms(session.baseline, $0, session.isMixed), rests) },
                                            end: { session.baseline = []; drag.end() })
@@ -2632,7 +2633,7 @@ private struct CommitTransformField: NSViewRepresentable {
     var focusChanged: (Bool) -> Void = { _ in }
     /// Dragging left or right changes the value, like the other number fields; a click without dragging types.
     struct Scrub {
-        var perPoint: Float, grain: Float, fineGrain: Float, smallest: Float, mixedStart: Float = 0
+        var perPoint: Float, grain: Float, fineGrain: Float, snapStep: Float, smallest: Float, mixedStart: Float = 0
         var begin: () -> Void, change: (Float) -> Void, end: () -> Void
     }
     var scrub: Scrub?
@@ -2643,7 +2644,7 @@ private struct CommitTransformField: NSViewRepresentable {
             coordinator?.startArrowMonitor()
             coordinator?.parent.focusChanged(true)
         }
-        field.scrubbing = { [weak coordinator = context.coordinator] phase, distance, fine in coordinator?.scrubbed(phase, distance, fine) }
+        field.scrubbing = { [weak coordinator = context.coordinator] phase, step, flags in coordinator?.scrubbed(phase, step, flags) }
         field.contextMenu = { [weak coordinator = context.coordinator] in coordinator?.contextMenu() ?? NSMenu() }
         field.isBezeled = false; field.drawsBackground = false
         field.usesSingleLineMode = true
@@ -2676,8 +2677,8 @@ private struct CommitTransformField: NSViewRepresentable {
     enum ScrubPhase { case begin, change, end }
     private final class Editor: NSTextField {
         var didFocus: (() -> Void)?
-        /// Set while the field can be dragged: the phase, points moved since the press, and whether Shift is held.
-        var scrubbing: ((ScrubPhase, CGFloat, Bool) -> Void)?
+        /// Set while the field can be dragged: the phase, points moved since the last event, and the modifier keys held.
+        var scrubbing: ((ScrubPhase, CGFloat, NSEvent.ModifierFlags) -> Void)?
         private var allowingClickFocus = false
         /// Replaces both the field's menu and, while typing, the field editor's.
         var contextMenu: (() -> NSMenu)?
@@ -2724,23 +2725,26 @@ private struct CommitTransformField: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            if event.modifierFlags.contains(.control), let contextMenu {
-                NSMenu.popUpContextMenu(contextMenu(), with: event, for: self); return
-            }
-            // Not typing yet: a drag of 3 points or more changes the value; a plain click starts typing.
+            // Not typing yet: a drag of 3 points or more changes the value (Shift slower, Control in whole steps); a
+            // plain click starts typing, and a Control-click without dragging opens the menu.
             guard let scrubbing, currentEditor() == nil, let window else {
+                if event.modifierFlags.contains(.control), let contextMenu {
+                    NSMenu.popUpContextMenu(contextMenu(), with: event, for: self); return
+                }
                 super.mouseDown(with: event); reportFocus(); return
             }
-            let start = event.locationInWindow
-            var dragging = false
+            let start = event.locationInWindow.x
+            var dragging = false, last = start
             while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
                 if next.type == .leftMouseUp { break }
-                let distance = next.locationInWindow.x - start.x
-                if !dragging, abs(distance) >= 3 { dragging = true; scrubbing(.begin, 0, false) }
-                if dragging { scrubbing(.change, distance, next.modifierFlags.contains(.shift)) }
+                let x = next.locationInWindow.x
+                if !dragging, abs(x - start) >= 3 { dragging = true; scrubbing(.begin, 0, []); last = start }
+                if dragging { scrubbing(.change, x - last, next.modifierFlags); last = x }
             }
-            if dragging { scrubbing(.end, 0, false) }
-            else {
+            if dragging { scrubbing(.end, 0, []) }
+            else if event.modifierFlags.contains(.control), let contextMenu {
+                NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
+            } else {
                 allowingClickFocus = true
                 window.makeFirstResponder(self)
                 allowingClickFocus = false
@@ -2791,11 +2795,12 @@ private struct CommitTransformField: NSViewRepresentable {
         @objc private func copyChosen() { parent.menu?.copy?() }
         @objc private func pasteChosen() { field?.window?.makeFirstResponder(nil); parent.menu?.paste?() }
         var dirty = false
-        /// The value when a drag began; each step is worked out from it, so rounding doesn't add up.
-        private var scrubStart: Float?
+        /// The unrounded value the drag has reached: each step adds to it (a tenth as much with Shift), and only what's
+        /// shown is rounded, so rounding doesn't add up.
+        private var scrubValue: Float?
         /// While dragging: the decimals the step needs, always shown (12.0, 12.1…) so the number keeps its length.
         private var scrubDecimals: Int?
-        var isScrubbing: Bool { scrubStart != nil }
+        var isScrubbing: Bool { scrubValue != nil }
         weak var field: NSTextField?
         private var arrowMonitor: Any?
         init(_ parent: CommitTransformField) { self.parent = parent }
@@ -2820,23 +2825,25 @@ private struct CommitTransformField: NSViewRepresentable {
             if let scrubDecimals { return value.formatted(.number.precision(.fractionLength(scrubDecimals))) }
             return value.formatted(.number.precision(.fractionLength(0...2)))
         }
-        func scrubbed(_ phase: ScrubPhase, _ distance: CGFloat, _ fine: Bool) {
+        func scrubbed(_ phase: ScrubPhase, _ step: CGFloat, _ flags: NSEvent.ModifierFlags) {
             guard let scrub = parent.scrub else { return }
             switch phase {
-            case .begin: scrubStart = parent.value ?? scrub.mixedStart; scrub.begin()
+            case .begin: scrubValue = parent.value ?? scrub.mixedStart; scrub.begin()
             case .change:
-                guard let start = scrubStart else { return }
-                // Lands on tidy steps (finer with Shift, which also drags slower), so the field doesn't flicker
-                // through long decimals.
-                let grain = fine ? scrub.fineGrain : scrub.grain
-                let raw = start + Float(distance) * scrub.perPoint * (fine ? 0.1 : 1)
+                guard let current = scrubValue else { return }
+                // Lands on tidy steps (finer with Shift, which also drags slower; whole steps with Control, as in
+                // Blender and Plasticity), so the field doesn't flicker through long decimals.
+                let fine = flags.contains(.shift), snap = flags.contains(.control)
+                let grain = snap ? scrub.snapStep : (fine ? scrub.fineGrain : scrub.grain)
+                let raw = current + Float(step) * scrub.perPoint * (fine ? 0.1 : 1)
+                scrubValue = raw
                 var next = (raw / grain).rounded() * grain
                 if next < scrub.smallest { next = (scrub.smallest / grain).rounded(.up) * grain }
                 scrubDecimals = max(0, Int((-log10(grain) - 0.001).rounded(.up))) // 1 → 0, 0.1 → 1, 0.01 → 2
                 field?.stringValue = shown(next)
                 scrub.change(next)
             case .end:
-                scrubStart = nil; scrubDecimals = nil; scrub.end()
+                scrubValue = nil; scrubDecimals = nil; scrub.end()
                 if let field, field.currentEditor() == nil {
                     field.stringValue = parent.value.map(shown) ?? ""
                 }
