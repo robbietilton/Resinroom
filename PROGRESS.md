@@ -2771,3 +2771,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-12-16 (Codex): Replaced the navigation screenshot with the supplied 1254 × 1189 PNG. Verified with cmp and retained the 480 px left-aligned layout.
 - 2026-12-16 (Codex): Updated the README navigation image to the rounded-corner nav.png and verified an exact copy with cmp. Layout unchanged.
 - 2026-12-16 (Codex): Named Cinema 4D and ZBrush in the README navigation sentence. Verified with rg and git diff --check.
+- 2026-12-16 (Codex): Added Alias and 3ds Max after Rhino in the README. Verified all ten presets in screenshot order with rg -F and ran git diff --check.
