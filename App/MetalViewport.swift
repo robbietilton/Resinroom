@@ -1791,6 +1791,7 @@ struct Camera {
         if let point { target = point+(target-point)*(distance/before) }
     }
     mutating func pan(dx: Float, dy: Float, height: Float) { target += (-right*dx+up*dy)*(distance*0.9/max(height,1)) }
+    private static let nearFraction: Float = 0.025
     /// Fit the selection in camera space, with 9% margin on each viewport edge (`fill` 0.82).
     mutating func frame(_ bounds: Bounds, aspect: Float, fill: Float = 0.82) {
         let aspect = max(aspect,0.01)
@@ -1808,7 +1809,8 @@ struct Camera {
             if orthographic {
                 fitted = max(fitted,max(x/aspect,y)/(0.45*fill))
             } else {
-                fitted = max(fitted,z+max(x/aspect,y)/(tangent*fill))
+                // End-on slender parts can fill the frame while crossing the near plane.
+                fitted = max(fitted,z+max(x/aspect,y)/(tangent*fill),z/(1-Self.nearFraction)+0.01)
             }
         }
         target = center
@@ -1817,8 +1819,9 @@ struct Camera {
     func matrix(aspect: Float) -> simd_float4x4 {
         let r = right, u = up, b = back, e = eye
         let view = simd_float4x4(columns: (SIMD4(r.x,u.x,b.x,0), SIMD4(r.y,u.y,b.y,0), SIMD4(r.z,u.z,b.z,0), SIMD4(-simd_dot(r,e),-simd_dot(u,e),-simd_dot(b,e),1)))
-        // Keep depth precision proportional to the view instead of using a huge fixed frustum.
-        let near: Float = max(0.01,distance*0.001), far: Float = max(1000,distance*10)
+        // The contact shader reconstructs adjacent pixels from float depth. Keep the near plane
+        // proportional to zoom and far enough out to resolve subpixel slopes on Retina displays.
+        let near: Float = max(0.01,distance*Self.nearFraction), far: Float = max(1000,distance*10)
         let projection: simd_float4x4
         if orthographic {
             let h = distance*0.45

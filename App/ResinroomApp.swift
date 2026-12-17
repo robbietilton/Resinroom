@@ -616,6 +616,7 @@ struct ResinroomApp: App {
     @StateObject private var appearance = AppearanceSettings()
     @StateObject private var workspace = Workspace()
     @StateObject private var printers = PrinterStore(link: PrinterLink())
+    @AppStorage(ViewportPreferences.issueMarksKey) private var showIssueMarks = true
     /// The printer's build volume outline in the 3D view: off by default, remembered.
     @AppStorage(ViewportPreferences.buildVolumeKey) private var showBuildVolume = false
     @AppStorage(ViewportPreferences.transformValuesKey) private var showTransformValues = true
@@ -703,6 +704,7 @@ struct ResinroomApp: App {
                 Toggle("X-Ray", isOn: Binding(get: { workspace.xrayEnabled }, set: { workspace.xrayEnabled = $0 })).configuredShortcut(.xray)
                 Toggle("Local Gizmo Axes", isOn: Binding(get: { workspace.gizmoLocal }, set: { workspace.gizmoLocal = $0 }))
                     .configuredShortcut(.gizmoAxes)
+                Toggle("Show Warning and Error Dots", isOn: $showIssueMarks)
                 Toggle("Show Build Volume", isOn: $showBuildVolume)
                 Toggle("Show Transform Values", isOn: $showTransformValues)
             }

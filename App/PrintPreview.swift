@@ -503,7 +503,6 @@ private struct LayerScrollArea: NSViewRepresentable {
 }
 
 struct PrintPreviewCommands: Commands {
-    @AppStorage(ViewportPreferences.issueMarksKey) private var showIssueMarks = true
     let preview: PrintPreview
     let workspace: Workspace
     private var editingText: Bool { NSApp.keyWindow?.firstResponder is NSTextView }
@@ -512,7 +511,6 @@ struct PrintPreviewCommands: Commands {
             Button("Layer Up") { if !editingText { preview.step(1) } }.configuredShortcut(.nextLayer)
             Button("Layer Down") { if !editingText { preview.step(-1) } }.configuredShortcut(.previousLayer)
             Divider()
-            Toggle("Show Warning and Error Dots", isOn: $showIssueMarks)
             Button("Issue Above") { if !editingText { PlateChecks.jumpToIssue(direction: 1, workspace: workspace, preview: preview) } }
                 .configuredShortcut(.nextIssue)
             Button("Issue Below") { if !editingText { PlateChecks.jumpToIssue(direction: -1, workspace: workspace, preview: preview) } }

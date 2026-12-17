@@ -4,6 +4,7 @@ let source = try String(contentsOfFile:"App/MetalViewport.swift",encoding:.utf8)
 let camera = String(source[source.range(of:"struct Camera {")!.lowerBound..<source.range(of:"\nprivate struct Vertex")!.lowerBound])
 let checks = #"""
 import simd
+import Darwin
 import ResinroomCore
 for ortho in [true,false] {
  for aspect: Float in [0.5,1,1.6,2.5] {
@@ -55,6 +56,38 @@ var zoomed=Camera();zoomed.orthographic=true;zoomed.target=[0,0,0];zoomed.distan
 let corner=zoomed.matrix(aspect:1.5)*SIMD4<Float>(0,-120,0,1)
 precondition(simd_dot(SIMD3<Float>(0,-120,0)-zoomed.eye,-zoomed.back)<0,"Test point should be behind the eye")
 precondition(corner.z/corner.w>=0 && corner.z/corner.w<=1,"Plate behind the orthographic eye is clipped")
+var endOn = Camera()
+endOn.orthographic = false
+endOn.yaw = 0
+endOn.pitch = 0
+endOn.frame(Bounds(points:[[-0.5,-100,-0.5],[0.5,100,0.5]]),aspect:1)
+let tip = endOn.matrix(aspect:1) * SIMD4<Float>(0,-100,0,1)
+precondition(tip.w > 0 && tip.z >= 0, "Near plane cut off a framed slender part")
+// A tilted plane has linear screen depth. The contact pass reconstructs a tangent
+// from adjacent pixels and darkens deviations above 0.2 pixel at Retina offsets.
+var studio = Camera()
+studio.orthographic = false
+studio.distance = 200
+studio.target = [0,0,36]
+let matrix = studio.matrix(aspect: 1.6), inverse = matrix.inverse
+let centerClip = matrix * SIMD4<Float>(studio.target,1)
+let sideClip = matrix * SIMD4<Float>(studio.target + studio.right * 40 + studio.back * 10,1)
+let z0 = Double(centerClip.z / centerClip.w)
+let slope = (Double(sideClip.z / sideClip.w) - z0) / Double(sideClip.x / sideClip.w)
+func surface(_ pixel: Int) -> SIMD3<Float> {
+    let x = Double(pixel) / 1800
+    let p = inverse * SIMD4<Float>(Float(x),0,Float(z0 + slope*x),1)
+    return SIMD3(p.x,p.y,p.z) / p.w
+}
+var worst: Float = 0
+for x in -800...800 {
+    let p = surface(x), tangent = surface(x+1) - p
+    let normal = simd_normalize(simd_cross(tangent, studio.up))
+    let deviation = abs(simd_dot(normal, surface(x-2)-p)) / simd_length(tangent)
+    worst = max(worst, deviation)
+}
+print("Maximum false contact deviation in pixels:", worst)
+if worst >= 0.2 { exit(1) }
 print("PASS selection framing: landscape/portrait, orthographic/perspective, varied angles/sizes, unchanged orientation")
 """#
 let dir=FileManager.default.temporaryDirectory.appendingPathComponent("Resinroom-camera-fit-"+UUID().uuidString)
