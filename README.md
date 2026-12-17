@@ -25,9 +25,14 @@ macOS 14 or later.
 - Hollow parts and add vent holes
 - Objects panel with folders and drag-and-drop organization
 - Send prints over your network, then monitor, pause or stop them, with live camera
-- Viewport navigation that matches your 3D app: Blender, Fusion, Maya, Cinema 4D, 3ds Max, Rhino, SolidWorks, ZBrush, Alias or Plasticity
 - Blender-style G / R / S keys, Global or Local axes, typed math, and editable shortcuts
 - Native Apple-silicon app, about 7 MB
+
+## Keep your muscle memory
+
+Use the same mouse controls you already know from Blender, Plasticity, Fusion, SolidWorks, Rhino, Maya, and more.
+
+<p align="left"><img src="docs/navigation-presets.png" width="480" alt="Resinroom’s ten mouse navigation presets, with Blender selected by default"></p>
 
 ## Supported printers
 
