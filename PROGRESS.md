@@ -2773,3 +2773,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-12-16 (Codex): Named Cinema 4D and ZBrush in the README navigation sentence. Verified with rg and git diff --check.
 - 2026-12-16 (Codex): Added Alias and 3ds Max after Rhino in the README. Verified all ten presets in screenshot order with rg -F and ran git diff --check.
 - 2026-12-16 (Codex): Clarified “mouse navigation controls” in the README. Verified with rg -F and git diff --check.
+- 2026-12-16 (Codex): Replaced the README navigation menu screenshot with option B, two rows of five labeled app logos and shorter copy. Inspected Swift/AppKit previews on dark and light backgrounds at 800 px. Verified both linked PNGs with cmp and ran git diff --check. Documentation only.

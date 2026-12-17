@@ -30,9 +30,12 @@ macOS 14 or later.
 
 ## Keep your muscle memory
 
-Use the same mouse navigation controls you already know from Blender, Plasticity, Fusion, SolidWorks, Rhino, Alias, 3ds Max, Maya, Cinema 4D, and ZBrush.
+Use the same mouse navigation controls you already know from your favorite 3D app.
 
-<p align="left"><img src="docs/navigation-presets.png" width="480" alt="Resinroom’s ten mouse navigation presets, with Blender selected by default"></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/navigation-presets-dark.png">
+  <img src="docs/navigation-presets.png" width="800" alt="Navigation presets for Blender, Plasticity, Fusion, SolidWorks, Rhino, Alias, 3ds Max, Maya, Cinema 4D, and ZBrush">
+</picture>
 
 ## Supported printers
 
