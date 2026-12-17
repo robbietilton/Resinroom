@@ -2769,3 +2769,4 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 2026-12-16 (Codex): Matched Editroom README icon alignment and 108 px width. Verified both 215 px PNGs with Swift/AppKit at alpha thresholds 1, 32, 128 and 240, with identical bounds at each. Documentation only.
 - 2026-12-16 (Codex): Moved the navigation feature into “Keep your muscle memory” below Features with the supplied screenshot at 480 px. Verified the PNG with cmp and the README with git diff --check. Documentation only.
 - 2026-12-16 (Codex): Replaced the navigation screenshot with the supplied 1254 × 1189 PNG. Verified with cmp and retained the 480 px left-aligned layout.
+- 2026-12-16 (Codex): Updated the README navigation image to the rounded-corner nav.png and verified an exact copy with cmp. Layout unchanged.
