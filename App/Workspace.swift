@@ -60,11 +60,6 @@ final class Workspace: ObservableObject {
     @Published private(set) var selectedFolders: Set<UUID> = []
     private var selectingFolders = false
     // View-only settings; never change printable geometry or resin exposure.
-    #if RESINROOM_RECORDING
-    @Published var hideRecordingWarnings = false
-    #else
-    var hideRecordingWarnings: Bool { false }
-    #endif
     @Published var xrayEnabled = false
     var xrayDensity: Double { AppTheme.isLight ? 10.5 : 3.5 }
     /// Parts in X-ray: each wall's glow (brightest edge-on) plus a share of the soft thickness shading.
