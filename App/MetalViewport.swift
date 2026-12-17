@@ -3714,6 +3714,7 @@ private enum RenderTrace {
 
 /// Viewport choices kept between launches.
 enum ViewportPreferences {
+    static let issueMarksKey = "viewport.showIssueMarks"
     static let buildVolumeKey = "viewport.showBuildVolume"
     static let orthographicKey = "viewport.orthographic"
     static let gridKey = "viewport.showGrid"

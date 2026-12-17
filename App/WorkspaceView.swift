@@ -53,8 +53,7 @@ struct WorkspaceView: View {
     /// Print options for the next send, remembered between sends (defaults are the P1's options before Resinroom).
     @State private var printOptions = Self.savedPrintOptions
     @State private var moreOptionsOpen = false
-    /// The issue the Objects pill last went to, so the next click moves on.
-    @State private var issueMarksHidden = false
+    @AppStorage(ViewportPreferences.issueMarksKey) private var showIssueMarks = true
     @State private var priceText = ""
     @AppStorage(ResinCost.storageKey) private var priceOverridesJSON = "{}"
     private let viewportCornerInset: CGFloat = 20
@@ -235,13 +234,13 @@ struct WorkspaceView: View {
                                                        title: check.title, advice: check.advice, layers: check.layers,
                                                        outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
-                                  issueMarksHidden: issueMarksHidden && layerCut,
+                                  issueMarksHidden: !showIssueMarks,
                                   onSelectIssue: { id in
                                       if let check = plateChecks.first(where: { PlateChecks.markID($0) == id }) { focus(check) }
                                   },
                                   onToggleIssueMarks: {
                                       guard plateChecks.contains(where: { $0.layer != nil }) else { return }
-                                      issueMarksHidden.toggle()
+                                      showIssueMarks.toggle()
                                   })
                         .id(workspace.documentRevision)
                     if workspace.objects.isEmpty && workspace.busyMessage == nil && !workspace.showExternalPrint {
@@ -274,7 +273,7 @@ struct WorkspaceView: View {
                     if showsLayerGuide {
                         LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount, closesFile: viewingFile,
                                       hasIssues: plateChecks.contains { $0.layer != nil },
-                                      marksHidden: issueMarksHidden,
+                                      marksHidden: !showIssueMarks,
                                       onIssueLayer: plateChecks.contains { $0.layers?.contains(preview.layerIndex) == true })
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
@@ -367,7 +366,6 @@ struct WorkspaceView: View {
         .onChange(of: workspace.importCount) { _, _ in if !viewingFile { preview.setCut(nil) } }
         .onChange(of: cutCurrent) { _, current in if current { workspace.cutMoved = false } }
         .onChange(of: layerCut) { _, cut in
-            if !cut { issueMarksHidden = false }
             // The transform gizmo goes away in the slice view and comes back when it ends.
             if cut, !viewingFile, workspace.tool.isTransform { workspace.transformHidden = true }
             if !cut { workspace.transformHidden = false }
