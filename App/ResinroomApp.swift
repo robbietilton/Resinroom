@@ -705,6 +705,9 @@ struct ResinroomApp: App {
                 Toggle("Local Gizmo Axes", isOn: Binding(get: { workspace.gizmoLocal }, set: { workspace.gizmoLocal = $0 }))
                     .configuredShortcut(.gizmoAxes)
                 Toggle("Show Warning and Error Dots", isOn: $showIssueMarks)
+                #if RESINROOM_RECORDING
+                Toggle("DEBUG HIDE ALL WARNING", isOn: $workspace.hideRecordingWarnings)
+                #endif
                 Toggle("Show Build Volume", isOn: $showBuildVolume)
                 Toggle("Show Transform Values", isOn: $showTransformValues)
             }

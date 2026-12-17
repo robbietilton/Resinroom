@@ -228,18 +228,18 @@ struct WorkspaceView: View {
                                   onExitCut: viewingFile ? nil : { preview.setCut(nil) },
                                   onStepLayer: { preview.step($0) },
                                   onStepIssue: { PlateChecks.jumpToIssue(direction: $0, workspace: workspace, preview: preview) },
-                                  issueMarks: plateChecks.compactMap { check in
+                                  issueMarks: visibleChecks.compactMap { check in
                                       guard check.point != nil || !check.outline.isEmpty else { return nil }
                                       return IssueMark(id: PlateChecks.markID(check), point: check.point, isError: check.isError,
                                                        title: check.title, advice: check.advice, layers: check.layers,
                                                        outline: check.outline, dashed: check.dashed, anchor: check.anchor)
                                   },
-                                  issueMarksHidden: !showIssueMarks,
+                                  issueMarksHidden: workspace.hideRecordingWarnings || !showIssueMarks,
                                   onSelectIssue: { id in
                                       if let check = plateChecks.first(where: { PlateChecks.markID($0) == id }) { focus(check) }
                                   },
                                   onToggleIssueMarks: {
-                                      guard plateChecks.contains(where: { $0.layer != nil }) else { return }
+                                      guard visibleChecks.contains(where: { $0.layer != nil }) else { return }
                                       showIssueMarks.toggle()
                                   })
                         .id(workspace.documentRevision)
@@ -272,9 +272,9 @@ struct WorkspaceView: View {
                     }
                     if showsLayerGuide {
                         LayerKeyGuide(layer: preview.layerIndex, count: preview.layerCount, closesFile: viewingFile,
-                                      hasIssues: plateChecks.contains { $0.layer != nil },
+                                      hasIssues: visibleChecks.contains { $0.layer != nil },
                                       marksHidden: !showIssueMarks,
-                                      onIssueLayer: plateChecks.contains { $0.layers?.contains(preview.layerIndex) == true })
+                                      onIssueLayer: visibleChecks.contains { $0.layers?.contains(preview.layerIndex) == true })
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { guideHeight = $0 }
                             .padding(viewportCornerInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -296,6 +296,7 @@ struct WorkspaceView: View {
                     }
                     if let summary = workspace.preparationSummary,
                        summary.revision == workspace.plateRevision,
+                       !workspace.hideRecordingWarnings || summary.reviewCount == 0,
                        workspace.busyMessage == nil, workspace.operationNotice == nil {
                         preparationResult(summary)
                             .modifier(PreparationCountdown(duration: summary.reviewCount > 0 ? 8 : 4) {
@@ -347,7 +348,7 @@ struct WorkspaceView: View {
                 .coordinateSpace(name: "prepareViewport")
                 // Always there, so the 3D view keeps its size when the first model arrives.
                 LayerBar(preview: preview,
-                         issues: plateChecks.compactMap { check in check.layers.map { ($0, check.isError) } },
+                         issues: visibleChecks.compactMap { check in check.layers.map { ($0, check.isError) } },
                          enabled: showsPlateTools)
                     .padding(.vertical, 8)
                     .background(AppTheme.background)
@@ -470,6 +471,8 @@ struct WorkspaceView: View {
     }
 
     private var plateChecks: [PlateCheck] { PlateChecks.list(workspace: workspace, preview: preview) }
+    // Recording affects presentation only. Export and send always use the complete plate checks.
+    private var visibleChecks: [PlateCheck] { workspace.hideRecordingWarnings ? [] : plateChecks }
     private var checksPending: Bool {
         preview.isOpening || preview.isChecking || (!viewingFile && !preview.matches(workspace.plateRevision))
     }
@@ -1126,7 +1129,7 @@ struct WorkspaceView: View {
     }
 
     private var objectsList: some View {
-        let partChecks = Dictionary(grouping: plateChecks.filter { $0.part != nil }) { $0.part! }
+        let partChecks = Dictionary(grouping: visibleChecks.filter { $0.part != nil }) { $0.part! }
         return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 3) {

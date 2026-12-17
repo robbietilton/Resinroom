@@ -2264,6 +2264,9 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentBuffer(paintBuffer,offset: 0,index: 2)
             }
             if let workspace = self.view?.workspace {
+                // Both slice resolutions keep the solid cut face when island tint is hidden.
+                if mode == 3 { u.paint.x = workspace.hideRecordingWarnings ? 0 : 1 }
+                if mode == 5 && workspace.hideRecordingWarnings { u.paint.x = 0 }
                 u.gridColor = workspace.viewportColor("grid")
                 // Settings › Appearance: the plate grid's spacing (plate.z) and whether it shows at all (gridColor.w).
                 if mode == 2 { u.plate.z = ViewportPreferences.gridSpacing; u.gridColor.w = ViewportPreferences.showGrid ? 1 : 0 }
@@ -3221,7 +3224,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             if (u.brush.z > 0 && all(f >= u.brush.xy) && all(f <= u.brush.xy+u.brush.zw)) discard_fragment(); // Sharp slice here.
             float4 pixel = section.sample(s,f);
             if (pixel.a < 0.01) discard_fragment();
-            return pixel.r > pixel.g*1.5 ? float4(0.114,0.0116,0.0194,u.color.a) : u.color;
+            return (u.paint.x > 0.5 && pixel.r > pixel.g*1.5) ? float4(0.114,0.0116,0.0194,u.color.a) : u.color;
         }
         if (u.options.x > 1.5) {
             // Grid and plate share one fragment/depth value: no competing line primitives.
