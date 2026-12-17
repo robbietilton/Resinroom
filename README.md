@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="Resinroom icon"></p>
+<p align="left"><img src="docs/icon.png" width="108" alt="Resinroom icon"></p>
 
 # Resinroom
 
