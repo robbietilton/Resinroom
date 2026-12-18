@@ -2791,3 +2791,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Verified the public README image and byte match with curl and cmp. Rounded demo corners to ~6 CSS px at 900 px wide. webpmux -info confirmed infinite looping and unchanged duration, dwebp -pam confirmed transparent corners. Next check the published asset checksum.
 
 - Sped up the README demo 4× by changing only the 209 WebP frame durations. `webpmux -info docs/support-generation.webp` confirmed 4,240 ms total and infinite looping. Next verify the published file with curl and cmp.
+
+- The GitHub README image URL still served 16,960 ms with a 300-second cache lifetime. Renamed the verified 4,240 ms loop to support-generation-4x.webp to bypass stale copies. Validate the live README image URL with curl, cmp and webpmux -info.
