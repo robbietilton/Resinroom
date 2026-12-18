@@ -11,6 +11,16 @@ else
   echo 'Rust is required to build the bundled model importer. Install the stable Rust toolchain, then rebuild.' >&2
   exit 1
 fi
+# Rust panic locations can embed absolute source paths in the shipped helper.
+# Encoded flags preserve spaces in build paths and custom Cargo homes.
+flags="${CARGO_ENCODED_RUSTFLAGS-}"
+if [[ -z "${CARGO_ENCODED_RUSTFLAGS+x}" && -n "${RUSTFLAGS:-}" ]]; then
+  flags="${RUSTFLAGS// /$'\x1f'}"
+fi
+for root in "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "$PWD"; do
+  flags="${flags:+$flags$'\x1f'}--remap-path-prefix=$root=."
+done
+export CARGO_ENCODED_RUSTFLAGS="$flags"
 mkdir -p "$helper_root"
 if ! CARGO_TARGET_DIR="$helper_root" "$cargo_command" build --release --locked --manifest-path ImportHelper/Cargo.toml > "$helper_root/build.log" 2>&1; then
   tail -50 "$helper_root/build.log" >&2

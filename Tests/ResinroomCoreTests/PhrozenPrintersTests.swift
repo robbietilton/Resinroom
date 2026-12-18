@@ -57,7 +57,7 @@ final class PhrozenPrintersTests: XCTestCase {
         XCTAssertEqual(ChituNetwork.printFields("ok B:0/0 D:0/0/0 T:0"), ["state": "idle"])
         XCTAssertNil(ChituNetwork.printFields("ok N:0"))
         XCTAssertEqual(ChituNetwork.selectedName("ok ':a.ctb'\r\n"), "a.ctb")
-        XCTAssertEqual(ChituNetwork.discovered("ok MAC:00:e0:4c:35:02:15 IP:10.0.0.9 VER:V1.4.1 ID:15,00 NAME:CBD\r\n"),
+        XCTAssertEqual(ChituNetwork.discovered("ok MAC:02:00:00:00:00:01 IP:10.0.0.9 VER:V1.4.1 ID:15,00 NAME:CBD\r\n"),
                        ChituNetwork.Found(host: "10.0.0.9", name: "CBD"))
         XCTAssertEqual(ChituNetwork.printFileName("Case test 1", extension: "ctb"), "Case_test_1.ctb")
     }
