@@ -20,6 +20,19 @@ final class PlateSliceTests: XCTestCase {
         XCTAssertEqual(slice.lift, 5.0)
         XCTAssertEqual(slice.count, 450)
     }
+    func testPlateAfterPlanningUsesCurrentPose() throws {
+        var part = SceneObject(name: "Box", mesh: .calibrationBlock())
+        let settings = SLASupports.Settings()
+        let plan = try SLASupports.plan([part], settings: settings, thickness: 0.1)
+        let original = try PlateSlice(objects: [part], thickness: 0.1, supports: settings, planned: plan)
+        part.transform.position.x += 25
+        let moved = try PlateSlice(objects: [part], thickness: 0.1, supports: nil)
+        let raster = moved.raster
+        let a = try XCTUnwrap(original.slicer.layer(1, thickness: 0.1, raster: raster).bounds)
+        let b = try XCTUnwrap(moved.slicer.layer(1, thickness: 0.1, raster: raster).bounds)
+        XCTAssertEqual(b.x0 - a.x0, 25, accuracy: 0.2)
+    }
+
     func testInvalidInputsAndOutOfBoundsRejected() throws {
         let object = SceneObject(name: "Block", mesh: .calibrationBlock())
         XCTAssertThrowsError(try PlateSlice(objects: [], thickness: 0.05, supports: nil))

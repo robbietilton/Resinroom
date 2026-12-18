@@ -19,6 +19,7 @@ enum AdaptiveSupportPlanner {
         let edited = objects.contains { $0.supports?.edits.isEmpty == false }
         if !edited, let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) { return known }
         let world = SupportGeometry(objects)
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
         // Editing supports doesn't change the part, so its slices carry over from the last plan.
         let analysis: AdaptiveSupportAnalysis
         if includeCups {
@@ -1093,7 +1094,14 @@ enum AdaptiveSupportPlanner {
             : (pillars: routed, trunks: bundled.trunks)
         var plan=SLASupports.Plan(settings:s,lift:lift,pillars:shared.pillars)
         plan.trunks=shared.trunks;plan.branches=bundled.branches;plan.unbundled=pillars
-        let remaining = (!validate || issues.isEmpty) ? [] : try AdaptiveSupportValidation.inspect(objects:objects,plan:plan,thickness:max(thickness,checkStep),pitch:analysis.pitch,starts:analysis.roots.map(\.birth.z),slicer:analysis.slicer,isCancelled:isCancelled)
+        // Only a repair or a re-routed shaft changes the validated cross sections.
+        let remaining: [AdaptiveSupportValidation.Issue]
+        if issues.isEmpty || (repairs == 0 && shared.pillars == bundled.pillars && shared.trunks == bundled.trunks) {
+            remaining = issues
+        } else {
+            remaining = try AdaptiveSupportValidation.inspect(objects: objects, plan: plan, thickness: max(thickness,checkStep),
+                pitch: analysis.pitch, starts: analysis.roots.map(\.birth.z), slicer: analysis.slicer, isCancelled: isCancelled)
+        }
         missingStarts=remaining.count
         // A patch this small is at most a millimetre or so from where it joins the part, which prints without a tip.
         // One that starts in mid-air is caught separately, whatever its size.
@@ -1142,7 +1150,11 @@ enum AdaptiveSupportPlanner {
     /// treated as interchangeable. Quantized vertices also support unwelded STL/OBJ and split edges.
     private static func downwardPatches(_ world:SupportGeometry,welded:SupportGeometry.WeldedCorners,isCancelled:() -> Bool) throws -> [Int] {
         var parent=Array(world.triangles.indices),first=[Int](repeating:-1,count:welded.vertexCount)
-        func root(_ i:Int) -> Int {var i=i;while parent[i] != i {i=parent[i]};return i}
+        func root(_ i:Int) -> Int {
+            var i=i
+            while parent[i] != i { parent[i] = parent[parent[i]]; i=parent[i] }
+            return i
+        }
         for (i,t) in world.triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
             if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
             for corner in 3*i..<3*i+3 {
@@ -1150,7 +1162,7 @@ enum AdaptiveSupportPlanner {
                 if first[vertex] >= 0 {let x=root(i),y=root(first[vertex]);parent[max(x,y)]=min(x,y)} else {first[vertex]=i}
             }
         }
-        return parent.indices.map {root($0)}
+        return world.triangles.indices.map {root($0)}
     }
 
     private static func minimumClusters(_ world:SupportGeometry,minima:SupportGeometry.LocalMinima,welded:SupportGeometry.WeldedCorners) -> [[SIMD3<Double>]] {
@@ -1221,6 +1233,7 @@ final class AdaptivePlanMemo: @unchecked Sendable {
         func matches(_ objects: [SceneObject], _ thickness: Double) -> Bool {
             self.thickness == thickness && parts.count == objects.count && zip(parts,objects).allSatisfy {
                 $0.id == $1.id && $0.mesh.id == $1.mesh.id && $0.transform == $1.transform
+                    && $0.isVisible == $1.isVisible && !$1.hollowIsPending
                     && $0.adjustments == $1.adjustments && $0.innerShell?.id == $1.innerShell?.id
             }
         }
@@ -1236,9 +1249,20 @@ final class AdaptivePlanMemo: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if !items.contains(where: { $0.matches(objects,thickness) }) {
             items.append(Item(parts: objects,thickness: thickness,analysis: value))
-            if items.count > Self.capacity { items.removeFirst() }
+            // A four-pose cache of dense plates can retain gigabytes. Always keep
+            // the current analysis for hand edits, and evict older heavy poses first.
+            while items.count > 1 && (items.count > Self.capacity ||
+                items.reduce(0, { $0 + $1.analysis.slicer.indexBytes }) > 192 * 1024 * 1024) {
+                items.removeFirst()
+            }
         }
         return value
+    }
+    // An exact match lets the layer preview share the support analysis geometry.
+    // No layer data is reused: preview resolution and physical heights remain independent.
+    func slicer(objects: [SceneObject], thickness: Double) -> MeshSlicer? {
+        lock.lock(); defer { lock.unlock() }
+        return items.first { $0.matches(objects, thickness) }?.analysis.slicer
     }
     /// The plan this part gets with no edits.
     func plan(objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) -> SLASupports.Plan? {

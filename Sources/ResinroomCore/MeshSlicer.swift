@@ -6,7 +6,10 @@ import simd
 /// Optional antialiasing uses four sub-scanlines per row with exact horizontal coverage, mapped to 4-bit grey.
 /// No supports or shrinkage compensation: parts must sit flat on the plate.
 public struct MeshSlicer: Sendable {
-    struct Triangle { var a, b, c: SIMD3<Double>; var zMin, zMax: Double; var cuts = false }
+    // Keep transformed points once, including double-precision hole cutters. Sorting and
+    // retaining three padded Double vectors per triangle dominated dense-plate memory.
+    private struct Triangle { let a, b, c: Int32; var cuts = false; let zMin, zMax: Double }
+    private let vertices: [SIMD3<Double>]
     struct Segment { // Oriented so the solid is on the left (CCW outer boundaries).
         var p, q: SIMD2<Double>
         var cuts = false
@@ -22,6 +25,11 @@ public struct MeshSlicer: Sendable {
     private let slabLow: Double, slabHeight: Double
     private let slabStarts: [Int32], slabItems: [Int32]
 
+    var indexBytes: Int {
+        vertices.count * MemoryLayout<SIMD3<Double>>.stride + triangles.count * MemoryLayout<Triangle>.stride
+            + (slabStarts.count + slabItems.count) * MemoryLayout<Int32>.stride
+    }
+
     public init(objects: [SceneObject]) throws { try self.init(objects: objects, sourceLift: 0) }
 
     /// Internal offset for independently lifted objects; physical geometry must still be above the plate.
@@ -30,27 +38,47 @@ public struct MeshSlicer: Sendable {
     init(objects: [SceneObject], sourceLift: Double, keeping: ((Double) -> [ClosedRange<Double>])? = nil) throws {
         guard sourceLift.isFinite, sourceLift >= 0 else { throw ModelError.invalid("Invalid slicing origin.") }
         let objects = objects.filter(\.isVisible)
-        var triangles: [Triangle] = []
-        var cutters: [Triangle] = []
+        var vertices: [SIMD3<Double>] = []
+        var triangles: [Triangle] = [], cutters: [Triangle] = []
+        let meshes = objects.flatMap { [$0.mesh, $0.innerShell].compactMap { $0 } }
+        let sides = 24
+        let cutterCount = objects.reduce(0) { $0 + $1.activeHoles.count * sides * 4 }
+        let vertexCount = meshes.reduce(cutterCount * 3) { $0 + $1.positions.count }
+        let triangleCount = meshes.reduce(cutterCount) { $0 + $1.triangleCount }
+        guard max(vertexCount, triangleCount) < Int(Int32.max) else {
+            throw ModelError.invalid("Too much geometry to slice. Split the plate.")
+        }
+        vertices.reserveCapacity(vertexCount)
+        triangles.reserveCapacity(triangleCount)
         for object in objects {
             guard !object.hollowIsPending else { throw ModelError.invalid("“\(object.name)” is still being hollowed. Try again in a moment.") }
             let m = object.transform.matrix
             for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
-                let world = mesh.positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
+                let base = Int32(vertices.count)
+                for (i,p) in mesh.positions.enumerated() {
+                    if i.isMultiple(of: 65536) { try Task.checkCancellation() }
+                    let w = m * SIMD4(p, 1)
+                    vertices.append(SIMD3(Double(w.x), Double(w.y), Double(w.z)))
+                }
                 for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                    let a = world[Int(mesh.indices[i])], b = world[Int(mesh.indices[i + 1])], c = world[Int(mesh.indices[i + 2])]
-                    triangles.append(Triangle(a: a, b: b, c: c, zMin: min(a.z, b.z, c.z), zMax: max(a.z, b.z, c.z)))
+                    let a = base + Int32(mesh.indices[i]), b = base + Int32(mesh.indices[i+1]), c = base + Int32(mesh.indices[i+2])
+                    let az = vertices[Int(a)].z, bz = vertices[Int(b)].z, cz = vertices[Int(c)].z
+                    triangles.append(Triangle(a: a, b: b, c: c, zMin: min(az,bz,cz), zMax: max(az,bz,cz)))
                 }
             }
             for cylinder in object.holeCylinders() {
-                for (a,b,c) in cylinder.triangles() {
-                    cutters.append(Triangle(a: a, b: b, c: c, zMin: min(a.z,b.z,c.z), zMax: max(a.z,b.z,c.z), cuts: true))
+                for (a,b,c) in cylinder.triangles(sides: sides) {
+                    let i = Int32(vertices.count)
+                    vertices.append(a); vertices.append(b); vertices.append(c)
+                    cutters.append(Triangle(a: i, b: i+1, c: i+2, cuts: true, zMin: min(a.z,b.z,c.z), zMax: max(a.z,b.z,c.z)))
                 }
             }
         }
+        self.vertices = vertices
+        try Task.checkCancellation()
         guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
         guard triangles.allSatisfy({ $0.zMin + sourceLift >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
-        height = triangles.map(\.zMax).max() ?? 0
+        height = triangles.lazy.map(\.zMax).max() ?? 0
         // Sorting small (height, index) pairs and moving each triangle once is much quicker than sorting the triangles
         // themselves. Ties keep their original order, as the stable sort of the triangles did.
         triangles += cutters; cutters = []
@@ -69,15 +97,28 @@ public struct MeshSlicer: Sendable {
         struct Key { var z: Double; var i: Int32 }
         var order: [Key] = triangles.indices.map { Key(z: triangles[$0].zMin, i: Int32($0)) }
         order.sort { (a: Key, b: Key) -> Bool in a.z < b.z || (a.z == b.z && a.i < b.i) }
+        try Task.checkCancellation()
         let sorted: [Triangle] = order.map { triangles[Int($0.i)] }
         triangles = []
         self.triangles = sorted
-        let low = sorted.first?.zMin ?? 0, high = sorted.map(\.zMax).max() ?? 0
-        let slabs = max(1, min(4096, sorted.count / 64))
+        let low = sorted.first?.zMin ?? 0, high = sorted.lazy.map(\.zMax).max() ?? 0
+        // Long, thin vertical faces can otherwise end up in thousands of slabs
+        // each. Bound total references by reducing slab count, never omitting a face.
+        // A triangle touches at most two end slabs plus its span in whole slabs.
+        let spans = sorted.reduce(0.0) { $0 + ($1.zMax - $1.zMin) } / max(high - low, 1e-9)
+        let budget = min(Int(Int32.max), max(4_000_000, sorted.count * 12))
+        let limit = Double(max(0, budget - 2 * sorted.count)) / max(1, spans)
+        let slabs = max(1, min(4096, sorted.count / 64, Int(limit)))
         let slabHeight = max((high - low) / Double(slabs), 1e-9)
         func slab(_ z: Double) -> Int { min(slabs - 1, max(0, Int((z - low) / slabHeight))) }
         var starts = [Int32](repeating: 0, count: slabs + 1)
-        for t in sorted { for k in slab(t.zMin)...slab(t.zMax) { starts[k + 1] += 1 } }
+        for t in sorted {
+            starts[slab(t.zMin) + 1] += 1
+            let end = slab(t.zMax) + 2
+            if end <= slabs { starts[end] -= 1 }
+        }
+        for k in 1...slabs { starts[k] += starts[k - 1] }
+        try Task.checkCancellation()
         for k in 1...slabs { starts[k] += starts[k - 1] }
         var next = starts, items = [Int32](repeating: 0, count: Int(starts[slabs]))
         for (i, t) in sorted.enumerated() { for k in slab(t.zMin)...slab(t.zMax) { items[Int(next[k])] = Int32(i); next[k] += 1 } }
@@ -93,19 +134,23 @@ public struct MeshSlicer: Sendable {
         let slabs = slabStarts.count - 1
         guard z >= slabLow, slabs > 0 else { return out }
         let k = min(slabs - 1, Int((z - slabLow) / slabHeight))
-        for i in slabItems[Int(slabStarts[k])..<Int(slabStarts[k + 1])] {
+        let range = Int(slabStarts[k])..<Int(slabStarts[k+1])
+        out.reserveCapacity(min(range.count, 16384))
+        // Exactly two edges cross this half-open plane. Keep AB, BC, CA order
+        // and interpolate low-to-high so shared edges agree down to the last bit.
+        func intersection(_ u: SIMD3<Double>, _ v: SIMD3<Double>) -> SIMD2<Double> {
+            let (low, high) = u.z < v.z ? (u, v) : (v, u)
+            let hit = low + (high - low) * ((z - low.z) / (high.z - low.z))
+            return SIMD2(hit.x, hit.y)
+        }
+        for i in slabItems[range] {
             let t = triangles[Int(i)]
             guard t.zMin <= z, t.zMax > z else { continue }
-            var points: [SIMD3<Double>] = []
-            for (u, v) in [(t.a, t.b), (t.b, t.c), (t.c, t.a)] where (u.z <= z) != (v.z <= z) {
-                // Always from the lower end, so the two triangles sharing an edge get exactly the same point. (Worked
-                // from opposite ends they differed in the last bits, and a row landing there counted the wall twice.)
-                let (low, high) = u.z < v.z ? (u, v) : (v, u)
-                points.append(low + (high - low) * ((z - low.z) / (high.z - low.z)))
-            }
-            guard points.count == 2 else { continue }
-            let normal = simd_cross(t.b - t.a, t.c - t.a)
-            var p = SIMD2(points[0].x, points[0].y), q = SIMD2(points[1].x, points[1].y)
+            let a = vertices[Int(t.a)], b = vertices[Int(t.b)], c = vertices[Int(t.c)]
+            let ab = (a.z <= z) != (b.z <= z), bc = (b.z <= z) != (c.z <= z)
+            var p = ab ? intersection(a,b) : intersection(b,c)
+            var q = ab && bc ? intersection(b,c) : intersection(c,a)
+            let normal = simd_cross(b - a, c - a)
             let d = q - p
             // Outward normal must point to the right of travel: (d.y, -d.x)·n > 0.
             if d.y * normal.x - d.x * normal.y < 0 { swap(&p, &q) }
@@ -373,14 +418,21 @@ public struct MeshSlicer: Sendable {
     /// Number of closed outlines, found by chaining segment endpoints (quantized to 0.1 µm).
     static func loops(_ segments: [Segment]) -> Int {
         func key(_ p: SIMD2<Double>) -> SIMD2<Int64> { SIMD2(Int64((p.x * 10_000).rounded()), Int64((p.y * 10_000).rounded())) }
-        var next: [SIMD2<Int64>: [Int]] = [:]
-        for (i, s) in segments.enumerated() { next[key(s.p), default: []].append(i) }
+        // A single head per endpoint instead of a heap allocation per edge.
+        // Build backwards to preserve the original tie break at a split.
+        var next = Dictionary<SIMD2<Int64>, Int>(minimumCapacity: segments.count)
+        var sibling = [Int](repeating: -1, count: segments.count)
+        for i in segments.indices.reversed() {
+            sibling[i] = next.updateValue(i, forKey: key(segments[i].p)) ?? -1
+        }
         var used = [Bool](repeating: false, count: segments.count), count = 0
         for start in segments.indices where !used[start] {
             count += 1; var current = start
             while !used[current] {
                 used[current] = true
-                guard let candidates = next[key(segments[current].q)], let n = candidates.first(where: { !used[$0] }) else { break }
+                var n = next[key(segments[current].q)] ?? -1
+                while n >= 0 && used[n] { n = sibling[n] }
+                guard n >= 0 else { break }
                 current = n
             }
         }

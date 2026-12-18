@@ -95,6 +95,17 @@ final class AdaptiveSupportTests: XCTestCase {
         XCTAssertEqual(supported.diagnostics?.unresolvedStarts,0)
         XCTAssertTrue(try AdaptiveSupportValidation.inspect(objects:objects,plan:supported,thickness:0.1,pitch:0.25,isCancelled:{false}).isEmpty)
     }
+    func testSimultaneousStartsCheckTheirOwnAttachments() throws {
+        let middle = try box([4,4,2], at: [0,0,4])
+        let row = [try box([4,4,2], at: [-12,0,4]), middle, try box([4,4,2], at: [12,0,4])]
+        let plan = try SLASupports.plan([middle], settings: settings, thickness: 0.1)
+        let issues = try AdaptiveSupportValidation.inspect(objects: row, plan: plan, thickness: 0.1,
+                                                            pitch: 0.5, isCancelled: { false })
+        XCTAssertEqual(issues.count, 2)
+        XCTAssertTrue(issues.contains { $0.point.x < -9 })
+        XCTAssertTrue(issues.contains { $0.point.x > 9 })
+    }
+
     func testMixedRadiusPrimitivesStayClosedAndConsistentlyWound() throws {
         var a=SLASupports.Pillar(x:0,y:0,top:12,bottom:4,onPart:true)
         a.tipRadius=0.12;a.shaftRadius=0.4

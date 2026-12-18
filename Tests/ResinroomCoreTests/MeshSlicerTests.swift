@@ -13,6 +13,34 @@ final class MeshSlicerTests: XCTestCase {
         return try Mesh(positions: positions, indices: indices)
     }
 
+    func testAllEdgeOrdersAtVertexAndInteriorHeights() throws {
+        let points: [SIMD3<Float>] = [[0,0,0], [4,0,2], [0,4,4]]
+        for order: [UInt32] in [[0,1,2],[1,2,0],[2,0,1],[0,2,1],[2,1,0],[1,0,2]] {
+            let mesh = try Mesh(positions: points, indices: order)
+            let slicer = try MeshSlicer(objects: [SceneObject(name: "face", mesh: mesh)])
+            XCTAssertTrue(slicer.segments(at: 0).isEmpty)
+            XCTAssertTrue(slicer.segments(at: 4).isEmpty)
+            for z in [1.0, 2.0, 3.0] {
+                let cut = slicer.segments(at: z)
+                XCTAssertEqual(cut.count, 1)
+                let segment = try XCTUnwrap(cut.first)
+                let edge = z <= 2 ? SIMD2(2*z,0) : SIMD2(8-2*z,2*z-4)
+                XCTAssertEqual(Set([segment.p, segment.q]), Set([edge, SIMD2(0,z)]))
+            }
+        }
+    }
+
+    func testTallThinFacesKeepEveryLayerWithBoundedIndex() throws {
+        let mesh = Mesh.calibrationBlock()
+        let stack = try Mesh(positions: mesh.positions, indices: Array(repeating: mesh.indices, count: 6000).flatMap { $0 })
+        let slicer = try MeshSlicer(objects: [SceneObject(name: "tall", mesh: stack)])
+        XCTAssertLessThan(slicer.indexBytes, 24 * 1024 * 1024)
+        // At the base, the diagonal on each side contributes only a point.
+        XCTAssertEqual(slicer.segments(at: 0).count, 4 * 6000)
+        for z in [0.01, 19.0, 39.99] { XCTAssertEqual(slicer.segments(at: z).count, 8 * 6000) }
+        XCTAssertTrue(slicer.segments(at: 40).isEmpty)
+    }
+
     func testBlockSlicesToExactArea() throws {
         let slicer = try MeshSlicer(objects: [SceneObject(name: "block", mesh: .calibrationBlock())])
         XCTAssertEqual(slicer.layerCount(thickness: 0.05), 800)

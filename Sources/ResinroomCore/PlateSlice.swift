@@ -28,7 +28,9 @@ public struct PlateSlice: Sendable {
         }
         correction = SupportScene.bottomCorrection(objects: objects, defaults: settings)
         lift = SupportScene.lift(objects: objects, defaults: settings) + correction
-        slicer = try MeshSlicer(objects: SupportScene.displayObjects(objects, defaults: settings), sourceLift: lift)
+        let displayed = SupportScene.displayObjects(objects, defaults: settings)
+        slicer = try AdaptivePlanMemo.shared.slicer(objects: displayed, thickness: thickness)
+            ?? MeshSlicer(objects: displayed, sourceLift: lift)
         let supports = try planned ?? SupportScene.plan(objects, defaults: settings, thickness: thickness, isCancelled: isCancelled)
         self.supports = supports
         guard slicer.height + lift <= Double(BuildPlate.size.z) + 0.001 else {

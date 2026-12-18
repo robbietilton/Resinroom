@@ -49,14 +49,26 @@ enum AdaptiveSupportValidation {
                 let starts=current.regions.filter { !$0.pixels.contains(where:{previous[$0]>0}) }
                 if !starts.isEmpty {
                     let model=grid.mask(segments:current.segments)
-                    for component in starts {
-                        // Ignore raster aliases of rods alone: repairs must touch actual model geometry.
-                        if let pixel=component.pixels.first(where:{model[$0]>0}) {
-                            let p=grid.point(pixel%grid.width,pixel/grid.width)
-                            let issue=Issue(point:SIMD3(p.x,p.y,z),layer:layer)
-                            if try !hasFineAttachment(issue,objects:objects,slicer:slicer,plan:plan,thickness:thickness,isCancelled:isCancelled) {
-                                issues.append(issue)
+                    // All fine checks at this height cut the very same two planes. Keep
+                    // one pair for this layer only, even when hundreds of islands start here.
+                    let candidates = starts.compactMap { component -> Issue? in
+                        guard let pixel = component.pixels.first(where: { model[$0] > 0 }) else { return nil }
+                        let p = grid.point(pixel % grid.width, pixel / grid.width)
+                        return Issue(point: SIMD3(p.x,p.y,z), layer: layer)
+                    }
+                    if !candidates.isEmpty {
+                        let printZ = (Double(layer)+0.5)*thickness
+                        let below = z-thickness > 0 ? slicer.segments(at: z-thickness) : []
+                        let rods = plan.discs(at: printZ), lowerRods = plan.discs(at: printZ-thickness)
+                        for group in Parallel.ranges(count: candidates.count, size: 32) {
+                            if isCancelled() || Task.isCancelled { throw CancellationError() }
+                            let missing = try Parallel.map(count: group.count) { offset -> Issue? in
+                                let issue = candidates[group.lowerBound+offset]
+                                return try hasFineAttachment(issue, segments: current.segments, below: below,
+                                                             rods: rods, lowerRods: lowerRods, isCancelled: isCancelled) ? nil : issue
                             }
+                            issues.append(contentsOf: missing.compactMap { $0 })
+                            if issues.count > 512 { break }
                         }
                     }
                 }
@@ -70,14 +82,19 @@ enum AdaptiveSupportValidation {
     /// Thin tips can disappear between coarse pixel centers. Refine the candidate
     /// neighborhood before treating it as a missing contact. An attachment found
     /// wholly inside this ROI is valid; absence remains unresolved, not suppressed.
-    private static func hasFineAttachment(_ issue:Issue,objects:[SceneObject],slicer:MeshSlicer,plan:SLASupports.Plan,
-                                          thickness:Double,isCancelled:@Sendable () -> Bool) throws -> Bool {
+    private static func hasFineAttachment(_ issue: Issue, segments: [MeshSlicer.Segment], below: [MeshSlicer.Segment],
+                                          rods: [MeshSlicer.Disc], lowerRods: [MeshSlicer.Disc],
+                                          isCancelled: @Sendable () -> Bool) throws -> Bool {
         let grid=SupportAnalysisGrid(center:SIMD2(issue.point.x,issue.point.y),halfSize:2,pitch:0.05)
-        let printZ=(Double(issue.layer)+0.5)*thickness
-        let z=printZ-plan.lift
-        let model=grid.mask(segments:z>0 ? slicer.segments(at:z):[])
-        let current=grid.mask(segments:z>0 ? slicer.segments(at:z):[],discs:plan.discs(at:printZ))
-        let previous=grid.mask(segments:z-thickness>0 ? slicer.segments(at:z-thickness):[],discs:plan.discs(at:printZ-thickness))
+        // Only Y can be cropped: a distant X crossing still contributes to winding.
+        let bottom = grid.origin.y, top = bottom + Double(grid.height)*grid.pitch
+        func intersects(_ s: MeshSlicer.Segment) -> Bool {
+            max(s.p.y,s.q.y) >= bottom && min(s.p.y,s.q.y) <= top
+        }
+        let local = segments.filter(intersects)
+        let model = grid.mask(segments: local)
+        let current = grid.mask(segments: local, discs: rods)
+        let previous = grid.mask(segments: below.filter(intersects), discs: lowerRods)
         let components=try grid.components(current,isCancelled:isCancelled)
         let nearby=components.regions.filter { region in
             region.pixels.contains { pixel in
