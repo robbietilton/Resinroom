@@ -10,6 +10,38 @@ final class SupportPreviewCacheTests: XCTestCase {
             return part
         }
     }
+    func testIndependentCopiesKeepTranslatedContactsAndSeparateOwnershipAfterReload() throws {
+        var original = SceneObject(name: "Block", mesh: .calibrationBlock())
+        original.transform.rotation = [37, 12, 5]
+        original.centerOnPlate()
+        original.transform.position.x -= 32
+        var duplicate = original
+        duplicate.id = UUID()
+        duplicate.transform.position += [68.3125, 2.125, 0]
+        let objects = try Project.read(Project(objects: [original, duplicate]).data()).objects
+        let recipe = SLASupports.Settings(preset: .medium)
+        let combined = try SLASupports.plan(objects, settings: recipe, thickness: 0.05)
+        XCTAssertEqual(combined.components.count, 2)
+        let a = try XCTUnwrap(combined.components.first { $0.objectIDs == [original.id] })
+        let b = try XCTUnwrap(combined.components.first { $0.objectIDs == [duplicate.id] })
+        let shift = duplicate.transform.position - original.transform.position
+        let moved = a.placed(by: SupportPlacement(translation: shift))
+        XCTAssertEqual(moved.pillars.count, b.pillars.count)
+        for (p, q) in zip(moved.pillars, b.pillars) {
+            XCTAssertLessThan(simd_distance(p.contactPoint, q.contactPoint), 1e-6)
+        }
+        XCTAssertEqual(moved.trunks.count, b.trunks.count)
+        XCTAssertEqual(moved.branches.count, b.branches.count)
+        let entries = try SupportPreviewCache.seed(objects: objects, plan: combined, thickness: 0.05, buildFullMesh: false)
+        XCTAssertEqual(Set(entries.flatMap { $0.plan.objectIDs }), [original.id, duplicate.id])
+        var edited = objects[1]
+        edited.supports = ObjectSupports(enabled: true, settings: recipe)
+        let contact = try XCTUnwrap(b.pillars.first).contactPoint - SIMD3(0, 0, b.lift)
+        let local = edited.transform.matrix.inverse * SIMD4(SIMD3<Float>(contact), 1)
+        edited.supports?.edits.removeSupport(at: SIMD3(local.x, local.y, local.z))
+        let changed = try SLASupports.plan([edited], settings: recipe, thickness: 0.05)
+        XCTAssertFalse(changed.pillars.contains { simd_distance($0.contactPoint, contact + SIMD3(0, 0, b.lift)) < 0.01 })
+    }
     func testHideShowReusesUnchangedMeshesAndHiddenCache() throws {
         var objects = parts(),cache = SupportPreviewCache()
         let settings = SLASupports.Settings()

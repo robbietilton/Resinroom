@@ -283,7 +283,19 @@ enum AdaptiveSupportPlanner {
             if let straight=pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight) { return straight }
             if let normal=world.surfaceNormal(near:p),normal.z<=0.05,
                let leaned=leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight) { return leaned }
-            return detour(at:p,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight)
+            if let bent=detour(at:p,role:role,area:area,settings:s,world:world,onPart:onPart,clearance:tight) { return bent }
+            // A recessed start can sit above a lip wider than a normal tip reaches.
+            // Try a longer cone from the plate before resorting to a foot on the
+            // part. Keep the same contact, wall clearance and 45° lean limit.
+            guard !onPart else { return nil }
+            for k in 0..<12 {
+                let angle=Double(k) * .pi/6
+                if let bent=bentPillar(at:p,toward:SIMD2(cos(angle),sin(angle)),lean:maximumTipLean,
+                                       role:role,area:area,settings:s,world:world,clearance:tight,minimumLength:4),
+                   !bent.onPart, abs(bent.x)+s.padRadius <= Double(BuildPlate.size.x)/2,
+                   abs(bent.y)+s.padRadius <= Double(BuildPlate.size.y)/2 { return bent }
+            }
+            return nil
         }
         return leaningPillar(at:p,normal:normal,role:role,area:area,settings:s,world:world,onPart:onPart)
             ?? pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
@@ -314,11 +326,11 @@ enum AdaptiveSupportPlanner {
     }
     private static func bentPillar(at p:SIMD3<Double>,toward sideways:SIMD2<Double>,lean:Double,role:SLASupports.ContactRole,area:Double?,
                                    settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false,
-                                   clearance:Double=SupportGeometry.wallClearance) -> SLASupports.Pillar? {
+                                   clearance:Double=SupportGeometry.wallClearance,minimumLength:Double=0) -> SLASupports.Pillar? {
         let lift=s.padThickness+s.elevation,(tip,stem)=dimensions(at:p,role:role,area:area,settings:s,world:world)
         let shoulder=max(tip,min(stem,stem*0.83))
         let out=SIMD3(sideways.x*sin(lean),sideways.y*sin(lean),-cos(lean)) // From the contact down to the knee.
-        let length=max(s.tipLength,shoulder*3.0),knee=p+out*length
+        let length=max(s.tipLength,shoulder*3.0,minimumLength),knee=p+out*length
         // The tip's shoulder must fit above the pad.
         guard knee.z+lift>s.padThickness+stem,!world.contains(knee) else { return nil }
         // Supports stand on the base, not on the part (it would scar that surface), except inside a hollow, on its floor,
@@ -640,7 +652,10 @@ enum AdaptiveSupportPlanner {
             let mid = (a + b) * 0.5
             guard let hit = world.lowestSurface(aboveX: mid.x, y: mid.y, z: min(a.z, b.z) - 0.5),
                   !hit.facesUp, abs(hit.z - mid.z) < 0.35 else { return false }
-            return true
+            // Two low points on either side of a shallow recess can be close in
+            // space but still start several exposures before the rim joins them.
+            let firstLayer = ceil((max(a.z, b.z) + lift) / thickness - 0.5)
+            return hit.z <= (firstLayer + 0.5) * thickness - lift + 1e-6
         }
         let sortedClusters = minimumClusters(world,minima:minima,welded:welded).map { cluster -> (rep: SIMD3<Double>, footprint: Double) in
             let lo=cluster.reduce(cluster[0],simd_min),hi=cluster.reduce(cluster[0],simd_max)
@@ -1223,8 +1238,8 @@ enum AdaptiveSupportPlanner {
     }
 }
 
-/// Remembers recent plans for parts with no edits. These depend only on the part, its transform and its
-/// settings, so a remembered plan is the same one planning again would produce.
+/// Remembers unedited plans. A separate copy can use the same contacts translated
+/// in XY. Slicers and the analysis grids themselves stay in their original frame.
 final class AdaptivePlanMemo: @unchecked Sendable {
     static let shared = AdaptivePlanMemo()
     // Keep the pose key, without retaining the source meshes and all their
@@ -1282,9 +1297,37 @@ final class AdaptivePlanMemo: @unchecked Sendable {
     }
     /// The plan this part gets with no edits.
     func plan(objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) -> SLASupports.Plan? {
-        lock.lock(); defer { lock.unlock() }
-        guard let known = items.first(where: { $0.matches(objects,thickness) })?.plans.first(where: { $0.settings == settings }) else { return nil }
-        return known.plan
+        let match = lock.withLock { () -> (SLASupports.Plan, SIMD3<Float>?)? in
+            if let known = items.first(where: { $0.matches(objects,thickness) })?.plans.first(where: { $0.settings == settings }) {
+                return (known.plan, nil)
+            }
+            // Only independent, single-part groups can move without changing
+            // their neighbours. Compare the actual geometry, including any shell.
+            guard objects.count == 1, !objects[0].hollowIsPending else { return nil }
+            let copy = Part(objects[0])
+            for item in items where item.thickness == thickness && item.parts.count == 1 {
+                let source = item.parts[0]
+                guard source.id != copy.id, source.geometry == copy.geometry, source.shell == copy.shell,
+                      source.adjustments == copy.adjustments, source.visible == copy.visible,
+                      let known = item.plans.first(where: { $0.settings == settings }) else { continue }
+                var moved = source.transform
+                moved.position.x = copy.transform.position.x
+                moved.position.y = copy.transform.position.y
+                guard moved == copy.transform else { continue }
+                return (known.plan, moved.position - source.transform.position)
+            }
+            return nil
+        }
+        guard let (base, translation) = match else { return nil }
+        guard let translation else { return base }
+        var plan = base.placed(by: SupportPlacement(translation: translation))
+        // Near an edge a different route may be needed to keep the feet on the plate.
+        let half = BuildPlate.size / 2
+        guard plan.shafts.allSatisfy({ p in
+            p.onPart || (abs(p.x) + settings.padRadius <= Double(half.x) && abs(p.y) + settings.padRadius <= Double(half.y))
+        }) else { return nil }
+        plan.objectIDs = [objects[0].id]
+        return plan
     }
     func remember(plan: SLASupports.Plan, objects: [SceneObject], thickness: Double, settings: SLASupports.Settings) {
         lock.lock(); defer { lock.unlock() }

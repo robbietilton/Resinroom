@@ -235,7 +235,7 @@ private final class SceneBoundsCache: @unchecked Sendable {
 public struct SceneObject: Codable, Sendable, Identifiable {
     public var id = UUID()
     public var name: String
-    public let mesh: Mesh
+    public fileprivate(set) var mesh: Mesh
     public var transform: Transform
     /// Whether it's shown, printed and supported: its own eye and its folder's eye both on. Setting it sets the part's
     /// own eye; a hidden folder hides the part without changing that, so showing the folder again brings back exactly
@@ -420,11 +420,17 @@ public struct Project: Codable, Sendable {
             throw ModelError.invalid("The project contains invalid transforms or duplicate object IDs.")
         }
         var meshes: [UUID: Mesh] = [:]
-        for object in result.objects {
-            if let other = meshes[object.mesh.id], other.positions != object.mesh.positions || other.indices != object.mesh.indices {
-                throw ModelError.invalid("The project contains conflicting geometry IDs.")
+        for i in result.objects.indices {
+            let mesh = result.objects[i].mesh
+            if let other = meshes[mesh.id] {
+                guard other.positions == mesh.positions, other.indices == mesh.indices else {
+                    throw ModelError.invalid("The project contains conflicting geometry IDs.")
+                }
+                // Restore the shared mesh and indices that duplication uses in memory.
+                result.objects[i].mesh = other
+            } else {
+                meshes[mesh.id] = mesh
             }
-            meshes[object.mesh.id] = object.mesh
         }
         ObjectList.tidy(&result.objects, &result.folders, &result.order)
         return result

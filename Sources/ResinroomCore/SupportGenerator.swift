@@ -524,6 +524,7 @@ public enum SLASupports {
             if var d = diagnostics {
                 d.unresolvedPoints = d.unresolvedPoints.map(move); d.unresolvedSurfacePoints = d.unresolvedSurfacePoints.map(move)
                 d.skippedOverhangPoints = d.skippedOverhangPoints.map(move)
+                d.cupPoints = d.cupPoints.map(move)
                 d.largestFlatPoint = d.largestFlatPoint.map(move); d.largeFlatPoints = d.largeFlatPoints.map(move)
                 plan.diagnostics = d
             }

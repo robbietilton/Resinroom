@@ -70,6 +70,37 @@ final class AdaptiveSupportTests: XCTestCase {
         XCTAssertFalse(plan.pillars.contains(where:\.onPart))
         XCTAssertEqual(plan.diagnostics?.unresolvedStarts,1)
     }
+    func testTwoRecessedStartsOnOneLayerCanReachPastALip() throws {
+        // The lower shelf blocks a straight shaft and the usual 2.5 mm cone.
+        // A longer leaning tip can reach the start without touching the shelf.
+        var recipe = SLASupports.Settings(preset: .medium)
+        recipe.onPart = false
+        let objects = try [-11, 11].flatMap { (x: Float) in
+            [try box([3.6,3.6,2], at: [x,0,0]), try box([1,1,1], at: [x,0,6])]
+        }
+        let plan = try SLASupports.plan(objects, settings: recipe, thickness: 0.05)
+        XCTAssertFalse(plan.pillars.contains(where: \.onPart))
+        let upper = plan.pillars.filter { abs($0.contactPoint.z - plan.lift - 6) < 0.01 }
+        for x in [-11.0, 11.0] {
+            let head = try XCTUnwrap(upper.first { abs($0.contactPoint.x - x) < 0.01 }?.head)
+            XCTAssertLessThanOrEqual(acos(simd_normalize(head.contact - head.knee).z), AdaptiveSupportPlanner.maximumTipLean + 1e-6)
+        }
+        let plate = try PlateSlice(objects: objects, thickness: 0.05, supports: recipe, planned: plan)
+        let first = Int(((6 + plate.lift) / plate.thickness).rounded())
+        let starts = try IslandAnalysis.inspect(plate.layer(first), previous: plate.layer(first - 1))
+        XCTAssertEqual(starts.count, 0)
+    }
+    func testLowPointsSeparatedByALaterBridgeEachGetAnAnchor() throws {
+        // The two feet are close enough to cluster but don't meet until z = 4.3.
+        let feet = [try box([0.4, 0.4, 0.3], at: [-0.6,0,4]),
+                    try box([0.4, 0.4, 0.25], at: [0.6,0,4.05])]
+        let bridge = try box([1.6, 0.4, 1], at: [0,0,4.3])
+        let plan = try SLASupports.plan(feet + [bridge], settings: settings, thickness: 0.05)
+        for foot in feet {
+            let target = SIMD3<Double>(Double(foot.worldBounds.center.x), 0, Double(foot.worldBounds.minimum.z) + plan.lift)
+            XCTAssertTrue(plan.pillars.contains { $0.role == .anchor && simd_distance($0.contactPoint, target) < 0.01 })
+        }
+    }
     func testAncestryTracksGrowthAboveNarrowStart() throws {
         let objects=[try box([2,2,4]),try box([12,12,1],at:[0,0,4])]
         let analysis=try AdaptiveSupportAnalysis(objects:objects,thickness:0.1,isCancelled:{false})
