@@ -1227,14 +1227,30 @@ enum AdaptiveSupportPlanner {
 /// settings, so a remembered plan is the same one planning again would produce.
 final class AdaptivePlanMemo: @unchecked Sendable {
     static let shared = AdaptivePlanMemo()
+    // Keep the pose key, without retaining the source meshes and all their
+    // spatial indices for every previously planned part.
+    private struct Part: Equatable {
+        let id, geometry: UUID
+        let shell: UUID?
+        let transform: Transform
+        let adjustments: PartAdjustments
+        let visible: Bool
+
+        init(_ part: SceneObject) {
+            id = part.id
+            geometry = part.mesh.geometryID
+            shell = part.innerShell?.geometryID
+            transform = part.transform
+            adjustments = part.adjustments
+            visible = part.isVisible
+        }
+    }
     private struct Item {
-        var parts: [SceneObject], thickness: Double, analysis: AdaptiveSupportAnalysis
+        var parts: [Part], thickness: Double, analysis: AdaptiveSupportAnalysis
         var plans: [(settings: SLASupports.Settings,plan: SLASupports.Plan)] = []
         func matches(_ objects: [SceneObject], _ thickness: Double) -> Bool {
             self.thickness == thickness && parts.count == objects.count && zip(parts,objects).allSatisfy {
-                $0.id == $1.id && $0.mesh.id == $1.mesh.id && $0.transform == $1.transform
-                    && $0.isVisible == $1.isVisible && !$1.hollowIsPending
-                    && $0.adjustments == $1.adjustments && $0.innerShell?.id == $1.innerShell?.id
+                !$1.hollowIsPending && $0 == Part($1)
             }
         }
     }
@@ -1248,7 +1264,7 @@ final class AdaptivePlanMemo: @unchecked Sendable {
         let value = try compute()
         lock.lock(); defer { lock.unlock() }
         if !items.contains(where: { $0.matches(objects,thickness) }) {
-            items.append(Item(parts: objects,thickness: thickness,analysis: value))
+            items.append(Item(parts: objects.map(Part.init), thickness: thickness, analysis: value))
             // A four-pose cache of dense plates can retain gigabytes. Always keep
             // the current analysis for hand edits, and evict older heavy poses first.
             while items.count > 1 && (items.count > Self.capacity ||

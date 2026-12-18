@@ -33,6 +33,19 @@ final class PlateSliceTests: XCTestCase {
         XCTAssertEqual(b.x0 - a.x0, 25, accuracy: 0.2)
     }
 
+    func testReloadedGeometryCannotInheritOldIndicesOrPlan() throws {
+        let part = SceneObject(name: "Box", mesh: .calibrationBlock())
+        _ = try SLASupports.plan([part], settings: .init(), thickness: 0.1)
+        let smaller = try Mesh(positions: part.mesh.positions.map { $0 / 2 },
+                               indices: part.mesh.indices, id: part.mesh.id)
+        var loaded = SceneObject(name: part.name, mesh: smaller)
+        loaded.id = part.id
+        let slice = try PlateSlice(objects: [loaded], thickness: 0.1, supports: nil)
+        XCTAssertEqual(slice.count, 200)
+        XCTAssertEqual(loaded.worldBounds.size, part.worldBounds.size / 2)
+        XCTAssertEqual(try PrintEstimate.modelMillilitres([part,loaded]), 27, accuracy: 0.001)
+    }
+
     func testInvalidInputsAndOutOfBoundsRejected() throws {
         let object = SceneObject(name: "Block", mesh: .calibrationBlock())
         XCTAssertThrowsError(try PlateSlice(objects: [], thickness: 0.05, supports: nil))

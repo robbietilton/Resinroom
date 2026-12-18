@@ -760,14 +760,10 @@ extension SLASupports {
 final class MeshWeldCache: @unchecked Sendable {
     let ids: [Int32]
     let vertexCount: Int
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var known: [UUID: MeshWeldCache] = [:]
     static func `for`(_ mesh: Mesh) -> MeshWeldCache {
-        lock.lock(); if let cached = known[mesh.id] { lock.unlock(); return cached }; lock.unlock()
-        let built = MeshWeldCache(mesh)
-        lock.lock(); if known.count > 64 { known.removeAll() }; known[mesh.id] = built; lock.unlock()
-        return built
+        mesh.weldIndex.get { MeshWeldCache(mesh) }
     }
+
     private init(_ mesh: Mesh) {
         let cornerCount = mesh.indices.count
         var ids = [Int32](repeating: 0, count: cornerCount)

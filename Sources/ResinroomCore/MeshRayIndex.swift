@@ -8,13 +8,8 @@ final class MeshRayIndex: @unchecked Sendable {
     private var nodes: [Node] = []
     private var triangles: [Int32] = [] // Triangle numbers, grouped by leaf.
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var known: [UUID: MeshRayIndex] = [:]
     static func `for`(_ mesh: Mesh) -> MeshRayIndex {
-        lock.lock(); if let index = known[mesh.id] { lock.unlock(); return index }; lock.unlock()
-        let index = MeshRayIndex(mesh)
-        lock.lock(); if known.count > 64 { known.removeAll() }; known[mesh.id] = index; lock.unlock()
-        return index
+        mesh.rayIndex.get { MeshRayIndex(mesh) }
     }
 
     private init(_ mesh: Mesh) {

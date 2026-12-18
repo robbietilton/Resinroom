@@ -12,10 +12,31 @@ public struct Bounds: Sendable, Equatable {
     }
 }
 
+/// Value copies of a mesh share each lazily built index. The last copy releases
+/// its storage, including when a project closes. Each index has its own lock so
+/// background welding cannot block a bounds lookup on the main thread.
+final class MeshIndex<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value?
+
+    func get(_ build: () throws -> Value) rethrows -> Value {
+        lock.lock(); defer { lock.unlock() }
+        if let value { return value }
+        let result = try build()
+        value = result
+        return result
+    }
+}
+
 public struct Mesh: Codable, Sendable, Identifiable {
+    // A project can be reloaded with the same saved IDs but different geometry.
+    let geometryID = UUID()
+    let volumeIndex = MeshIndex<Double>()
+    let lowestIndex = MeshIndex<LowestPointIndex>()
+    let rayIndex = MeshIndex<MeshRayIndex>()
+    let weldIndex = MeshIndex<MeshWeldCache>()
     public let id: UUID
     public let positions: [SIMD3<Float>]
-    public let normals: [SIMD3<Float>]
     public let indices: [UInt32]
     public var triangleCount: Int { indices.count / 3 }
     public let bounds: Bounds
@@ -26,17 +47,25 @@ public struct Mesh: Codable, Sendable, Identifiable {
               indices.allSatisfy({ Int($0) < positions.count }) else {
             throw ModelError.invalid("The mesh has missing, invalid, or out-of-range geometry.")
         }
-        var normals = Array(repeating: SIMD3<Float>.zero, count: positions.count)
         for i in stride(from: 0, to: indices.count, by: 3) {
             let a = Int(indices[i]), b = Int(indices[i+1]), c = Int(indices[i+2])
             let n = simd_cross(positions[b] - positions[a], positions[c] - positions[a])
             guard simd_length_squared(n) > 1e-16 else {
                 throw ModelError.invalid("The mesh contains zero-area triangles. Repair the source mesh before importing.")
             }
-            normals[a] += n; normals[b] += n; normals[c] += n
         }
         self.id = id; self.positions = positions; self.indices = indices; self.bounds = Bounds(points: positions)
-        self.normals = normals.map { simd_length_squared($0) > 1e-16 ? simd_normalize($0) : SIMD3(0,0,1) }
+    }
+
+    /// Studio lighting uses face derivatives. Only compute smooth normals for callers that need them.
+    public var normals: [SIMD3<Float>] {
+        var normals = Array(repeating: SIMD3<Float>.zero, count: positions.count)
+        for i in stride(from: 0, to: indices.count, by: 3) {
+            let a = Int(indices[i]), b = Int(indices[i+1]), c = Int(indices[i+2])
+            let n = simd_cross(positions[b] - positions[a], positions[c] - positions[a])
+            normals[a] += n; normals[b] += n; normals[c] += n
+        }
+        return normals.map { simd_length_squared($0) > 1e-16 ? simd_normalize($0) : SIMD3(0,0,1) }
     }
     // Format 2 stores geometry as little-endian binary (base64 in JSON); format 1 used number arrays.
     enum CodingKeys: String, CodingKey { case id, positions, indices, positionData, indexData }
@@ -413,28 +442,23 @@ extension SIMD3 where Scalar == Float {
     public var maxComponent: Float { Swift.max(x,Swift.max(y,z)) }
 }
 
-/// A mesh's points grouped into small clusters, each with a bounding sphere, so its lowest point under any transform
-/// is found without visiting every vertex: a cluster whose sphere can't reach below the best point so far is skipped.
+/// A mesh's points grouped into small clusters, each with a bounding box, so its lowest point under any transform
+/// is found without visiting every vertex: a cluster whose box can't reach below the best point so far is skipped.
 /// The answer is the same as checking every vertex. Built once per mesh, in linear time (a grid bucket sort).
 final class LowestPointIndex: @unchecked Sendable {
-    private struct Cluster { var center: SIMD3<Float>; var radius: Float; var start: Int; var end: Int }
+    private struct Cluster { var low, high: SIMD3<Float>; var start: Int; var end: Int }
     private let points: [SIMD3<Float>]
     private let clusters: [Cluster]
 
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var known: [UUID: LowestPointIndex] = [:]
     static func `for`(_ mesh: Mesh) -> LowestPointIndex {
-        lock.lock(); if let index = known[mesh.id] { lock.unlock(); return index }; lock.unlock()
-        let index = LowestPointIndex(mesh)
-        lock.lock(); if known.count > 64 { known.removeAll() }; known[mesh.id] = index; lock.unlock()
-        return index
+        mesh.lowestIndex.get { LowestPointIndex(mesh) }
     }
 
     private init(_ mesh: Mesh) {
         let source = mesh.positions
         // Small meshes: one cluster, checked point by point.
         guard source.count > 2048 else {
-            points = source; clusters = source.isEmpty ? [] : [Cluster(center: .zero, radius: .infinity, start: 0, end: source.count)]
+            points = source; clusters = source.isEmpty ? [] : [Cluster(low: mesh.bounds.minimum, high: mesh.bounds.maximum, start: 0, end: source.count)]
             return
         }
         let low = mesh.bounds.minimum, size = simd_max(mesh.bounds.maximum - low, SIMD3(repeating: 1e-6))
@@ -454,9 +478,7 @@ final class LowestPointIndex: @unchecked Sendable {
             let slice = sorted[counts[c]..<counts[c + 1]]
             var lo = slice.first!, hi = lo
             for p in slice { lo = simd_min(lo, p); hi = simd_max(hi, p) }
-            let center = (lo + hi) / 2
-            let radius = slice.reduce(Float(0)) { max($0, simd_distance($1, center)) }
-            result.append(Cluster(center: center, radius: radius, start: counts[c], end: counts[c + 1]))
+            result.append(Cluster(low: lo, high: hi, start: counts[c], end: counts[c + 1]))
         }
         points = sorted; clusters = result
     }
@@ -474,8 +496,14 @@ final class LowestPointIndex: @unchecked Sendable {
     private func extreme(_ matrix: simd_float4x4, axis: Int, highest: Bool) -> Float {
         let sign: Float = highest ? -1 : 1
         let row = SIMD3(matrix.columns.0[axis], matrix.columns.1[axis], matrix.columns.2[axis]) * sign
-        let shift = matrix.columns.3[axis] * sign
-        let reach = simd_length(row)
+        // Select the box corner furthest along this signed direction. Use the
+        // same matrix operation for corners and vertices so tied faces can be
+        // skipped even on a large flat base or an axis-aligned wall.
+        let negative = row .< 0
+        func floor(_ c: Cluster) -> Float {
+            let corner = c.low.replacing(with: c.high, where: negative)
+            return (matrix * SIMD4(corner, 1))[axis] * sign
+        }
         // Values are compared negated for the largest, so one search finds both.
         func scan(_ c: Cluster, _ best: Float) -> Float {
             var best = best
@@ -483,11 +511,18 @@ final class LowestPointIndex: @unchecked Sendable {
             return best
         }
         if clusters.count == 1 { return scan(clusters[0], .infinity) * sign }
-        // The least a cluster could reach, with a little room for rounding so nothing is skipped wrongly.
-        let floors = clusters.map { simd_dot(row, $0.center) + shift - reach * $0.radius }
-        let slack = 1e-4 * (abs(shift) + reach * simd_reduce_max(abs(clusters[0].center)) + 1)
-        var best = scan(clusters[floors.indices.min { floors[$0] < floors[$1] }!], .infinity)
-        for (i, c) in clusters.enumerated() where floors[i] - slack < best { best = scan(c, best) }
+        var seed = clusters[0], bound = floor(seed)
+        for c in clusters.dropFirst() {
+            let value = floor(c)
+            if value < bound { seed = c; bound = value }
+        }
+        var best = scan(seed, .infinity)
+        if best > bound {
+            for c in clusters where c.start != seed.start && floor(c) < best {
+                best = scan(c, best)
+                if best == bound { break }
+            }
+        }
         return best * sign
     }
 }

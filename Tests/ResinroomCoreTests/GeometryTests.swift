@@ -34,6 +34,27 @@ final class GeometryTests: XCTestCase {
         XCTAssertEqual(mesh.bounds.size,SIMD3(2,3,0))
         XCTAssertThrowsError(try MeshImporter.load(data: data.dropLast(),fileExtension: "stl"))
     }
+    func testSTLSharedCornersKeepExactFacetOrderAndTinyGaps() throws {
+        let a = SIMD3<Float>(0,0,0), b = SIMD3<Float>(1,0,0), c = SIMD3<Float>(0,1,0)
+        let near = SIMD3<Float>(Float(1).nextUp,0,0)
+        let corners = [a,b,c, c,near,a]
+        var data = Data(repeating: 0, count: 84)
+        data[80] = 2
+        for face in 0..<2 {
+            data.append(Data(repeating: 0, count: 12))
+            for p in corners[face*3..<(face+1)*3] {
+                for value in [p.x, p.y, p.z] {
+                    withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+                }
+            }
+            data.append(contentsOf: [0,0])
+        }
+        let mesh = try MeshImporter.load(data: data, fileExtension: "stl")
+        XCTAssertEqual(mesh.indices.map { mesh.positions[Int($0)] }, corners)
+        XCTAssertLessThan(mesh.positions.count, corners.count)
+        XCTAssertEqual(try MeshInspection.inspect(mesh).boundaryEdges, 4)
+    }
+
     func testMalformedAndNonFiniteSTLRejected() {
         XCTAssertThrowsError(try MeshImporter.load(data: Data(triangle.replacingOccurrences(of: "endfacet",with: "").utf8),fileExtension: "stl"))
         XCTAssertThrowsError(try MeshImporter.load(data: Data(triangle.replacingOccurrences(of: "vertex 1",with: "vertex nan").utf8),fileExtension: "stl"))

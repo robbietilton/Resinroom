@@ -46,13 +46,44 @@ public enum MeshImporter {
         default: throw ModelError.invalid("Import an STL, OBJ, FBX, STEP, or STP model.")
         }
     }
+    /// STL repeats all three corners per face. Most shared points recur nearby.
+    /// A fixed-size lookup avoids a second mesh-sized hash table. A collision
+    /// only stores an extra vertex: never merge distinct points or change winding.
+    private struct STLCorners {
+        var points: [SIMD3<Float>] = []
+        var indices: [UInt32] = []
+        private var recent: [UInt32]
+
+        init(faces: Int) {
+            var slots = 256
+            while slots < min(faces, 1 << 20) { slots *= 2 }
+            recent = Array(repeating: UInt32.max, count: slots)
+            points.reserveCapacity(faces / 2 + 2)
+            indices.reserveCapacity(faces * 3)
+        }
+
+        mutating func append(_ p: SIMD3<Float>) {
+            let hash = (p.x.bitPattern &* 73_856_093) ^ (p.y.bitPattern &* 19_349_663) ^ (p.z.bitPattern &* 83_492_791)
+            let slot = Int(hash ^ (hash >> 16)) & (recent.count - 1)
+            let last = recent[slot]
+            if last != .max, points[Int(last)] == p {
+                indices.append(last)
+            } else {
+                let index = UInt32(points.count)
+                recent[slot] = index
+                points.append(p)
+                indices.append(index)
+            }
+        }
+    }
+
     private static func stl(_ data: Data, _ scale: Float, _ progress: ProgressStep) throws -> Mesh {
         var progress = progress
         if data.count >= 84 {
             let count = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 80, as: UInt32.self)) }
             if 84 + UInt64(count) * 50 == UInt64(data.count) {
                 guard count > 0, count <= maximumTriangles else { throw ModelError.invalid(count > maximumTriangles ? tooManyTriangles : "Invalid STL triangle count.") }
-                var points: [SIMD3<Float>] = []; points.reserveCapacity(Int(count)*3)
+                var corners = STLCorners(faces: Int(count))
                 try data.withUnsafeBytes { bytes in
                     for i in 0..<Int(count) {
                         if i.isMultiple(of: 4096) { try Task.checkCancellation(); progress(Double(i)/Double(count)*0.9) }
@@ -61,17 +92,17 @@ public enum MeshImporter {
                             func value(_ n: Int) -> Float {
                                 Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset+n, as: UInt32.self))) * scale
                             }
-                            points.append(SIMD3(value(0),value(4),value(8)))
+                            corners.append(SIMD3(value(0),value(4),value(8)))
                         }
                     }
                 }
-                return try Mesh(positions: points, indices: Array(0..<UInt32(points.count)))
+                return try Mesh(positions: corners.points, indices: corners.indices)
             }
         }
         guard let source = String(data: data, encoding: .utf8), source.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("solid") else {
             throw ModelError.invalid("The STL is truncated or has an invalid binary triangle count.")
         }
-        var points: [SIMD3<Float>] = []
+        var corners = STLCorners(faces: data.count / 200)
         var inFacet = false; var loop = false; var count = 0; var sawEnd = false
         let lines = source.split(whereSeparator: \.isNewline)
         for (lineNumber,line) in lines.enumerated() {
@@ -84,16 +115,16 @@ public enum MeshImporter {
             case "outer": guard inFacet, !loop, count == 0, t.count == 2, t[1] == "loop" else { throw malformedSTL() }; loop = true
             case "vertex":
                 guard inFacet, loop, count < 3, t.count == 4, let x = Float(t[1]), let y = Float(t[2]), let z = Float(t[3]) else { throw malformedSTL() }
-                points.append(SIMD3(x,y,z)*scale); count += 1
-                guard points.count <= maximumTriangles*3 else { throw ModelError.invalid(tooManyTriangles) }
+                corners.append(SIMD3(x,y,z)*scale); count += 1
+                guard corners.indices.count <= maximumTriangles*3 else { throw ModelError.invalid(tooManyTriangles) }
             case "endloop": guard loop, count == 3 else { throw malformedSTL() }; loop = false
             case "endfacet": guard inFacet, !loop, count == 3 else { throw malformedSTL() }; inFacet = false
             case "endsolid": guard !inFacet else { throw malformedSTL() }; sawEnd = true
             default: throw malformedSTL()
             }
         }
-        guard sawEnd, !inFacet, !points.isEmpty else { throw malformedSTL() }
-        return try Mesh(positions: points, indices: Array(0..<UInt32(points.count)))
+        guard sawEnd, !inFacet, !corners.indices.isEmpty else { throw malformedSTL() }
+        return try Mesh(positions: corners.points, indices: corners.indices)
     }
     private static func malformedSTL() -> ModelError { .invalid("The ASCII STL has malformed or incomplete facets.") }
 

@@ -88,12 +88,12 @@ public enum PrintEstimate {
     }
     /// A quick geometry estimate before slicing. Drain holes and overlapping solids are resolved by the slicer.
     public static func modelMillilitres(_ objects: [SceneObject]) throws -> Double {
-        var volumes: [UUID: Double] = [:]
+        // The mesh's local volume is fixed across poses and material changes.
+        // Apply the current transform determinant separately for every copy.
         func volume(_ mesh: Mesh) throws -> Double {
-            if let cached = volumes[mesh.id] { return cached }
-            let result = try enclosedMillimetresCubed(mesh, checkCancellation: { try Task.checkCancellation() })
-            volumes[mesh.id] = result
-            return result
+            try mesh.volumeIndex.get {
+                try enclosedMillimetresCubed(mesh, checkCancellation: { try Task.checkCancellation() })
+            }
         }
         var total = 0.0
         for object in objects where object.isVisible {
