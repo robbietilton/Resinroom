@@ -38,7 +38,7 @@ final class Workspace {
     var transformHidden = false
     var selection: Set<Int> = [1]
     var selectedObjects: [Int] { Array(selection) }
-    var xrayEnabled = false
+    var xrayEnabled = false, gizmoLocal = false
     func cancelSupportEdits() {}
     func confirmSupportEdits() {}
 }
@@ -92,6 +92,9 @@ for (tool,operation) in [(TransformTool.move,KeyboardTransform.Operation.move),(
     precondition(toolbar.key("x") && toolbar.starts == [operation] && toolbar.constraints.last!.0 == 0,
                  "Axis keys must work for toolbar-selected tools without an open panel")
 }
+let axes = Harness()
+precondition(axes.key(",") && axes.workspace!.gizmoLocal && axes.starts.isEmpty)
+precondition(axes.key(",") && !axes.workspace!.gizmoLocal && axes.starts.isEmpty)
 let removed = Harness(); removed.workspace!.tool = .rotate
 precondition(!removed.key("v") && removed.workspace!.tool == .rotate && removed.starts.isEmpty,"V must not select Move")
 let idle = Harness(); idle.workspace!.tool = .select

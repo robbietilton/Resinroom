@@ -8,7 +8,7 @@ var lastPixels:[Float]=[]
 let device = MTLCreateSystemDefaultDevice()!
 let queue = device.makeCommandQueue()!
 let renderer = try XRayGPU(device:device,format:.rgba32Float)
-struct Vertex { var position:SIMD3<Float>; var normal=SIMD3<Float>(0,0,1) }
+struct Vertex { var position:SIMD3<Float> }
 func draw(_ p:[SIMD3<Float>],_ idx:[UInt32],mu:Float=1,shell:Bool=false) -> XRayGPU.Draw {
     let vertices=p.map { Vertex(position:$0) }
     return .init(vertices:device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<Vertex>.stride)!,

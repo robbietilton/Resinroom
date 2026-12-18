@@ -42,6 +42,20 @@ final class PrintPreview: ObservableObject {
 
     private var plateRevision: UUID?
     private var plateTask: Task<Void, Never>?
+
+    /// Stop work as soon as a part changes. Keep the previous cut visible while
+    /// waiting for the new supports. Opened print files have no plate revision.
+    func cancelObsoleteWork(for revision: UUID) {
+        guard let plateRevision, plateRevision != revision else { return }
+        self.plateRevision = nil
+        generation = UUID()
+        plateTask?.cancel()
+        checkTask?.cancel()
+        settleTask?.cancel()
+        if isChecking { isChecking = false }
+        if isOpening { isOpening = false }
+    }
+
     var layerCount: Int { plate?.count ?? file?.layers.count ?? 0 }
     var aspect: CGSize {
         if let file { return CGSize(width: file.machine.printSize.x, height: file.machine.printSize.y) }
@@ -226,6 +240,7 @@ final class PrintPreview: ObservableObject {
                 var previous: LayerRaster?, floating: [UInt8]?
                 // An opened file has no parts to measure, so frame its slice on the pixels it lights.
                 var lit: (x0: Int, y0: Int, x1: Int, y1: Int)?, litSize = (1, 1)
+                var nextUpdate = ContinuousClock.now
                 for i in 0..<count {
                     try Task.checkCancellation()
                     var messages: [String] = []
@@ -268,7 +283,10 @@ final class PrintPreview: ObservableObject {
                         warningLayers[i] = (warningLayers[i] ?? false) || issue.isError
                         if issues.count < 200 { issues.append(issue) }
                     }
-                    if i % 8 == 0 || i == count-1 {
+                    // A progress notification also updates the Metal view. Check
+                    // every layer, but limit how often the UI has to redraw.
+                    if i == count-1 || ContinuousClock.now >= nextUpdate {
+                        nextUpdate = ContinuousClock.now.advanced(by: .milliseconds(100))
                         let found = issues, marks = warningLayers
                         let area = lit.map { CGRect(x: Double($0.x0) / Double(litSize.0), y: Double($0.y0) / Double(litSize.1),
                                                     width: Double($0.x1 - $0.x0 + 1) / Double(litSize.0),

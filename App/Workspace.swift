@@ -36,6 +36,16 @@ enum OpenPanels {
     static func warmUp() { _ = models; _ = project }
 }
 
+// A canceled dense build can still be finishing a parallel geometry pass. Keep
+// its successor off the main actor, and avoid holding two full workspaces at once.
+private actor SupportPreviewWorker {
+    func build(_ request: SupportPreviewCache.Request, dragging: Bool) throws -> SupportPreviewCache.Entry {
+        try Task.checkCancellation()
+        return try SupportPreviewCache.build(request, includeCups: !dragging, validate: !dragging,
+                                             buildFullMesh: false, isCancelled: { Task.isCancelled })
+    }
+}
+
 @MainActor
 final class Workspace: ObservableObject {
     @Published var objects: [SceneObject] = [] {
@@ -471,6 +481,7 @@ final class Workspace: ObservableObject {
     }
     private var instantEdit: Task<Void,Never>?
     private var supportCache = SupportPreviewCache()
+    private let supportWorker = SupportPreviewWorker()
     private var supportTask: Task<Void,Never>?
     var supportPreviewLift: Float {
         Float(SupportScene.lift(objects:objects,defaults:nil))
@@ -802,8 +813,10 @@ final class Workspace: ObservableObject {
         guard let start = interactionStart else { return }; interactionStart = nil
         let changedIDs = Set(zip(start.objects, objects).filter { $0.transform != $1.transform }.map { $1.id })
         if !changedIDs.isEmpty {
-            BuildPlate.raiseToPlate(&objects, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
-            BuildPlate.settleOnPlate(&objects, before: start.objects, ids: changedIDs)
+            var settled = objects
+            BuildPlate.raiseToPlate(&settled, ids: Set(selectedObjects.map(\.id)).union(changedIDs))
+            BuildPlate.settleOnPlate(&settled, before: start.objects, ids: changedIDs)
+            if zip(settled, objects).contains(where: { $0.transform != $1.transform }) { objects = settled }
             if zip(start.objects, objects).contains(where: { $0.transform != $1.transform }) {
                 record(start)
                 redoStates.removeAll(); isDirty = true; refreshUndo()
@@ -1294,7 +1307,9 @@ final class Workspace: ObservableObject {
                 MainActor.assumeIsolated { self?.planDragSupports(revision, requests: requests, missing: missing) }
             }
             supportWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+            // A dense live plan can outlast many drag events. Wait for a real pause.
+            let faces = visibleObjects.reduce(0) { $0 + $1.mesh.triangleCount }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (faces >= 250_000 ? 0.18 : 0.03), execute: work)
             return
         }
         supportNeedsSettle = false
@@ -1319,10 +1334,7 @@ final class Workspace: ObservableObject {
                 var built: [UUID: SupportPreviewCache.Entry] = [:]
                 for request in missing {
                     try Task.checkCancellation()
-                    let worker = Task.detached(priority: .userInitiated) {
-                        try SupportPreviewCache.build(request, includeCups: false, validate: false, buildFullMesh: false, isCancelled: { Task.isCancelled })
-                    }
-                    let entry = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    let entry = try await supportWorker.build(request, dragging: true)
                     guard supportGeneration == revision, !Task.isCancelled else { return }
                     if let id = request.objects.first?.id { built[id] = entry }
                 }
@@ -1342,14 +1354,12 @@ final class Workspace: ObservableObject {
             do {
                 for request in missing {
                     try Task.checkCancellation()
-                    let worker = Task.detached(priority:.userInitiated) {
-                        try SupportPreviewCache.build(request,buildFullMesh:false,isCancelled:{ Task.isCancelled })
-                    }
-                    let entry = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                    let entry = try await supportWorker.build(request, dragging: false)
                     guard supportGeneration == revision,!Task.isCancelled else { return }
                     supportCache.insert(entry)
-                    presentSupports(shownEntries(requests))
+                    presentSupports(shownEntries(requests), planning: true)
                 }
+                supportMessage = nil
                 supportEstimateRevision = plateRevision
             } catch {
                 guard supportGeneration == revision,!Task.isCancelled else { return }
@@ -1368,7 +1378,7 @@ final class Workspace: ObservableObject {
                 ?? current.lazy.compactMap { SupportPreviewCache.standIn($0,for:request) }.first
         }
     }
-    private func presentSupports(_ entries:[SupportPreviewCache.Entry]) {
+    private func presentSupports(_ entries:[SupportPreviewCache.Entry], planning: Bool = false) {
         supportEntries = entries
         let commonLift = Double(supportPreviewLift)
         supportMeshes = entries.compactMap { entry in
@@ -1381,7 +1391,7 @@ final class Workspace: ObservableObject {
         supportPlacements = entries.map { entry in
             .init(plan: entry.plan, stored: entry.placement, display: entry.placement.raised(Float(entry.plan.lift - commonLift)))
         }
-        supportMessage = nil
+        if !planning, supportMessage != nil { supportMessage = nil }
     }
     /// The numbers and warnings for what's selected, from whatever is on screen now.
     var selectedSupportReport: SupportReport? { SupportReport.make(parts: selection,entries: supportEntries) }

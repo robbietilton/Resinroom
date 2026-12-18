@@ -99,12 +99,14 @@ final class ViewportView: MTKView {
         guard !frameQueued else { return }
         frameQueued = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.frameQueued else { return }
             self.frameQueued = false
             guard self.window != nil, !self.isHidden else { return }
             self.draw()
         }
     }
+    // AppKit can fulfill the request first, for example during a resize.
+    fileprivate func frameStarted() { frameQueued = false }
     var renderer: Renderer?
     /// Viewing an opened print file: nothing to select or edit.
     var isSlicePreview = false
@@ -1062,7 +1064,6 @@ final class ViewportView: MTKView {
         if event.modifierFlags.contains(.shift) { renderer.camera.pan(dx: motion.x, dy: motion.y, height: Float(interactionRect.height)) }
         else if event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command) { renderer.camera.zoom(motion.y*0.00625, toward: nav.zoomToCursor ? orbitPivot : nil) }
         else { renderer.camera.orbit(dx: motion.x, dy: motion.y, around: nav.rotateAroundCursor ? orbitPivot : nil) }
-        needsDisplay = true
     }
     override func selectAll(_ sender: Any?) { workspace?.selectAll() } // ⌘A while the viewport has focus.
     override func scrollWheel(with event: NSEvent) {
@@ -1071,12 +1072,12 @@ final class ViewportView: MTKView {
         let direction: Float = nav.invertScrollZoom ? 1 : -1
         let target = nav.zoomToCursor ? cursorPoint(convert(event.locationInWindow,from: nil)) : nil
         renderer?.camera.zoom(direction*Float(event.scrollingDeltaY)*(event.hasPreciseScrollingDeltas ? 0.005 : 0.08),
-                              toward: target); needsDisplay = true
+                              toward: target)
     }
     override func magnify(with event: NSEvent) {
         guard interactionRect.contains(convert(event.locationInWindow,from: nil)) else { return }
         let target = NavigationSettings.shared.zoomToCursor ? cursorPoint(convert(event.locationInWindow,from: nil)) : nil
-        renderer?.camera.zoom(-Float(event.magnification), toward: target); needsDisplay = true
+        renderer?.camera.zoom(-Float(event.magnification), toward: target)
     }
     override func keyDown(with event: NSEvent) {
         if modal != nil { _ = handleModal(event); return }
@@ -1836,7 +1837,7 @@ struct Camera {
     }
 }
 
-private struct Vertex { var position: SIMD3<Float>; var normal: SIMD3<Float> }
+private struct Vertex { var position: SIMD3<Float> }
 private enum StudioMaterial {
     static let cavityDarkness: Float = 0
     static let edgeHighlight: Float = 0
@@ -1891,6 +1892,13 @@ private func makeUnitFrustum(device: MTLDevice, sides: Int = 10) -> GPUMesh? {
     return GPUMesh(vertices: vb, indices: ib, count: indices.count)
 }
 
+// Only one temporary clustering table at a time, including multi-file imports.
+private actor MotionIndexBuilder {
+    func indices(for mesh: Mesh) throws -> [UInt32]? {
+        try MotionPreview.indices(for: mesh)
+    }
+}
+
 @MainActor
 final class Renderer: NSObject, MTKViewDelegate {
     /// The cut face, in each mode's own colour (cyan in Dark and Light, green in NERV).
@@ -1901,6 +1909,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         didSet {
             // Perspective or orthographic is kept between launches: the app opens the way it was last used.
             if camera.orthographic != oldValue.orthographic { UserDefaults.standard.set(camera.orthographic, forKey: ViewportPreferences.orthographicKey) }
+            beginMotion()
             view?.requestFrame()
             RenderTrace.write("camera changed")
             view?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
@@ -1939,6 +1948,44 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var selectionTexture: MTLTexture?
     private let depth: MTLDepthStencilState
     private var cache: [UUID: GPUMesh] = [:]
+    private let motionBuilder = MotionIndexBuilder()
+    private var motionJobs: [UUID: Task<Void, Never>] = [:]
+    private var motionMeshes: [UUID: GPUMesh] = [:]
+    private var denseScene = false
+    private var motionEnd: Task<Void, Never>?
+
+    private func beginMotion() {
+        guard denseScene else { return }
+        motionEnd?.cancel()
+        motionEnd = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.motionEnd = nil
+            self.view?.requestFrame()
+        }
+    }
+
+    private func prepareMotionMeshes() {
+        let visible = Set(objects.map { $0.mesh.id })
+        for (id, job) in motionJobs where !visible.contains(id) {
+            job.cancel()
+            motionJobs[id] = nil
+            motionMeshes[id] = nil
+        }
+        for object in objects {
+            let mesh = object.mesh, id = mesh.id
+            guard mesh.triangleCount >= MotionPreview.minimumTriangles, cache[id] != nil,
+                  motionJobs[id] == nil else { continue }
+            // Keep completed jobs as markers, including meshes that did not
+            // simplify. Ordinary SwiftUI refreshes must not restart this work.
+            motionJobs[id] = Task(priority: .utility) { [weak self, motionBuilder] in
+                guard let indices = try? await motionBuilder.indices(for: mesh),
+                      !Task.isCancelled, let self, let full = self.cache[id],
+                      let buffer = self.device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt32>.stride) else { return }
+                self.motionMeshes[id] = GPUMesh(vertices: full.vertices, indices: buffer, count: indices.count)
+            }
+        }
+    }
     private var rodCache: [UUID: GPURods] = [:]
     private var objects: [SceneObject] = []
     private var selection: Set<UUID> = []
@@ -2081,7 +2128,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
     /// The plate sheet, then the FRONT label's quad just outside its front (−Y) edge.
     private static func makePlate(device: MTLDevice, size: SIMD3<Float>) -> MTLBuffer? {
-        func vertex(_ x: Float, _ y: Float) -> Vertex { Vertex(position: SIMD3(x,y,-0.05), normal: SIMD3(0,0,1)) }
+        func vertex(_ x: Float, _ y: Float) -> Vertex { Vertex(position: SIMD3(x,y,-0.05)) }
         let x = size.x/2, y = size.y/2, l0 = -y-12, l1 = -y-4
         let p = [vertex(-x,-y),vertex(x,-y),vertex(x,y),vertex(-x,-y),vertex(x,y),vertex(-x,y),
                  vertex(-16,l0),vertex(16,l0),vertex(16,l1),vertex(-16,l0),vertex(16,l1),vertex(-16,l1)]
@@ -2147,6 +2194,12 @@ final class Renderer: NSObject, MTKViewDelegate {
 
     func update(objects: [SceneObject], selection: Set<UUID>, tool: TransformTool, command: CameraCommand,
                 supports: [SupportPreviewCache.MeshInstance] = [], plateDrop: Float = 0, reviewedObjects: Set<UUID> = []) {
+        let faces = objects.reduce(0) { $0 + $1.mesh.triangleCount }
+        denseScene = supports.reduce(faces) { $0 + ($1.mesh?.triangleCount ?? 0) + $1.rods.count * (unitFrustum.count / 3) }
+            >= MotionPreview.minimumTriangles
+        if denseScene, zip(self.objects, objects).contains(where: { $0.id == $1.id && $0.transform != $1.transform }) {
+            beginMotion()
+        }
         self.objects = objects; self.selection = selection; self.reviewedObjects = reviewedObjects
         self.tool = tool; self.supports = supports; self.plateDrop = plateDrop
         localFrame = GizmoConstraint.localFrame(of: objects.filter { selection.contains($0.id) })
@@ -2164,13 +2217,15 @@ final class Renderer: NSObject, MTKViewDelegate {
         let meshes = objects.map(\.mesh) + objects.compactMap { $0.adjustments.hollow?.enabled == true ? $0.resolvedShell?.mesh : nil } + supports.compactMap(\.mesh)
         let ids = Set(meshes.map(\.id)); cache = cache.filter { ids.contains($0.key) }
         for mesh in meshes where cache[mesh.id] == nil {
-            let vertices = zip(mesh.positions,mesh.normals).map { Vertex(position: $0,normal: $1) }
-            guard let vb = device.makeBuffer(bytes: vertices, length: vertices.count*MemoryLayout<Vertex>.stride),
+            // Both shaders take just a float3 position. Copy it directly from
+            // the import buffer, without constructing a second array on the UI thread.
+            guard let vb = device.makeBuffer(bytes: mesh.positions, length: mesh.positions.count*MemoryLayout<SIMD3<Float>>.stride),
                   let ib = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count*MemoryLayout<UInt32>.stride) else {
                 DispatchQueue.main.async { [weak view] in view?.workspace?.errorMessage = "Not enough GPU memory to display the mesh." }; continue
             }
             cache[mesh.id] = GPUMesh(vertices: vb,indices: ib,count: mesh.indices.count)
         }
+        prepareMotionMeshes()
         let rodIDs = Set(supports.compactMap { $0.rods.isEmpty ? nil : $0.rodsID })
         rodCache = rodCache.filter { rodIDs.contains($0.key) }
         for support in supports where !support.rods.isEmpty && rodCache[support.rodsID] == nil {
@@ -2206,6 +2261,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var linearAccent = AppTheme.linearAccent(AppTheme.defaultAccent)
 
     func draw(in view: MTKView) {
+        (view as? ViewportView)?.frameStarted()
         (view as? ViewportView)?.orientationCube.setAngles(yaw: camera.yaw, pitch: camera.pitch)
         RenderTrace.write("draw requested")
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
@@ -2320,7 +2376,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let size = BuildPlate.size, x = size.x/2, y = size.y/2, z0 = -plateDrop, z1 = z0 + size.z
             let corners = [SIMD2(-x,-y), SIMD2(x,-y), SIMD2(x,y), SIMD2(-x,y)]
             var points: [Vertex] = []
-            func line(_ a: SIMD3<Float>, _ b: SIMD3<Float>) { points += [Vertex(position: a, normal: SIMD3(0,0,1)), Vertex(position: b, normal: SIMD3(0,0,1))] }
+            func line(_ a: SIMD3<Float>, _ b: SIMD3<Float>) { points += [Vertex(position: a), Vertex(position: b)] }
             for (i, c) in corners.enumerated() {
                 let n = corners[(i + 1) % 4]
                 line(SIMD3(c.x, c.y, z0), SIMD3(c.x, c.y, z1))
@@ -2385,8 +2441,19 @@ final class Renderer: NSObject, MTKViewDelegate {
         // A selected part is a step lighter all over, so it stands out even when its outline is hidden or the plate is busy.
         let selectedColor = AppTheme.selectedPartLinear ?? SIMD4<Float>(0.9,0.9,0.9,1)
         let warmLight = AppTheme.isNerv
+        // Only the shaded navigation pass may use reduced indices. Tool hits,
+        // X-ray, cut faces, editing, close-ups and every settled frame stay exact.
+        let moving = denseScene && motionEnd != nil && clipHeight == nil && !tool.editsPart && !showOutline
         for object in objects {
-            guard let mesh = cache[object.mesh.id] else { continue }
+            guard var mesh = cache[object.mesh.id] else { continue }
+            if moving, let preview = motionMeshes[object.mesh.id] {
+                let m = object.transform.matrix
+                let stretch = max(simd_length(m.columns.0), simd_length(m.columns.1), simd_length(m.columns.2))
+                let worldCell = simd_reduce_max(object.mesh.bounds.size) * stretch / Float(MotionPreview.cells)
+                if worldCell <= 2 * worldPerPoint(at: object.ownCenter, height: view.bounds.height) {
+                    mesh = preview
+                }
+            }
             var physical = object; physical.transform.position.z += plateDrop
             let offPlate = !BuildPlate.contains(physical.worldBounds)
             let color: SIMD4<Float> = offPlate ? SIMD4(0.85,0.05,0.04,1) : selection.contains(object.id) ? selectedColor : objectColor
@@ -2412,7 +2479,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                     for k in 0..<24 {
                         func rim(_ i: Int,_ end: SIMD3<Float>) -> Vertex {
                             let angle = Float(i)/24*2 * .pi, out = side*cos(angle)+other*sin(angle)
-                            return Vertex(position: end+out*cylinder.radius,normal: -out)
+                            return Vertex(position: end+out*cylinder.radius)
                         }
                         wall += [rim(k,cylinder.start),rim(k+1,cylinder.start),rim(k+1,cylinder.opening),rim(k,cylinder.start),rim(k+1,cylinder.opening),rim(k,cylinder.opening)]
                     }
@@ -2489,7 +2556,7 @@ final class Renderer: NSObject, MTKViewDelegate {
                 for k in 0..<sides {
                     func rim(_ i: Int,_ end: SIMD3<Float>) -> Vertex {
                         let angle = Float(i)/Float(sides)*2 * .pi, out = side*cos(angle)+other*sin(angle)
-                        return Vertex(position: end+out*radius,normal: out)
+                        return Vertex(position: end+out*radius)
                     }
                     vertices += [rim(k,a),rim(k+1,a),rim(k+1,b),rim(k,a),rim(k+1,b),rim(k,b)]
                 }
@@ -2505,7 +2572,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let height = clipHeight, sectionTexture != nil {
             func quad(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, z: Float) -> MTLBuffer? {
                 let points: [SIMD3<Float>] = [SIMD3(x0,y0,z),SIMD3(x1,y0,z),SIMD3(x1,y1,z),SIMD3(x0,y0,z),SIMD3(x1,y1,z),SIMD3(x0,y1,z)]
-                let vertices = points.map { Vertex(position: $0,normal: SIMD3(0,0,1)) }
+                let vertices = points.map { Vertex(position: $0) }
                 return device.makeBuffer(bytes: vertices,length: vertices.count*MemoryLayout<Vertex>.stride)
             }
             let x: Float = BuildPlate.size.x/2, y: Float = BuildPlate.size.y/2
@@ -2528,12 +2595,16 @@ final class Renderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentTexture(sectionTexture ?? emptySlice,index: 0)
             }
         }
-        encoder.endEncoding()
-        encodeCavity(command:command,pass:pass,vp:vp,view:view)
-        pass.colorAttachments[0].loadAction = .load
-        pass.depthAttachment.loadAction = .load
-        guard let afterCavity = command.makeRenderCommandEncoder(descriptor:pass) else { return }
-        encoder = afterCavity
+        // The contact contour needs a second geometry pass over the whole
+        // plate. Restore it with the full mesh as soon as motion settles.
+        if !moving {
+            encoder.endEncoding()
+            encodeCavity(command:command,pass:pass,vp:vp,view:view)
+            pass.colorAttachments[0].loadAction = .load
+            pass.depthAttachment.loadAction = .load
+            guard let afterCavity = command.makeRenderCommandEncoder(descriptor:pass) else { return }
+            encoder = afterCavity
+        }
         /// A dot where each support touches the part, the same size at any zoom: dim where the part hides it, full
         /// where it faces you. Dark with a light rim, so it reads on any part colour.
         func drawSupportDots() {
@@ -2648,7 +2719,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let height = clipHeight, let sectionTexture else { return }
         let x = BuildPlate.size.x/2, y = BuildPlate.size.y/2, z = height+0.002
         let points:[SIMD3<Float>] = [[-x,-y,z],[x,-y,z],[x,y,z],[-x,-y,z],[x,y,z],[-x,y,z]]
-        let vertices = points.map { Vertex(position:$0,normal:SIMD3(0,0,1)) }
+        let vertices = points.map { Vertex(position:$0) }
         guard let buffer = device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<Vertex>.stride) else { return }
         let layer = MTLRenderPassDescriptor()
         layer.colorAttachments[0].texture = pass.colorAttachments[0].texture
@@ -2987,7 +3058,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Vertex { float3 position; float3 normal; };
+    struct Vertex { float3 position; };
     struct Uniforms { float4x4 vp; float4x4 model; float4 color; float4 options; float4 accent; float4 gridColor; float4 edgeColor; float4 backgroundTop; float4 paint; float4 brush; float4 holes; float4 plate; };
     struct Out { float4 position [[position]]; float3 worldPosition; float2 plateXY; float worldZ; };
     struct OutlineOut { float4 position [[position]]; };
@@ -3046,6 +3117,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         // artificial contour bands across otherwise flat recess floors.
         const float radii[]={1.0,2.0,3.5,5.0};
         const float weights[]={0.65,0.85,0.6,0.3};
+        if(u.options.z>0 && (u.color.x>0 || u.color.y>0))
         for(int r=0;r<4;r++) for(int i=0;i<8;i++) {
             float radius=radii[r]*u.options.w*u.options.z;
             float2 qPixel=in.position.xy+dirs[i]*radius;
@@ -3617,7 +3689,7 @@ final class XRayGPU {
     static let source = """
     #include <metal_stdlib>
     using namespace metal;
-    struct V { float3 position; float3 normal; };
+    struct V { float3 position; };
     struct U { float4x4 vp; float4x4 model; float4x4 inverse; float4 size; float4 amounts; float4 settings; float4 effects; float4 ink; };
     struct B { float4 position [[position]]; float3 world; };
     struct S { float4 position [[position]]; };

@@ -42,7 +42,7 @@ struct CheckUniforms {
     var paint = SIMD4<Float>.zero, brush = SIMD4<Float>.zero, holes = SIMD4<Float>.zero
     var plate = SIMD4<Float>(223,126,0,0)
 }
-struct CheckVertex { var position: SIMD3<Float>; var normal = SIMD3<Float>(0,0,1) }
+struct CheckVertex { var position: SIMD3<Float> }
 let queue = device.makeCommandQueue()!
 func texture(_ format: MTLPixelFormat, depth: Bool = false) -> MTLTexture {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format,width: 16,height: 16,mipmapped: false)
@@ -162,15 +162,14 @@ func renderMesh(_ vertices: [CheckVertex],cameraRotation:simd_float4x4 = matrix_
     return read(output,bytesPerPixel: 4)
 }
 let flatPositions: [SIMD3<Float>] = [[-1,-1,0.3],[1,-1,0.3],[1,1,0.3],[-1,-1,0.3],[1,1,0.3],[-1,1,0.3]]
-let smoothNormals: [SIMD3<Float>] = [[0,0,1],[1,0,0],[0,1,0],[0,0,1],[0,1,0],[-1,0,0]]
-let flatPixels = renderMesh(zip(flatPositions,smoothNormals).map { CheckVertex(position: $0,normal: $1) })
+let flatPixels = renderMesh(flatPositions.map { CheckVertex(position: $0) })
 let samples = [(3,3),(12,3),(3,12),(12,12),(7,8)].map { x,y in Array(flatPixels[(y*16+x)*4..<(y*16+x)*4+4]) }
-precondition(samples.allSatisfy { $0 == samples[0] }, "A planar face is smoothed by vertex normals")
+precondition(samples.allSatisfy { $0 == samples[0] }, "A planar face should be uniformly shaded")
 precondition(samples[0][2] > 150, "Flat face normal points away from the camera/light")
-let reversed = renderMesh(flatPositions.reversed().map { CheckVertex(position: $0,normal: [0,0,-1]) })
-precondition(flatPixels == reversed, "Two-sided geometric lighting depends on source normal/winding")
+let reversed = renderMesh(flatPositions.reversed().map { CheckVertex(position: $0) })
+precondition(flatPixels == reversed, "Two-sided geometric lighting depends on winding")
 // Support paint: positive radius tints red, negative green, and only inside the stamp. Pixels are BGRA.
-let flatVertices = zip(flatPositions,smoothNormals).map { CheckVertex(position: $0,normal: $1) }
+let flatVertices = flatPositions.map { CheckVertex(position: $0) }
 let pixel = { (pixels: [UInt8],x: Int,y: Int) in Array(pixels[(y*16+x)*4..<(y*16+x)*4+4]) }
 let redPaint = renderMesh(flatVertices,stamps: [SIMD4(0,0,0.3,0.4)])
 let greenPaint = renderMesh(flatVertices,stamps: [SIMD4(0,0,0.3,-0.4)])
@@ -180,11 +179,11 @@ precondition(pixel(redPaint,1,1) == pixel(flatPixels,1,1), "Paint leaks outside 
 print("PASS: support paint tints inside its stamp only.")
 let folded: [SIMD3<Float>] = [[-1,-1,0.2],[0,-1,0.5],[0,1,0.5],[-1,-1,0.2],[0,1,0.5],[-1,1,0.2],
                              [0,-1,0.5],[1,-1,0.2],[1,1,0.2],[0,-1,0.5],[1,1,0.2],[0,1,0.5]]
-let foldedPixels = renderMesh(folded.map { CheckVertex(position: $0,normal: [0,0,1]) })
+let foldedPixels = renderMesh(folded.map { CheckVertex(position: $0) })
 func foldedPixel(_ x: Int,_ y: Int) -> [UInt8] { Array(foldedPixels[(y*16+x)*4..<(y*16+x)*4+4]) }
 precondition(foldedPixel(3,8) == foldedPixel(5,8) && foldedPixel(10,8) == foldedPixel(12,8) && foldedPixel(3,8) != foldedPixel(12,8),
              "Angled faces must each shade uniformly with a hard geometric lighting edge")
-print("PASS: shader pipelines, selection/gradient pixels, flat faces, source-normal independence and hard edges (no UI automation).")
+print("PASS: shader pipelines, selection/gradient pixels, flat faces, winding independence and hard edges (no UI automation).")
 
 // Actual depth-based cavity pass: flat surfaces stay unchanged, a valley darkens,
 // and pixels outside the model mask remain untouched.
