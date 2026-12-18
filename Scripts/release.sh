@@ -13,7 +13,7 @@
 #   - a "Developer ID Application" certificate in the login keychain (its team is read from it)
 #   - notarization credentials saved in the keychain once, for that team:
 #       xcrun notarytool store-credentials "<profile>" --apple-id "…" --team-id "<team>"
-#     The profile defaults to the one saved for Compositor (same team); RESINROOM_NOTARY_PROFILE picks another.
+#     Use resinroom-notary by default. RESINROOM_NOTARY_PROFILE selects another saved profile.
 #   - create-dmg (brew install create-dmg) and the Rust toolchain (for the bundled model importer)
 set -euo pipefail
 
@@ -64,7 +64,7 @@ make_dmg() {
   [[ -f "$volume_icon" ]] && options+=(--volicon "$volume_icon")
   create-dmg "${options[@]}" "$dmg" "$stage" >/dev/null
 }
-NOTARY_PROFILE="${RESINROOM_NOTARY_PROFILE:-compositor-notary}"
+NOTARY_PROFILE="${RESINROOM_NOTARY_PROFILE:-resinroom-notary}"
 # Built outside Dropbox: the extended attributes it adds to files make code signing fail.
 WORK="$HOME/Library/Caches/ResinroomRelease"
 DIST="$PROJECT_DIR/dist"
@@ -143,6 +143,9 @@ xcrun stapler staple "$DMG"
 echo "==> What Gatekeeper will say on another Mac"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 spctl --assess --type execute --verbose=2 "$APP_PATH"
+# Retain only the two Sparkle tools needed to stage the update after cleaning the archive.
+mkdir -p "$HOME/Library/Caches/ResinroomSparkle"
+cp "$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/"{generate_keys,sign_update} "$HOME/Library/Caches/ResinroomSparkle/"
 # Extra signed copies of the app confuse macOS Local Network privacy for the one you run, so keep only the DMG.
 rm -rf "$WORK"
 echo "==> Done: $DMG"

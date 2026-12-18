@@ -613,6 +613,7 @@ private struct NativeDropdown: NSViewRepresentable {
 @main
 struct ResinroomApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @ObservedObject private var updates = Updates.shared
     @StateObject private var appearance = AppearanceSettings()
     @StateObject private var workspace = Workspace()
     @StateObject private var printers = PrinterStore(link: PrinterLink())
@@ -650,6 +651,9 @@ struct ResinroomApp: App {
         .defaultSize(width: 1400, height: 900)
         .commands { PrintPreviewCommands(preview: preview, workspace: workspace) }
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+            }
             CommandGroup(replacing: .systemServices) {}
             CommandGroup(replacing: .newItem) {
                 Button("New Project", action: workspace.newProject).configuredShortcut(.newProject)
@@ -859,6 +863,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Make the Import and Open dialogs once the window is up, so the first click opens them straight away.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            Updates.shared.start()
             if NSApp.modalWindow == nil { OpenPanels.warmUp() }
         }
         DistributedNotificationCenter.default().addObserver(forName: Self.discardAndQuit, object: nil, queue: .main) { _ in

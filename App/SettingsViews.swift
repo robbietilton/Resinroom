@@ -360,6 +360,7 @@ private struct InterfaceSizeControl: View {
 }
 
 struct UpdatesSettingsView: View {
+    @ObservedObject private var updates = Updates.shared
     private var version: String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Development" }
     private var build: String { Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—" }
     var body: some View {
@@ -371,23 +372,20 @@ struct UpdatesSettingsView: View {
                     SettingsSection(title:"Software Update") {
                         VStack(alignment:.leading,spacing:14) {
                             LabeledContent("Installed version",value:"\(version) (\(build))")
-                            LabeledContent("Release channel",value:"Development")
+                            LabeledContent("Last checked", value: updates.lastCheck?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
                             Divider().overlay(AppTheme.propertySeparator)
-                            Text("Automatic updates aren’t connected yet.").interfaceFont(13, weight: .semibold)
-                            Text("Sparkle will handle update checks and installation when public releases begin. This build has no update feed configured.").foregroundStyle(.secondary)
-                            Toggle("Check for updates automatically",isOn:.constant(false)).disabled(true)
-                            Button("Check for Updates…") {}.disabled(true)
+                            Toggle("Check for updates automatically", isOn: $updates.automatic)
+                                .toggleStyle(.checkbox).disabled(!updates.running)
+                            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
                         }
                     }
                     SettingsSection(title:"Release Notes") {
                         VStack(alignment:.leading,spacing:12) {
-                            Text("Latest public release notes").interfaceFont(13, weight: .semibold)
-                            Text("Release notes will appear here once a public release feed is connected.").foregroundStyle(.secondary)
-                            Link("View GitHub Releases",destination:URL(string:"https://github.com/robbietilton/Resinroom/releases")!)
-                            Divider().overlay(AppTheme.propertySeparator)
-                            Text("Current development changes").interfaceFont(13, weight: .semibold)
-                            Text("• Streamlined Move, Rotate and Scale toolbar\n• Editable keyboard shortcuts\n• Printer management, camera and print progress\n• Automatic slice preview and island visualization")
-                            Text("Development notes describe this build’s features; they are not published release notes.").interfaceFont(11).foregroundStyle(.secondary)
+                            Text("Each update lists what’s new before you install it. Every version’s notes are on GitHub.")
+                                .foregroundStyle(.secondary).fixedSize(horizontal:false, vertical:true)
+                            Button("View GitHub Releases") {
+                                NSWorkspace.shared.open(URL(string:"https://github.com/robbietilton/Resinroom/releases")!)
+                            }
                         }
                     }
                 }.padding(.horizontal, 24).padding(.bottom, 24)
