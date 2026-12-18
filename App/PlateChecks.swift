@@ -237,7 +237,7 @@ enum PlateChecks {
         }
         for issue in preview.issues.sorted(by: { $0.layer < $1.layer }) {
             let kind: PlateCheck.Kind
-            if issue.message.contains("unsupported island") { kind = .island }
+            if issue.location != nil { kind = .island }
             else if issue.message.contains("screen edge") { kind = .screenEdge }
             else if issue.message == "Empty layer" { kind = .emptyLayer }
             else { kind = .unreadable }
@@ -249,7 +249,7 @@ enum PlateChecks {
             }
             switch kind {
             case .island:
-                result.append(.init(id: "island-\(issue.layer)", kind: .island, title: "Unsupported island",
+                result.append(.init(id: issue.id, kind: .island, title: "Unsupported island",
                                     advice: "Starts in mid-air and will drift in the resin. Add a support under it.",
                                     isError: true, layers: issue.layer...issue.layer, point: preview.modelPoint(issue.location, layer: issue.layer)))
             default:

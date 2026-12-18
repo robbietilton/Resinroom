@@ -142,11 +142,10 @@ struct WorkspaceView: View {
                                    revision: workspace.plateRevision)
             }
         }
-        // Pieces the full-resolution check finds starting in mid-air get a support of their own (see `fixIslands`).
+        // Try to support each separate start found by the layer check.
         .onChange(of: preview.isChecking) { _, checking in
             guard !checking, !workspace.showExternalPrint, preview.plate != nil, preview.matches(workspace.plateRevision) else { return }
-            workspace.fixIslands(preview.issues.filter { $0.message.contains("unsupported island") }
-                .compactMap { preview.modelPoint($0.location, layer: $0.layer) })
+            workspace.fixIslands(preview.issues.compactMap { preview.modelPoint($0.location, layer: $0.layer) })
         }
         .background(AppTheme.background)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in

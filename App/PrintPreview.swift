@@ -88,8 +88,11 @@ final class PrintPreview: ObservableObject {
         let layer: Int
         let message: String
         var location: SIMD2<Double>? = nil
-        var id: String { "\(layer):\(message)" }
-        var isError:Bool { message.localizedCaseInsensitiveContains("cannot") || message.localizedCaseInsensitiveContains("unsupported island") }
+        var id: String {
+            if let location { return "island-\(layer)-\(location.x)-\(location.y)" }
+            return "\(layer):\(message)"
+        }
+        var isError:Bool { location != nil || message.localizedCaseInsensitiveContains("cannot") }
     }
     @Published private(set) var issues: [Issue] = []
     @Published private(set) var warningLayers: [Int: Bool] = [:]
@@ -244,7 +247,6 @@ final class PrintPreview: ObservableObject {
                 for i in 0..<count {
                     try Task.checkCancellation()
                     var messages: [String] = []
-                    var location: SIMD2<Double>?
                     do {
                         let raster: LayerRaster
                         if let plate { raster = try plate.layer(i) }
@@ -264,10 +266,12 @@ final class PrintPreview: ObservableObject {
                         let islands = try IslandAnalysis.inspect(raster, previous: previous, previousFloating: floating)
                         floating = islands.floating
                         if islands.count > 0 {
-                            messages.append("\(islands.count) unsupported island region(s)")
-                            if let region = islands.regions.max(by: { $0.pixels < $1.pixels }) {
-                                location = SIMD2((Double(region.sampleX) + 0.5) / Double(raster.width),
-                                                 (Double(region.sampleY) + 0.5) / Double(raster.height))
+                            // Keep the layer bar aggregated, but each island needs its own
+                            // object assignment, viewport mark and repair attempt.
+                            warningLayers[i] = true
+                            total += islands.count
+                            for location in islands.locations(in: raster, limit: 200 - issues.count) {
+                                issues.append(Issue(layer: i, message: "Unsupported island", location: location))
                             }
                         }
                         previous = raster
@@ -278,8 +282,7 @@ final class PrintPreview: ObservableObject {
                     catch { previous = nil; floating = nil; messages = ["Layer cannot be analyzed: " + error.localizedDescription] }
                     for message in messages {
                         total += 1
-                        let issue = Issue(layer: i, message: message,
-                                          location: message.contains("unsupported island") ? location : nil)
+                        let issue = Issue(layer: i, message: message)
                         warningLayers[i] = (warningLayers[i] ?? false) || issue.isError
                         if issues.count < 200 { issues.append(issue) }
                     }
@@ -332,7 +335,7 @@ final class PrintPreview: ObservableObject {
         rendering = true
         let index = layerIndex, revision = generation
         // The background check already found this layer's islands, so it's red from its first frame.
-        let hasIslands = issues.contains { $0.layer == index && $0.message.contains("unsupported island") }
+        let hasIslands = issues.contains { $0.layer == index && $0.location != nil }
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> Result<(CGImage?, Int, [String], CGImage?, CGRect?), Error> in
                 Result {
@@ -395,8 +398,7 @@ final class PrintPreview: ObservableObject {
             let previous = index == 0 ? nil : try Self.coarseLayer(index - 1, plate: plate, file: file)
             let islands = try IslandAnalysis.inspect(raster, previous: previous)
             let warnings = raster.basicIssues + (islands.count > 0 ? ["\(islands.count) unsupported island region(s), highlighted red"] : [])
-            let locations = islands.regions.map { SIMD2((Double($0.sampleX) + 0.5) / Double(raster.width),
-                                                       (Double($0.sampleY) + 0.5) / Double(raster.height)) }
+            let locations = islands.locations(in: raster)
             try Task.checkCancellation()
             var detail: CGImage?
             if let area {

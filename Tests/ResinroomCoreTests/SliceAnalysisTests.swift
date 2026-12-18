@@ -32,6 +32,15 @@ final class SliceAnalysisTests: XCTestCase {
         XCTAssertEqual(islands.regions.count,2)
         XCTAssertTrue(islands.regions.allSatisfy { $0.pixels == 1 })
     }
+    func testSameLayerIslandsKeepSeparateMarkAndRepairLocations() throws {
+        let layer = raster([0, 1, 24])
+        let analysis = try IslandAnalysis.inspect(layer, previous: raster([]))
+        let points = analysis.locations(in: layer)
+        XCTAssertEqual(points.count, 2)
+        XCTAssertEqual(points.map(\.y), [0.1, 0.9])
+        XCTAssertEqual(analysis.locations(in: layer, limit: 1), Array(points.prefix(1)))
+        XCTAssertTrue(analysis.locations(in: layer, limit: 0).isEmpty)
+    }
     func testIslandLocationLandsOnExposedPixelsForHollowRegion() throws {
         let ring = (0..<25).filter { $0 % 5 == 0 || $0 % 5 == 4 || $0 / 5 == 0 || $0 / 5 == 4 }
         let analysis = try IslandAnalysis.inspect(raster(ring), previous: raster([]))

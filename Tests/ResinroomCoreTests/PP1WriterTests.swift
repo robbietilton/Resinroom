@@ -21,6 +21,9 @@ final class PP1WriterTests: XCTestCase {
         XCTAssertEqual(raster.columns(-0.5, 0.5), 4..<5)  // Half-open: x = 0.5 is excluded.
         XCTAssertEqual(raster.columns(-100, 100), 0..<10) // Clamped to the screen.
         XCTAssertEqual(raster.rows(0, 2), 2..<3)
+        XCTAssertEqual(raster.rows(8, 9), 4..<4)
+        XCTAssertEqual(raster.columns(6, 7), 10..<10)
+        XCTAssertEqual(raster.columns(-7, -6), 0..<0)
         let layer = EncodedLayer.rasterize([PlateRect(x0: 0, y0: 0, x1: 3, y1: 2), PlateRect(x0: 1, y0: 0, x1: 4, y1: 4)], on: raster, contours: 1)
         XCTAssertEqual(layer.litPixels, 4 + 3) // Overlap counted once: row 2 → columns 5–8, row 3 → columns 6–8.
         let decoded = try! PW0.decode(layer.image, width: 10, height: 4)

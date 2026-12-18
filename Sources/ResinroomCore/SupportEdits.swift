@@ -16,7 +16,7 @@ public struct SupportEdits: Codable, Equatable, Sendable {
     /// Automatic supports the user deleted.
     public var removed: [SIMD3<Float>] = []
     public var stamps: [Stamp] = []
-    /// Supports the app added itself, under a piece the full-resolution layer check found starting in mid-air (too thin
+    /// Supports the app added itself, under a piece the layer check found starting in mid-air (too thin
     /// for the planner's grid to see). Automatic: one the user deletes stays deleted. Only for the orientation in
     /// `fixedFor`; turning or resizing the part drops them, and the check finds what that orientation needs.
     public var fixes: [SIMD3<Float>] = []
@@ -93,11 +93,32 @@ public enum SupportEditing {
     /// starts on): the underside of that piece straight below, in the part's own coordinates. Nil if there's no
     /// downward-facing surface there to hold.
     public static func islandFix(_ object: SceneObject, at point: SIMD3<Float>) -> SIMD3<Float>? {
-        let world = SupportGeometry([object]), p = SIMD3<Double>(point)
-        guard let hit = world.highestSurface(belowX: p.x, y: p.y, z: p.z + 1e-3, radius: 0), hit.facesDown,
-              p.z - hit.z < 1 else { return nil }
-        let local = object.transform.matrix.inverse * SIMD4(Float(p.x), Float(p.y), Float(hit.z), 1)
-        return SIMD3(local.x, local.y, local.z)
+        islandFixes([object], at: [point]).first?.local
+    }
+
+    /// Process the whole check in one pass per candidate part. Even with many
+    /// islands we only build and hold one part's triangle grid at a time.
+    public static func islandFixes(_ objects: [SceneObject], at points: [SIMD3<Float>]) -> [(id: UUID, local: SIMD3<Float>)] {
+        var matches = [(id: UUID, local: SIMD3<Float>, distance: Float)?](repeating: nil, count: points.count)
+        let margin = SIMD3<Float>(repeating: 0.5)
+        for object in objects {
+            let box = object.worldBounds, low = box.minimum - margin, high = box.maximum + margin
+            let candidates = points.indices.filter { i in
+                let p = points[i]
+                return (0..<3).allSatisfy { p[$0] >= low[$0] && p[$0] <= high[$0] }
+                    && simd_distance_squared(p, box.center) < (matches[i]?.distance ?? .infinity)
+            }
+            guard !candidates.isEmpty else { continue }
+            let world = SupportGeometry([object]), inverse = object.transform.matrix.inverse
+            for i in candidates {
+                let p = SIMD3<Double>(points[i])
+                guard let hit = world.highestSurface(belowX: p.x, y: p.y, z: p.z + 1e-3, radius: 0), hit.facesDown,
+                      p.z - hit.z < 1 else { continue }
+                let local = inverse * SIMD4(Float(p.x), Float(p.y), Float(hit.z), 1)
+                matches[i] = (object.id, SIMD3(local.x, local.y, local.z), simd_distance_squared(points[i], box.center))
+            }
+        }
+        return matches.compactMap { $0.map { ($0.id, $0.local) } }
     }
     public struct SurfaceHit: Equatable, Sendable {
         public var objectID: UUID

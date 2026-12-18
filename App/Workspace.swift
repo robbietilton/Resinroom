@@ -419,7 +419,7 @@ final class Workspace: ObservableObject {
             }
         }
     }
-    /// The full-resolution layer check found pieces starting in mid-air at `points` (plate coordinates): put a support
+    /// The layer check found pieces starting in mid-air at `points` (plate coordinates): put a support
     /// under each, as the planner would have if its grid had seen them. Not an undo step: it's part of planning. Where
     /// it can't (nothing to hold, or the user deleted a support there), the warning stays.
     func fixIslands(_ points: [SIMD3<Float>]) {
@@ -427,19 +427,8 @@ final class Workspace: ObservableObject {
         let revision = plateRevision
         let candidates = visibleObjects.filter { $0.supports?.enabled == true }
         Task {
-            let found = await Task.detached(priority: .utility) { () -> [(UUID, SIMD3<Float>)] in
-                points.compactMap { point in
-                    // The part the piece belongs to: the one whose box holds it, nearest centre first.
-                    func holds(_ object: SceneObject) -> Bool {
-                        let b = object.worldBounds, margin = SIMD3<Float>(repeating: 0.5)
-                        let low = b.minimum - margin, high = b.maximum + margin
-                        return (0..<3).allSatisfy { point[$0] >= low[$0] && point[$0] <= high[$0] }
-                    }
-                    func distance(_ object: SceneObject) -> Float { simd_distance(object.worldBounds.center, point) }
-                    let owners = candidates.filter(holds).sorted { distance($0) < distance($1) }
-                    for owner in owners { if let local = SupportEditing.islandFix(owner, at: point) { return (owner.id, local) } }
-                    return nil
-                }
+            let found = await Task.detached(priority: .utility) {
+                SupportEditing.islandFixes(candidates, at: points)
             }.value
             guard plateRevision == revision, busyMessage == nil, interactionStart == nil, !found.isEmpty else { return }
             var next = objects, added = false

@@ -23,7 +23,9 @@ public struct PlateRaster: Sendable {
     func span(_ a: Double, _ b: Double, pitch: Double, count: Int, center: Double) -> Range<Int> {
         let lo = Int(((a - center) / pitch + Double(count) / 2 - 0.5).rounded(.up))
         let hi = Int(((b - center) / pitch + Double(count) / 2 - 0.5).rounded(.up))
-        return max(lo, 0)..<min(max(hi, 0), count)
+        // In a zoomed slice an entire part or support can lie beyond the crop.
+        let start = min(max(lo, 0), count)
+        return start..<min(max(hi, start), count)
     }
     public func columns(_ x0: Double, _ x1: Double) -> Range<Int> { span(x0, x1, pitch: pitchX, count: width, center: centerX) }
     public func rows(_ y0: Double, _ y1: Double) -> Range<Int> { span(y0, y1, pitch: pitchY, count: height, center: centerY) }

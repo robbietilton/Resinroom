@@ -12,6 +12,14 @@ public struct IslandAnalysis: Sendable {
         public let sampleX:Int, sampleY:Int
     }
     public private(set) var regions:[Region] = []
+    /// One exposed pixel per disconnected start, in image coordinates. Several
+    /// parts (or several features of one part) can start on the same layer.
+    public func locations(in layer: LayerRaster, limit: Int = .max) -> [SIMD2<Double>] {
+        regions.prefix(max(0, limit)).map {
+            SIMD2((Double($0.sampleX) + 0.5) / Double(layer.width),
+                  (Double($0.sampleY) + 0.5) / Double(layer.height))
+        }
+    }
     /// An island is an 8-connected exposed region with no overlap on the preceding layer (floating specks don't count
     /// as support), holding at least one full pixel's worth of coverage.
     /// This is a raster connectivity check, not a mechanical strength test.

@@ -549,6 +549,16 @@ final class SupportEditsTests: XCTestCase {
         object.supports = ObjectSupports(enabled: true, settings: SLASupports.Settings.classic(preset: .light))
         return object
     }
+    func testSameLayerRepairsStayWithTheirOwnCopies() throws {
+        var first = supportedBlock(), second = first
+        second.id = UUID()
+        first.transform.position.y -= 22
+        second.transform.position.y += 22
+        let z = first.worldBounds.minimum.z + 0.02
+        let fixes = SupportEditing.islandFixes([first, second], at: [[1,22,z], [1,-22,z], [4,-22,z], [0,0,z]])
+        XCTAssertEqual(fixes.map(\.id), [second.id, first.id, first.id])
+        XCTAssertEqual(fixes.first?.local, fixes.dropFirst().first?.local)
+    }
     func testIslandFixIsPlacedAsAnAutomaticSupport() throws {
         var object = supportedBlock()
         let underside = SIMD3<Float>(3.3, 2.7, object.worldBounds.minimum.z + 0.02)
