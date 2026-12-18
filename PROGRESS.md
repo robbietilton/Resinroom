@@ -2789,3 +2789,5 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Replaced the README screenshot with an autoplaying support generation demo. `webpmux -info docs/support-generation.webp` confirmed infinite looping and 16,960 ms total duration. Animated WebP at 1200 × 662 and 12.5 fps. Next verify the public README asset after push.
 
 - Verified the public README image and byte match with curl and cmp. Rounded demo corners to ~6 CSS px at 900 px wide. webpmux -info confirmed infinite looping and unchanged duration, dwebp -pam confirmed transparent corners. Next check the published asset checksum.
+
+- Sped up the README demo 4× by changing only the 209 WebP frame durations. `webpmux -info docs/support-generation.webp` confirmed 4,240 ms total and infinite looping. Next verify the published file with curl and cmp.
