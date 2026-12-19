@@ -94,11 +94,7 @@ public struct MeshSlicer: Sendable {
                 return lo == ranges.count || ranges[lo].lowerBound > t.zMax
             }
         }
-        struct Key { var z: Double; var i: Int32 }
-        var order: [Key] = triangles.indices.map { Key(z: triangles[$0].zMin, i: Int32($0)) }
-        order.sort { (a: Key, b: Key) -> Bool in a.z < b.z || (a.z == b.z && a.i < b.i) }
-        try Task.checkCancellation()
-        let sorted: [Triangle] = order.map { triangles[Int($0.i)] }
+        let sorted = try Self.orderedByHeight(triangles, hasCutters: cutterCount > 0)
         triangles = []
         self.triangles = sorted
         let low = sorted.first?.zMin ?? 0, high = sorted.lazy.map(\.zMax).max() ?? 0
@@ -123,6 +119,41 @@ public struct MeshSlicer: Sendable {
         var next = starts, items = [Int32](repeating: 0, count: Int(starts[slabs]))
         for (i, t) in sorted.enumerated() { for k in slab(t.zMin)...slab(t.zMax) { items[Int(next[k])] = Int32(i); next[k] += 1 } }
         slabLow = low; self.slabHeight = slabHeight; slabStarts = starts; slabItems = items
+    }
+
+    /// Large model-only inputs have exact Float heights (widened at transform).
+    /// Three stable radix passes preserve source order at ties. Hole cutters
+    /// originate in Double precision and keep the full comparison sort.
+    private static func orderedByHeight(_ triangles: [Triangle], hasCutters: Bool) throws -> [Triangle] {
+        guard !hasCutters, triangles.count >= 100_000 else {
+            struct Key { var z: Double; var i: Int32 }
+            var order = triangles.indices.map { Key(z: triangles[$0].zMin, i: Int32($0)) }
+            order.sort { a,b in a.z < b.z || (a.z == b.z && a.i < b.i) }
+            try Task.checkCancellation()
+            return order.map { triangles[Int($0.i)] }
+        }
+        struct Entry { let key, index: UInt32 }
+        var order = triangles.indices.map { i -> Entry in
+            let height = Float(triangles[i].zMin)
+            // Both signed zeros compare equal. Flip negatives into increasing order.
+            let bits = height == 0 ? 0 : height.bitPattern
+            return Entry(key: height < 0 ? ~bits : bits ^ 0x8000_0000, index: UInt32(i))
+        }
+        var scratch = Array(repeating: Entry(key: 0, index: 0), count: order.count)
+        for shift in [0, 11, 22] {
+            try Task.checkCancellation()
+            var offsets = [Int](repeating: 0, count: 2049)
+            for entry in order { offsets[Int((entry.key >> shift) & 2047) + 1] += 1 }
+            for i in 1..<offsets.count { offsets[i] += offsets[i-1] }
+            for entry in order {
+                let bucket = Int((entry.key >> shift) & 2047)
+                scratch[offsets[bucket]] = entry
+                offsets[bucket] += 1
+            }
+            swap(&order, &scratch)
+        }
+        try Task.checkCancellation()
+        return order.map { triangles[Int($0.index)] }
     }
 
     public func layerCount(thickness: Double) -> Int { max(Int((height / thickness).rounded(.up)), 1) }

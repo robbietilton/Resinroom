@@ -41,6 +41,27 @@ final class MeshSlicerTests: XCTestCase {
         XCTAssertTrue(slicer.segments(at: 40).isEmpty)
     }
 
+    func testDenseSlicePreservesHeightOrderAndSourceTies() throws {
+        // Each vertical triangle crosses the plane at its own X. Include
+        // repeated, adjacent and slightly negative heights near the plate.
+        let heights: [Float] = [0.25, 0, 0.5, -0.0002, Float(0.25).nextUp, -0.0, Float(0.25).nextDown]
+        var points = [SIMD3<Float>]()
+        let count = 100_003
+        for i in 0..<count {
+            let x = Float(i), z = heights[i % heights.count]
+            points += [[x,0,z], [x,1,2], [x,2,z]]
+        }
+        let mesh = try Mesh(positions: points, indices: points.indices.map { UInt32($0) })
+        let slicer = try MeshSlicer(objects: [SceneObject(name: "Dense", mesh: mesh)])
+        let expected = (0..<count).sorted { i, j in
+            let a = heights[i % heights.count], b = heights[j % heights.count]
+            return a == b ? i < j : a < b
+        }
+        let segments = slicer.segments(at: 1)
+        XCTAssertEqual(segments.count, expected.count)
+        XCTAssertTrue(zip(segments, expected).allSatisfy { $0.p.x == Double($1) })
+    }
+
     func testBlockSlicesToExactArea() throws {
         let slicer = try MeshSlicer(objects: [SceneObject(name: "block", mesh: .calibrationBlock())])
         XCTAssertEqual(slicer.layerCount(thickness: 0.05), 800)
