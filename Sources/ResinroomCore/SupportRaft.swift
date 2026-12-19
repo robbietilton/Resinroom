@@ -42,7 +42,8 @@ enum SupportRaft {
         }
     }
     /// The outline of `triangles` seen from above. Nil when there's nothing to outline or it's too large for the grid.
-    static func footprint(of triangles: [(SIMD3<Double>,SIMD3<Double>,SIMD3<Double>)],pitch: Double = 0.5) -> Footprint? {
+    static func footprint<T: Collection>(of triangles: T, pitch: Double = 0.5) -> Footprint?
+        where T.Element == (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>) {
         guard let first = triangles.first else { return nil }
         var low = SIMD2(first.0.x,first.0.y), high = low
         for t in triangles { for p in [t.0,t.1,t.2] { low = simd_min(low,SIMD2(p.x,p.y)); high = simd_max(high,SIMD2(p.x,p.y)) } }

@@ -34,7 +34,7 @@ public struct Mesh: Codable, Sendable, Identifiable {
     let volumeIndex = MeshIndex<Double>()
     let lowestIndex = MeshIndex<LowestPointIndex>()
     let rayIndex = MeshIndex<MeshRayIndex>()
-    let weldIndex = MeshIndex<MeshWeldCache>()
+    let weldIndex = MeshIndex<SupportGeometry.WeldedCorners>()
     public let id: UUID
     public let positions: [SIMD3<Float>]
     public let indices: [UInt32]

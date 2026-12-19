@@ -18,17 +18,21 @@ enum AdaptiveSupportPlanner {
         // A memoized unedited plan needs no geometry rebuild or analysis lookup.
         let edited = objects.contains { $0.supports?.edits.isEmpty == false }
         if !edited, let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) { return known }
-        let world = SupportGeometry(objects)
-        if isCancelled() || Task.isCancelled { throw CancellationError() }
-        // Editing supports doesn't change the part, so its slices carry over from the last plan.
-        let analysis: AdaptiveSupportAnalysis
-        if includeCups {
-            analysis = try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
-                try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),includeCups:true,isCancelled:isCancelled)
+        let faces = objects.reduce(0) { $0 + $1.mesh.triangleCount + ($1.innerShell?.triangleCount ?? 0) }
+        // Slicing, spatial indexing and topology all read the original mesh. Let
+        // them overlap on dense parts, but serialize very large scratch buffers.
+        let overlap = faces >= 50_000 && faces <= Int(ProcessInfo.processInfo.physicalMemory / 1536)
+        let ((world, topology), analysis) = try Parallel.pair(concurrently: overlap, {
+            try prepareGeometry(objects, concurrently: overlap, isCancelled: isCancelled)
+        }, {
+            if includeCups {
+                return try AdaptivePlanMemo.shared.analysis(objects:objects,thickness:thickness) {
+                    try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),includeCups:true,isCancelled:isCancelled)
+                }
             }
-        } else {
-            analysis = try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),includeCups:false,isCancelled:isCancelled)
-        }
+            return try AdaptiveSupportAnalysis(objects:objects,thickness:max(thickness,checkStep),includeCups:false,isCancelled:isCancelled)
+        })
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
         let unedited = !edited ? objects : objects.map { object in
             var copy = object; copy.supports?.edits = .init(); return copy
         }
@@ -48,11 +52,11 @@ enum AdaptiveSupportPlanner {
         var plan: SLASupports.Plan
         if let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) {
             guard edited else { return known }
-            plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:known.unbundled,validate:validate,isCancelled:isCancelled)
+            plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,topology:topology,base:known.unbundled,validate:validate,isCancelled:isCancelled)
         } else {
-            plan = try contacts(unedited,settings:settings,thickness:thickness,world:world,analysis:analysis,validate:validate,isCancelled:isCancelled)
+            plan = try contacts(unedited,settings:settings,thickness:thickness,world:world,analysis:analysis,topology:topology,validate:validate,isCancelled:isCancelled)
             let base = plan
-            if edited { plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,base:base.unbundled,validate:validate,isCancelled:isCancelled) }
+            if edited { plan = try contacts(objects,settings:settings,thickness:thickness,world:world,analysis:analysis,topology:topology,base:base.unbundled,validate:validate,isCancelled:isCancelled) }
             if includeCups && validate {
                 AdaptivePlanMemo.shared.remember(plan:finished(base),objects:objects,thickness:thickness,settings:settings)
             }
@@ -408,8 +412,54 @@ enum AdaptiveSupportPlanner {
         return pillar
     }
 
+    /// These results depend only on the posed mesh. Keep the original triangle
+    /// order and patch IDs so coverage and all contact tie-breaks are unchanged.
+    struct Topology: Sendable {
+        struct Cluster: Sendable {
+            let lo, hi, lowest: SIMD3<Double>
+        }
+        let clusters: [Cluster]
+        let edges: [(SIMD3<Double>, SIMD3<Double>)]
+        let patches: [Int32]
+        let footprint: SupportRaft.Footprint?
+
+        var byteCount: Int {
+            clusters.count * MemoryLayout<Cluster>.stride + edges.count * 64 +
+                patches.count * MemoryLayout<Int32>.stride + (footprint?.cells.count ?? 0)
+        }
+    }
+
+    private static func prepareGeometry(_ objects: [SceneObject], concurrently: Bool,
+                                        isCancelled: @Sendable () -> Bool) throws -> (SupportGeometry, Topology) {
+        let memo = AdaptivePlanMemo.shared
+        if let known = memo.prepared(objects: objects) { return known }
+        let triangles = SupportGeometry.Triangles(objects)
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
+        // Neither adjacency nor the footprint needs the vertical ray index.
+        let ((world, footprint), ((clusters, edges), patches)) = try Parallel.pair(concurrently: concurrently, {
+            try Parallel.pair(concurrently: concurrently, {
+                SupportGeometry(triangles: triangles)
+            }, {
+                SupportRaft.footprint(of: triangles)
+            })
+        }, {
+            let welded = try SupportGeometry.weldedCorners(objects, isCancelled: isCancelled)
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
+            return try Parallel.pair(concurrently: concurrently, {
+                let minima = SupportGeometry.localMinima(triangles, welded: welded, minimumEdgeLength: 2 * lowestPointRing)
+                return (minimumClusters(triangles, minima: minima, welded: welded), minima.edges)
+            }, {
+                try downwardPatches(triangles, welded: welded, isCancelled: isCancelled)
+            })
+        })
+        if isCancelled() || Task.isCancelled { throw CancellationError() }
+        let topology = Topology(clusters: clusters, edges: edges, patches: patches, footprint: footprint)
+        memo.remember(world: world, topology: topology, objects: objects)
+        return (world, topology)
+    }
+
     private static func contacts(_ objects:[SceneObject],settings s:SLASupports.Settings,thickness:Double,
-                                 world:SupportGeometry,analysis:AdaptiveSupportAnalysis,base:[SLASupports.Pillar]?=nil,
+                                 world:SupportGeometry,analysis:AdaptiveSupportAnalysis,topology:Topology,base:[SLASupports.Pillar]?=nil,
                                  validate: Bool = true,
                                  isCancelled:@Sendable () -> Bool) throws -> SLASupports.Plan {
         func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
@@ -617,10 +667,7 @@ enum AdaptiveSupportPlanner {
 
         var deleted:[SIMD3<Double>]=[]
         var lowestRows:[(points:[SIMD3<Double>],along:SIMD3<Double>)]=[]
-        let welded=world.weldedCorners()
-        let minima=world.localMinima(welded)
-        let hasLowestCrease = minima.edges.contains { (a, b) in
-            guard simd_distance(a, b) >= 2 * lowestPointRing else { return false }
+        let hasLowestCrease = topology.edges.contains { (a, b) in
             let middle = (a + b) / 2, along = SIMD2(b.x - a.x, b.y - a.y)
             guard simd_length(along) > 1e-9 else { return true }
             let side = SIMD2(-along.y, along.x) / simd_length(along) * 0.3
@@ -657,14 +704,14 @@ enum AdaptiveSupportPlanner {
             let firstLayer = ceil((max(a.z, b.z) + lift) / thickness - 0.5)
             return hit.z <= (firstLayer + 0.5) * thickness - lift + 1e-6
         }
-        let sortedClusters = minimumClusters(world,minima:minima,welded:welded).map { cluster -> (rep: SIMD3<Double>, footprint: Double) in
-            let lo=cluster.reduce(cluster[0],simd_min),hi=cluster.reduce(cluster[0],simd_max)
+        let sortedClusters = topology.clusters.map { cluster -> (rep: SIMD3<Double>, footprint: Double) in
+            let lo=cluster.lo,hi=cluster.hi
             let center=(lo+hi)/2
             let representative:SIMD3<Double>
             if let hit=world.lowestSurface(aboveX:center.x,y:center.y,z:center.z-0.001),!hit.facesUp,abs(hit.z-center.z)<0.002 {
                 representative=SIMD3(center.x,center.y,hit.z)
             } else {
-                representative=cluster.min { ($0.z,$0.y,$0.x)<($1.z,$1.y,$1.x) }!
+                representative=cluster.lowest
             }
             return (representative, (hi.x-lo.x)*(hi.y-lo.y))
         }.sorted { ($0.rep.z, $0.rep.y, $0.rep.x) < ($1.rep.z, $1.rep.y, $1.rep.x) }
@@ -689,7 +736,7 @@ enum AdaptiveSupportPlanner {
 
         // A long lowest edge prints first as a thin strip, and one anchor would hold it only at its centre.
         // Give it a protected row of contacts. Edges of flat bottoms are left to surface coverage below.
-        for (a,b) in minima.edges where simd_distance(a,b)>=2*lowestPointRing {
+        for (a,b) in topology.edges {
             try check()
             // Only a real crease counts: one where the part rises away on both sides. A line between two triangles of the
             // same level face is just how the mesh happens to be cut up, and so is the rim of a flat bottom. Checked on
@@ -717,7 +764,6 @@ enum AdaptiveSupportPlanner {
         // Physical surface sampling, not one seed per triangle.
         // Same planar surface with a different triangulation gets the same samples.
         let samplePitch=min(0.75,cover/2)
-        let patches=try downwardPatches(world,welded:welded,isCancelled:isCancelled)
         struct SampleKey:Hashable {var point:SIMD3<Int64>;var patch:Int}
         var samples:[SampleKey:Candidate]=[:],sampleWork=0
         let paintsMore=edits.paintsMore
@@ -748,8 +794,8 @@ enum AdaptiveSupportPlanner {
                 if let z=SupportGeometry.height(of:triangle,x:xy.x,y:xy.y) {
                     var p=SIMD3<Double>.zero;p[u]=xy.x;p[v]=xy.y;p[axis]=z
                     if down<=1e-4 && !edits.moreSupports.contains(p) {continue}
-                    let key=SampleKey(point:SIMD3(Int64((p.x*100_000).rounded()),Int64((p.y*100_000).rounded()),Int64((p.z*100_000).rounded())),patch:patches[index])
-                    if samples[key]?.downward ?? -1 < down {samples[key]=Candidate(point:p,downward:down,normal:n/length,patch:patches[index])}
+                    let key=SampleKey(point:SIMD3(Int64((p.x*100_000).rounded()),Int64((p.y*100_000).rounded()),Int64((p.z*100_000).rounded())),patch:Int(topology.patches[index]))
+                    if samples[key]?.downward ?? -1 < down {samples[key]=Candidate(point:p,downward:down,normal:n/length,patch:Int(topology.patches[index]))}
                 }
             }}
             guard samples.count<=1_000_000 else { throw ModelError.invalid("Adaptive surface coverage exceeds its work budget. Split the part or use a larger spacing.") }
@@ -1139,7 +1185,7 @@ enum AdaptiveSupportPlanner {
                                        height:s.padThickness,pillarRadius:s.pillarRadius,beveled:s.padBevel,
                                        perforated:s.padPerforated,
                                        pillarRadii:groundedShafts.map { $0.shaftRadius ?? s.pillarRadius },
-                                       footprints:SupportRaft.footprint(of:world.triangles).map { [$0] } ?? [],
+                                       footprints:topology.footprint.map { [$0] } ?? [],
                                        latticeOrigin:latticeOrigin,
                                        latticePitch:s.structure == .lattice ? s.latticeSize : nil,
                                        isCancelled:isCancelled)
@@ -1163,34 +1209,43 @@ enum AdaptiveSupportPlanner {
 
     /// Topology identity prevents contacts on adjacent disconnected sheets being
     /// treated as interchangeable. Quantized vertices also support unwelded STL/OBJ and split edges.
-    private static func downwardPatches(_ world:SupportGeometry,welded:SupportGeometry.WeldedCorners,isCancelled:() -> Bool) throws -> [Int] {
-        var parent=Array(world.triangles.indices),first=[Int](repeating:-1,count:welded.vertexCount)
+    private static func downwardPatches(_ triangles:SupportGeometry.Triangles,welded:SupportGeometry.WeldedCorners,isCancelled:() -> Bool) throws -> [Int32] {
+        var parent=Array(triangles.indices),first=[Int](repeating:-1,count:welded.vertexCount)
         func root(_ i:Int) -> Int {
             var i=i
             while parent[i] != i { parent[i] = parent[parent[i]]; i=parent[i] }
             return i
         }
-        for (i,t) in world.triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
+        for (i,t) in triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
             if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
             for corner in 3*i..<3*i+3 {
                 let vertex=Int(welded.ids[corner])
                 if first[vertex] >= 0 {let x=root(i),y=root(first[vertex]);parent[max(x,y)]=min(x,y)} else {first[vertex]=i}
             }
         }
-        return world.triangles.indices.map {root($0)}
+        return triangles.indices.map {Int32(root($0))}
     }
 
-    private static func minimumClusters(_ world:SupportGeometry,minima:SupportGeometry.LocalMinima,welded:SupportGeometry.WeldedCorners) -> [[SIMD3<Double>]] {
+    private static func minimumClusters(_ triangles:SupportGeometry.Triangles,minima:SupportGeometry.LocalMinima,welded:SupportGeometry.WeldedCorners) -> [Topology.Cluster] {
         var parent=Array(minima.points.indices)
         func root(_ x:Int) -> Int { var x=x;while parent[x] != x { x=parent[x] };return x }
-        for n in world.triangles.indices {
+        for n in triangles.indices {
             for (i,j) in [(0,1),(1,2),(2,0)] {
                 let a=Int(minima.index[Int(welded.ids[3*n+i])]),b=Int(minima.index[Int(welded.ids[3*n+j])])
                 if a >= 0 && b >= 0 { let x=root(a),y=root(b);parent[max(x,y)]=min(x,y) }
             }
         }
-        var groups:[Int:[SIMD3<Double>]]=[:]
-        for i in minima.points.indices { groups[root(i),default:[]].append(minima.points[i]) }
+        var groups: [Int: Topology.Cluster] = [:]
+        for i in minima.points.indices {
+            let key = root(i), p = minima.points[i]
+            if let group = groups[key] {
+                let q = group.lowest
+                let lowest = (p.z,p.y,p.x) < (q.z,q.y,q.x) ? p : q
+                groups[key] = .init(lo: simd_min(group.lo,p), hi: simd_max(group.hi,p), lowest: lowest)
+            } else {
+                groups[key] = .init(lo: p, hi: p, lowest: p)
+            }
+        }
         return groups.keys.sorted().map { groups[$0]! }
     }
     /// Groups overhang samples left unsupported by user edits into connected patches, keeping only patches at least
@@ -1270,6 +1325,24 @@ final class AdaptivePlanMemo: @unchecked Sendable {
         }
     }
     private var items: [Item] = [], lock = NSLock()
+    // A preset change or a drag settling at the same pose needs the same ray
+    // index and topology. Keep at most one, capped at 1/32 of RAM and 512 MiB.
+    private typealias Prepared = (SupportGeometry, AdaptiveSupportPlanner.Topology)
+    private var lastGeometry: (parts: [Part], value: Prepared)?
+    func prepared(objects: [SceneObject]) -> (SupportGeometry, AdaptiveSupportPlanner.Topology)? {
+        guard !objects.contains(where: { $0.hollowIsPending }) else { return nil }
+        let parts = objects.map(Part.init)
+        return lock.withLock {
+            if lastGeometry?.parts != parts { lastGeometry = nil }
+            return lastGeometry?.value
+        }
+    }
+    func remember(world: SupportGeometry, topology: AdaptiveSupportPlanner.Topology, objects: [SceneObject]) {
+        let limit = min(512 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory / 32))
+        guard world.byteCount + topology.byteCount <= limit, !objects.contains(where: { $0.hollowIsPending }) else { return }
+        let parts = objects.map(Part.init)
+        lock.withLock { lastGeometry = (parts, (world, topology)) }
+    }
     private static let capacity = 4
     func analysis(objects: [SceneObject], thickness: Double, compute: () throws -> AdaptiveSupportAnalysis) throws -> AdaptiveSupportAnalysis {
         lock.lock()

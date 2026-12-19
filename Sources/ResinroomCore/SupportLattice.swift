@@ -246,10 +246,22 @@ enum SupportLattice {
         }
         func direction(_ i: Int, _ j: Int) -> Double { atan2(all[j].y - all[i].y, all[j].x - all[i].x) }
 
+        // Distant pillars cannot tie. Use the same exact distances and index
+        // tie-breaks on nearby candidates, even across a cell boundary.
+        let cellSize = 2 * tieReach
+        func cell(_ i: Int) -> SIMD2<Int> {
+            SIMD2(Int(floor(all[i].x / cellSize)), Int(floor(all[i].y / cellSize)))
+        }
+        let bins = Dictionary(grouping: all.indices, by: cell)
         for offset in own.indices {
             let i = braceTrunks.count + offset
-            let trunkCandidates = braceTrunks.indices
-                .filter { apart(i, $0) && distance(i, $0) <= tieReach }
+            let origin = cell(i)
+            var nearby: [Int] = []
+            for y in -1...1 { for x in -1...1 {
+                if let indices = bins[origin &+ SIMD2(x, y)] { nearby += indices }
+            } }
+            let trunkCandidates = nearby
+                .filter { $0 < braceTrunks.count && apart(i, $0) && distance(i, $0) <= tieReach }
                 .sorted { let da = distance(i, $0), db = distance(i, $1); return da == db ? $0 < $1 : da < db }
             var chosen: [Int] = []
             for j in trunkCandidates where chosen.count < 2 {
@@ -257,8 +269,8 @@ enum SupportLattice {
                 if chosen.allSatisfy({ turn($0) >= separation }) { chosen.append(j) }
             }
             if chosen.isEmpty {
-                let fallback = own.indices.map { braceTrunks.count + $0 }
-                    .filter { $0 != i && apart(i, $0) && distance(i, $0) <= s.braceSpan }
+                let fallback = nearby
+                    .filter { $0 >= braceTrunks.count && $0 != i && apart(i, $0) && distance(i, $0) <= s.braceSpan }
                     .sorted { let da = distance(i, $0), db = distance(i, $1); return da == db ? $0 < $1 : da < db }
                 chosen = Array(fallback.prefix(2))
             }

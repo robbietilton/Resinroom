@@ -757,61 +757,52 @@ extension SLASupports {
     }
 }
 
-/// Cached local-space vertex welding per Mesh, so rotating/moving/scaling a single part never re-hashes its corners.
-final class MeshWeldCache: @unchecked Sendable {
-    let ids: [Int32]
-    let vertexCount: Int
-    static func `for`(_ mesh: Mesh) -> MeshWeldCache {
-        mesh.weldIndex.get { MeshWeldCache(mesh) }
-    }
-
-    private init(_ mesh: Mesh) {
-        let cornerCount = mesh.indices.count
-        var ids = [Int32](repeating: 0, count: cornerCount)
-        var keys: [SIMD3<Int64>] = []
-        var mask = 1023
-        while mask < cornerCount / 3 { mask = mask * 2 + 1 }
-        var slots = [Int32](repeating: -1, count: mask + 1)
-        func slot(_ k: SIMD3<Int64>) -> Int {
-            var h = (UInt64(bitPattern: k.x) &* 0x9E37_79B9_7F4A_7C15) ^ (UInt64(bitPattern: k.y) &* 0xC2B2_AE3D_27D4_EB4F)
-            h ^= UInt64(bitPattern: k.z) &* 0x1656_67B1_9E37_79F9
-            return Int(truncatingIfNeeded: h ^ (h >> 31)) & mask
-        }
-        for corner in 0..<cornerCount {
-            let p = mesh.positions[Int(mesh.indices[corner])]
-            let key = SIMD3(Int64((Double(p.x) * 1e4).rounded()), Int64((Double(p.y) * 1e4).rounded()), Int64((Double(p.z) * 1e4).rounded()))
-            var i = slot(key)
-            while slots[i] >= 0 && keys[Int(slots[i])] != key { i = (i + 1) & mask }
-            if slots[i] < 0 {
-                slots[i] = Int32(keys.count); keys.append(key)
-                if keys.count * 2 > mask {
-                    mask = mask * 2 + 1
-                    slots = [Int32](repeating: -1, count: mask + 1)
-                    for (n, k) in keys.enumerated() {
-                        var j = slot(k)
-                        while slots[j] >= 0 { j = (j + 1) & mask }
-                        slots[j] = Int32(n)
-                    }
-                    ids[corner] = Int32(keys.count - 1)
-                    continue
-                }
-            }
-            ids[corner] = slots[i]
-        }
-        self.ids = ids; self.vertexCount = keys.count
-    }
-}
-
 /// World-space triangles of the plate with a density-sized CSR XY grid for vertical ray casts and surface lookups.
 struct SupportGeometry {
-    let triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]
+    // The transform already produces Float values. Store the original bits
+    // contiguously for ray queries, widening to Double before any geometry math.
+    struct Triangles: RandomAccessCollection, Sendable {
+        struct Point: Sendable {
+            let x, y, z: Float
+            init(_ p: SIMD4<Float>) { x = p.x; y = p.y; z = p.z }
+            var value: SIMD3<Double> { SIMD3(Double(x), Double(y), Double(z)) }
+        }
+        let corners: [Point]
+        let cavity: [Bool]
+        let holes: [HoleCylinder]
+
+        init(_ objects: [SceneObject]) {
+            var corners = [Point](), cavity = [Bool]()
+            let count = objects.reduce(0) { $0 + $1.mesh.triangleCount + ($1.innerShell?.triangleCount ?? 0) }
+            corners.reserveCapacity(count * 3)
+            cavity.reserveCapacity(count)
+            for object in objects {
+                let m = object.transform.matrix
+                for mesh in [object.mesh, object.innerShell].compactMap({ $0 }) {
+                    cavity += Array(repeating: mesh.id == object.innerShell?.id, count: mesh.triangleCount)
+                    let points = mesh.positions.map { Point(m * SIMD4($0, 1)) }
+                    for index in mesh.indices { corners.append(points[Int(index)]) }
+                }
+            }
+            self.corners = corners
+            self.cavity = cavity
+            holes = objects.flatMap { $0.holeCylinders() }
+        }
+        var startIndex: Int { 0 }
+        var endIndex: Int { corners.count / 3 }
+        subscript(i: Int) -> (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>) {
+            (corners[3*i].value, corners[3*i+1].value, corners[3*i+2].value)
+        }
+    }
+    let triangles: Triangles
+    var byteCount: Int {
+        let points = triangles.corners.count * MemoryLayout<Triangles.Point>.stride
+        let indices = (fine.starts.count + fine.items.count) * MemoryLayout<Int32>.stride
+        return points + indices + normalSign.count + triangles.cavity.count + (fine.minZ.count + fine.maxZ.count) * MemoryLayout<Double>.stride
+    }
     /// Precomputed sign of triangle normal.z (-1 downward, +1 upward, 0 vertical), avoiding cross products in hot loops.
     private let normalSign: [Int8]
-    /// Per triangle: whether it belongs to a hollowed part's inner shell (the cavity's surface).
-    private let cavity: [Bool]
     private let hasCavity: Bool
-    /// Single-mesh weld reuse when the geometry is one unhollowed object with standard scale.
-    private let cachedWeld: MeshWeldCache?
     /// A grid sized to the triangles' density, for straight up/down tests and surface normal lookups.
     private var fine = FineGrid()
     private struct FineGrid {
@@ -837,7 +828,7 @@ struct SupportGeometry {
 
     /// Drain holes cut through the part. The triangles above don't show them, so anything that would stand on the
     /// part checks here first: where a hole is cut, there's nothing to stand on.
-    let holes: [HoleCylinder]
+    var holes: [HoleCylinder] { triangles.holes }
     /// Whether `p` is in a hole, or within `margin` of its wall.
     func inHole(_ p: SIMD3<Double>, margin: Double = 0) -> Bool {
         holes.contains { c in
@@ -847,52 +838,19 @@ struct SupportGeometry {
             return along > -0.2 && along < length+0.2 && simd_length(p-a-axis*along) < Double(c.radius)+margin
         }
     }
-    init(_ objects: [SceneObject]) {
-        var triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)] = [], cavity: [Bool] = []
-        let totalTris = objects.reduce(0) { sum, o in sum + o.mesh.indices.count / 3 + (o.innerShell?.indices.count ?? 0) / 3 }
-        triangles.reserveCapacity(totalTris)
-        cavity.reserveCapacity(totalTris)
-        for object in objects {
-            let m = object.transform.matrix
-            for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
-                cavity += Array(repeating: mesh.id == object.innerShell?.id, count: mesh.indices.count / 3)
-                let positions = mesh.positions
-                let world: [SIMD3<Double>]
-                if positions.count >= 8192 {
-                    let chunks = Parallel.ranges(count: positions.count, size: 4096)
-                    let mapped = (try? Parallel.map(count: chunks.count) { c in
-                        chunks[c].map { idx -> SIMD3<Double> in
-                            let w = m * SIMD4(positions[idx], 1)
-                            return SIMD3(Double(w.x), Double(w.y), Double(w.z))
-                        }
-                    }) ?? []
-                    world = mapped.flatMap { $0 }
-                } else {
-                    world = positions.map { p -> SIMD3<Double> in let w = m * SIMD4(p, 1); return SIMD3(Double(w.x), Double(w.y), Double(w.z)) }
-                }
-                let idx = mesh.indices
-                for i in stride(from: 0, to: idx.count, by: 3) {
-                    triangles.append((world[Int(idx[i])], world[Int(idx[i + 1])], world[Int(idx[i + 2])]))
-                }
-            }
-        }
+    init(_ objects: [SceneObject]) { self.init(triangles: Triangles(objects)) }
+    init(triangles: Triangles) {
         var normalSign = [Int8](repeating: 0, count: triangles.count)
         for i in triangles.indices {
             let t = triangles[i]
             let nz = (t.1.x - t.0.x) * (t.2.y - t.0.y) - (t.1.y - t.0.y) * (t.2.x - t.0.x)
             normalSign[i] = nz < 0 ? -1 : (nz > 0 ? 1 : 0)
         }
-        self.triangles = triangles; self.normalSign = normalSign; self.cavity = cavity; hasCavity = cavity.contains(true)
-        if objects.count == 1, objects[0].innerShell == nil, objects[0].transform.scale >= 0.05 {
-            cachedWeld = MeshWeldCache.for(objects[0].mesh)
-        } else {
-            cachedWeld = nil
-        }
-        holes = objects.flatMap { $0.holeCylinders() }
+        self.triangles = triangles; self.normalSign = normalSign; hasCavity = triangles.cavity.contains(true)
         fine = Self.fineGrid(triangles)
     }
 
-    private static func fineGrid(_ triangles: [(SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)]) -> FineGrid {
+    private static func fineGrid(_ triangles: Triangles) -> FineGrid {
         var grid = FineGrid()
         guard let first = triangles.first else { return grid }
         var lo = SIMD2(first.0.x, first.0.y), hi = lo
@@ -954,7 +912,7 @@ struct SupportGeometry {
             guard let c = fine.cellIndex(sx, sy), fine.minZ[c] < z else { continue }
             for j in fine.range(cell: c) {
                 let i = Int(fine.items[j])
-                if ignoringCavities && cavity[i] { continue }
+                if ignoringCavities && triangles.cavity[i] { continue }
                 let down = normalSign[i] < 0
                 guard k == 0 || !down, let hz = Self.height(of: triangles[i], x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
                 best = (hz, down)
@@ -1218,29 +1176,39 @@ struct SupportGeometry {
 
     /// Every triangle corner numbered by position (to 0.1 µm), so corners that meet share a number: importers don't
     /// share vertices between triangles. `ids` has three entries per triangle; `vertexCount` is the number of welded vertices.
-    /// Single-mesh parts reuse their local-space `MeshWeldCache` in O(1) across rotations/moves.
     struct WeldedCorners {
         var ids: [Int32] = [], vertexCount: Int = 0
     }
     static func weldKey(_ p: SIMD3<Double>) -> SIMD3<Int64> {
         SIMD3(Int64((p.x * 1e4).rounded()), Int64((p.y * 1e4).rounded()), Int64((p.z * 1e4).rounded()))
     }
-    func weldedCorners() -> WeldedCorners {
-        if let cachedWeld { return WeldedCorners(ids: cachedWeld.ids, vertexCount: cachedWeld.vertexCount) }
-        var welded = WeldedCorners()
-        welded.ids = [Int32](repeating: 0, count: triangles.count * 3)
+    static func weldedCorners(_ objects: [SceneObject], isCancelled: @Sendable () -> Bool) throws -> WeldedCorners {
+        // Preserve the existing single-mesh local weld and the shared world-space
+        // weld for interacting objects, small scales and cavity surfaces.
+        if objects.count == 1, objects[0].innerShell == nil, objects[0].transform.scale >= 0.05 {
+            let mesh = objects[0].mesh
+            return try mesh.weldIndex.get { try weld([(mesh, nil)], isCancelled: isCancelled) }
+        }
+        let meshes = objects.flatMap { object in
+            [object.mesh, object.innerShell].compactMap { $0 }.map { ($0, object.transform.matrix) }
+        }
+        return try weld(meshes, isCancelled: isCancelled)
+    }
+    private static func weld(_ meshes: [(Mesh, simd_float4x4?)], isCancelled: @Sendable () -> Bool) throws -> WeldedCorners {
+        let cornerCount = meshes.reduce(0) { $0 + $1.0.indices.count }
+        var ids = [Int32]()
+        ids.reserveCapacity(cornerCount)
         var keys: [SIMD3<Int64>] = []
+        keys.reserveCapacity(cornerCount / 6)
         var mask = 1023
-        while mask < triangles.count { mask = mask * 2 + 1 }
+        while mask < cornerCount / 3 { mask = mask * 2 + 1 }
         var slots = [Int32](repeating: -1, count: mask + 1)
         func slot(_ k: SIMD3<Int64>) -> Int {
             var h = (UInt64(bitPattern: k.x) &* 0x9E37_79B9_7F4A_7C15) ^ (UInt64(bitPattern: k.y) &* 0xC2B2_AE3D_27D4_EB4F)
             h ^= UInt64(bitPattern: k.z) &* 0x1656_67B1_9E37_79F9
             return Int(truncatingIfNeeded: h ^ (h >> 31)) & mask
         }
-        for corner in 0..<triangles.count * 3 {
-            let t = triangles[corner / 3]
-            let key = Self.weldKey(corner % 3 == 0 ? t.0 : corner % 3 == 1 ? t.1 : t.2)
+        func number(_ key: SIMD3<Int64>) -> Int32 {
             var i = slot(key)
             while slots[i] >= 0 && keys[Int(slots[i])] != key { i = (i + 1) & mask }
             if slots[i] < 0 {
@@ -1253,14 +1221,27 @@ struct SupportGeometry {
                         while slots[j] >= 0 { j = (j + 1) & mask }
                         slots[j] = Int32(n)
                     }
-                    welded.ids[corner] = Int32(keys.count - 1)
-                    continue
+                    return Int32(keys.count - 1)
                 }
             }
-            welded.ids[corner] = slots[i]
+            return slots[i]
         }
-        welded.vertexCount = keys.count
-        return welded
+        // Look up each referenced vertex just once. Keep first-corner numbering
+        // across mesh boundaries, including distinct indices at the same position.
+        for (mesh, matrix) in meshes {
+            var remap = [Int32](repeating: -1, count: mesh.positions.count)
+            for (corner, index) in mesh.indices.enumerated() {
+                if corner.isMultiple(of: 65536), isCancelled() || Task.isCancelled { throw CancellationError() }
+                let i = Int(index)
+                if remap[i] < 0 {
+                    let point = mesh.positions[i]
+                    let p = matrix.map { $0 * SIMD4(point, 1) } ?? SIMD4(point, 1)
+                    remap[i] = number(weldKey(SIMD3(Double(p.x), Double(p.y), Double(p.z))))
+                }
+                ids.append(remap[i])
+            }
+        }
+        return WeldedCorners(ids: ids, vertexCount: keys.count)
     }
 
     struct LocalMinima {
@@ -1270,7 +1251,7 @@ struct SupportGeometry {
     }
     /// Vertices with no lower neighbour, and edges joining two of them (matched by position, since importers
     /// don't share vertices between triangles). A vertex met more than once keeps the position it was last met at.
-    func localMinima(_ welded: WeldedCorners) -> LocalMinima {
+    static func localMinima(_ triangles: Triangles, welded: WeldedCorners, minimumEdgeLength: Double) -> LocalMinima {
         let ids = welded.ids, count = welded.vertexCount
         var point = [SIMD3<Double>](repeating: .zero, count: count), isMinimum = [Bool](repeating: true, count: count)
         for (n, t) in triangles.enumerated() {
@@ -1280,13 +1261,19 @@ struct SupportGeometry {
             point[c] = t.2; isMinimum[c] = isMinimum[c] && t.0.z >= t.2.z - 1e-6 && t.1.z >= t.2.z - 1e-6
         }
         var edges: [UInt64: (SIMD3<Double>, SIMD3<Double>)] = [:]
+        // Only long edges can host a row. Short edges still connect minimum
+        // clusters via welded.ids. Last occurrence wins even at a length tie
+        // where two slightly different endpoints weld to the same key.
+        func record(_ va: Int, _ vb: Int, _ a: SIMD3<Double>, _ b: SIMD3<Double>) {
+            let key = (UInt64(min(va, vb)) << 32) | UInt64(max(va, vb))
+            if simd_distance(a,b) >= minimumEdgeLength { edges[key] = (a,b) }
+            else if !edges.isEmpty { edges.removeValue(forKey: key) }
+        }
         for (n, t) in triangles.enumerated() {
-            for (i, j, a, b) in [(0, 1, t.0, t.1), (1, 2, t.1, t.2), (2, 0, t.2, t.0)] {
-                let va = Int(ids[3 * n + i]), vb = Int(ids[3 * n + j])
-                guard isMinimum[va], isMinimum[vb] else { continue }
-                let lo = UInt64(min(va, vb)), hi = UInt64(max(va, vb))
-                edges[(lo << 32) | hi] = (a, b)
-            }
+            let a = Int(ids[3 * n]), b = Int(ids[3 * n + 1]), c = Int(ids[3 * n + 2])
+            if isMinimum[a] && isMinimum[b] { record(a,b,t.0,t.1) }
+            if isMinimum[b] && isMinimum[c] { record(b,c,t.1,t.2) }
+            if isMinimum[c] && isMinimum[a] { record(c,a,t.2,t.0) }
         }
         // Sorted so the same plate always gets the same supports.
         func before(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { (a.z, a.x, a.y) < (b.z, b.x, b.y) }

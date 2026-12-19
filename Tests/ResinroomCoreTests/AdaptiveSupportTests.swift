@@ -8,6 +8,65 @@ final class AdaptiveSupportTests: XCTestCase {
         let block=Mesh.calibrationBlock()
         return SceneObject(name:"Box",mesh:try Mesh(positions:block.positions.map { SIMD3($0.x*size.x/30,$0.y*size.y/20,$0.z*size.z/40)+offset },indices:block.indices))
     }
+    func testIndexedWeldMatchesIndependentCornerWalkAcrossMeshes() throws {
+        let mesh = try Mesh(positions: [[0,0,0], [5,0,0], [5,3,0], [0,3,0], [0.00001,0,0]],
+                            indices: [2,0,1, 2,3,4])
+        var a = SceneObject(name: "A", mesh: mesh)
+        a.transform.rotation = [31,12,6]
+        a.transform.scale = 0.5
+        var b = SceneObject(name: "B", mesh: mesh)
+        b.transform = a.transform
+        b.transform.position = [0,0,2]
+        let parts = [a,b,a]
+        let welded = try SupportGeometry.weldedCorners(parts, isCancelled: { false })
+        var numbers: [SIMD3<Int64>: Int32] = [:], expected = [Int32]()
+        for part in parts {
+            for index in part.mesh.indices {
+                let p = part.transform.matrix * SIMD4(part.mesh.positions[Int(index)], 1)
+                let key = SupportGeometry.weldKey(SIMD3(Double(p.x), Double(p.y), Double(p.z)))
+                if numbers[key] == nil { numbers[key] = Int32(numbers.count) }
+                expected.append(numbers[key]!)
+            }
+        }
+        XCTAssertEqual(welded.ids, expected)
+        XCTAssertEqual(welded.vertexCount, numbers.count)
+        XCTAssertEqual(try SupportGeometry.weldedCorners([a], isCancelled: { false }).ids, [0,1,2,0,3,1])
+    }
+
+    func testWeldedMinimumEdgeUsesLastEndpointsAcrossRowThreshold() throws {
+        // Both edges weld to the same pair, but only one is long enough to hold a row.
+        let mesh = try Mesh(positions: [[0,0,0], [4.20001,0,0], [2,1,0], [4.19999,0,0], [2,-1,0]],
+                            indices: [0,1,2, 3,0,4])
+        let parts = [SceneObject(name: "Rim", mesh: mesh)]
+        let welded = try SupportGeometry.weldedCorners(parts, isCancelled: { false })
+        let minima = SupportGeometry.localMinima(.init(parts), welded: welded, minimumEdgeLength: 4.2)
+        XCTAssertTrue(minima.edges.isEmpty)
+        XCTAssertEqual(minima.points.count, 4)
+    }
+
+    func testWarmPresetAndChangedPoseMatchFreshPlans() throws {
+        var a = try box([15,10,8]), b = try box([15,10,8])
+        a.transform.position.x = -8
+        b.transform.position.x = 8
+        let medium = SLASupports.Settings(preset: .medium)
+        _ = try SLASupports.plan([a,b], settings: .init(preset: .light), thickness: 0.05)
+        let unchanged = try SLASupports.plan([a,b], settings: medium, thickness: 0.05)
+        var tilted = b
+        tilted.transform.rotation.x = 24
+        tilted.dropToPlate()
+        let moved = try SLASupports.plan([a,tilted], settings: medium, thickness: 0.05)
+        for (part, warm) in [(b, unchanged), (tilted, moved)] {
+            // Fresh geometry identities, same object IDs and order.
+            let fresh = try Project.read(Project(objects: [a,part]).data()).objects
+            let cold = try SLASupports.plan(fresh, settings: medium, thickness: 0.05)
+            XCTAssertFalse(warm.pillars.isEmpty)
+            XCTAssertEqual(warm.pillars, cold.pillars)
+            XCTAssertEqual(warm.braces, cold.braces)
+            XCTAssertEqual(warm.frustums(), cold.frustums())
+            XCTAssertEqual(warm.diagnostics?.unresolvedPoints, cold.diagnostics?.unresolvedPoints)
+            XCTAssertEqual(warm.diagnostics?.cupPoints, cold.diagnostics?.cupPoints)
+        }
+    }
     func testSettingsRoundTrip() throws {
         // Files don't store a structure: whatever was saved comes back as Lattice, the only one the app uses.
         let lattice=SLASupports.Settings(preset:.medium)

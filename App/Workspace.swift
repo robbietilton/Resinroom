@@ -39,10 +39,15 @@ enum OpenPanels {
 // A canceled dense build can still be finishing a parallel geometry pass. Keep
 // its successor off the main actor, and avoid holding two full workspaces at once.
 private actor SupportPreviewWorker {
-    func build(_ request: SupportPreviewCache.Request, dragging: Bool) throws -> SupportPreviewCache.Entry {
-        try Task.checkCancellation()
-        return try SupportPreviewCache.build(request, includeCups: !dragging, validate: !dragging,
-                                             buildFullMesh: false, isCancelled: { Task.isCancelled })
+    func build(_ request: SupportPreviewCache.Request, dragging: Bool) async throws -> SupportPreviewCache.Entry {
+        // Dispatch workers running geometry and layer analysis don't inherit
+        // the Swift task. Forward cancellation to them when the part moves.
+        let cancel = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try SupportPreviewCache.build(request, includeCups: !dragging, validate: !dragging,
+                                                 buildFullMesh: false, isCancelled: cancel.isSet)
+        } onCancel: { cancel.set() }
     }
 }
 
@@ -1553,7 +1558,7 @@ final class Workspace: ObservableObject {
         // A new document owns a fresh viewport/cache, even if it reuses saved mesh IDs.
         documentRevision = UUID()
         installingProject = false
-        scheduleSupportPlan(); scheduleInspections()
+        scheduleSupportPlan(immediate: true); scheduleInspections()
     }
 
 }
