@@ -3,18 +3,17 @@
   <channel>
     <title>Resinroom</title>
     <item>
-      <title>Version 1.0.1</title>
-      <pubDate>Fri, 18 Dec 2026 17:13:20 +0000</pubDate>
-      <sparkle:version>6</sparkle:version>
-      <sparkle:shortVersionString>1.0.1</sparkle:shortVersionString>
+      <title>Version 1.1</title>
+      <pubDate>Sat, 19 Dec 2026 17:18:00 +0000</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>1.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Resinroom/releases/tag/v1.0.1</link>
-      <changes><![CDATA[Orbit, zoom and move high-resolution models more smoothly on busy build plates.
-Generate supports faster on large models and reuse matching layouts for separate, identical copies.
-Reach more recessed islands without placing support feet on the part.
-See each unsupported island when several start on the same layer.
-Fix a crash when zooming into a slice with other parts outside the view.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Resinroom/releases/download/v1.0.1/Resinroom.dmg" sparkle:edSignature="2IU0y8+pL66kWtsv9vK9PccICL2o2LgGInlkT7VLL5z8SdLzAF4DRpQlxBIxjyrznGNwPEVybtgjjGeMt4LXDg==" length="8586737" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Resinroom/releases/tag/v1.1</link>
+      <changes><![CDATA[Generate supports faster on both simple and high-resolution models.
+Switch between support presets up to 4× faster on large scenes.
+Use less memory when generating supports for dense meshes.
+Keep the app responsive when moving a model while supports are generating.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Resinroom/releases/download/v1.1/Resinroom.dmg" sparkle:edSignature="y/QGtWFNdHf5xt5kBhEdEs41w3XVgLdB1XssTlfe5eQ1H+XSV2IhdtCaMTpqhfN4BW7DaG1GRIf5C3ScXhrOBg==" length="8620014" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
