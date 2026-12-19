@@ -20,8 +20,8 @@ enum AdaptiveSupportPlanner {
         if !edited, let known = AdaptivePlanMemo.shared.plan(objects:objects,thickness:thickness,settings:settings) { return known }
         let faces = objects.reduce(0) { $0 + $1.mesh.triangleCount + ($1.innerShell?.triangleCount ?? 0) }
         // Slicing, spatial indexing and topology all read the original mesh. Let
-        // them overlap on dense parts, but serialize very large scratch buffers.
-        let overlap = faces >= 50_000 && faces <= Int(ProcessInfo.processInfo.physicalMemory / 1536)
+        // them overlap even on smaller parts, but serialize very large scratch buffers.
+        let overlap = faces >= 2_000 && faces <= Int(ProcessInfo.processInfo.physicalMemory / 1536)
         let ((world, topology), analysis) = try Parallel.pair(concurrently: overlap, {
             try prepareGeometry(objects, concurrently: overlap, isCancelled: isCancelled)
         }, {
@@ -438,7 +438,7 @@ enum AdaptiveSupportPlanner {
         // Neither adjacency nor the footprint needs the vertical ray index.
         let ((world, footprint), ((clusters, edges), patches)) = try Parallel.pair(concurrently: concurrently, {
             try Parallel.pair(concurrently: concurrently, {
-                SupportGeometry(triangles: triangles)
+                SupportGeometry(triangles: triangles, optimizeRays: true)
             }, {
                 SupportRaft.footprint(of: triangles)
             })
@@ -470,9 +470,9 @@ enum AdaptiveSupportPlanner {
         // Tilted faces take tips further apart, easing in so a part tilted a degree or two isn't suddenly sparse.
         // Within a row they sit wider than the rows do going up, because each new row is what holds the layers above it.
         let tiltedCover=max(cover,s.spacing*2.5),tiltedRise=2.0
-        func tilt(_ downward:Double) -> Double { min(1,max(0,(0.98-downward)/0.13)) }
+        @Sendable func tilt(_ downward:Double) -> Double { min(1,max(0,(0.98-downward)/0.13)) }
         func faceCover(_ downward:Double) -> Double { cover+(tiltedCover-cover)*tilt(downward) }
-        func faceRise(_ downward:Double) -> Double { 1+(tiltedRise-1)*tilt(downward) }
+        @Sendable func faceRise(_ downward:Double) -> Double { 1+(tiltedRise-1)*tilt(downward) }
         let origin=SIMD3<Double>(bounds.minimum)
         var points=PointGrid(cell:max(0.5,cover)),pillars:[SLASupports.Pillar]=[]
         var anchorPoints:[SIMD3<Double>]=[]
@@ -803,8 +803,10 @@ enum AdaptiveSupportPlanner {
         // Steep faces beyond `overhangAngle` (e.g. 45°–65° from horizontal) are self-supporting in SLA.
         // Tall cantilevered steep slabs still need sparse stabilization, but thin side walls / rims
         // (narrow in-plane width < 8 mm) should stay support-free so grazing side tips don't leave nibs.
+        let candidates = Array(samples.values)
+        samples.removeAll()
         var steepPatchSamples:[Int:[Candidate]]=[:]
-        for candidate in samples.values {
+        for candidate in candidates {
             if candidate.downward >= sin(selfSupportingFromVertical) && candidate.downward < normalThreshold {
                 steepPatchSamples[candidate.patch,default:[]].append(candidate)
             }
@@ -836,7 +838,7 @@ enum AdaptiveSupportPlanner {
         // A sample inside a concave bore (screw hole, button hole, narrow slot) faces an opposite wall along its
         // outward normal. Steep self-supporting bores (<= 8 mm across) and tiny enclosed holes (<= 3 mm across,
         // walled on both sides) bridge cleanly in SLA and should not receive automatic supports that plug them.
-        func hitsAlongNormal(_ p: SIMD3<Double>, _ n: SIMD3<Double>, maxDist: Double) -> Bool {
+        @Sendable func hitsAlongNormal(_ p: SIMD3<Double>, _ n: SIMD3<Double>, maxDist: Double) -> Bool {
             var d = 0.5
             while d <= maxDist + 1e-9 {
                 if world.contains(p + n * d) { return true }
@@ -844,7 +846,7 @@ enum AdaptiveSupportPlanner {
             }
             return false
         }
-        func inTinyHole(_ p: SIMD3<Double>, _ n: SIMD3<Double>) -> Bool {
+        @Sendable func inTinyHole(_ p: SIMD3<Double>, _ n: SIMD3<Double>) -> Bool {
             guard hitsAlongNormal(p, n, maxDist: 3.0) else { return false }
             let side = SIMD3<Double>(-n.y, n.x, 0)
             let len = simd_length(side)
@@ -852,23 +854,35 @@ enum AdaptiveSupportPlanner {
             let u = side / len, q = p + n * 0.5
             return world.contains(q + u * 1.6) && world.contains(q - u * 1.6)
         }
-        var eligible:[Candidate]=[],exempted:[Candidate]=[]
-        for (i,candidate) in samples.values.enumerated() {
-            if i.isMultiple(of:1024) {try check()}
-            let p=candidate.point
-            let painted=edits.moreSupports.contains(p)
-            // A painted side wall is reached by a leaning tip, so what's straight below it doesn't matter.
-            if !painted,let hit=world.highestSurface(belowX:p.x,y:p.y,z:p.z-0.05,radius:0),hit.facesDown || p.z-hit.z<0.15 {continue}
-            // Samples under a deleted support stay in: coverage paths run through them to the surface beyond.
-            if !painted && (candidate.downward<sin(selfSupportingFromVertical) || (candidate.downward<normalThreshold && (skipSteepPatches.contains(candidate.patch) || hitsAlongNormal(p,candidate.normal,maxDist:8.0))) || (candidate.downward<0.95 && inTinyHole(p,candidate.normal))) {continue}
-            if edits.holes.contains(p) {continue}
-            // Left out of coverage too, so a cavity's ceiling isn't reported as an unsupported underside.
-            if !s.insideHollow && world.inCavity(p) {continue}
-            let blocked=edits.noSupports.contains(p)
-            if blocked || edits.removedReach.contains(p) { exempted.append(candidate) }
-            if !blocked { eligible.append(candidate) }
+        // Only this read-only eligibility pass is independent. Join in sample order
+        // before sorting so placement, including equal-key ties, stays sequential.
+        let ranges = Parallel.ranges(count: candidates.count, size: 512)
+        let groups = try Parallel.map(count: ranges.count) { [skipSteepPatches] batch in
+            if isCancelled() || Task.isCancelled { throw CancellationError() }
+            var eligible = [Candidate](), exempted = [Candidate]()
+            for candidate in candidates[ranges[batch]] {
+                let p = candidate.point
+                // Painted walls can be reached with a leaning tip.
+                if !edits.moreSupports.contains(p) {
+                    if candidate.downward < sin(selfSupportingFromVertical) { continue }
+                    if let hit = world.highestSurface(belowX: p.x, y: p.y, z: p.z-0.05, radius: 0),
+                       hit.facesDown || p.z-hit.z < 0.15 { continue }
+                    if candidate.downward < normalThreshold {
+                        if skipSteepPatches.contains(candidate.patch) || hitsAlongNormal(p, candidate.normal, maxDist: 8) { continue }
+                        // A clear 8 mm probe also rules out the 3 mm tiny-hole test.
+                    } else if candidate.downward < 0.95 && inTinyHole(p, candidate.normal) { continue }
+                }
+                if edits.holes.contains(p) || (!s.insideHollow && world.inCavity(p)) { continue }
+                // Keep deleted samples for paths through them to the surface beyond.
+                let blocked = edits.noSupports.contains(p)
+                if blocked || edits.removedReach.contains(p) { exempted.append(candidate) }
+                if !blocked { eligible.append(candidate) }
+            }
+            return (eligible, exempted)
         }
-        let ordered=eligible.sorted {a,b in
+        try check()
+        let exempted = groups.flatMap { $0.1 }
+        let ordered = groups.flatMap { $0.0 }.sorted { a, b in
             (a.point.z,a.point.y,a.point.x,a.patch)<(b.point.z,b.point.y,b.point.x,b.patch)
         }
         var reinforced:[SIMD3<Double>]=[]
@@ -935,9 +949,19 @@ enum AdaptiveSupportPlanner {
         // Keeps tips across a flat face from clumping. Reach is measured along the sampling grid, so it reads a little long:
         // this stays well under it, so an uncovered spot always has room for one.
         let flatDistance=min(s.spacing*2/3,cover*0.85)
-        let edgeRows=base != nil ? []:perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
-                                                   pitch:samplePitch,spacing:edgeSpacing,tilted:s.spacing*2,
-                                                   steepest:cos(50.0 * .pi/180),closest:2*s.pillarRadius+shaftGap)
+        // Edge tracing and the coverage graph both read the same settled samples.
+        // Keep their scratch storage serial for very large sample sets.
+        let overlap = base == nil && (512...100_000).contains(ordered.count)
+        let (edgeRows, graph) = try Parallel.pair(concurrently: overlap, {
+            base != nil ? [] : perimeterRow(points:ordered.map(\.point),downward:ordered.map(\.downward),patches:ordered.map(\.patch),
+                                            pitch:samplePitch,spacing:edgeSpacing,tilted:s.spacing*2,
+                                            steepest:cos(50.0 * .pi/180),closest:2*s.pillarRadius+shaftGap)
+        }, { [localReach] in
+            try AdaptiveSurfaceCoverage(samples:ordered.enumerated().map { i,c in
+                let density=edits.moreSupports.contains(c.point) ? 0.5:1
+                return .init(point:c.point,normal:c.normal,patch:c.patch,reach:localReach[i]*density,rise:faceRise(c.downward))
+            },pitch:samplePitch,isCancelled:isCancelled)
+        })
         let edgeRow=edgeRows.map(\.point)
         if !edgeRow.isEmpty {
             let room=edgeSpacing*0.75
@@ -948,10 +972,7 @@ enum AdaptiveSupportPlanner {
             }
             shafts=[:];gridded=0
         }
-        var coverage=try AdaptiveSurfaceCoverage(samples:ordered.enumerated().map { i,c in
-            let density=edits.moreSupports.contains(c.point) ? 0.5:1
-            return .init(point:c.point,normal:c.normal,patch:c.patch,reach:localReach[i]*density,rise:faceRise(c.downward))
-        },pitch:samplePitch,isCancelled:isCancelled)
+        var coverage = graph
         for p in pillars {try coverage.register(p.contactPoint-SIMD3(0,0,lift),everySheet:base != nil,isCancelled:isCancelled)}
         // What a deleted support covered stays as the user left it, or coverage would just put another one back.
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}

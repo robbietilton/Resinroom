@@ -797,17 +797,24 @@ struct SupportGeometry {
     let triangles: Triangles
     var byteCount: Int {
         let points = triangles.corners.count * MemoryLayout<Triangles.Point>.stride
-        let indices = (fine.starts.count + fine.items.count) * MemoryLayout<Int32>.stride
-        return points + indices + normalSign.count + triangles.cavity.count + (fine.minZ.count + fine.maxZ.count) * MemoryLayout<Double>.stride
+        // The two grids share Z bounds. Account for reserved space even when many
+        // triangle references were filtered out of the ray index.
+        let indices = fine.indexBytes + (normalGrid?.indexBytes ?? 0)
+        let bounds = (fine.minZ.count + fine.maxZ.count) * MemoryLayout<Double>.stride
+        let cached = projections.capacity * MemoryLayout<Projection>.stride
+        return points + indices + bounds + cached + normalSign.count + triangles.cavity.count
     }
     /// Precomputed sign of triangle normal.z (-1 downward, +1 upward, 0 vertical), avoiding cross products in hot loops.
     private let normalSign: [Int8]
     private let hasCavity: Bool
     /// A grid sized to the triangles' density, for straight up/down tests and surface normal lookups.
-    private var fine = FineGrid()
+    private let fine: FineGrid
+    private let normalGrid: FineGrid?
+    private let projections: [Projection]
     private struct FineGrid {
         var origin = SIMD2<Double>.zero, cell = 2.0, width = 0, height = 0
         var starts: [Int32] = [0], items: [Int32] = []
+        var indexBytes: Int { (starts.capacity + items.capacity) * MemoryLayout<Int32>.stride }
         /// Conservative per-cell Z bounds so vertical queries skip non-overlapping columns in O(1).
         var minZ: [Double] = [], maxZ: [Double] = []
         func cellIndex(_ x: Double, _ y: Double) -> Int? {
@@ -815,12 +822,7 @@ struct SupportGeometry {
             guard cx >= 0, cy >= 0, cx < width, cy < height else { return nil }
             return cy * width + cx
         }
-        /// Where in `items` the triangles whose XY box covers the cell holding (x, y) are. A plain range, so a lookup
-        /// copies nothing (a slice would retain the array on every call).
-        func range(_ x: Double, _ y: Double) -> Range<Int> {
-            guard let c = cellIndex(x, y) else { return 0..<0 }
-            return Int(starts[c])..<Int(starts[c + 1])
-        }
+        /// A plain range avoids retaining the array for every lookup.
         func range(cell c: Int) -> Range<Int> {
             Int(starts[c])..<Int(starts[c + 1])
         }
@@ -839,7 +841,7 @@ struct SupportGeometry {
         }
     }
     init(_ objects: [SceneObject]) { self.init(triangles: Triangles(objects)) }
-    init(triangles: Triangles) {
+    init(triangles: Triangles, optimizeRays: Bool = false) {
         var normalSign = [Int8](repeating: 0, count: triangles.count)
         for i in triangles.indices {
             let t = triangles[i]
@@ -847,7 +849,43 @@ struct SupportGeometry {
             normalSign[i] = nz < 0 ? -1 : (nz > 0 ? 1 : 0)
         }
         self.triangles = triangles; self.normalSign = normalSign; hasCavity = triangles.cavity.contains(true)
-        fine = Self.fineGrid(triangles)
+        let grid = Self.fineGrid(triangles)
+        // Broad CAD faces often span thousands of cells with long, thin triangles.
+        // Cap extra storage at 16 MB of projection data and 8 MB of index entries.
+        // Dense scenes keep the compact shared grid, as do one-off editing queries.
+        // Normal lookups need the original candidates (even vertical faces) in order.
+        if optimizeRays, triangles.count <= 200_000, grid.items.count + grid.starts.count <= 2_000_000 {
+            normalGrid = grid
+            projections = triangles.map(Projection.init)
+            fine = Self.rayGrid(grid, projections)
+        } else {
+            normalGrid = nil
+            projections = []
+            fine = grid
+        }
+    }
+
+    /// Narrow the XY box lists without changing cell indexing, Z bounds or hit order.
+    private static func rayGrid(_ grid: FineGrid, _ projections: [Projection]) -> FineGrid {
+        var result = grid
+        var starts: [Int32] = [0], items = [Int32]()
+        starts.reserveCapacity(grid.starts.count)
+        items.reserveCapacity(grid.items.count)
+        // Include rounding at the cell boundaries in both directions of the grid transform.
+        let pad = 32 * max(1, abs(grid.origin.x), abs(grid.origin.y), grid.cell * Double(max(grid.width, grid.height))).ulp
+        for cell in grid.minZ.indices {
+            let x = grid.origin.x + Double(cell % grid.width) * grid.cell
+            let y = grid.origin.y + Double(cell / grid.width) * grid.cell
+            let lo = SIMD2(x - pad, y - pad), hi = SIMD2(x + grid.cell + pad, y + grid.cell + pad)
+            for j in grid.range(cell: cell) {
+                let i = grid.items[j]
+                if projections[Int(i)].canHit(lo, hi) { items.append(i) }
+            }
+            starts.append(Int32(items.count))
+        }
+        result.starts = starts
+        result.items = items
+        return result
     }
 
     private static func fineGrid(_ triangles: Triangles) -> FineGrid {
@@ -914,7 +952,7 @@ struct SupportGeometry {
                 let i = Int(fine.items[j])
                 if ignoringCavities && triangles.cavity[i] { continue }
                 let down = normalSign[i] < 0
-                guard k == 0 || !down, let hz = Self.height(of: triangles[i], x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
+                guard k == 0 || !down, let hz = height(i, x: sx, y: sy), hz < z, hz > best?.z ?? -.infinity else { continue }
                 best = (hz, down)
             }
         }
@@ -934,7 +972,7 @@ struct SupportGeometry {
         var best: (z: Double, facesUp: Bool)?
         for j in fine.range(cell: c) {
             let i = Int(fine.items[j])
-            guard let hz = Self.height(of: triangles[i], x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
+            guard let hz = height(i, x: x, y: y), hz > z, hz < best?.z ?? .infinity else { continue }
             best = (hz, normalSign[i] > 0)
         }
         return best
@@ -970,7 +1008,7 @@ struct SupportGeometry {
                 var aboveZ = Double.infinity, aboveUp = false
                 for j in fine.range(cell: c) {
                     let idx = Int(fine.items[j])
-                    guard let hz = Self.height(of: triangles[idx], x: x, y: y) else { continue }
+                    guard let hz = height(idx, x: x, y: y) else { continue }
                     if hz > zLo && hz < zHi { return false }
                     if hz > z && hz < aboveZ { aboveZ = hz; aboveUp = normalSign[idx] > 0 }
                 }
@@ -990,7 +1028,7 @@ struct SupportGeometry {
         var events: [(Double, Int)] = []
         for j in range {
             let idx = Int(fine.items[j])
-            if let z = Self.height(of: triangles[idx], x: x, y: y) {
+            if let z = height(idx, x: x, y: y) {
                 events.append((z, normalSign[idx] < 0 ? 1 : -1))
             }
         }
@@ -1014,7 +1052,7 @@ struct SupportGeometry {
         var winding=0
         for j in fine.range(cell: c) {
             let idx = Int(fine.items[j])
-            if let z=Self.height(of:triangles[idx],x:x,y:y),z<point.z-1e-6 {
+            if let z=height(idx, x: x, y: y),z<point.z-1e-6 {
                 winding += normalSign[idx] < 0 ? 1 : -1
             }
         }
@@ -1031,7 +1069,7 @@ struct SupportGeometry {
         events.reserveCapacity(8)
         for j in fine.range(cell: c) {
             let idx = Int(fine.items[j])
-            if let z = Self.height(of: triangles[idx], x: x, y: y), z < limit {
+            if let z = height(idx, x: x, y: y), z < limit {
                 events.append((z, normalSign[idx] < 0 ? 1 : -1))
             }
         }
@@ -1122,6 +1160,7 @@ struct SupportGeometry {
 
     /// The outward direction of the surface closest to `point`. Queries the CSR `fine` grid directly.
     func surfaceNormal(near point: SIMD3<Double>) -> SIMD3<Double>? {
+        let fine = normalGrid ?? self.fine
         guard fine.width > 0, fine.height > 0 else { return nil }
         var best = Double.infinity, normal: SIMD3<Double>?
         func checkCell(_ c: Int) {
@@ -1163,15 +1202,52 @@ struct SupportGeometry {
         return min(toEdge(t.0,t.1),toEdge(t.1,t.2),toEdge(t.2,t.0))
     }
 
+    private struct Projection {
+        let cx, cy, ux, uy, vx, vy, d, az, bz, cz: Double
+        static let epsilon = 1e-9
+
+        init(_ t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)) {
+            let (a, b, c) = t
+            cx = c.x; cy = c.y
+            az = a.z; bz = b.z; cz = c.z
+            ux = b.y - c.y; uy = c.x - b.x
+            vx = c.y - a.y; vy = a.x - c.x
+            d = ux * vy + uy * (a.y - c.y)
+        }
+
+        func weight(_ dx: Double, _ dy: Double, _ x: Double, _ y: Double) -> Double {
+            (dx * (x - cx) + dy * (y - cy)) / d
+        }
+
+        func height(_ x: Double, _ y: Double) -> Double? {
+            guard abs(d) > 1e-14 else { return nil }
+            let u = weight(ux, uy, x, y), v = weight(vx, vy, x, y)
+            guard u >= -Self.epsilon, v >= -Self.epsilon, u + v <= 1 + Self.epsilon else { return nil }
+            return u * az + v * bz + (1 - u - v) * cz
+        }
+
+        /// Each weight is monotone in X and Y. Evaluate its extrema with the exact
+        /// arithmetic of the point test, including its edge tolerance, for either winding.
+        func canHit(_ lo: SIMD2<Double>, _ hi: SIMD2<Double>) -> Bool {
+            guard abs(d) > 1e-14 else { return false }
+            func bounds(_ dx: Double, _ dy: Double) -> (min: Double, max: Double) {
+                let upX = dx.sign == d.sign, upY = dy.sign == d.sign
+                return (weight(dx, dy, upX ? lo.x : hi.x, upY ? lo.y : hi.y),
+                        weight(dx, dy, upX ? hi.x : lo.x, upY ? hi.y : lo.y))
+            }
+            let u = bounds(ux, uy), v = bounds(vx, vy)
+            return u.max >= -Self.epsilon && v.max >= -Self.epsilon && u.min + v.min <= 1 + Self.epsilon
+        }
+    }
+
     /// Height of the triangle's plane at (x, y) if the point projects inside it.
     static func height(of t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>), x: Double, y: Double) -> Double? {
-        let (a, b, c) = t
-        let d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y)
-        guard abs(d) > 1e-14 else { return nil }
-        let u = ((b.y - c.y) * (x - c.x) + (c.x - b.x) * (y - c.y)) / d
-        let v = ((c.y - a.y) * (x - c.x) + (a.x - c.x) * (y - c.y)) / d
-        guard u >= -1e-9, v >= -1e-9, u + v <= 1 + 1e-9 else { return nil }
-        return u * a.z + v * b.z + (1 - u - v) * c.z
+        Projection(t).height(x, y)
+    }
+
+    @inline(__always) private func height(_ i: Int, x: Double, y: Double) -> Double? {
+        if projections.isEmpty { return Self.height(of: triangles[i], x: x, y: y) }
+        return projections[i].height(x, y)
     }
 
     /// Every triangle corner numbered by position (to 0.1 µm), so corners that meet share a number: importers don't

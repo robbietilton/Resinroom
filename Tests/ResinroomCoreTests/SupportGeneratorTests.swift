@@ -10,6 +10,45 @@ final class SupportGeneratorTests: XCTestCase {
     }
     private let s = SLASupports.Settings.classic()
 
+    func testPlanningRaysMatchFullCellSearchOnThinAndVerticalFaces() throws {
+        // A sliver along a long diagonal, a reversed face sharing its edge,
+        // a second sheet and a vertical wall that must still supply normals.
+        let mesh = try Mesh(positions: [
+            [-16,-16,1], [16,16,3], [16,16.001,5], [16,-16,7],
+            [-16,16,9], [16,-16,10], [16,16,11],
+            [-10,-8,12], [-10,8,12], [-10,0,16]
+        ], indices: [0,1,2, 0,1,3, 4,5,6, 7,8,9])
+        let triangles = SupportGeometry.Triangles([SceneObject(name: "Sliver", mesh: mesh)])
+        let full = SupportGeometry(triangles: triangles)
+        let planned = SupportGeometry(triangles: triangles, optimizeRays: true)
+        XCTAssertEqual(planned.surfaceNormal(near: [-10,0,13]), [1,0,0])
+        XCTAssertEqual(planned.lowestSurface(aboveX: 0, y: 0, z: 0)?.z, 2)
+        XCTAssertEqual(planned.lowestSurface(aboveX: 0, y: 0, z: 0)?.facesUp, true)
+        func compare(_ x: Double, _ y: Double) {
+            let low = full.lowestSurface(aboveX: x, y: y, z: 0)
+            let high = full.highestSurface(belowX: x, y: y, z: 20, radius: 0)
+            let first = planned.lowestSurface(aboveX: x, y: y, z: 0)
+            let last = planned.highestSurface(belowX: x, y: y, z: 20, radius: 0)
+            XCTAssertEqual(first?.z, low?.z)
+            XCTAssertEqual(first?.facesUp, low?.facesUp)
+            XCTAssertEqual(last?.z, high?.z)
+            XCTAssertEqual(last?.facesDown, high?.facesDown)
+            let p = SIMD3(x, y, 8)
+            XCTAssertEqual(planned.contains(p), full.contains(p))
+        }
+        for i in 0...128 {
+            let x = Double(i) / 4 - 16
+            for dy in [-1e-8, -1e-13, 0, 1e-13, 0.0002, 0.0008] { compare(x, x + dy) }
+            for y in stride(from: -16.0, through: 16, by: 0.5) { compare(x, y) }
+        }
+        // Probe either side of cell boundaries that cross the diagonal.
+        for x in stride(from: -14.01, through: 15.99, by: 2) {
+            for a in [x.nextDown, x, x.nextUp] {
+                for b in [x.nextDown, x, x.nextUp] { compare(a, b) }
+            }
+        }
+    }
+
     func testCompoundRotationsRetainDistributedSupportContacts() throws {
         // None of the downward faces of a corner-balanced box need be flatter than 45°.
         // It still needs a distributed attachment to the plate, not one tip at its lowest corner.
