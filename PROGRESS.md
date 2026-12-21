@@ -2889,3 +2889,10 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - New `DenseMeshTests` compare the parallel steps with plain serial references. `swift test --parallel -c release` ran 472 tests, 0 failures. `bash Scripts/build.sh` succeeded.
 - Tried and dropped: an early reject in the ray test (branches made it slower) and filtering dense grid cells (23M of 27M entries survived).
 - Version is still 1.1 (7). No release, push, UI automation or physical print. Next check a heavy plate by hand, ideally on the 16 GB M4 because of the memory rise.
+
+## 2026-12-21 — Resinroom 1.2 (8) signed installer
+
+- Set the app and Finder thumbnail extension to 1.2 (8) on top of 6e7d343. Only the version changed since the 472-test Release run above. `plutil -lint` passed on both plists.
+- Packaging drivers in `/tmp/resinroom-v12.W0iLmFek` are the 1.1 ones with the version changed, reusing the 1.1 installer layout. `archive.sh`, `package.sh` and `verify.sh` passed. Apple accepted the app and the DMG with the resinroom-notary profile. Stapling, Gatekeeper, disk image, signature, version, bundle ID, Sparkle key and feed URL checks passed on the mounted copy. arm64.
+- Installer `dist/Resinroom-1.2.dmg` is 8,670,165 bytes, SHA-256 `8bd15dd0181fa2f3fbdd81900156ef44a6ebc7c843b40ccfdb460368801a568e`.
+- Not published. Next try the installer on the 16 GB M4 with a heavy plate (peak memory rose). Then run `bash dist/Sign-1.2.command` on the Air, which holds the Sparkle key, publish the DMG as Resinroom.dmg on v1.2 and update the feed with that signature. Don't rebuild after signing.
