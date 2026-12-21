@@ -3,17 +3,16 @@
   <channel>
     <title>Resinroom</title>
     <item>
-      <title>Version 1.1</title>
-      <pubDate>Sat, 19 Dec 2026 17:18:00 +0000</pubDate>
-      <sparkle:version>7</sparkle:version>
-      <sparkle:shortVersionString>1.1</sparkle:shortVersionString>
+      <title>Version 1.2</title>
+      <pubDate>Mon, 21 Dec 2026 21:31:03 +0000</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>1.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/robbietilton/Resinroom/releases/tag/v1.1</link>
-      <changes><![CDATA[Generate supports faster on both simple and high-resolution models.
-Switch between support presets up to 4× faster on large scenes.
-Use less memory when generating supports for dense meshes.
-Keep the app responsive when moving a model while supports are generating.]]></changes>
-      <enclosure url="https://github.com/robbietilton/Resinroom/releases/download/v1.1/Resinroom.dmg" sparkle:edSignature="y/QGtWFNdHf5xt5kBhEdEs41w3XVgLdB1XssTlfe5eQ1H+XSV2IhdtCaMTpqhfN4BW7DaG1GRIf5C3ScXhrOBg==" length="8620014" type="application/octet-stream"/>
+      <link>https://github.com/robbietilton/Resinroom/releases/tag/v1.2</link>
+      <changes><![CDATA[Faster supports, layer checks and Auto-Prepare, especially on high-resolution models and full build plates.
+Large projects open faster, and selecting a detailed model no longer stalls on the first click.
+Your supports come out exactly the same as before.]]></changes>
+      <enclosure url="https://github.com/robbietilton/Resinroom/releases/download/v1.2/Resinroom.dmg" sparkle:edSignature="k0SpvHBP28V3366jAyyJE0wvgdlUOMCbkW2vM4liZGbQ0Lb9DtXFJTN+mNKkIJAv/BJdPHKdSNfwpzMgbK85Bw==" length="8670165" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
