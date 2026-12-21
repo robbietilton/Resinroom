@@ -316,6 +316,12 @@ enum AdaptiveSupportPlanner {
         } }
         return nil
     }
+    /// All of them, in the order `detour` tries them.
+    private static func detours(at p:SIMD3<Double>,role:SLASupports.ContactRole,settings s:SLASupports.Settings,world:SupportGeometry) -> [SLASupports.Pillar] {
+        var found:[SLASupports.Pillar]=[]
+        _=detour(at:p,role:role,area:nil,settings:s,world:world,accept:{ found.append($0);return false })
+        return found
+    }
     /// Leans as far as the surface asks and the limit allows, then less if that's blocked. Nil means no lean fits or is needed.
     private static func leaningPillar(at p:SIMD3<Double>,normal:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?,
                                       settings s:SLASupports.Settings,world:SupportGeometry,onPart:Bool=false,
@@ -447,7 +453,7 @@ enum AdaptiveSupportPlanner {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
             return try Parallel.pair(concurrently: concurrently, {
                 let minima = SupportGeometry.localMinima(triangles, welded: welded, minimumEdgeLength: 2 * lowestPointRing)
-                return (minimumClusters(triangles, minima: minima, welded: welded), minima.edges)
+                return (minimumClusters(minima: minima, welded: welded), minima.edges)
             }, {
                 try downwardPatches(triangles, welded: welded, isCancelled: isCancelled)
             })
@@ -500,7 +506,7 @@ enum AdaptiveSupportPlanner {
         /// How far `p` is from the edge of the surface it's on, and which way that edge is, looking out to `reach` mm.
         /// The surface ends where, carrying on along its own slope, the part isn't there: an opening, a step up or down,
         /// or a turn up the wall.
-        func nearestEdge(_ p:SIMD3<Double>,within reach:Double) -> (direction:SIMD2<Double>,distance:Double)? {
+        @Sendable func nearestEdge(_ p:SIMD3<Double>,within reach:Double) -> (direction:SIMD2<Double>,distance:Double)? {
             guard reach>0,let normal=world.surfaceNormal(near:p),normal.z < -0.2 else { return nil }
             func ends(_ direction:SIMD2<Double>,_ d:Double) -> Bool {
                 let q=SIMD2(p.x,p.y)+direction*d
@@ -528,7 +534,7 @@ enum AdaptiveSupportPlanner {
             return best
         }
         /// The same spot moved along its surface by `offset` (x, y), put back on the surface. Nil if it isn't there.
-        func shifted(_ p:SIMD3<Double>,by offset:SIMD2<Double>) -> SIMD3<Double>? {
+        @Sendable func shifted(_ p:SIMD3<Double>,by offset:SIMD2<Double>) -> SIMD3<Double>? {
             let q=SIMD2(p.x,p.y)+offset
             let zSpan=max(1.0,simd_length(offset)*1.5)
             guard let hit=world.lowestSurface(aboveX:q.x,y:q.y,z:p.z-zSpan),!hit.facesUp,abs(hit.z-p.z)<zSpan else { return nil }
@@ -537,7 +543,7 @@ enum AdaptiveSupportPlanner {
             return moved
         }
         /// Kept `offset` in from the edge of its surface, so taking the support off doesn't chip the edge.
-        func inFromEdge(_ p:SIMD3<Double>,offset:Double) -> SIMD3<Double> {
+        @Sendable func inFromEdge(_ p:SIMD3<Double>,offset:Double) -> SIMD3<Double> {
             guard offset>0,let first=nearestEdge(p,within:offset) else { return p }
             // In a corner, in from one edge can still be too close to the other: a few steps, each away from the nearest.
             var point=p,edge=first
@@ -552,7 +558,7 @@ enum AdaptiveSupportPlanner {
         }
         /// Pulls a tip out to `offset` from a nearby geometric edge so coarse grid quantization doesn't strand it
         /// far back inside the face.
-        func towardEdge(_ p:SIMD3<Double>,offset:Double,pull:Double=1.0) -> SIMD3<Double> {
+        @Sendable func towardEdge(_ p:SIMD3<Double>,offset:Double,pull:Double=1.0) -> SIMD3<Double> {
             guard let edge=nearestEdge(p,within:pull+offset),edge.distance>offset+0.04,
                   let moved=shifted(p,by:edge.direction*(edge.distance-offset-0.02)) else { return p }
             return moved
@@ -560,7 +566,7 @@ enum AdaptiveSupportPlanner {
         let normalThreshold=cos(s.overhangAngle * .pi/180)
         /// Distance and direction to the nearest descending vertical wall below an overhang underside (a concave
         /// inside corner, like the inside of a housing lip), within `reach` mm. Nil over open air / outside edges.
-        func nearestConcaveWall(_ p:SIMD3<Double>,within reach:Double) -> (direction:SIMD2<Double>,distance:Double)? {
+        @Sendable func nearestConcaveWall(_ p:SIMD3<Double>,within reach:Double) -> (direction:SIMD2<Double>,distance:Double)? {
             guard reach>0,let normal=world.surfaceNormal(near:p),-normal.z>=normalThreshold else { return nil }
             func hitsWall(_ direction:SIMD2<Double>,_ d:Double) -> Bool {
                 let q=SIMD2(p.x,p.y)+direction*d
@@ -581,7 +587,7 @@ enum AdaptiveSupportPlanner {
         }
         /// Moves an underside tip inward from a descending concave inside wall so its pillar stands straight with
         /// full wall clearance (instead of leaning 45° into a tight corner where removal leverage is poor).
-        func awayFromConcaveWall(_ p:SIMD3<Double>,clearance:Double) -> SIMD3<Double> {
+        @Sendable func awayFromConcaveWall(_ p:SIMD3<Double>,clearance:Double) -> SIMD3<Double> {
             guard clearance>0,let first=nearestConcaveWall(p,within:clearance) else { return p }
             var point=p,wall=first
             for _ in 0..<3 {
@@ -592,34 +598,75 @@ enum AdaptiveSupportPlanner {
             }
             return (nearestConcaveWall(point,within:clearance)?.distance ?? .infinity)>first.distance ? point:p
         }
+        /// The support for a spot, from the part's shape alone. A tip has to meet the underside of the part right here. A
+        /// point worked out along an edge or between samples can land over an opening or on a face that looks up, and a
+        /// pillar there would hold nothing.
+        @Sendable func buildSupport(at p:SIMD3<Double>,role:SLASupports.ContactRole,area:Double?=nil,pinned:Bool=false,straight:Bool=false,onPart:Bool) -> SLASupports.Pillar? {
+            if !pinned && !edits.moreSupports.contains(p) {
+                guard let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z-0.05),!above.facesUp,above.z-p.z<0.1 else { return nil }
+            }
+            return pinned ? placedPillar(at:p,settings:s,world:world,onPart:onPart)
+                : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart):nil)
+                    ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
+        }
+        /// Where a tip meant for `spot` goes to keep in from edges, or on a flat face to a nearby one, and whether it was
+        /// in the corner of a wall.
+        @Sendable func settled(_ spot:SIMD3<Double>,preferEdge:Bool,edgeMargin:Double?,edgePull:Double) -> (point:SIMD3<Double>,corner:Bool) {
+            let margin=edgeMargin ?? s.edgeOffset
+            let wallInset=s.pillarRadius+SupportGeometry.wallClearance+0.15
+            var moved=inFromEdge(preferEdge ? towardEdge(spot,offset:margin,pull:edgePull):spot,offset:margin)
+            var wasInWallCorner=false
+            if !edits.moreSupports.contains(moved) {
+                let cleared=awayFromConcaveWall(moved,clearance:wallInset)
+                if cleared != moved {
+                    wasInWallCorner=true
+                    moved=inFromEdge(cleared,offset:margin)
+                }
+            }
+            return (moved,wasInWallCorner)
+        }
+        /// Everything about trying a spot that doesn't depend on the supports placed so far, so it can be worked out ahead
+        /// of its turn and on any core. What to do with it is still decided one spot at a time, in order.
+        struct Attempt:Sendable {
+            let role:SLASupports.ContactRole,preferEdge:Bool,edgeMargin:Double?,edgePull:Double
+            var pillar:SLASupports.Pillar?,moved=SIMD3<Double>.zero,corner=false,other:SLASupports.Pillar?
+            /// Every way to lean out from `leaned`, in order of preference, for when a neighbour's pillar is in the way.
+            var leaned:SIMD3<Double>?,leans:[SLASupports.Pillar]=[]
+        }
+        @Sendable func attempt(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,preferEdge:Bool=false,edgeMargin:Double?=nil,edgePull:Double=1.0) -> Attempt {
+            var result=Attempt(role:role,preferEdge:preferEdge,edgeMargin:edgeMargin,edgePull:edgePull)
+            guard let pillar=buildSupport(at:spot,role:role,onPart:false) else { return result }
+            result.pillar=pillar
+            (result.moved,result.corner)=settled(spot,preferEdge:preferEdge,edgeMargin:edgeMargin,edgePull:edgePull)
+            if result.moved != spot { result.other=buildSupport(at:result.moved,role:role,onPart:pillar.onPart) }
+            return result
+        }
         /// Where the last support `add` placed actually touches (it can move a little toward or away from an edge).
         var lastPlaced=SIMD3<Double>.zero
         /// Set when `add` failed purely because no pillar from the build plate could geometrically clear the part at `spot`.
         var lastBuildBlocked=false
+        /// Whether a tip may go here at all, given those already placed.
+        func mayPlace(_ p:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,pinned:Bool=false) -> Bool {
+            if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
+            // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
+            if !pinned && !s.insideHollow && world.inCavity(p) { return false }
+            // Too close to a tip that's already there: checked first, because it rules out most spots and costs almost
+            // nothing, where working out a pillar for the spot means testing it against the part all the way down.
+            return points.hasRoom(for:p,minimumDistance:distance)
+        }
         /// `lastResort`: if no support from the base fits, one may stand on the part (only with Supports on the part on).
-        @discardableResult func add(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false,preferEdge:Bool=false,edgeMargin:Double?=nil,edgePull:Double=1.0) -> Bool {
+        @discardableResult func add(_ spot:SIMD3<Double>,role:SLASupports.ContactRole,distance:Double,area:Double?=nil,pinned:Bool=false,flat:Bool=false,clear:Bool=false,straight:Bool=false,lastResort:Bool=false,preferEdge:Bool=false,edgeMargin:Double?=nil,edgePull:Double=1.0,prepared:Attempt?=nil) -> Bool {
             lastBuildBlocked=false
-            func allowed(_ p:SIMD3<Double>) -> Bool {
-                if !pinned && edits.blocks(p,anchor:role == .anchor) { return false }
-                // Supports sealed inside a hollow can never come out. Ones the user places still go where they're put.
-                if !pinned && !s.insideHollow && world.inCavity(p) { return false }
-                // Too close to a tip that's already there: checked first, because it rules out most spots and costs almost
-                // nothing, where working out a pillar for the spot means testing it against the part all the way down.
-                return points.hasRoom(for:p,minimumDistance:distance)
-            }
+            func allowed(_ p:SIMD3<Double>) -> Bool { mayPlace(p,role:role,distance:distance,pinned:pinned) }
             guard allowed(spot) else { return false }
             func build(at p:SIMD3<Double>,_ onPart:Bool) -> SLASupports.Pillar? {
-                // A tip has to meet the underside of the part right here. A point worked out along an edge or between
-                // samples can land over an opening or on a face that looks up, and a pillar there would hold nothing.
-                if !pinned && !edits.moreSupports.contains(p) {
-                    guard let above=world.lowestSurface(aboveX:p.x,y:p.y,z:p.z-0.05),!above.facesUp,above.z-p.z<0.1 else { return nil }
-                }
-                return pinned ? placedPillar(at:p,settings:s,world:world,onPart:onPart)
-                    : (straight ? self.pillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart):nil)
-                        ?? automaticPillar(at:p,role:role,area:area,settings:s,world:world,onPart:onPart)
+                buildSupport(at:p,role:role,area:area,pinned:pinned,straight:straight,onPart:onPart)
             }
+            // Only for exactly this kind of attempt.
+            let ready=prepared.flatMap { !pinned && !straight && area == nil && role != .anchor && $0.role == role
+                && $0.preferEdge == preferEdge && $0.edgeMargin == edgeMargin && $0.edgePull == edgePull ? $0:nil }
             var p=spot
-            guard var pillar=build(at:spot,false) ?? ((lastResort || pinned) && s.onPart ? build(at:spot,true):nil) else {
+            guard var pillar=(ready == nil ? build(at:spot,false):ready!.pillar) ?? ((lastResort || pinned) && s.onPart ? build(at:spot,true):nil) else {
                 if !lastResort && !pinned { lastBuildBlocked=true }
                 return false
             }
@@ -627,19 +674,11 @@ enum AdaptiveSupportPlanner {
             // support where the user put it. Others keep in from edges, and on a flat face go to a nearby one. Looked for
             // only once a support fits here, and kept only if one fits there too.
             if !pinned && !straight && role != .anchor {
-                let margin=edgeMargin ?? s.edgeOffset
-                let wallInset=s.pillarRadius+SupportGeometry.wallClearance+0.15
-                var moved=inFromEdge(preferEdge ? towardEdge(spot,offset:margin,pull:edgePull):spot,offset:margin)
-                var wasInWallCorner=false
-                if !edits.moreSupports.contains(moved) {
-                    let cleared=awayFromConcaveWall(moved,clearance:wallInset)
-                    if cleared != moved {
-                        wasInWallCorner=true
-                        moved=inFromEdge(cleared,offset:margin)
-                    }
-                }
+                let known=ready.flatMap { $0.pillar == nil ? nil:$0 }
+                let (moved,wasInWallCorner)=known.map { ($0.moved,$0.corner) }
+                    ?? settled(spot,preferEdge:preferEdge,edgeMargin:edgeMargin,edgePull:edgePull)
                 if moved != spot {
-                    if allowed(moved),let other=build(at:moved,pillar.onPart) { p=moved;pillar=other }
+                    if allowed(moved),let other=known == nil ? build(at:moved,pillar.onPart):known!.other { p=moved;pillar=other }
                     else if wasInWallCorner && !allowed(moved) { return false }
                 }
             }
@@ -648,7 +687,8 @@ enum AdaptiveSupportPlanner {
                 if flat && !hasRoom(pillar) { return false }
                 if clear && !hasRoom(pillar,atAnyHeight:true) {
                     // A neighbour's pillar is in the way: lean to a side that has room before giving the spot up.
-                    guard !flat,let other=AdaptiveSupportPlanner.detour(at:p,role:role,area:area,settings:s,world:world,accept:{ hasRoom($0,atAnyHeight:true) }) else { return false }
+                    guard !flat,let other=ready?.leaned == p ? ready!.leans.first(where:{ hasRoom($0,atAnyHeight:true) })
+                        : AdaptiveSupportPlanner.detour(at:p,role:role,area:area,settings:s,world:world,accept:{ hasRoom($0,atAnyHeight:true) }) else { return false }
                     pillar=other
                 }
             }
@@ -667,14 +707,21 @@ enum AdaptiveSupportPlanner {
 
         var deleted:[SIMD3<Double>]=[]
         var lowestRows:[(points:[SIMD3<Double>],along:SIMD3<Double>)]=[]
-        let hasLowestCrease = topology.edges.contains { (a, b) in
-            let middle = (a + b) / 2, along = SIMD2(b.x - a.x, b.y - a.y)
-            guard simd_length(along) > 1e-9 else { return true }
-            let side = SIMD2(-along.y, along.x) / simd_length(along) * 0.3
-            return ![side, -side].contains { offset in
-                world.lowestSurface(aboveX: middle.x + offset.x, y: middle.y + offset.y, z: middle.z - 0.05).map { abs($0.z - middle.z) < 0.02 } ?? false
+        // Only a real crease counts as a lowest edge: one where the part rises away on both sides. A line between two
+        // triangles of the same level face is just how the mesh happens to be cut up, and so is the rim of a flat bottom.
+        // Checked on the surface itself, a little to each side, so the answer doesn't depend on the triangulation.
+        let edgePieces = Parallel.pieces(count: topology.edges.count, minimum: 64)
+        let isCrease = try Parallel.map(count: edgePieces.count) { piece in
+            topology.edges[edgePieces[piece]].map { (a, b) -> Bool in
+                let middle = (a + b) / 2, along = SIMD2(b.x - a.x, b.y - a.y)
+                guard simd_length(along) > 1e-9 else { return true }
+                let side = SIMD2(-along.y, along.x) / simd_length(along) * 0.3
+                return ![side, -side].contains { offset in
+                    world.lowestSurface(aboveX: middle.x + offset.x, y: middle.y + offset.y, z: middle.z - 0.05).map { abs($0.z - middle.z) < 0.02 } ?? false
+                }
             }
-        }
+        }.flatMap { $0 }
+        let hasLowestCrease = isCrease.contains(true)
         if let base {
             // Keep everything the edits don't touch. Coverage below fills only what's newly uncovered.
             for pillar in base {
@@ -704,7 +751,8 @@ enum AdaptiveSupportPlanner {
             let firstLayer = ceil((max(a.z, b.z) + lift) / thickness - 0.5)
             return hit.z <= (firstLayer + 0.5) * thickness - lift + 1e-6
         }
-        let sortedClusters = topology.clusters.map { cluster -> (rep: SIMD3<Double>, footprint: Double) in
+        let clusters = topology.clusters, clusterPieces = Parallel.pieces(count: clusters.count, minimum: 512)
+        let sortedClusters = try Parallel.map(count: clusterPieces.count) { piece in clusters[clusterPieces[piece]].map { cluster -> (rep: SIMD3<Double>, footprint: Double) in
             let lo=cluster.lo,hi=cluster.hi
             let center=(lo+hi)/2
             let representative:SIMD3<Double>
@@ -714,7 +762,7 @@ enum AdaptiveSupportPlanner {
                 representative=cluster.lowest
             }
             return (representative, (hi.x-lo.x)*(hi.y-lo.y))
-        }.sorted { ($0.rep.z, $0.rep.y, $0.rep.x) < ($1.rep.z, $1.rep.y, $1.rep.x) }
+        } }.flatMap { $0 }.sorted { ($0.rep.z, $0.rep.y, $0.rep.x) < ($1.rep.z, $1.rep.y, $1.rep.x) }
         for item in sortedClusters {
             try check()
             let representative = item.rep, footprint = item.footprint
@@ -736,19 +784,8 @@ enum AdaptiveSupportPlanner {
 
         // A long lowest edge prints first as a thin strip, and one anchor would hold it only at its centre.
         // Give it a protected row of contacts. Edges of flat bottoms are left to surface coverage below.
-        for (a,b) in topology.edges {
+        for ((a,b),crease) in zip(topology.edges,isCrease) where crease {
             try check()
-            // Only a real crease counts: one where the part rises away on both sides. A line between two triangles of the
-            // same level face is just how the mesh happens to be cut up, and so is the rim of a flat bottom. Checked on
-            // the surface itself, a little to each side, so the answer doesn't depend on the triangulation.
-            let middle=(a+b)/2,along=SIMD2(b.x-a.x,b.y-a.y)
-            if simd_length(along)>1e-9 {
-                let side=SIMD2(-along.y,along.x)/simd_length(along)*0.3
-                let level=[side,-side].contains { offset in
-                    world.lowestSurface(aboveX:middle.x+offset.x,y:middle.y+offset.y,z:middle.z-0.05).map { abs($0.z-middle.z)<0.02 } ?? false
-                }
-                if level { continue }
-            }
             // Straight pillars right under the edge, inset from its ends. An even number of gaps puts the middle tip on the start anchor.
             // (An edge only a few millimetres long is held by its start tip: a row there would crowd tips on top of each other.)
             let length=simd_distance(a,b),inset=min(0.5,length/4),start=a+(b-a)*(inset/length),run=length-2*inset
@@ -767,38 +804,59 @@ enum AdaptiveSupportPlanner {
         struct SampleKey:Hashable {var point:SIMD3<Int64>;var patch:Int}
         var samples:[SampleKey:Candidate]=[:],sampleWork=0
         let paintsMore=edits.paintsMore
-        for (index,t) in world.triangles.enumerated() {
-            if index.isMultiple(of:1024) { try check() }
-            let n=simd_cross(t.1-t.0,t.2-t.0),length=simd_length(n)
-            guard length>1e-12 else { continue }
-            let down = -n.z/length
-            // Side walls only ask for supports where the user painted for more.
-            guard down>1e-4 || (paintsMore && down > -0.05) else { continue }
-            // Sample on the dominant plane so steep faces get the same physical
-            // sampling density as horizontal faces, independent of triangulation.
-            let axis=abs(n.x)>abs(n.y) ? (abs(n.x)>abs(n.z) ? 0:2):(abs(n.y)>abs(n.z) ? 1:2)
-            let u=(axis+1)%3,v=(axis+2)%3
-            func permute(_ p:SIMD3<Double>) -> SIMD3<Double> {SIMD3(p[u],p[v],p[axis])}
-            let triangle=(permute(t.0),permute(t.1),permute(t.2))
-            let lo=simd_min(simd_min(triangle.0,triangle.1),triangle.2),hi=simd_max(simd_max(triangle.0,triangle.1),triangle.2)
-            let x0=Int(ceil((lo.x-origin[u])/samplePitch)),x1=Int(floor((hi.x-origin[u])/samplePitch))
-            let y0=Int(ceil((lo.y-origin[v])/samplePitch)),y1=Int(floor((hi.y-origin[v])/samplePitch))
-            guard x0<=x1,y0<=y1 else {continue}
-            let work=Double(x1-x0+1)*Double(y1-y0+1)
-            guard work<=20_000_000-Double(sampleWork) else {throw ModelError.invalid("Adaptive surface sampling exceeds its work budget. Split the model or reduce its scale.")}
-            sampleWork += Int(work)
-            for x in x0...x1 {for y in y0...y1 {
-                if samples.count.isMultiple(of:1024) {try check()}
-                guard samples.count<=1_000_000 else {throw ModelError.invalid("Adaptive surface coverage exceeds its sample budget. Split the model.")}
-                let xy=SIMD2(origin[u]+Double(x)*samplePitch,origin[v]+Double(y)*samplePitch)
-                if let z=SupportGeometry.height(of:triangle,x:xy.x,y:xy.y) {
-                    var p=SIMD3<Double>.zero;p[u]=xy.x;p[v]=xy.y;p[axis]=z
-                    if down<=1e-4 && !edits.moreSupports.contains(p) {continue}
-                    let key=SampleKey(point:SIMD3(Int64((p.x*100_000).rounded()),Int64((p.y*100_000).rounded()),Int64((p.z*100_000).rounded())),patch:Int(topology.patches[index]))
-                    if samples[key]?.downward ?? -1 < down {samples[key]=Candidate(point:p,downward:down,normal:n/length,patch:Int(topology.patches[index]))}
+        // Working out where the samples fall is independent for each triangle. They're merged in mesh order, a batch at a time.
+        struct Hit:Sendable { let index:Int32,work:Int32,p:SIMD3<Double>,down:Double,normal:SIMD3<Double> }
+        let workLimit=20_000_000
+        @Sendable func overworked() -> ModelError { ModelError.invalid("Adaptive surface sampling exceeds its work budget. Split the model or reduce its scale.") }
+        for batch in Parallel.ranges(count:world.triangles.count,size:1<<21) {
+            try check()
+            let pieces=Parallel.pieces(count:batch.count,minimum:4096,limit:64)
+            let found=try Parallel.map(count:pieces.count) { piece -> [Hit] in
+                var hits:[Hit]=[],spent=0
+                for offset in pieces[piece] {
+                    let index=batch.lowerBound+offset,t=world.triangles[index]
+                    if offset.isMultiple(of:65_536) && isCancelled() { throw CancellationError() }
+                    let n=simd_cross(t.1-t.0,t.2-t.0),length=simd_length(n)
+                    guard length>1e-12 else { continue }
+                    let down = -n.z/length
+                    // Side walls only ask for supports where the user painted for more.
+                    guard down>1e-4 || (paintsMore && down > -0.05) else { continue }
+                    // Sample on the dominant plane so steep faces get the same physical
+                    // sampling density as horizontal faces, independent of triangulation.
+                    let axis=abs(n.x)>abs(n.y) ? (abs(n.x)>abs(n.z) ? 0:2):(abs(n.y)>abs(n.z) ? 1:2)
+                    let u=(axis+1)%3,v=(axis+2)%3
+                    func permute(_ p:SIMD3<Double>) -> SIMD3<Double> {SIMD3(p[u],p[v],p[axis])}
+                    let triangle=(permute(t.0),permute(t.1),permute(t.2))
+                    let lo=simd_min(simd_min(triangle.0,triangle.1),triangle.2),hi=simd_max(simd_max(triangle.0,triangle.1),triangle.2)
+                    let x0=Int(ceil((lo.x-origin[u])/samplePitch)),x1=Int(floor((hi.x-origin[u])/samplePitch))
+                    let y0=Int(ceil((lo.y-origin[v])/samplePitch)),y1=Int(floor((hi.y-origin[v])/samplePitch))
+                    guard x0<=x1,y0<=y1 else {continue}
+                    let work=Double(x1-x0+1)*Double(y1-y0+1)
+                    guard work<=Double(workLimit-spent) else {throw overworked()}
+                    spent += Int(work)
+                    var share=Int32(work) // Counted once, on the triangle's first entry.
+                    for x in x0...x1 {for y in y0...y1 {
+                        let xy=SIMD2(origin[u]+Double(x)*samplePitch,origin[v]+Double(y)*samplePitch)
+                        if let z=SupportGeometry.height(of:triangle,x:xy.x,y:xy.y) {
+                            var p=SIMD3<Double>.zero;p[u]=xy.x;p[v]=xy.y;p[axis]=z
+                            if down<=1e-4 && !edits.moreSupports.contains(p) {continue}
+                            hits.append(Hit(index:Int32(index),work:share,p:p,down:down,normal:n/length));share=0
+                        }
+                    }}
+                    if share>0 { hits.append(Hit(index:-1,work:share,p:.zero,down:0,normal:.zero)) }
                 }
-            }}
-            guard samples.count<=1_000_000 else { throw ModelError.invalid("Adaptive surface coverage exceeds its work budget. Split the part or use a larger spacing.") }
+                return hits
+            }
+            for hits in found { for hit in hits {
+                sampleWork += Int(hit.work)
+                guard sampleWork<=workLimit else {throw overworked()}
+                guard hit.index>=0 else { continue }
+                if samples.count.isMultiple(of:1024) {try check()}
+                let p=hit.p,patch=Int(topology.patches[Int(hit.index)])
+                let key=SampleKey(point:SIMD3(Int64((p.x*100_000).rounded()),Int64((p.y*100_000).rounded()),Int64((p.z*100_000).rounded())),patch:patch)
+                if samples[key]?.downward ?? -1 < hit.down {samples[key]=Candidate(point:p,downward:hit.down,normal:hit.normal,patch:patch)}
+                guard samples.count<=1_000_000 else {throw ModelError.invalid("Adaptive surface coverage exceeds its sample budget. Split the model.")}
+            } }
         }
         // Steep faces beyond `overhangAngle` (e.g. 45°–65° from horizontal) are self-supporting in SLA.
         // Tall cantilevered steep slabs still need sparse stabilization, but thin side walls / rims
@@ -978,7 +1036,10 @@ enum AdaptiveSupportPlanner {
         for p in deleted {try coverage.register(p,everySheet:true,isCancelled:isCancelled)}
         // Along the edge of a level face each tip keeps a pillar of its own, so the pillars stand in a line that follows the
         // edge too. On a tilt the pillars are tall, and sharing them saves far more resin than the line is worth.
-        for row in edgeRows {
+        // Where each goes and whether it's wanted depends only on the part, so that's worked out for all of them first.
+        struct EdgeSpot:Sendable { let point:SIMD3<Double>,level:Bool,margin:Double,attempt:Attempt }
+        let edgeSpots=try Parallel.map(count:edgeRows.count) { k -> EdgeSpot? in
+            let row=edgeRows[k]
             var point=row.point
             // Put it exactly on the surface: a point between samples on a tilted or curved face sits a little off it.
             if let hit=world.lowestSurface(aboveX:point.x,y:point.y,z:point.z-0.4),!hit.facesUp,abs(hit.z-point.z)<0.8 { point.z=hit.z }
@@ -999,11 +1060,18 @@ enum AdaptiveSupportPlanner {
                 if world.highestSurface(belowX:point.x+dx,y:point.y+dy,z:expected-0.05,radius:0)?.facesDown == true { continue }
                 free=true
             }
-            if !free { continue }
+            if !free { return nil }
             let creaseMargin = min(s.edgeOffset * 0.2, 0.08)
             let margin = s.edgeOffset + (creaseMargin - s.edgeOffset) * row.crease
+            return EdgeSpot(point:point,level:level,margin:margin,
+                            attempt:attempt(point,role:.stabilization,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8))
+        }
+        try check()
+        for (row,spot) in zip(edgeRows,edgeSpots) {
+            guard let spot else { continue }
+            let point=spot.point,level=spot.level,margin=spot.margin
             let edgeDist = level ? 0.02 : (row.leading ? max(0.85, min(row.spacing * 0.55, 1.05)) : row.spacing * 0.6)
-            if add(point,role:.stabilization,distance:edgeDist,flat:level,clear:!level,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8) {
+            if add(point,role:.stabilization,distance:edgeDist,flat:level,clear:!level,preferEdge:row.leading,edgeMargin:margin,edgePull:1.8,prepared:spot.attempt) {
                 try coverage.register(lastPlaced,isCancelled:isCancelled)
                 if level {pillars[pillars.count-1].ownPillar=true}
             }
@@ -1061,20 +1129,71 @@ enum AdaptiveSupportPlanner {
         // Samples already proven unreachable by any build-plate overhang pillar (straight, leaning, or detour)
         // never need to be re-probed across neighboring uncovered samples or subsequent fallback attempts.
         var blockedFromBase=Array(repeating:false,count:ordered.count)
-        try coverage.fill(inOrder:printOrder,isCancelled:isCancelled) { index in
-            let p=ordered[index].point,demand=analysis.demand(at:p)
-            let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
-            let role:SLASupports.ContactRole
-            // Fast growth is reinforced everywhere. A large part that starts at full size doesn't grow, so
-            // it gets an evenly spaced set of stronger contacts across its first layers instead.
-            let spaced=demand.growth>2 || !reinforced.contains {simd_distance_squared($0,p)<pow(s.spacing*2,2)}
-            if nearStart || (ordered[index].downward < 0.98 && (startRise(ordered[index]).map { $0 < transition } ?? false)) {role = .stabilization}
-            else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
-            else {role = .overhang}
-            let downward=ordered[index].downward,flat=downward>=0.98
-            let painted=edits.moreSupports.contains(p)
+        /// Attempts worked out ahead of their turn, by sample.
+        var ready:[Int:Attempt]=[:]
+        let cores=ProcessInfo.processInfo.activeProcessorCount
+        // Where few spots can take a support, nearly all get tried, so it pays to look further ahead.
+        var ahead=2*cores
+        // On a simple shape an attempt costs less than handing it to another core.
+        let looksAhead=world.triangles.count>=2_000
+        struct Kind { var role:SLASupports.ContactRole,preferEdge:Bool,distance:Double,flat:Bool,clear:Bool }
+        /// The point a ready attempt would lean out from, if a pillar already placed is in its way and that isn't done yet.
+        /// Pillars are only ever added, so one in the way stays in the way.
+        func crowded(_ i:Int,_ kind:Kind) -> SIMD3<Double>? {
+            guard kind.clear,!kind.flat,let made=ready[i],let own=made.pillar else { return nil }
+            let spot=ordered[i].point
+            var p=spot,pillar=own
+            if made.moved != spot {
+                if let other=made.other,mayPlace(made.moved,role:kind.role,distance:kind.distance) { p=made.moved;pillar=other }
+                else if made.corner && made.other != nil { return nil }
+            }
+            return made.leaned == p || edits.moreSupports.contains(p) || hasRoom(pillar,atAnyHeight:true) ? nil:p
+        }
+        func usable(_ i:Int,_ kind:Kind) -> Bool { ready[i].map { $0.role == kind.role && $0.preferEdge == kind.preferEdge } ?? false }
+        /// Whether trying sample `i` still has work that could be done ahead.
+        func unready(_ i:Int,_ kind:Kind) -> Bool {
+            mayPlace(ordered[i].point,role:kind.role,distance:kind.distance) && (!usable(i,kind) || crowded(i,kind) != nil)
+        }
+        func prepare(_ next:[(Int,Kind)]) throws {
+            let missing=next.filter { !usable($0.0,$0.1) }.map { ($0.0,$0.1.role,$0.1.preferEdge) }
+            let made=try Parallel.map(count:missing.count) { k -> Attempt in
+                attempt(ordered[missing[k].0].point,role:missing[k].1,preferEdge:missing[k].2)
+            }
+            for (item,value) in zip(missing,made) { ready[item.0]=value }
+            if !made.isEmpty { ahead=made.filter { $0.pillar == nil }.count*2>made.count ? min(ahead*2,16*cores):2*cores }
+            let blocked=next.compactMap { i,kind in crowded(i,kind).map { (i,$0,kind.role) } }
+            let leans=try Parallel.map(count:blocked.count) { k in detours(at:blocked[k].1,role:blocked[k].2,settings:s,world:world) }
+            for (item,value) in zip(blocked,leans) { ready[item.0]!.leaned=item.1;ready[item.0]!.leans=value }
+        }
+        try coverage.fill(inOrder:printOrder,isCancelled:isCancelled) { index,step,counts in
+            /// What sort of support a sample takes, and how close it may stand to another.
+            func plan(_ index:Int) -> Kind {
+                let p=ordered[index].point,demand=analysis.demand(at:p)
+                let nearStart=anchorPoints.contains {simd_distance_squared($0,p)<pow(max(3,s.spacing*1.5),2)}
+                let role:SLASupports.ContactRole
+                // Fast growth is reinforced everywhere. A large part that starts at full size doesn't grow, so
+                // it gets an evenly spaced set of stronger contacts across its first layers instead.
+                let spaced=demand.growth>2 || !reinforced.contains {simd_distance_squared($0,p)<pow(s.spacing*2,2)}
+                if nearStart || (ordered[index].downward < 0.98 && (startRise(ordered[index]).map { $0 < transition } ?? false)) {role = .stabilization}
+                else if demand.early && demand.peakArea>100 && spaced {role = .reinforcement}
+                else {role = .overhang}
+                let downward=ordered[index].downward,flat=downward>=0.98
+                let painted=edits.moreSupports.contains(p)
+                let distance=painted ? (flat ? cover*0.4:0.02):flat ? min(flatDistance,localReach[index]*0.85):max(1,localReach[index]/(faceRise(downward)*(1+1.5*max(0,1-downward/normalThreshold)))*0.85)
+                return Kind(role:role,preferEdge:flat && !painted,distance:distance,flat:flat,clear:true)
+            }
+            let p=ordered[index].point,own=plan(index),role=own.role
+            if looksAhead && unready(index,own) {
+                var next=[(index,own)]
+                for i in printOrder[(step+1)..<min(step+2048,printOrder.count)] where counts[i] == 0 {
+                    if next.count >= ahead { break }
+                    let kind=plan(i)
+                    if unready(i,kind) { next.append((i,kind)) }
+                }
+                try prepare(next)
+            }
             // A shaft that would overlap a neighbour waits: the fallback below still reaches anything left uncovered.
-            let placed=add(p,role:role,distance:painted ? (flat ? cover*0.4:0.02):flat ? min(flatDistance,localReach[index]*0.85):max(1,localReach[index]/(faceRise(downward)*(1+1.5*max(0,1-downward/normalThreshold)))*0.85),flat:flat,clear:true,preferEdge:flat && !painted)
+            let placed=add(p,role:role,distance:own.distance,flat:own.flat,clear:true,preferEdge:own.preferEdge,prepared:ready[index])
             if !placed && lastBuildBlocked && role == .overhang { blockedFromBase[index] = true }
             if placed && role == .reinforcement {reinforced.append(p)}
             return placed ? lastPlaced:nil
@@ -1085,18 +1204,50 @@ enum AdaptiveSupportPlanner {
         // another: a ledge beside a step can have a tip right next to it on the other level that doesn't hold it. That
         // is tried with its pillar clear of the others, and only then wherever it fits.
         var routeAttempts=0
-        for attempt in 0..<3 {
-            let strict=attempt==0
-            var tried=Array(repeating:false,count:ordered.count)
+        var nearest:[Int:[Int]]=[:]
+        /// Nearby samples to try for `i`, worked out along with those for the next few still unreached.
+        func alternatives(for i:Int) throws -> [Int] {
+            if let known=nearest[i] { return known }
+            var next:[Int]=[]
+            for j in i..<min(i+4096,ordered.count) where coverage.counts[j]==0 && nearest[j]==nil && next.count<256 { next.append(j) }
+            for (j,found) in zip(next,try coverage.alternatives(for:next,limit:96,isCancelled:isCancelled)) { nearest[j]=found }
+            return nearest[i]!
+        }
+        for pass in 0..<3 {
+            let strict=pass==0
+            var tried=Array(repeating:false,count:ordered.count),queued=tried,upcoming=0
             for i in ordered.indices where coverage.counts[i]==0 && routeAttempts<30_000 {
                 try check()
-                for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(96) {
+                let nearby=try alternatives(for:i)
+                for (place,j) in nearby.enumerated() {
                     if blockedFromBase[j] || tried[j] { continue }
+                    func kind(_ j:Int) -> Kind {
+                        let level=strict && ordered[j].downward>=0.98
+                        return Kind(role:.overhang,preferEdge:false,distance:level ? flatDistance:1,flat:level,clear:pass==1)
+                    }
+                    if looksAhead && unready(j,kind(j)) {
+                        // Neighbouring spots share most of their alternatives, so this one's alone are often only a few.
+                        var next=[(j,kind(j))]
+                        queued[j]=true
+                        func gather(_ list:ArraySlice<Int>) {
+                            for k in list where !queued[k] && !blockedFromBase[k] && !tried[k] && next.count<ahead {
+                                queued[k]=true
+                                if unready(k,kind(k)) { next.append((k,kind(k))) }
+                            }
+                        }
+                        gather(nearby[(place+1)...])
+                        upcoming=max(upcoming,i+1)
+                        while upcoming<ordered.count && next.count<ahead {
+                            if coverage.counts[upcoming]==0 { gather(try alternatives(for:upcoming)[...]) }
+                            if next.count<ahead { upcoming += 1 }
+                        }
+                        try prepare(next)
+                    }
                     tried[j] = true
                     routeAttempts += 1
                     let p=ordered[j].point,level=strict && ordered[j].downward>=0.98
                     // Never right beside another tip: two that close print as one wide contact, which is hard to break off.
-                    if add(p,role:.overhang,distance:level ? flatDistance:1,flat:level,clear:attempt==1) {
+                    if add(p,role:.overhang,distance:level ? flatDistance:1,flat:level,clear:pass==1,prepared:ready[j]) {
                         try coverage.register(lastPlaced,sample:lastPlaced==p ? j:nil,isCancelled:isCancelled)
                         if coverage.counts[i]>0 {break}
                     } else if lastBuildBlocked {
@@ -1117,12 +1268,12 @@ enum AdaptiveSupportPlanner {
             var triedOnPart = Array(repeating: false, count: ordered.count)
             for i in ordered.indices where coverage.counts[i]==0 && ordered[i].downward>=normalThreshold && onPartAttempts<8_000 {
                 try check()
-                for j in try coverage.alternatives(for:i,isCancelled:isCancelled).prefix(48) {
+                for j in try alternatives(for:i).prefix(48) {
                     if triedOnPart[j] { continue }
                     triedOnPart[j] = true
                     onPartAttempts += 1
                     let p=ordered[j].point
-                    if add(p,role:.overhang,distance:1,lastResort:true) {
+                    if add(p,role:.overhang,distance:1,lastResort:true,prepared:ready[j]) {
                         try coverage.register(lastPlaced,sample:lastPlaced==p ? j:nil,isCancelled:isCancelled)
                         if coverage.counts[i]>0 { break }
                     }
@@ -1230,44 +1381,77 @@ enum AdaptiveSupportPlanner {
 
     /// Topology identity prevents contacts on adjacent disconnected sheets being
     /// treated as interchangeable. Quantized vertices also support unwelded STL/OBJ and split edges.
-    private static func downwardPatches(_ triangles:SupportGeometry.Triangles,welded:SupportGeometry.WeldedCorners,isCancelled:() -> Bool) throws -> [Int32] {
-        var parent=Array(triangles.indices),first=[Int](repeating:-1,count:welded.vertexCount)
-        func root(_ i:Int) -> Int {
+    static func downwardPatches(_ triangles:SupportGeometry.Triangles,welded:SupportGeometry.WeldedCorners,isCancelled:@Sendable () -> Bool) throws -> [Int32] {
+        // Every root is the lowest triangle number in its patch, whatever order the joins happen in.
+        // Welded vertices are numbered as they're first met, so those a piece of the mesh meets first are a run of numbers
+        // only it writes. Joins through a vertex an earlier piece met are few, and wait until the pieces are done.
+        let ids=welded.ids,pieces=Parallel.pieces(count:triangles.count)
+        let highest=try Parallel.map(count:pieces.count) { piece -> Int32 in
+            var top:Int32 = -1
+            for corner in pieces[piece].lowerBound*3..<pieces[piece].upperBound*3 { top=max(top,ids[corner]) }
+            return top
+        }
+        var bases:[Int32]=[],next:Int32=0
+        for top in highest { bases.append(next);next=max(next,top+1) }
+        let begins=bases
+        var parent:[Int32]=Parallel.array(count:triangles.count) { range,out in for i in range { out[i]=Int32(i) } }
+        var first=[Int32](repeating:-1,count:welded.vertexCount)
+        @Sendable func root(_ i:Int32,_ parent:UnsafeMutablePointer<Int32>) -> Int32 {
             var i=i
-            while parent[i] != i { parent[i] = parent[parent[i]]; i=parent[i] }
+            while parent[Int(i)] != i { parent[Int(i)]=parent[Int(parent[Int(i)])];i=parent[Int(i)] }
             return i
         }
-        for (i,t) in triangles.enumerated() where simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 {
-            if i.isMultiple(of:1024) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
-            for corner in 3*i..<3*i+3 {
-                let vertex=Int(welded.ids[corner])
-                if first[vertex] >= 0 {let x=root(i),y=root(first[vertex]);parent[max(x,y)]=min(x,y)} else {first[vertex]=i}
-            }
+        @Sendable func join(_ i:Int32,_ vertex:Int,_ parent:UnsafeMutablePointer<Int32>,_ first:UnsafeMutablePointer<Int32>) {
+            if first[vertex] >= 0 { let x=root(i,parent),y=root(first[vertex],parent);parent[Int(max(x,y))]=min(x,y) } else { first[vertex]=i }
         }
-        return triangles.indices.map {Int32(root($0))}
+        let count=triangles.count
+        try parent.withUnsafeMutableBufferPointer { parentBuffer in try first.withUnsafeMutableBufferPointer { firstBuffer in
+            guard let parentBase=parentBuffer.baseAddress,let firstBase=firstBuffer.baseAddress else { return }
+            let parents=Parallel.Shared(parentBase),firsts=Parallel.Shared(firstBase)
+            let waiting=try Parallel.map(count:pieces.count) { piece -> [(Int32,Int32)] in
+                var later:[(Int32,Int32)]=[]
+                for i in pieces[piece] {
+                    if i.isMultiple(of:65_536) && isCancelled() {throw CancellationError()}
+                    let t=triangles[i]
+                    guard simd_cross(t.1-t.0,t.2-t.0).z < -1e-12 else { continue }
+                    for corner in 3*i..<3*i+3 {
+                        if ids[corner]<begins[piece] { later.append((Int32(i),ids[corner])) }
+                        else { join(Int32(i),Int(ids[corner]),parents.pointer,firsts.pointer) }
+                    }
+                }
+                return later
+            }
+            if isCancelled() || Task.isCancelled {throw CancellationError()}
+            for (i,vertex) in waiting.joined() { join(i,Int(vertex),parentBase,firstBase) }
+            // A parent never has a higher number, so by the time a triangle is reached its parent already points at the root.
+            for i in 0..<count { parentBase[i]=parentBase[Int(parentBase[i])] }
+        } }
+        return parent
     }
 
-    private static func minimumClusters(_ triangles:SupportGeometry.Triangles,minima:SupportGeometry.LocalMinima,welded:SupportGeometry.WeldedCorners) -> [Topology.Cluster] {
+    private static func minimumClusters(minima:SupportGeometry.LocalMinima,welded:SupportGeometry.WeldedCorners) -> [Topology.Cluster] {
         var parent=Array(minima.points.indices)
-        func root(_ x:Int) -> Int { var x=x;while parent[x] != x { x=parent[x] };return x }
-        for n in triangles.indices {
+        func root(_ x:Int) -> Int { var x=x;while parent[x] != x { parent[x]=parent[parent[x]];x=parent[x] };return x }
+        for n in minima.joined.lazy.map({ Int($0) }) {
             for (i,j) in [(0,1),(1,2),(2,0)] {
                 let a=Int(minima.index[Int(welded.ids[3*n+i])]),b=Int(minima.index[Int(welded.ids[3*n+j])])
                 if a >= 0 && b >= 0 { let x=root(a),y=root(b);parent[max(x,y)]=min(x,y) }
             }
         }
-        var groups: [Int: Topology.Cluster] = [:]
+        // A group's root is its lowest member, so it's always met first and groups come out in the order of their roots.
+        var groups: [Topology.Cluster] = [], place = [Int32](repeating: -1, count: parent.count)
         for i in minima.points.indices {
             let key = root(i), p = minima.points[i]
-            if let group = groups[key] {
-                let q = group.lowest
-                let lowest = (p.z,p.y,p.x) < (q.z,q.y,q.x) ? p : q
-                groups[key] = .init(lo: simd_min(group.lo,p), hi: simd_max(group.hi,p), lowest: lowest)
+            if place[key] < 0 {
+                place[key] = Int32(groups.count)
+                groups.append(.init(lo: p, hi: p, lowest: p))
             } else {
-                groups[key] = .init(lo: p, hi: p, lowest: p)
+                let group = groups[Int(place[key])], q = group.lowest
+                let lowest = (p.z,p.y,p.x) < (q.z,q.y,q.x) ? p : q
+                groups[Int(place[key])] = .init(lo: simd_min(group.lo,p), hi: simd_max(group.hi,p), lowest: lowest)
             }
         }
-        return groups.keys.sorted().map { groups[$0]! }
+        return groups
     }
     /// Groups overhang samples left unsupported by user edits into connected patches, keeping only patches at least
     /// `minimumArea` mm² (matching automatic overhang checks) and returning each patch's lowest point and total area.

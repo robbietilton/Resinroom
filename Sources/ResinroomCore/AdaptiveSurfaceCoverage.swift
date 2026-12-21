@@ -113,11 +113,12 @@ struct AdaptiveSurfaceCoverage {
     /// Visits samples in `order` and offers each one that nothing reaches yet. Given print order, that puts a tip where
     /// the part first needs one and the next a full reach along, so tips line up in rows that follow the part as it grows.
     /// `add` places a tip for sample `i` and says where it went (it may have moved a little, toward or away from an
-    /// edge), or nil. Coverage counts from where it actually is.
-    mutating func fill(inOrder order:[Int],isCancelled:@Sendable () -> Bool,add:(Int) throws -> SIMD3<Double>?) throws {
+    /// edge), or nil. Coverage counts from where it actually is. `add` also gets its place in `order` and
+    /// how many tips reach each sample so far, so work for the samples after it can start early.
+    mutating func fill(inOrder order:[Int],isCancelled:@Sendable () -> Bool,add:(_ i:Int,_ step:Int,_ counts:[Int]) throws -> SIMD3<Double>?) throws {
         for (step,i) in order.enumerated() where counts[i]==0 {
             if step.isMultiple(of:256) && (isCancelled() || Task.isCancelled) {throw CancellationError()}
-            if let point=try add(i) {try register(point,sample:point==samples[i].point ? i:nil,isCancelled:isCancelled)}
+            if let point=try add(i,step,counts) {try register(point,sample:point==samples[i].point ? i:nil,isCancelled:isCancelled)}
         }
     }
     /// Lazy greedy set cover favors contacts that cover the most remaining
@@ -162,24 +163,31 @@ struct AdaptiveSurfaceCoverage {
         candidateInfluence[i]=result
         return result
     }
-    /// Every sample within reach of `sample`, nearest first. Uses the same reusable search memory as `reach`.
-    mutating func alternatives(for sample:Int,isCancelled:() -> Bool) throws -> [Int] {
+    /// For each of `list`, up to `limit` samples within its reach, nearest first. The links never change, so neither do
+    /// these, and each search can run on its own.
+    func alternatives(for list:[Int],limit:Int,isCancelled:@Sendable () -> Bool) throws -> [[Int]] {
         if isCancelled() || Task.isCancelled {throw CancellationError()}
-        scratch.touched.removeAll(keepingCapacity:true)
-        scratch.best[sample]=0;scratch.touched.append(sample);scratch.heap.push((0,sample))
-        while let (cost,i)=scratch.heap.pop() {
-            if cost>scratch.best[i] {continue}
-            for (j,edge) in neighbors[i] {
-                let next=cost+edge
-                if next<=1 && next<scratch.best[j] {
-                    if scratch.best[j] == .infinity {scratch.touched.append(j)}
-                    scratch.best[j]=next;scratch.heap.push((next,j))
+        let pieces=Parallel.pieces(count:list.count,minimum:4),neighbors=neighbors,count=samples.count
+        return try Parallel.map(count:pieces.count) { piece -> [[Int]] in
+            var scratch=Scratch(count:count)
+            return list[pieces[piece]].map { sample in
+                scratch.touched.removeAll(keepingCapacity:true)
+                scratch.best[sample]=0;scratch.touched.append(sample);scratch.heap.push((0,sample))
+                while let (cost,i)=scratch.heap.pop() {
+                    if cost>scratch.best[i] {continue}
+                    for (j,edge) in neighbors[i] {
+                        let next=cost+edge
+                        if next<=1 && next<scratch.best[j] {
+                            if scratch.best[j] == .infinity {scratch.touched.append(j)}
+                            scratch.best[j]=next;scratch.heap.push((next,j))
+                        }
+                    }
                 }
+                let found=scratch.touched.map {($0,scratch.best[$0])}.sorted {($0.1,$0.0)<($1.1,$1.0)}.prefix(limit).map(\.0)
+                for i in scratch.touched {scratch.best[i] = .infinity}
+                return found
             }
-        }
-        let found=scratch.touched.map {($0,scratch.best[$0])}.sorted {($0.1,$0.0)<($1.1,$1.0)}.map(\.0)
-        for i in scratch.touched {scratch.best[i] = .infinity}
-        return found
+        }.flatMap { $0 }
     }
     /// Every sample within reach of the seeds, sorted, leaving the scratch memory clean for the next search.
     private static func reach(_ seeds:[(Int,Double)],neighbors:[[(Int,Double)]],scratch:inout Scratch) -> [Int] {

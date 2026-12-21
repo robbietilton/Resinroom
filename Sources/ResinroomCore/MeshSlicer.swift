@@ -48,24 +48,46 @@ public struct MeshSlicer: Sendable {
         guard max(vertexCount, triangleCount) < Int(Int32.max) else {
             throw ModelError.invalid("Too much geometry to slice. Split the plate.")
         }
-        vertices.reserveCapacity(vertexCount)
-        triangles.reserveCapacity(triangleCount)
+        struct Part: Sendable { let mesh: Mesh, matrix: simd_float4x4, vertex: Int, triangle: Int }
+        var list: [Part] = [], firstVertex = 0, firstTriangle = 0
         for object in objects {
             guard !object.hollowIsPending else { throw ModelError.invalid("“\(object.name)” is still being hollowed. Try again in a moment.") }
             let m = object.transform.matrix
             for mesh in [object.mesh,object.innerShell].compactMap({ $0 }) {
-                let base = Int32(vertices.count)
-                for (i,p) in mesh.positions.enumerated() {
-                    if i.isMultiple(of: 65536) { try Task.checkCancellation() }
-                    let w = m * SIMD4(p, 1)
-                    vertices.append(SIMD3(Double(w.x), Double(w.y), Double(w.z)))
-                }
-                for i in stride(from: 0, to: mesh.indices.count, by: 3) {
-                    let a = base + Int32(mesh.indices[i]), b = base + Int32(mesh.indices[i+1]), c = base + Int32(mesh.indices[i+2])
-                    let az = vertices[Int(a)].z, bz = vertices[Int(b)].z, cz = vertices[Int(c)].z
-                    triangles.append(Triangle(a: a, b: b, c: c, zMin: min(az,bz,cz), zMax: max(az,bz,cz)))
+                list.append(Part(mesh: mesh, matrix: m, vertex: firstVertex, triangle: firstTriangle))
+                firstVertex += mesh.positions.count; firstTriangle += mesh.triangleCount
+            }
+        }
+        let parts = list, modelVertices = firstVertex, modelTriangles = firstTriangle
+        vertices = [SIMD3<Double>](unsafeUninitializedCapacity: vertexCount) { buffer, initialized in
+            if let base = buffer.baseAddress {
+                let out = Parallel.Shared(base)
+                for part in parts {
+                    let pieces = Parallel.pieces(count: part.mesh.positions.count)
+                    Parallel.each(pieces.count) { piece in
+                        part.mesh.positions.withUnsafeBufferPointer { positions in
+                            for i in pieces[piece] {
+                                let w = part.matrix * SIMD4(positions[i], 1)
+                                out.pointer[part.vertex + i] = SIMD3(Double(w.x), Double(w.y), Double(w.z))
+                            }
+                        }
+                    }
                 }
             }
+            initialized = modelVertices
+        }
+        try Task.checkCancellation()
+        let points = vertices
+        /// Triangle `n` of all the parts' together.
+        @Sendable func face(_ n: Int) -> Triangle {
+            var k = parts.count - 1
+            while parts[k].triangle > n { k -= 1 }
+            let part = parts[k], i = 3 * (n - part.triangle)
+            let a = part.vertex + Int(part.mesh.indices[i]), b = part.vertex + Int(part.mesh.indices[i+1]), c = part.vertex + Int(part.mesh.indices[i+2])
+            let az = points[a].z, bz = points[b].z, cz = points[c].z
+            return Triangle(a: Int32(a), b: Int32(b), c: Int32(c), zMin: min(az,bz,cz), zMax: max(az,bz,cz))
+        }
+        for object in objects {
             for cylinder in object.holeCylinders() {
                 for (a,b,c) in cylinder.triangles(sides: sides) {
                     let i = Int32(vertices.count)
@@ -76,84 +98,143 @@ public struct MeshSlicer: Sendable {
         }
         self.vertices = vertices
         try Task.checkCancellation()
-        guard !triangles.isEmpty else { throw ModelError.invalid("There is nothing on the plate to slice.") }
-        guard triangles.allSatisfy({ $0.zMin + sourceLift >= -0.001 }) else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
-        height = triangles.lazy.map(\.zMax).max() ?? 0
-        // Sorting small (height, index) pairs and moving each triangle once is much quicker than sorting the triangles
-        // themselves. Ties keep their original order, as the stable sort of the triangles did.
-        triangles += cutters; cutters = []
-        if let keeping {
-            var ranges: [ClosedRange<Double>] = []
-            for r in keeping(height).sorted(by: { $0.lowerBound < $1.lowerBound }) {
-                if let last = ranges.last, r.lowerBound <= last.upperBound { ranges[ranges.count - 1] = last.lowerBound...max(last.upperBound, r.upperBound) }
-                else { ranges.append(r) }
+        guard modelTriangles > 0 else { throw ModelError.invalid("There is nothing on the plate to slice.") }
+        let reach = Self.extent(modelTriangles, face)
+        guard reach.low + sourceLift >= -0.001 else { throw ModelError.invalid("A part extends below the plate. Drop it to the plate first.") }
+        height = reach.high
+        let sorted: [Triangle], extent: (low: Double, high: Double, spans: Double)
+        if cutterCount == 0, keeping == nil, modelTriangles >= 100_000 {
+            // Settle the order first and then write each triangle once, straight into its place.
+            let order = try Self.orderByHeight(modelTriangles) { Float(face($0).zMin) }
+            sorted = Parallel.array(count: modelTriangles) { range, out in for i in range { out[i] = face(Int(order[i])) } }
+            extent = reach
+        } else {
+            triangles = Parallel.array(count: modelTriangles) { range, out in for i in range { out[i] = face(i) } }
+            triangles += cutters; cutters = []
+            if let keeping {
+                var ranges: [ClosedRange<Double>] = []
+                for r in keeping(height).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                    if let last = ranges.last, r.lowerBound <= last.upperBound { ranges[ranges.count - 1] = last.lowerBound...max(last.upperBound, r.upperBound) }
+                    else { ranges.append(r) }
+                }
+                triangles.removeAll { t in
+                    var lo = 0, hi = ranges.count
+                    while lo < hi { let mid = (lo + hi) / 2; if ranges[mid].upperBound < t.zMin { lo = mid + 1 } else { hi = mid } }
+                    return lo == ranges.count || ranges[lo].lowerBound > t.zMax
+                }
             }
-            triangles.removeAll { t in
-                var lo = 0, hi = ranges.count
-                while lo < hi { let mid = (lo + hi) / 2; if ranges[mid].upperBound < t.zMin { lo = mid + 1 } else { hi = mid } }
-                return lo == ranges.count || ranges[lo].lowerBound > t.zMax
-            }
-        }
-        let sorted = try Self.orderedByHeight(triangles, hasCutters: cutterCount > 0)
-        triangles = []
-        self.triangles = sorted
-        let low = sorted.first?.zMin ?? 0, high = sorted.lazy.map(\.zMax).max() ?? 0
-        // Long, thin vertical faces can otherwise end up in thousands of slabs
-        // each. Bound total references by reducing slab count, never omitting a face.
-        // A triangle touches at most two end slabs plus its span in whole slabs.
-        let spans = sorted.reduce(0.0) { $0 + ($1.zMax - $1.zMin) } / max(high - low, 1e-9)
-        let budget = min(Int(Int32.max), max(4_000_000, sorted.count * 12))
-        let limit = Double(max(0, budget - 2 * sorted.count)) / max(1, spans)
-        let slabs = max(1, min(4096, sorted.count / 64, Int(limit)))
-        let slabHeight = max((high - low) / Double(slabs), 1e-9)
-        func slab(_ z: Double) -> Int { min(slabs - 1, max(0, Int((z - low) / slabHeight))) }
-        var starts = [Int32](repeating: 0, count: slabs + 1)
-        for t in sorted {
-            starts[slab(t.zMin) + 1] += 1
-            let end = slab(t.zMax) + 2
-            if end <= slabs { starts[end] -= 1 }
-        }
-        for k in 1...slabs { starts[k] += starts[k - 1] }
-        try Task.checkCancellation()
-        for k in 1...slabs { starts[k] += starts[k - 1] }
-        var next = starts, items = [Int32](repeating: 0, count: Int(starts[slabs]))
-        for (i, t) in sorted.enumerated() { for k in slab(t.zMin)...slab(t.zMax) { items[Int(next[k])] = Int32(i); next[k] += 1 } }
-        slabLow = low; self.slabHeight = slabHeight; slabStarts = starts; slabItems = items
-    }
-
-    /// Large model-only inputs have exact Float heights (widened at transform).
-    /// Three stable radix passes preserve source order at ties. Hole cutters
-    /// originate in Double precision and keep the full comparison sort.
-    private static func orderedByHeight(_ triangles: [Triangle], hasCutters: Bool) throws -> [Triangle] {
-        guard !hasCutters, triangles.count >= 100_000 else {
+            // Sorting small (height, index) pairs and moving each triangle once is much quicker than sorting the triangles
+            // themselves. Ties keep their original order, as a stable sort of the triangles would.
             struct Key { var z: Double; var i: Int32 }
             var order = triangles.indices.map { Key(z: triangles[$0].zMin, i: Int32($0)) }
             order.sort { a,b in a.z < b.z || (a.z == b.z && a.i < b.i) }
             try Task.checkCancellation()
-            return order.map { triangles[Int($0.i)] }
+            sorted = order.map { triangles[Int($0.i)] }
+            triangles = []
+            let all = sorted
+            extent = Self.extent(all.count) { all[$0] }
         }
-        struct Entry { let key, index: UInt32 }
-        var order = triangles.indices.map { i -> Entry in
-            let height = Float(triangles[i].zMin)
-            // Both signed zeros compare equal. Flip negatives into increasing order.
-            let bits = height == 0 ? 0 : height.bitPattern
-            return Entry(key: height < 0 ? ~bits : bits ^ 0x8000_0000, index: UInt32(i))
-        }
-        var scratch = Array(repeating: Entry(key: 0, index: 0), count: order.count)
-        for shift in [0, 11, 22] {
-            try Task.checkCancellation()
-            var offsets = [Int](repeating: 0, count: 2049)
-            for entry in order { offsets[Int((entry.key >> shift) & 2047) + 1] += 1 }
-            for i in 1..<offsets.count { offsets[i] += offsets[i-1] }
-            for entry in order {
-                let bucket = Int((entry.key >> shift) & 2047)
-                scratch[offsets[bucket]] = entry
-                offsets[bucket] += 1
+        self.triangles = sorted
+        let low = sorted.first?.zMin ?? 0, high = sorted.isEmpty ? 0 : extent.high
+        // Long, thin vertical faces can otherwise end up in thousands of slabs
+        // each. Bound total references by reducing slab count, never omitting a face.
+        // A triangle touches at most two end slabs plus its span in whole slabs.
+        let spans = extent.spans / max(high - low, 1e-9)
+        let budget = min(Int(Int32.max), max(4_000_000, sorted.count * 12))
+        let limit = Double(max(0, budget - 2 * sorted.count)) / max(1, spans)
+        let slabs = max(1, min(4096, sorted.count / 64, Int(limit)))
+        let slabHeight = max((high - low) / Double(slabs), 1e-9)
+        @Sendable func slab(_ z: Double) -> Int { min(slabs - 1, max(0, Int((z - low) / slabHeight))) }
+        // Each piece counts the slabs its triangles reach, then lists them after the pieces before it, so every slab
+        // keeps the sorted order.
+        let pieces = Parallel.pieces(count: sorted.count)
+        let counts = try Parallel.map(count: pieces.count) { piece -> [Int32] in
+            var n = [Int32](repeating: 0, count: slabs + 2)
+            sorted.withUnsafeBufferPointer { t in
+                for i in pieces[piece] { n[slab(t[i].zMin)] += 1; n[slab(t[i].zMax) + 1] -= 1 }
             }
-            swap(&order, &scratch)
+            for k in 1...slabs { n[k] += n[k - 1] }
+            return n
         }
         try Task.checkCancellation()
-        return order.map { triangles[Int($0.index)] }
+        var starts = [Int32](repeating: 0, count: slabs + 1), nexts = counts, total: Int32 = 0
+        for k in 0..<slabs {
+            for piece in pieces.indices { nexts[piece][k] = total; total += counts[piece][k] }
+            starts[k + 1] = total
+        }
+        let begins = nexts
+        let items = [Int32](unsafeUninitializedCapacity: Int(total)) { buffer, initialized in
+            if let base = buffer.baseAddress {
+                let out = Parallel.Shared(base)
+                Parallel.each(pieces.count) { piece in
+                    var next = begins[piece]
+                    sorted.withUnsafeBufferPointer { t in
+                        for i in pieces[piece] {
+                            for k in slab(t[i].zMin)...slab(t[i].zMax) { out.pointer[Int(next[k])] = Int32(i); next[k] += 1 }
+                        }
+                    }
+                }
+            }
+            initialized = Int(total)
+        }
+        slabLow = low; self.slabHeight = slabHeight; slabStarts = starts; slabItems = items
+    }
+
+    /// The lowest and highest triangle, and all their heights added up.
+    private static func extent(_ count: Int, _ face: @Sendable (Int) -> Triangle) -> (low: Double, high: Double, spans: Double) {
+        let pieces = Parallel.pieces(count: count)
+        let found = (try? Parallel.map(count: pieces.count) { piece -> (low: Double, high: Double, spans: Double) in
+            var low = Double.infinity, high = -Double.infinity, spans = 0.0
+            for i in pieces[piece] { let t = face(i); low = min(low, t.zMin); high = max(high, t.zMax); spans += t.zMax - t.zMin }
+            return (low, high, spans)
+        }) ?? []
+        var low = Double.infinity, high = -Double.infinity, spans = 0.0
+        for piece in found { low = min(low, piece.low); high = max(high, piece.high); spans += piece.spans }
+        return (low, high, spans)
+    }
+
+    /// Large model-only inputs have exact Float heights (widened at transform).
+    /// Three stable radix passes preserve source order at ties. Hole cutters
+    /// originate in Double precision and take the comparison sort instead.
+    static func orderByHeight(_ count: Int, _ height: @Sendable (Int) -> Float) throws -> [UInt32] {
+        struct Entry { let key, index: UInt32 }
+        var order: [Entry] = Parallel.array(count: count) { range, out in
+            for i in range {
+                let height = height(i)
+                // Both signed zeros compare equal. Flip negatives into increasing order.
+                let bits = height == 0 ? 0 : height.bitPattern
+                out[i] = Entry(key: height < 0 ? ~bits : bits ^ 0x8000_0000, index: UInt32(i))
+            }
+        }
+        let pieces = Parallel.pieces(count: count)
+        for shift in [UInt32(0), 11, 22] {
+            try Task.checkCancellation()
+            // Each piece places its entries after those of earlier pieces with the same digits, which keeps the pass stable.
+            let source = order
+            let counts = try Parallel.map(count: pieces.count) { piece -> [Int] in
+                var n = [Int](repeating: 0, count: 2048)
+                source.withUnsafeBufferPointer { s in for i in pieces[piece] { n[Int((s[i].key >> shift) & 2047)] += 1 } }
+                return n
+            }
+            var offsets = counts, total = 0
+            for digit in 0..<2048 { for piece in pieces.indices { offsets[piece][digit] = total; total += counts[piece][digit] } }
+            let begins = offsets
+            order = [Entry](unsafeUninitializedCapacity: count) { buffer, initialized in
+                let out = Parallel.Shared(buffer.baseAddress!)
+                Parallel.each(pieces.count) { piece in
+                    var next = begins[piece]
+                    source.withUnsafeBufferPointer { s in
+                        for i in pieces[piece] {
+                            let digit = Int((s[i].key >> shift) & 2047)
+                            out.pointer[next[digit]] = s[i]; next[digit] += 1
+                        }
+                    }
+                }
+                initialized = count
+            }
+        }
+        try Task.checkCancellation()
+        return order.map(\.index)
     }
 
     public func layerCount(thickness: Double) -> Int { max(Int((height / thickness).rounded(.up)), 1) }
@@ -226,6 +307,23 @@ public struct MeshSlicer: Sendable {
         }
     }
 
+    /// The same antialiased pixels as `layer`, for the screen: nothing is compressed and no outlines are counted.
+    func pixels(_ index: Int, thickness: Double, raster: PlateRaster, lift: Double, discs: [Disc], fillsBelow: Bool) -> LayerRaster {
+        let segments = segments(at: cutHeight(index, thickness: thickness, lift: lift, fillsBelow: fillsBelow))
+        let runs = Self.runs(segments, discs: discs, raster: raster, subrows: Self.subrows).runs
+        let pixels = [UInt8](unsafeUninitializedCapacity: raster.width * raster.height) { buffer, initialized in
+            for (level, count) in runs {
+                buffer[initialized..<(initialized + count)].initialize(repeating: level * 17)
+                initialized += count
+            }
+        }
+        return LayerRaster(width: raster.width, height: raster.height, pixels: pixels)
+    }
+    private func cutHeight(_ index: Int, thickness: Double, lift: Double, fillsBelow: Bool) -> Double {
+        let z = (Double(index) + 0.5) * thickness - lift
+        return fillsBelow && z < 0.5 * thickness ? min(0.5 * thickness, height * 0.5) : z
+    }
+
     /// Layer `index` of the print. The part is raised by `lift` mm (for supports); `discs` are unioned with it.
     /// `fillsBelow`: the part stands on the plate, raised by a bottom correction, and the layers under it print its
     /// first layer.
@@ -233,8 +331,7 @@ public struct MeshSlicer: Sendable {
     /// printers that fill outlines themselves; pixel count and bounds come from the pixel layer either way.
     public func layer(_ index: Int, thickness: Double, raster: PlateRaster, antialias: Bool = false,
                       lift: Double = 0, discs: [Disc] = [], fillsBelow: Bool = false, form: LayerForm = .pixels) -> EncodedLayer {
-        var z = (Double(index) + 0.5) * thickness - lift
-        if fillsBelow && z < 0.5 * thickness { z = min(0.5 * thickness, height * 0.5) }
+        let z = cutHeight(index, thickness: thickness, lift: lift, fillsBelow: fillsBelow)
         var segments = segments(at: z), discs = discs
         if form == .outlines {
             // Half a turn: same handedness, so outlines keep their direction.
@@ -361,6 +458,11 @@ public struct MeshSlicer: Sendable {
     /// One sample line per row (hard edges, pixel-centre rule) or `subrows` lines per row with exact horizontal
     /// coverage mapped to 4-bit grey.
     static func rasterize(_ segments: [Segment], discs: [Disc], raster: PlateRaster, subrows n: Int) -> EncodedLayer {
+        let (runs, lit, bounds) = runs(segments, discs: discs, raster: raster, subrows: n)
+        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: loops(segments) + (discs.isEmpty ? 0 : 1))
+    }
+    private static func runs(_ segments: [Segment], discs: [Disc], raster: PlateRaster, subrows n: Int)
+        -> (runs: [(level: UInt8, count: Int)], lit: Int, bounds: PlateRect?) {
         let lines = raster.height * n, pitch = raster.pitchY / Double(n)
         let sub = PlateRaster(width: 1, height: lines, pitchX: 1, pitchY: pitch, centerY: raster.centerY)
         var crossings = [[(x: Double, winding: Int)]](repeating: [], count: lines)
@@ -443,7 +545,7 @@ public struct MeshSlicer: Sendable {
         }
         let bounds = maxC < 0 ? nil : PlateRect(x0: raster.x(column: minC), y0: raster.y(row: minR),
                                                 x1: raster.x(column: maxC + 1), y1: raster.y(row: maxR + 1))
-        return EncodedLayer(image: PW0.encode(runs: runs), litPixels: lit, bounds: bounds, contours: loops(segments) + (discs.isEmpty ? 0 : 1))
+        return (runs, lit, bounds)
     }
 
     /// Number of closed outlines, found by chaining segment endpoints (quantized to 0.1 µm).

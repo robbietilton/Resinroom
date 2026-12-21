@@ -35,22 +35,32 @@ public struct IslandAnalysis: Sendable {
         let carried = previousFloating?.count == w*h ? previousFloating : nil
         var islands = 0
         var regions:[Region] = []
-        for seed in layer.pixels.indices where layer.pixels[seed] > 0 && visited[seed] == 0 {
+        var next = 0
+        while true {
             try Task.checkCancellation()
+            // The next lit pixel no region has reached yet.
+            let start = layer.pixels.withUnsafeBufferPointer { lit in visited.withUnsafeBufferPointer { seen -> Int? in
+                while next < lit.count { if lit[next] > 0 && seen[next] == 0 { return next }; next += 1 }
+                return nil
+            } }
+            guard let seed = start else { break }
             var queue = [seed], head = 0, attached = false
             visited[seed] = 1
-            while head < queue.count {
-                if head.isMultiple(of: 4096) { try Task.checkCancellation() }
-                let i = queue[head]; head += 1
-                if previous.pixels[i] > 0 && (carried?[i] ?? 0) == 0 { attached = true }
-                let x = i%w, y = i/w
-                for yy in max(0,y-1)...min(h-1,y+1) {
-                    for xx in max(0,x-1)...min(w-1,x+1) {
-                        let n = yy*w+xx
-                        if layer.pixels[n] > 0 && visited[n] == 0 { visited[n] = 1; queue.append(n) }
+            try layer.pixels.withUnsafeBufferPointer { lit in try visited.withUnsafeMutableBufferPointer { seen in
+                try previous.pixels.withUnsafeBufferPointer { below in
+                    while head < queue.count {
+                        if head.isMultiple(of: 4096) { try Task.checkCancellation() }
+                        let i = queue[head]; head += 1
+                        if !attached && below[i] > 0 && (carried?[i] ?? 0) == 0 { attached = true }
+                        let y = i/w, x = i-y*w
+                        for yy in max(0,y-1)...min(h-1,y+1) {
+                            for n in (yy*w+max(0,x-1))...(yy*w+min(w-1,x+1)) where lit[n] > 0 && seen[n] == 0 {
+                                seen[n] = 1; queue.append(n)
+                            }
+                        }
                     }
                 }
-            }
+            } }
             if !attached, queue.reduce(0, { $0 + Int(layer.pixels[$1]) }) < minimumCoverage {
                 for i in queue { floating[i] = 255 }
             } else if !attached {

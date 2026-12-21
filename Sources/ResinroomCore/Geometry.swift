@@ -8,6 +8,16 @@ public struct Bounds: Sendable, Equatable {
     public var center: SIMD3<Float> { (minimum + maximum) * 0.5 }
     public init(points: [SIMD3<Float>]) {
         minimum = points.first ?? .zero; maximum = minimum
+        if points.count >= 262_144 {
+            let pieces = Parallel.pieces(count: points.count)
+            let found = (try? Parallel.map(count: pieces.count) { Bounds(points: points[pieces[$0]]) }) ?? []
+            for b in found { minimum = simd_min(minimum, b.minimum); maximum = simd_max(maximum, b.maximum) }
+            return
+        }
+        for p in points { minimum = simd_min(minimum, p); maximum = simd_max(maximum, p) }
+    }
+    private init(points: ArraySlice<SIMD3<Float>>) {
+        minimum = points.first ?? .zero; maximum = minimum
         for p in points { minimum = simd_min(minimum, p); maximum = simd_max(maximum, p) }
     }
 }
@@ -43,20 +53,24 @@ public struct Mesh: Codable, Sendable, Identifiable {
 
     public init(positions: [SIMD3<Float>], indices: [UInt32], id: UUID = UUID()) throws {
         guard !positions.isEmpty, !indices.isEmpty, indices.count.isMultiple(of: 3),
-              positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && simd_reduce_max(abs($0)) < 1_000_000 }),
-              indices.allSatisfy({ Int($0) < positions.count }) else {
+              Self.all(positions.count, { let p = positions[$0]; return p.x.isFinite && p.y.isFinite && p.z.isFinite && simd_reduce_max(abs(p)) < 1_000_000 }),
+              Self.all(indices.count, { Int(indices[$0]) < positions.count }) else {
             throw ModelError.invalid("The mesh has missing, invalid, or out-of-range geometry.")
         }
-        for i in stride(from: 0, to: indices.count, by: 3) {
-            let a = Int(indices[i]), b = Int(indices[i+1]), c = Int(indices[i+2])
-            let n = simd_cross(positions[b] - positions[a], positions[c] - positions[a])
-            guard simd_length_squared(n) > 1e-16 else {
-                throw ModelError.invalid("The mesh contains zero-area triangles. Repair the source mesh before importing.")
-            }
+        guard Self.all(indices.count / 3, { t in
+            let a = Int(indices[3*t]), b = Int(indices[3*t+1]), c = Int(indices[3*t+2])
+            return simd_length_squared(simd_cross(positions[b] - positions[a], positions[c] - positions[a])) > 1e-16
+        }) else {
+            throw ModelError.invalid("The mesh contains zero-area triangles. Repair the source mesh before importing.")
         }
         self.id = id; self.positions = positions; self.indices = indices; self.bounds = Bounds(points: positions)
     }
 
+    /// Whether every one of `count` items passes, checked on several cores for a dense mesh.
+    private static func all(_ count: Int, _ passes: @Sendable (Int) -> Bool) -> Bool {
+        let pieces = Parallel.pieces(count: count)
+        return ((try? Parallel.map(count: pieces.count) { pieces[$0].allSatisfy(passes) }) ?? [false]).allSatisfy { $0 }
+    }
     /// Studio lighting uses face derivatives. Only compute smooth normals for callers that need them.
     public var normals: [SIMD3<Float>] {
         var normals = Array(repeating: SIMD3<Float>.zero, count: positions.count)
@@ -77,8 +91,10 @@ public struct Mesh: Codable, Sendable, Identifiable {
             guard positionData.count % 12 == 0, indexData.count % 4 == 0 else {
                 throw ModelError.invalid("The project's mesh data is truncated.")
             }
-            let floats = Self.littleEndian(positionData, as: UInt32.self).map { Float(bitPattern: $0) }
-            let positions = stride(from: 0, to: floats.count, by: 3).map { SIMD3(floats[$0], floats[$0 + 1], floats[$0 + 2]) }
+            let words = Self.littleEndian(positionData, as: UInt32.self)
+            let positions: [SIMD3<Float>] = Parallel.array(count: words.count / 3) { range, out in
+                for i in range { out[i] = SIMD3(Float(bitPattern: words[3*i]), Float(bitPattern: words[3*i+1]), Float(bitPattern: words[3*i+2])) }
+            }
             try self.init(positions: positions, indices: Self.littleEndian(indexData, as: UInt32.self), id: id)
         } else {
             try self.init(positions: c.decode([SIMD3<Float>].self, forKey: .positions),
@@ -409,10 +425,17 @@ public struct Project: Codable, Sendable {
     }
     public static func read(_ data: Data) throws -> Project {
         struct Header: Decodable { let formatVersion: Int }
-        guard [1, 2, 3, 4].contains(try JSONDecoder().decode(Header.self, from: data).formatVersion) else {
-            throw ModelError.invalid("This project uses an unsupported format version.")
+        func supported(_ version: Int) throws {
+            guard [1, 2, 3, 4].contains(version) else { throw ModelError.invalid("This project uses an unsupported format version.") }
         }
-        var result = try JSONDecoder().decode(Project.self, from: data)
+        // Reading only the version still parses the whole file, so that's left for when the project itself won't read: a
+        // newer version's layout can differ, and the version is then what to report.
+        var result: Project
+        do { result = try JSONDecoder().decode(Project.self, from: data) } catch {
+            try supported(try JSONDecoder().decode(Header.self, from: data).formatVersion)
+            throw error
+        }
+        try supported(result.formatVersion)
         guard Set(result.folders.map(\.id)).count == result.folders.count else { throw ModelError.invalid("The project contains duplicate folder IDs.") }
         guard result.material?.isValid != false else { throw ModelError.invalid("The saved material profile has invalid values.") }
         guard Set(result.objects.map(\.id)).count == result.objects.count,
@@ -469,23 +492,40 @@ final class LowestPointIndex: @unchecked Sendable {
         }
         let low = mesh.bounds.minimum, size = simd_max(mesh.bounds.maximum - low, SIMD3(repeating: 1e-6))
         let side = max(1, Int(cbrt(Double(source.count) / 64)))
-        func cell(_ p: SIMD3<Float>) -> Int {
+        @Sendable func cell(_ p: SIMD3<Float>) -> Int {
             let q = simd_clamp(SIMD3<Int>(((p - low) / size * Float(side)).rounded(.down)), SIMD3(repeating: 0), SIMD3(repeating: side - 1))
             return (q.z * side + q.y) * side + q.x
         }
-        var counts = [Int](repeating: 0, count: side * side * side + 1)
-        let cells = source.map(cell)
-        for c in cells { counts[c + 1] += 1 }
+        let cellCount = side * side * side
+        let cells: [Int32] = Parallel.array(count: source.count) { range, out in for i in range { out[i] = Int32(cell(source[i])) } }
+        var counts = [Int](repeating: 0, count: cellCount + 1)
+        for c in cells { counts[Int(c) + 1] += 1 }
         for i in 1..<counts.count { counts[i] += counts[i - 1] }
-        var next = counts, sorted = [SIMD3<Float>](repeating: .zero, count: source.count)
-        for (i, c) in cells.enumerated() { sorted[next[c]] = source[i]; next[c] += 1 }
-        var result: [Cluster] = []
-        for c in 0..<(counts.count - 1) where counts[c + 1] > counts[c] {
-            let slice = sorted[counts[c]..<counts[c + 1]]
-            var lo = slice.first!, hi = lo
-            for p in slice { lo = simd_min(lo, p); hi = simd_max(hi, p) }
-            result.append(Cluster(low: lo, high: hi, start: counts[c], end: counts[c + 1]))
+        // Each worker places the points of its own run of cells.
+        let starts = counts, pieces = Parallel.pieces(count: cellCount, minimum: 1024, limit: 8)
+        let sorted = [SIMD3<Float>](unsafeUninitializedCapacity: source.count) { buffer, initialized in
+            let out = Parallel.Shared(buffer.baseAddress!)
+            Parallel.each(pieces.count) { piece in
+                let first = Int32(pieces[piece].lowerBound), last = Int32(pieces[piece].upperBound)
+                var next = Array(starts[pieces[piece]])
+                cells.withUnsafeBufferPointer { cells in source.withUnsafeBufferPointer { source in
+                    for i in cells.indices where cells[i] >= first && cells[i] < last {
+                        let c = Int(cells[i] - first)
+                        out.pointer[next[c]] = source[i]; next[c] += 1
+                    }
+                } }
+            }
+            initialized = source.count
         }
+        let result = ((try? Parallel.map(count: pieces.count) { piece -> [Cluster] in
+            var found: [Cluster] = []
+            for c in pieces[piece] where starts[c + 1] > starts[c] {
+                var lo = sorted[starts[c]], hi = lo
+                for i in starts[c]..<starts[c + 1] { lo = simd_min(lo, sorted[i]); hi = simd_max(hi, sorted[i]) }
+                found.append(Cluster(low: lo, high: hi, start: starts[c], end: starts[c + 1]))
+            }
+            return found
+        }) ?? []).flatMap { $0 }
         points = sorted; clusters = result
     }
 

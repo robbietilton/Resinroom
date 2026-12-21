@@ -58,15 +58,42 @@ public struct PlateSlice: Sendable {
                                  pitchX: pitch, pitchY: pitch,
                                  centerX: (region.x0 + region.x1) / 2, centerY: (region.y0 + region.y1) / 2)
         let z = (Double(index)+0.5)*thickness
-        let encoded = slicer.layer(index, thickness: thickness, raster: detail, antialias: true,
-                                   lift: lift, discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
-        return try PW0.decode(encoded.image, width: detail.width, height: detail.height)
+        return slicer.pixels(index, thickness: thickness, raster: detail, lift: lift,
+                             discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
     }
     public func layer(_ index: Int) throws -> LayerRaster {
         guard (0..<count).contains(index) else { throw ModelError.invalid("Layer is outside the sliced plate.") }
         let z = (Double(index)+0.5)*thickness
-        let encoded = slicer.layer(index, thickness: thickness, raster: raster, antialias: true,
-                                   lift: lift, discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
-        return try PW0.decode(encoded.image, width: raster.width, height: raster.height)
+        return slicer.pixels(index, thickness: thickness, raster: raster, lift: lift,
+                             discs: supports?.discs(at: z) ?? [], fillsBelow: correction > 0)
+    }
+    public struct CheckedLayer: Sendable {
+        public let raster: LayerRaster, islands: IslandAnalysis, issues: [String], millilitres: Double
+    }
+    /// How many layers to hand `check` at a time: one for each core, so only a few are in memory.
+    public static var checkBatch: Int { min(16, max(1, ProcessInfo.processInfo.activeProcessorCount)) }
+    /// Several layers in a row, drawn and checked on every core. `previous` is the result for the layer below the first.
+    /// The same as checking them one by one: only a layer over floating specks needs the one below it finished first,
+    /// and those few are done again in order.
+    public func check(_ layers: Range<Int>, previous: CheckedLayer?) throws -> [CheckedLayer] {
+        try Task.checkCancellation()
+        let rasters = try Parallel.map(count: layers.count) { try layer(layers.lowerBound + $0) }
+        try Task.checkCancellation()
+        let below = previous?.raster
+        let found = try Parallel.map(count: rasters.count) { k in
+            (try IslandAnalysis.inspect(rasters[k], previous: k > 0 ? rasters[k - 1] : below), rasters[k].basicIssues,
+             PrintEstimate.millilitres(rasters[k], pitchX: raster.pitchX, pitchY: raster.pitchY, thickness: thickness))
+        }
+        var result: [CheckedLayer] = [], floating = previous?.islands.floating
+        for (k, (islands, issues, volume)) in found.enumerated() {
+            try Task.checkCancellation()
+            var islands = islands
+            if let specks = floating, specks.contains(where: { $0 > 0 }) {
+                islands = try IslandAnalysis.inspect(rasters[k], previous: k > 0 ? rasters[k - 1] : below, previousFloating: specks)
+            }
+            floating = islands.floating
+            result.append(CheckedLayer(raster: rasters[k], islands: islands, issues: issues, millilitres: volume))
+        }
+        return result
     }
 }

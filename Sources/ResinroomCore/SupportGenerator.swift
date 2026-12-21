@@ -772,21 +772,49 @@ struct SupportGeometry {
         let holes: [HoleCylinder]
 
         init(_ objects: [SceneObject]) {
-            var corners = [Point](), cavity = [Bool]()
+            var parts: [(mesh: Mesh, matrix: simd_float4x4, start: Int)] = [], cavity = [Bool](), total = 0
             let count = objects.reduce(0) { $0 + $1.mesh.triangleCount + ($1.innerShell?.triangleCount ?? 0) }
-            corners.reserveCapacity(count * 3)
             cavity.reserveCapacity(count)
             for object in objects {
                 let m = object.transform.matrix
                 for mesh in [object.mesh, object.innerShell].compactMap({ $0 }) {
                     cavity += Array(repeating: mesh.id == object.innerShell?.id, count: mesh.triangleCount)
-                    let points = mesh.positions.map { Point(m * SIMD4($0, 1)) }
-                    for index in mesh.indices { corners.append(points[Int(index)]) }
+                    parts.append((mesh, m, total)); total += mesh.indices.count
                 }
             }
-            self.corners = corners
+            corners = [Point](unsafeUninitializedCapacity: total) { buffer, initialized in
+                if let base = buffer.baseAddress {
+                    let out = Parallel.Shared(base)
+                    for (mesh, m, start) in parts {
+                        let points = Parallel.array(count: mesh.positions.count) { range, points in
+                            mesh.positions.withUnsafeBufferPointer { p in for i in range { points[i] = Point(m * SIMD4(p[i], 1)) } }
+                        }
+                        let pieces = Parallel.pieces(count: mesh.indices.count)
+                        Parallel.each(pieces.count) { piece in
+                            let corners = out.pointer + start
+                            mesh.indices.withUnsafeBufferPointer { indices in points.withUnsafeBufferPointer { points in
+                                for i in pieces[piece] { (corners + i).initialize(to: points[Int(indices[i])]) }
+                            } }
+                        }
+                    }
+                }
+                initialized = total
+            }
             self.cavity = cavity
             holes = objects.flatMap { $0.holeCylinders() }
+        }
+        /// The XY bounds of each piece of the mesh.
+        func extents() -> [(lo: SIMD2<Double>, hi: SIMD2<Double>)] {
+            let pieces = Parallel.pieces(count: count)
+            return (try? Parallel.map(count: pieces.count) { piece in
+                var lo = SIMD2<Float>(repeating: .infinity), hi = -lo
+                corners.withUnsafeBufferPointer { p in
+                    for i in pieces[piece].lowerBound * 3..<pieces[piece].upperBound * 3 {
+                        let q = SIMD2(p[i].x, p[i].y); lo = simd_min(lo, q); hi = simd_max(hi, q)
+                    }
+                }
+                return (SIMD2<Double>(lo), SIMD2<Double>(hi))
+            }) ?? []
         }
         var startIndex: Int { 0 }
         var endIndex: Int { corners.count / 3 }
@@ -842,11 +870,12 @@ struct SupportGeometry {
     }
     init(_ objects: [SceneObject]) { self.init(triangles: Triangles(objects)) }
     init(triangles: Triangles, optimizeRays: Bool = false) {
-        var normalSign = [Int8](repeating: 0, count: triangles.count)
-        for i in triangles.indices {
-            let t = triangles[i]
-            let nz = (t.1.x - t.0.x) * (t.2.y - t.0.y) - (t.1.y - t.0.y) * (t.2.x - t.0.x)
-            normalSign[i] = nz < 0 ? -1 : (nz > 0 ? 1 : 0)
+        let normalSign: [Int8] = Parallel.array(count: triangles.count) { range, signs in
+            for i in range {
+                let t = triangles[i]
+                let nz = (t.1.x - t.0.x) * (t.2.y - t.0.y) - (t.1.y - t.0.y) * (t.2.x - t.0.x)
+                signs[i] = nz < 0 ? -1 : (nz > 0 ? 1 : 0)
+            }
         }
         self.triangles = triangles; self.normalSign = normalSign; hasCavity = triangles.cavity.contains(true)
         let grid = Self.fineGrid(triangles)
@@ -892,10 +921,7 @@ struct SupportGeometry {
         var grid = FineGrid()
         guard let first = triangles.first else { return grid }
         var lo = SIMD2(first.0.x, first.0.y), hi = lo
-        for t in triangles {
-            lo = simd_min(lo, SIMD2(min(t.0.x, t.1.x, t.2.x), min(t.0.y, t.1.y, t.2.y)))
-            hi = simd_max(hi, SIMD2(max(t.0.x, t.1.x, t.2.x), max(t.0.y, t.1.y, t.2.y)))
-        }
+        for extent in triangles.extents() { lo = simd_min(lo, extent.lo); hi = simd_max(hi, extent.hi) }
         // A margin so a point just outside every triangle (the height test's tolerance) still finds its cell.
         lo -= 0.01; hi += 0.01
         let extent = hi - lo
@@ -905,37 +931,66 @@ struct SupportGeometry {
         grid.origin = lo; grid.cell = cell
         grid.width = Int(extent.x / cell) + 1; grid.height = Int(extent.y / cell) + 1
         let width = grid.width, height = grid.height, totalCells = width * height
-        func span(_ t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)) -> (ClosedRange<Int>, ClosedRange<Int>, Double, Double) {
+        let low = lo, size = cell
+        @Sendable func span(_ t: (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>)) -> (ClosedRange<Int>, ClosedRange<Int>, Double, Double) {
             let minX = min(t.0.x, t.1.x, t.2.x), maxX = max(t.0.x, t.1.x, t.2.x)
             let minY = min(t.0.y, t.1.y, t.2.y), maxY = max(t.0.y, t.1.y, t.2.y)
-            let x0 = max(0, Int(((minX - lo.x) / cell).rounded(.down))), x1 = min(width - 1, Int(((maxX - lo.x) / cell).rounded(.down)))
-            let y0 = max(0, Int(((minY - lo.y) / cell).rounded(.down))), y1 = min(height - 1, Int(((maxY - lo.y) / cell).rounded(.down)))
+            let x0 = max(0, Int(((minX - low.x) / size).rounded(.down))), x1 = min(width - 1, Int(((maxX - low.x) / size).rounded(.down)))
+            let y0 = max(0, Int(((minY - low.y) / size).rounded(.down))), y1 = min(height - 1, Int(((maxY - low.y) / size).rounded(.down)))
             return (x0...max(x0, x1), y0...max(y0, y1), min(t.0.z, t.1.z, t.2.z), max(t.0.z, t.1.z, t.2.z))
         }
-        var counts = [Int32](repeating: 0, count: totalCells + 1)
-        var minZ = [Double](repeating: .infinity, count: totalCells)
-        var maxZ = [Double](repeating: -.infinity, count: totalCells)
-        for t in triangles {
-            let (xs, ys, z0, z1) = span(t)
-            for y in ys {
-                let row = y * width
-                for x in xs {
-                    let c = row + x
-                    counts[c + 1] += 1
-                    if z0 < minZ[c] { minZ[c] = z0 }
-                    if z1 > maxZ[c] { maxZ[c] = z1 }
+        // Each piece of the triangles counts its own cells, then writes its references after those of the pieces before
+        // it. Every cell lists its triangles in mesh order, however the work was cut up.
+        let pieces = Parallel.pieces(count: triangles.count, limit: max(1, min(12, 12_000_000 / totalCells)))
+        let spare = UnsafeMutablePointer<Int32>.allocate(capacity: totalCells * pieces.count)
+        let heights = UnsafeMutablePointer<SIMD2<Float>>.allocate(capacity: totalCells * pieces.count)
+        defer { spare.deallocate(); heights.deallocate() }
+        let shared = Parallel.Shared(spare), bounds = Parallel.Shared(heights)
+        Parallel.each(pieces.count) { piece in
+            let count = shared.pointer + piece * totalCells
+            // Heights start out as Float, so these are exact. The low one is negated: both then only grow.
+            let bound = bounds.pointer + piece * totalCells
+            count.initialize(repeating: 0, count: totalCells)
+            bound.initialize(repeating: SIMD2(repeating: -.infinity), count: totalCells)
+            for i in pieces[piece] {
+                let (xs, ys, z0, z1) = span(triangles[i]), z = SIMD2(Float(-z0), Float(z1))
+                var row = ys.lowerBound * width
+                for _ in ys { for x in xs { count[row + x] += 1; bound[row + x] = simd_max(bound[row + x], z) }; row += width }
+            }
+        }
+        var counts = [Int32](repeating: 0, count: totalCells + 1), total: Int32 = 0
+        for c in 0..<totalCells {
+            for piece in pieces.indices {
+                let n = spare[piece * totalCells + c]
+                spare[piece * totalCells + c] = total; total += n
+            }
+            counts[c + 1] = total
+        }
+        let items = [Int32](unsafeUninitializedCapacity: Int(total)) { buffer, initialized in
+            if let base = buffer.baseAddress {
+                let out = Parallel.Shared(base)
+                Parallel.each(pieces.count) { piece in
+                    let next = shared.pointer + piece * totalCells, items = out.pointer
+                    for i in pieces[piece] {
+                        let (xs, ys, _, _) = span(triangles[i])
+                        var row = ys.lowerBound * width
+                        for _ in ys {
+                            for x in xs { items[Int(next[row + x])] = Int32(i); next[row + x] += 1 }
+                            row += width
+                        }
+                    }
                 }
             }
+            initialized = Int(total)
         }
-        for i in 1..<counts.count { counts[i] += counts[i - 1] }
-        var next = counts, items = [Int32](repeating: 0, count: Int(counts.last!))
-        for (i, t) in triangles.enumerated() {
-            let (xs, ys, _, _) = span(t)
-            for y in ys {
-                let row = y * width
-                for x in xs { let c = row + x; items[Int(next[c])] = Int32(i); next[c] += 1 }
+        let ranges: [SIMD2<Double>] = Parallel.array(count: totalCells, minimum: 16_384) { cells, out in
+            for c in cells {
+                var z = SIMD2<Float>(repeating: -.infinity)
+                for piece in pieces.indices { z = simd_max(z, bounds.pointer[piece * totalCells + c]) }
+                out[c] = SIMD2(-Double(z.x), Double(z.y))
             }
         }
+        let minZ = ranges.map(\.x), maxZ = ranges.map(\.y)
         grid.starts = counts; grid.items = items; grid.minZ = minZ; grid.maxZ = maxZ
         return grid
     }
@@ -1272,6 +1327,7 @@ struct SupportGeometry {
     }
     private static func weld(_ meshes: [(Mesh, simd_float4x4?)], isCancelled: @Sendable () -> Bool) throws -> WeldedCorners {
         let cornerCount = meshes.reduce(0) { $0 + $1.0.indices.count }
+        if cornerCount >= 300_000 { return try denseWeld(meshes, isCancelled: isCancelled) }
         var ids = [Int32]()
         ids.reserveCapacity(cornerCount)
         var keys: [SIMD3<Int64>] = []
@@ -1320,21 +1376,175 @@ struct SupportGeometry {
         return WeldedCorners(ids: ids, vertexCount: keys.count)
     }
 
+    /// The same numbering on every core. Vertices are shared out by a hash of their position, so each worker finds
+    /// matching ones alone. A position's number is then its place among all positions' first corners, in mesh order.
+    static func denseWeld(_ meshes: [(Mesh, simd_float4x4?)], isCancelled: @Sendable () -> Bool) throws -> WeldedCorners {
+        struct Part: Sendable { let mesh: Mesh, matrix: simd_float4x4?, vertex: Int, corner: Int }
+        var parts: [Part] = [], vertices = 0, corners = 0
+        for (mesh, matrix) in meshes {
+            parts.append(Part(mesh: mesh, matrix: matrix, vertex: vertices, corner: corners))
+            vertices += mesh.positions.count; corners += mesh.indices.count
+        }
+        guard max(vertices, corners) < Int(Int32.max) else { throw ModelError.invalid("Too much geometry to support. Split the plate.") }
+        func check() throws { if isCancelled() || Task.isCancelled { throw CancellationError() } }
+        let all = parts, vertexCount = vertices
+        @Sendable func key(_ part: Part, _ i: Int) -> SIMD3<Int64> {
+            let point = part.mesh.positions[i], p = part.matrix.map { $0 * SIMD4(point, 1) } ?? SIMD4(point, 1)
+            return weldKey(SIMD3(Double(p.x), Double(p.y), Double(p.z)))
+        }
+        @Sendable func key(_ v: Int) -> SIMD3<Int64> {
+            var k = all.count - 1
+            while all[k].vertex > v { k -= 1 }
+            return key(all[k], v - all[k].vertex)
+        }
+        // Each vertex's first corner, or none if no triangle uses it.
+        var first = [Int32](repeating: .max, count: vertices)
+        first.withUnsafeMutableBufferPointer { buffer in
+            let first = Parallel.Shared(buffer.baseAddress!)
+            Parallel.each(all.count) { k in
+                let part = all[k], out = first.pointer + part.vertex
+                part.mesh.indices.withUnsafeBufferPointer { indices in
+                    for c in indices.indices where out[Int(indices[c])] == .max { out[Int(indices[c])] = Int32(part.corner + c) }
+                }
+            }
+        }
+        try check()
+        var hashes = [UInt32](repeating: 0, count: vertices)
+        hashes.withUnsafeMutableBufferPointer { buffer in
+            let out = Parallel.Shared(buffer.baseAddress!)
+            for part in all {
+                let pieces = Parallel.pieces(count: part.mesh.positions.count)
+                Parallel.each(pieces.count) { piece in
+                    for i in pieces[piece] {
+                        let k = key(part, i)
+                        var h = (UInt64(bitPattern: k.x) &* 0x9E37_79B9_7F4A_7C15) ^ (UInt64(bitPattern: k.y) &* 0xC2B2_AE3D_27D4_EB4F)
+                        h = (h ^ (h >> 29) ^ UInt64(bitPattern: k.z)) &* 0x1656_67B1_9E37_79F9
+                        out.pointer[part.vertex + i] = UInt32(truncatingIfNeeded: h >> 32)
+                    }
+                }
+            }
+        }
+        try check()
+        // `owner` is the first vertex met at the same position; the owner's `first` becomes the earliest of them all.
+        let shards = 16, hash = hashes
+        var owner = [Int32](repeating: -1, count: vertices)
+        owner.withUnsafeMutableBufferPointer { ownerBuffer in first.withUnsafeMutableBufferPointer { firstBuffer in
+            let owners = Parallel.Shared(ownerBuffer.baseAddress!), firsts = Parallel.Shared(firstBuffer.baseAddress!)
+            Parallel.each(shards) { shard in
+                let owner = owners.pointer, first = firsts.pointer
+                hash.withUnsafeBufferPointer { hash in
+                    var members = 0
+                    for v in 0..<vertexCount where Int(hash[v] >> 28) == shard { members += 1 }
+                    var mask = 255
+                    while mask < members * 2 { mask = mask * 2 + 1 }
+                    let slots = UnsafeMutablePointer<Int32>.allocate(capacity: mask + 1)
+                    slots.initialize(repeating: -1, count: mask + 1)
+                    defer { slots.deallocate() }
+                    for v in 0..<vertexCount where Int(hash[v] >> 28) == shard && first[v] != .max {
+                        var i = Int(hash[v]) & mask, k: SIMD3<Int64>?
+                        while slots[i] >= 0 {
+                            let other = Int(slots[i])
+                            if hash[other] == hash[v] {
+                                if k == nil { k = key(v) }
+                                if key(other) == k! { break }
+                            }
+                            i = (i + 1) & mask
+                        }
+                        if slots[i] < 0 { slots[i] = Int32(v); owner[v] = Int32(v) } else {
+                            owner[v] = slots[i]
+                            first[Int(slots[i])] = min(first[Int(slots[i])], first[v])
+                        }
+                    }
+                }
+            }
+        } }
+        try check()
+        // Count the new positions in each piece, then number them.
+        struct Piece: Sendable { let part: Part, range: Range<Int> }
+        let pieces = all.flatMap { part in Parallel.pieces(count: part.mesh.indices.count).map { Piece(part: part, range: $0) } }
+        let owners = owner, firsts = first
+        @Sendable func isNew(_ corner: Int, _ o: Int32) -> Bool { firsts[Int(o)] == Int32(corner) }
+        let news = try Parallel.map(count: pieces.count) { k -> Int32 in
+            let part = pieces[k].part
+            var n: Int32 = 0
+            for c in pieces[k].range where isNew(part.corner + c, owners[part.vertex + Int(part.mesh.indices[c])]) { n += 1 }
+            return n
+        }
+        var starts: [Int32] = [], total: Int32 = 0
+        for n in news { starts.append(total); total += n }
+        let begins = starts
+        var number = [Int32](repeating: 0, count: vertices)
+        number.withUnsafeMutableBufferPointer { buffer in
+            let out = Parallel.Shared(buffer.baseAddress!)
+            Parallel.each(pieces.count) { k in
+                let part = pieces[k].part
+                var next = begins[k]
+                for c in pieces[k].range {
+                    let o = owners[part.vertex + Int(part.mesh.indices[c])]
+                    if isNew(part.corner + c, o) { out.pointer[Int(o)] = next; next += 1 }
+                }
+            }
+        }
+        try check()
+        let numbers = number
+        let ids = [Int32](unsafeUninitializedCapacity: corners) { buffer, initialized in
+            let out = Parallel.Shared(buffer.baseAddress!)
+            Parallel.each(pieces.count) { k in
+                let part = pieces[k].part, ids = out.pointer + part.corner
+                for c in pieces[k].range { ids[c] = numbers[Int(owners[part.vertex + Int(part.mesh.indices[c])])] }
+            }
+            initialized = corners
+        }
+        return WeldedCorners(ids: ids, vertexCount: Int(total))
+    }
+
     struct LocalMinima {
         var points: [SIMD3<Double>], edges: [(SIMD3<Double>, SIMD3<Double>)]
         /// For each welded vertex, its place in `points`, or -1 when it isn't a minimum.
         var index: [Int32]
+        /// Triangles with at least two minima among their corners, in mesh order.
+        var joined: [Int32]
     }
     /// Vertices with no lower neighbour, and edges joining two of them (matched by position, since importers
     /// don't share vertices between triangles). A vertex met more than once keeps the position it was last met at.
     static func localMinima(_ triangles: Triangles, welded: WeldedCorners, minimumEdgeLength: Double) -> LocalMinima {
         let ids = welded.ids, count = welded.vertexCount
-        var point = [SIMD3<Double>](repeating: .zero, count: count), isMinimum = [Bool](repeating: true, count: count)
-        for (n, t) in triangles.enumerated() {
-            let a = Int(ids[3 * n]), b = Int(ids[3 * n + 1]), c = Int(ids[3 * n + 2])
-            point[a] = t.0; isMinimum[a] = isMinimum[a] && t.1.z >= t.0.z - 1e-6 && t.2.z >= t.0.z - 1e-6
-            point[b] = t.1; isMinimum[b] = isMinimum[b] && t.0.z >= t.1.z - 1e-6 && t.2.z >= t.1.z - 1e-6
-            point[c] = t.2; isMinimum[c] = isMinimum[c] && t.0.z >= t.2.z - 1e-6 && t.1.z >= t.2.z - 1e-6
+        // A vertex is ruled out by any one lower neighbour, so pieces mark their own flags and are combined after.
+        let pieces = Parallel.pieces(count: triangles.count, limit: 8)
+        let flags = UnsafeMutablePointer<Bool>.allocate(capacity: max(1, count * pieces.count))
+        defer { flags.deallocate() }
+        let shared = Parallel.Shared(flags)
+        Parallel.each(pieces.count) { piece in
+            let raised = shared.pointer + piece * count
+            raised.initialize(repeating: false, count: count)
+            for n in pieces[piece] {
+                let t = triangles[n], a = t.0.z, b = t.1.z, c = t.2.z
+                if !(b >= a - 1e-6 && c >= a - 1e-6) { raised[Int(ids[3 * n])] = true }
+                if !(a >= b - 1e-6 && c >= b - 1e-6) { raised[Int(ids[3 * n + 1])] = true }
+                if !(a >= c - 1e-6 && b >= c - 1e-6) { raised[Int(ids[3 * n + 2])] = true }
+            }
+        }
+        let isMinimum: [Bool] = Parallel.array(count: count) { range, out in
+            for v in range {
+                var raised = false
+                for piece in pieces.indices { raised = raised || shared.pointer[piece * count + v] }
+                out[v] = !raised
+            }
+        }
+        // Few triangles touch a minimum. Visit those in mesh order, so the last position met still wins.
+        let touching = ((try? Parallel.map(count: pieces.count) { piece in
+            pieces[piece].filter { isMinimum[Int(ids[3 * $0])] || isMinimum[Int(ids[3 * $0 + 1])] || isMinimum[Int(ids[3 * $0 + 2])] }
+        }) ?? []).flatMap { $0 }
+        let vertices = isMinimum.indices.filter { isMinimum[$0] }
+        var index = [Int32](repeating: -1, count: count)
+        for (place, vertex) in vertices.enumerated() { index[vertex] = Int32(place) }
+        var point = [SIMD3<Double>](repeating: .zero, count: vertices.count), joined: [Int32] = []
+        for n in touching {
+            let t = triangles[n], a = index[Int(ids[3 * n])], b = index[Int(ids[3 * n + 1])], c = index[Int(ids[3 * n + 2])]
+            if a >= 0 { point[Int(a)] = t.0 }
+            if b >= 0 { point[Int(b)] = t.1 }
+            if c >= 0 { point[Int(c)] = t.2 }
+            if (a >= 0 ? 1 : 0) + (b >= 0 ? 1 : 0) + (c >= 0 ? 1 : 0) >= 2 { joined.append(Int32(n)) }
         }
         var edges: [UInt64: (SIMD3<Double>, SIMD3<Double>)] = [:]
         // Only long edges can host a row. Short edges still connect minimum
@@ -1345,7 +1555,8 @@ struct SupportGeometry {
             if simd_distance(a,b) >= minimumEdgeLength { edges[key] = (a,b) }
             else if !edges.isEmpty { edges.removeValue(forKey: key) }
         }
-        for (n, t) in triangles.enumerated() {
+        for n in joined.lazy.map({ Int($0) }) {
+            let t = triangles[n]
             let a = Int(ids[3 * n]), b = Int(ids[3 * n + 1]), c = Int(ids[3 * n + 2])
             if isMinimum[a] && isMinimum[b] { record(a,b,t.0,t.1) }
             if isMinimum[b] && isMinimum[c] { record(b,c,t.1,t.2) }
@@ -1353,11 +1564,15 @@ struct SupportGeometry {
         }
         // Sorted so the same plate always gets the same supports.
         func before(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { (a.z, a.x, a.y) < (b.z, b.x, b.y) }
-        let minima = isMinimum.indices.filter { isMinimum[$0] }.sorted { before(point[$0], point[$1]) }
-        var index = [Int32](repeating: -1, count: count)
-        for (place, vertex) in minima.enumerated() { index[vertex] = Int32(place) }
+        let points = point
+        let minima = Parallel.sorted(Array(points.indices)) { a, b in
+            let p = points[a], q = points[b]
+            return (p.z, p.x, p.y) < (q.z, q.x, q.y)
+        }
+        for (place, i) in minima.enumerated() { index[vertices[i]] = Int32(place) }
         return LocalMinima(points: minima.map { point[$0] },
-                           edges: edges.values.sorted { before($0.0, $1.0) || ($0.0 == $1.0 && before($0.1, $1.1)) }, index: index)
+                           edges: edges.values.sorted { before($0.0, $1.0) || ($0.0 == $1.0 && before($0.1, $1.1)) },
+                           index: index, joined: joined)
     }
 }
 

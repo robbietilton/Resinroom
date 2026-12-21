@@ -244,15 +244,26 @@ final class PrintPreview: ObservableObject {
                 // An opened file has no parts to measure, so frame its slice on the pixels it lights.
                 var lit: (x0: Int, y0: Int, x1: Int, y1: Int)?, litSize = (1, 1)
                 var nextUpdate = ContinuousClock.now
+                // The plate's layers are drawn and checked a batch at a time, on every core.
+                var checked: [PlateSlice.CheckedLayer] = [], batchStart = 0
                 for i in 0..<count {
                     try Task.checkCancellation()
                     var messages: [String] = []
                     do {
-                        let raster: LayerRaster
-                        if let plate { raster = try plate.layer(i) }
-                        else if let file { raster = try file.layer(i).downsampled(factor: 8) }
-                        else { throw CancellationError() }
-                        messages = raster.basicIssues
+                        let raster: LayerRaster, islands: IslandAnalysis
+                        if let plate {
+                            if i - batchStart >= checked.count {
+                                let layers = i..<min(i + PlateSlice.checkBatch, count)
+                                checked = try plate.check(layers, previous: checked.last); batchStart = i
+                            }
+                            let layer = checked[i - batchStart]
+                            raster = layer.raster; islands = layer.islands; messages = layer.issues
+                            volume += layer.millilitres
+                        } else if let file {
+                            raster = try file.layer(i).downsampled(factor: 8)
+                            messages = raster.basicIssues
+                            islands = try IslandAnalysis.inspect(raster, previous: previous, previousFloating: floating)
+                        } else { throw CancellationError() }
                         if plate == nil {
                             litSize = (raster.width, raster.height)
                             for row in 0..<raster.height {
@@ -263,7 +274,6 @@ final class PrintPreview: ObservableObject {
                                 lit = lit.map { (min($0.x0, a), min($0.y0, row), max($0.x1, b), max($0.y1, row)) } ?? (a, row, b, row)
                             }
                         }
-                        let islands = try IslandAnalysis.inspect(raster, previous: previous, previousFloating: floating)
                         floating = islands.floating
                         if islands.count > 0 {
                             // Keep the layer bar aggregated, but each island needs its own
@@ -275,9 +285,6 @@ final class PrintPreview: ObservableObject {
                             }
                         }
                         previous = raster
-                        if let plate {
-                            volume += PrintEstimate.millilitres(raster,pitchX: plate.raster.pitchX,pitchY: plate.raster.pitchY,thickness: plate.thickness)
-                        }
                     } catch is CancellationError { throw CancellationError() }
                     catch { previous = nil; floating = nil; messages = ["Layer cannot be analyzed: " + error.localizedDescription] }
                     for message in messages {

@@ -56,22 +56,17 @@ struct AdaptiveSupportAnalysis {
             // Looking for trapped resin and tracing how the part grows are separate passes over the same slices, so they run
             // side by side. Trapped resin is measured finer where the footprint allows.
             let cupGrid = (try? SupportAnalysisGrid(objects:objects,pitch:SuctionCups.pitch)) ?? grid
-            let found = try Parallel.map(count:2) { step -> Pass in
-                step == 0 ? .cups(try SuctionCups.find(slicer:slicer,grid:cupGrid,thickness:thickness,count:count,isCancelled:isCancelled))
-                          : .growth(try Self.trace(slicer:slicer,grid:grid,pitch:pitch,thickness:thickness,count:count,isCancelled:isCancelled))
-            }
-            for pass in found {
-                switch pass {
-                case .cups(let value): cups = value
-                case .growth(let value): roots = value.roots; layers = value.layers
-                }
-            }
+            let (found,growth) = try Parallel.pair(concurrently:true, {
+                try SuctionCups.find(slicer:slicer,grid:cupGrid,thickness:thickness,count:count,isCancelled:isCancelled)
+            }, {
+                try Self.trace(slicer:slicer,grid:grid,pitch:pitch,thickness:thickness,count:count,isCancelled:isCancelled)
+            })
+            cups = found; roots = growth.roots; layers = growth.layers
         } else {
             let value = try Self.trace(slicer:slicer,grid:grid,pitch:pitch,thickness:thickness,count:count,isCancelled:isCancelled)
             roots = value.roots; layers = value.layers
         }
     }
-    private enum Pass: Sendable { case cups([SuctionCups.Cup]), growth(Growth) }
     private struct Growth: Sendable { var roots: [Root], layers: [[Region]] }
     private static func trace(slicer:MeshSlicer,grid:SupportAnalysisGrid,pitch:Double,thickness:Double,count:Int,
                               isCancelled:@Sendable () -> Bool) throws -> Growth {

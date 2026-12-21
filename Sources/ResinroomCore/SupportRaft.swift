@@ -42,16 +42,29 @@ enum SupportRaft {
         }
     }
     /// The outline of `triangles` seen from above. Nil when there's nothing to outline or it's too large for the grid.
-    static func footprint<T: Collection>(of triangles: T, pitch: Double = 0.5) -> Footprint?
-        where T.Element == (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>) {
+    static func footprint<T: RandomAccessCollection & Sendable>(of triangles: T, pitch: Double = 0.5) -> Footprint?
+        where T.Element == (SIMD3<Double>, SIMD3<Double>, SIMD3<Double>), T.Index == Int {
         guard let first = triangles.first else { return nil }
+        let pieces = Parallel.pieces(count: triangles.count)
         var low = SIMD2(first.0.x,first.0.y), high = low
-        for t in triangles { for p in [t.0,t.1,t.2] { low = simd_min(low,SIMD2(p.x,p.y)); high = simd_max(high,SIMD2(p.x,p.y)) } }
+        let extents = (try? Parallel.map(count: pieces.count) { piece -> (SIMD2<Double>,SIMD2<Double>) in
+            var low = SIMD2<Double>(repeating: .infinity), high = -low
+            for i in pieces[piece] {
+                let t = triangles[i]
+                for p in [t.0,t.1,t.2] { low = simd_min(low,SIMD2(p.x,p.y)); high = simd_max(high,SIMD2(p.x,p.y)) }
+            }
+            return (low,high)
+        }) ?? []
+        for (a,b) in extents { low = simd_min(low,a); high = simd_max(high,b) }
         let width = Int(ceil((high.x-low.x)/pitch))+1, rows = Int(ceil((high.y-low.y)/pitch))+1
         guard width*rows <= 4_000_000 else { return nil }
-        var cells = [Bool](repeating: false,count: width*rows)
-        for t in triangles {
-            let a = (SIMD2(t.0.x,t.0.y)-low)/pitch, b = (SIMD2(t.1.x,t.1.y)-low)/pitch, c = (SIMD2(t.2.x,t.2.y)-low)/pitch
+        // A cell is covered if any triangle covers it, so pieces fill their own copies and are combined.
+        let origin = low
+        let covered = (try? Parallel.map(count: pieces.count) { piece -> [Bool] in
+            var cells = [Bool](repeating: false,count: width*rows)
+            for i in pieces[piece] {
+            let t = triangles[i]
+            let a = (SIMD2(t.0.x,t.0.y)-origin)/pitch, b = (SIMD2(t.1.x,t.1.y)-origin)/pitch, c = (SIMD2(t.2.x,t.2.y)-origin)/pitch
             let area = (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
             guard abs(area) > 1e-9 else { continue }
             let x0 = max(0,Int(floor(min(a.x,b.x,c.x)))), x1 = min(width-1,Int(ceil(max(a.x,b.x,c.x))))
@@ -64,6 +77,10 @@ enum SupportRaft {
                 if u >= -1e-9 && v >= -1e-9 && w >= -1e-9 { cells[y*width+x] = true }
             } }
         }
+            return cells
+        }) ?? []
+        var cells = covered[0]
+        for other in covered.dropFirst() { for i in cells.indices where other[i] { cells[i] = true } }
         return Footprint(low: low,pitch: pitch,width: width,rows: rows,cells: cells)
     }
     struct Layout: Sendable {
