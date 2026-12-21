@@ -2897,3 +2897,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - Installer `dist/Resinroom-1.2.dmg` is 8,670,165 bytes, SHA-256 `8bd15dd0181fa2f3fbdd81900156ef44a6ebc7c843b40ccfdb460368801a568e`.
 - The user moved the Sparkle key from the Air by AirDrop. It's now in this Mac mini's Keychain (account `resinroom`) and matches SUPublicEDKey, so releases can be signed here with `Scripts/publish.sh`. The tools are in `~/Library/Caches/ResinroomSparkle`.
 - `RELEASE_NOTES=... bash Scripts/publish.sh` staged and verified the signed update in dist/update. Not published. Heavy plates are still untested on the 16 GB M4, where the higher peak memory matters most. Don't rebuild the DMG, its signature covers these exact bytes.
+
+## 2026-12-21 — Published Resinroom v1.2
+
+- `bash Scripts/publish.sh --publish` ran entirely on the Mac mini, release from a6fa166, feed commit 0b30a89. Anonymous downloads of the tagged and latest DMG matched dist/Resinroom-1.2.dmg. The live feed shows 1.2 (8) and its signature verified against the downloaded DMG. Stapling and Gatekeeper passed on that copy.
+- Not tested: updating from an installed 1.1, heavy plates on the 16 GB M4, physical print. Check those next.
