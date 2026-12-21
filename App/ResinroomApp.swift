@@ -652,7 +652,7 @@ struct ResinroomApp: App {
         .commands { PrintPreviewCommands(preview: preview, workspace: workspace) }
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+                Button("Check for Updates…") { updates.check() }.disabled(updates.checking)
             }
             CommandGroup(replacing: .systemServices) {}
             CommandGroup(replacing: .newItem) {

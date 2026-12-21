@@ -376,7 +376,7 @@ struct UpdatesSettingsView: View {
                             Divider().overlay(AppTheme.propertySeparator)
                             Toggle("Check for updates automatically", isOn: $updates.automatic)
                                 .toggleStyle(.checkbox).disabled(!updates.running)
-                            Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+                            Button("Check for Updates…") { updates.check() }.disabled(updates.checking)
                         }
                     }
                     SettingsSection(title:"Release Notes") {

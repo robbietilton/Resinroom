@@ -2902,3 +2902,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - `bash Scripts/publish.sh --publish` ran entirely on the Mac mini, release from a6fa166, feed commit 0b30a89. Anonymous downloads of the tagged and latest DMG matched dist/Resinroom-1.2.dmg. The live feed shows 1.2 (8) and its signature verified against the downloaded DMG. Stapling and Gatekeeper passed on that copy.
 - Not tested: updating from an installed 1.1, heavy plates on the 16 GB M4, physical print. Check those next.
+
+## 2026-12-21 — Check for Updates available from launch
+
+- The menu item was disabled whenever Sparkle's `canCheckForUpdates` was false: for the first second (delayed start) and during its own quiet check. Changes also went through `RunLoop.main`, which holds them back while a menu is open. Now it's only disabled during a check the user started. A click before the start starts the updater, one during a quiet check runs when that ends.
+- `Scripts/check-updates.swift` (commands at its top) passed with a stand-in for Sparkle. `bash Scripts/build.sh` succeeded. Not in public 1.2. No UI automation, so check the menu by hand right after launch.

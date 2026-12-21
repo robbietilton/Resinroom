@@ -9,8 +9,12 @@ import Sparkle
 final class Updates: ObservableObject {
     static let shared = Updates()
 
-    /// False while a check is already running.
-    @Published private(set) var canCheck = false
+    /// True while a check the user asked for is running. Sparkle's own quiet checks don't count, nor does the moment
+    /// before it starts: Check for Updates stays available through those, and `check` waits for them.
+    @Published private(set) var checking = false
+    /// Asked for during a quiet check, to run as soon as that's done.
+    private var waiting = false
+    private var ready: AnyCancellable?
     private let driver = UpdateDriver()
     private let delegate = UpdaterDelegate()
     private var updater: SPUUpdater?
@@ -25,14 +29,34 @@ final class Updates: ObservableObject {
         driver.updater = u
         do { try u.start() } catch { NSLog("Sparkle didn't start: \(error)"); return }
         updater = u
-        u.publisher(for: \.canCheckForUpdates).receive(on: RunLoop.main).assign(to: &$canCheck)
+        // Straight from Sparkle, on the main thread. Going through the run loop would hold changes back while a menu is open.
+        ready = u.publisher(for: \.canCheckForUpdates).sink { [weak self] can in
+            MainActor.assumeIsolated { if can { self?.becameReady() } }
+        }
         #if DEBUG
         // Trying an update against a local feed: check straight away.
         if UserDefaults.standard.string(forKey: "UpdateFeedURL") != nil { u.checkForUpdates() }
         #endif
     }
 
-    func check() { updater?.checkForUpdates() }
+    func check() {
+        start()
+        guard let updater, !checking else { return }
+        checking = true
+        guard updater.canCheckForUpdates else { waiting = true; return }
+        updater.checkForUpdates()
+        // With an update already on screen this only brings it forward, and no check follows.
+        if updater.canCheckForUpdates { checking = false }
+    }
+
+    private func becameReady() {
+        guard checking else { return }
+        checking = false
+        guard waiting else { return }
+        waiting = false
+        // Once Sparkle has finished putting the last check away.
+        DispatchQueue.main.async { self.check() }
+    }
 
     var automatic: Bool {
         get { updater?.automaticallyChecksForUpdates ?? false }
