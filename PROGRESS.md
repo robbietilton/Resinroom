@@ -2916,3 +2916,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - 473 tests, 0 failures, and `bash Scripts/build.sh` succeeded. A separate Python reader following UVtools' layout read every layer of `LocalModels/Mighty 12K test/F_test_12K.prz` (not in Git).
 - Unknown until a 12K tries it: whether it accepts our `.prz`, the orientation, and network sending. Don't release before that. The 8K and Mega 8K still write unencrypted `.ctb`, which no printer has confirmed either. CHITUBOX lists `.prz` for the 8K too.
 - A 12K user's CHITUBOX file is an encrypted `.ctb` (0x12FD0107, version 5). Read with UVtools 7.2.3's command-line tool, its resolution, size, machine name and mirroring match ours. Its preview against its layers confirms the image is flipped left to right with the back edge on top, as we write it. Their exposure is 9.5 s (37.5 s bottom), not the preset's 2.5 s, so `F_test_12K_9.5s.prz` uses that. UVtools also opens our `.prz`. Still waiting to hear whether the printer accepts it.
+
+## 2026-12-23 — ⌘W closes Settings and the printer camera
+
+- Replacing the `.saveItem` menu group had also removed the standard Close item, so ⌘W did nothing. `App/WindowCloser.swift` adds File > Close (⌘W), enabled only while a window marked `closesWithCommandW` is in front. The workspace isn't marked, so ⌘W can't close a project.
+- `Scripts/check-window-close.swift` (commands at its top) and `bash Scripts/build.sh` passed. `ResinroomCore` is unchanged, so its tests weren't rerun. No UI automation, so try ⌘W by hand in both windows and the workspace. Not in public 1.2.

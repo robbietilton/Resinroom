@@ -668,6 +668,7 @@ struct ResinroomApp: App {
                 Button("Import Model…", action: workspace.chooseImport).configuredShortcut(.importModel)
             }
             CommandGroup(replacing: .saveItem) {
+                CloseWindowButton()
                 Button("Save Project") { workspace.save() }.configuredShortcut(.saveProject)
                 Button("Save Project As…") { workspace.save(asNew: true) }.configuredShortcut(.saveAs)
                 Divider()
@@ -715,6 +716,7 @@ struct ResinroomApp: App {
         }
         Window("Printer camera", id: CameraWindowState.id) {
             PrinterCameraWindow(store: printers, model: printers.status)
+                .closesWithCommandW()
                 .preferredColorScheme(appearance.mode.colorScheme).tint(AppTheme.controlTint)
                 .environment(\.interfaceSize, appearance.interfaceSize)
         }
@@ -722,6 +724,7 @@ struct ResinroomApp: App {
         Settings {
             SettingsRootView(printers: printers, appearance: appearance)
                 .frame(width:760,height:560)
+                .closesWithCommandW()
                 .preferredColorScheme(appearance.mode.colorScheme).id(appearance.mode.rebuildKey).tint(AppTheme.controlTint)
                 .environment(\.interfaceSize, appearance.interfaceSize)
                 .buttonStyle(NeutralButtonStyle())
