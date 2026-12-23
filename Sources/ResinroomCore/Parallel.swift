@@ -13,10 +13,14 @@ enum Parallel {
         // Not concurrentPerform: it divides the cores between its iterations, so loops inside a pair of pairs would
         // get only a couple of threads each. A queued item leaves both halves free to use every core that's idle.
         withoutActuallyEscaping(second) { second in
-            let other = DispatchWorkItem { do { b.set(0, try second()) } catch { b.fail(error) } }
-            DispatchQueue.global(qos: DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .userInitiated).async(execute: other)
+            let work = Once { do { b.set(0, try second()) } catch { b.fail(error) } }
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: DispatchQoS.QoSClass(rawValue: qos_class_self()) ?? .userInitiated).async {
+                work.run()
+                done.signal()
+            }
             do { a.set(0, try first()) } catch { a.fail(error) }
-            other.wait()
+            done.wait()
         }
         try Task.checkCancellation()
         return try (a.finish()[0], b.finish()[0])
@@ -82,6 +86,13 @@ enum Parallel {
     struct Shared<T>: @unchecked Sendable {
         let pointer: UnsafeMutablePointer<T>
         init(_ pointer: UnsafeMutablePointer<T>) { self.pointer = pointer }
+    }
+    /// Work that's let go of as soon as it has run. A queue can hold on to a finished block a moment after signalling, and
+    /// `withoutActuallyEscaping` stops the app if anything still holds `second` by then.
+    private final class Once: @unchecked Sendable {
+        private var work: (@Sendable () -> Void)?
+        init(_ work: @escaping @Sendable () -> Void) { self.work = work }
+        @inline(never) func run() { work?(); work = nil }
     }
     private final class Results<T>: @unchecked Sendable {
         private var values: [T?], error: Error?, lock = NSLock()
