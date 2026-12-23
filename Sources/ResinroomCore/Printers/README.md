@@ -12,7 +12,7 @@ print file format and connection are already supported is added by adding a fold
 | `details` | One line for the printer list. |
 | `plate` | Build volume in mm: `[width, depth, height]`. |
 | `rank` | Place among the maker's printers in lists, 1 first: newer, higher-end printers first. |
-| `file.format` | `anycubic-pp1` (Photon Workshop's zip format: P1, P1 Max, Mono 4 Ultra), `elegoo-goo`, `creality-cxdlp` (Halot `.cxdlp` and `.cxdlpv4`) or `chitubox-ctb` (unencrypted version 4 `.ctb`: Phrozen). |
+| `file.format` | `anycubic-pp1` (Photon Workshop's zip format: P1, P1 Max, Mono 4 Ultra), `elegoo-goo` (also Phrozen's `.prz`, the same format: Sonic Mighty 12K), `creality-cxdlp` (Halot `.cxdlp` and `.cxdlpv4`) or `chitubox-ctb` (unencrypted version 4 `.ctb`: Phrozen). |
 | `file.layers` | `anycubic-pp1` only: `outlines` for printers that take outline layers (`.pwszImg`: the Mono 4 Ultra); pixel layers otherwise. |
 | `file.extension` | The print file's extension. |
 | `file.template` | `anycubic-pp1`: the Workshop file parts copied into every print, taken from a Workshop export for this printer. The resin library (`*.pwsp`) also names the screen. |

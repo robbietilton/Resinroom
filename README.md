@@ -44,7 +44,7 @@ Use the same mouse navigation controls you already know from your favorite 3D ap
 | Anycubic | Photon P1, Photon P1 Max, Photon Mono 4 Ultra | P1, P1 Max |
 | Elegoo | Saturn 4 Ultra 16K, Saturn 4 Ultra, Saturn 3 Ultra, Mars 5 Ultra, Mars 4 Ultra | Saturn 4 Ultra, Saturn 4 Ultra 16K, Mars 5 Ultra |
 | Creality | Halot-X1, X1 Max, X1 Neo, Halot-Mage, Mage S, Mage Pro, Halot-One Plus, One Pro | |
-| Phrozen | Sonic Mega 8K, Sonic Mighty 8K | |
+| Phrozen | Sonic Mighty 12K, Sonic Mighty 8K, Sonic Mega 8K | |
 
 On every one of them, Resinroom can send a print over your network, start it, show its progress, and pause, resume or
 stop it.

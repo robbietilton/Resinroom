@@ -1,0 +1,52 @@
+{
+  "name": "Phrozen Sonic Mighty 12K",
+  "shortName": "Sonic Mighty 12K",
+  "details": "Single vat · 12K mono LCD · 219 × 123 × 235 mm",
+  "plate": [
+    218.88,
+    123.12,
+    235.0
+  ],
+  "rank": 1,
+  "file": {
+    "format": "elegoo-goo",
+    "extension": "prz",
+    "goo": {
+      "name": "Phrozen Sonic Mighty 12K",
+      "resolutionX": 11520,
+      "resolutionY": 5120,
+      "size": [
+        218.88,
+        123.12,
+        235.0
+      ],
+      "mirrorX": true,
+      "topRowIsBack": true
+    },
+    "defaults": {
+      "thickness": 0.05,
+      "exposure": 2.5,
+      "bottomExposure": 35.0,
+      "bottomLayers": 6,
+      "transitionLayers": 6,
+      "waitAfterRetract": 3.0,
+      "liftDistance": 4.0,
+      "liftSpeed": 90.0,
+      "retractDistance": 6.0,
+      "retractSpeed": 230.0,
+      "secondLiftDistance": 4.0,
+      "secondLiftSpeed": 150.0,
+      "secondRetractDistance": 2.0,
+      "secondRetractSpeed": 120.0,
+      "profileName": "Aqua Resin Gray 8K"
+    }
+  },
+  "resins": {
+    "format": "range-table",
+    "file": "resins.json",
+    "source": "Phrozen's preset in CHITUBOX 1.4.1, 23 Dec 2026"
+  },
+  "connection": {
+    "kind": "chitu-network"
+  }
+}

@@ -2907,3 +2907,11 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - The menu item was disabled whenever Sparkle's `canCheckForUpdates` was false: for the first second (delayed start) and during its own quiet check. Changes also went through `RunLoop.main`, which holds them back while a menu is open. Now it's only disabled during a check the user started. A click before the start starts the updater, one during a quiet check runs when that ends.
 - `Scripts/check-updates.swift` (commands at its top) passed with a stand-in for Sparkle. `bash Scripts/build.sh` succeeded. Not in public 1.2. No UI automation, so check the menu by hand right after launch.
+
+## 2026-12-23 — Phrozen Sonic Mighty 12K, not tested on a printer
+
+- A user's 12K showed PRINT greyed out for a Resinroom 1.2 `.ctb`. There was no 12K profile, so that file was probably made for another model (not confirmed). Mighty 8K exports from 1.1 and 1.2 were identical, so 1.2's speed work didn't cause it.
+- Facts come from CHITUBOX 1.4.1's own profile (official Mac installer, signed and notarized by its maker, mounted read-only and never run): 11520 × 5120, 218.88 × 123.12 × 235 mm, projection type 1 (mirrored, like the 8K), 0.05 mm, 6 × 35 s, 2.5 s, 6 transition layers, 3 s rest, lift 4 @ 90 + 4 @ 150, retract 6 @ 230 + 2 @ 120. It ships one resin preset.
+- The profile allows `.ctb` and `.prz`. UVtools reads `.prz` with its GOO code, so the 12K uses `elegoo-goo` with extension `prz` and needs no writer change. That avoids CHITUBOX's encrypted `.ctb`. UVtools only names the Sonic Mini 8K S for `.prz`.
+- 473 tests, 0 failures, and `bash Scripts/build.sh` succeeded. A separate Python reader following UVtools' layout read every layer of `LocalModels/Mighty 12K test/F_test_12K.prz` (not in Git).
+- Unknown until a 12K tries it: whether it accepts our `.prz`, the orientation, and network sending. Don't release before that. The 8K and Mega 8K still write unencrypted `.ctb`, which no printer has confirmed either. CHITUBOX lists `.prz` for the 8K too.

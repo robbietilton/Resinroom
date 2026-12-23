@@ -4,6 +4,7 @@ import CoreGraphics
 /// Elegoo `.goo` print files, from Elegoo's published "Goo Format Spec V1.2" (github.com/elegooofficial/GOO), checked
 /// against a CHITUBOX export for the Saturn 4 Ultra 16K: big-endian numbers, `V3.0` + `07 00 00 00 "DLP" 00`, each
 /// layer's image framed by 0x55 … checksum (NOT of the byte sum between them), and an 11-byte end marker.
+/// Phrozen's `.prz` is the same format, without the run type that codes a change from the last value (never written here).
 public enum GooWriter {
     /// One printer's fixed facts, as written into the header. From the printer's definition (`file.goo`).
     public struct Printer: Codable, Sendable, Hashable {

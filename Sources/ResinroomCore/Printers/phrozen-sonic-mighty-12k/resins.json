@@ -1,0 +1,16 @@
+{
+  "source": "Phrozen's preset in CHITUBOX 1.4.1, 23 Dec 2026",
+  "maker": "Phrozen",
+  "about": "The one resin preset CHITUBOX 1.4.1 ships for the Sonic Mighty 12K (read 23 Dec 2026). The Mighty 8K's presets aren't copied: its screen passes a different amount of light. Bottom-layer and transition counts and the lift motion are the printer's defaults (printer.json).",
+  "idPrefix": "phrozen:",
+  "resins": [
+    {
+      "resin": "Aqua Resin",
+      "colours": "Gray 8K, 50 µm",
+      "bottomExposure": "35",
+      "exposure": "2.5",
+      "layerHeight": 0.05,
+      "restAfterRetract": 3.0
+    }
+  ]
+}

@@ -11,7 +11,7 @@ final class PrinterDefinitionTests: XCTestCase {
                                           "Creality Halot-Mage Pro", "Creality Halot-Mage", "Creality Halot-One Plus", "Creality Halot-One Pro",
                                           "Elegoo Saturn 4 Ultra 16K", "Elegoo Saturn 4 Ultra", "Elegoo Saturn 3 Ultra",
                                           "Elegoo Mars 5 Ultra", "Elegoo Mars 4 Ultra",
-                                          "Phrozen Sonic Mighty 8K", "Phrozen Sonic Mega 8K"])
+                                          "Phrozen Sonic Mighty 12K", "Phrozen Sonic Mighty 8K", "Phrozen Sonic Mega 8K"])
         XCTAssertEqual(Set(all.map(\.id)).count, all.count)
         for definition in all {
             let profile = try PrinterProfile.of(definition)

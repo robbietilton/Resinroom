@@ -37,6 +37,32 @@ final class PhrozenPrintersTests: XCTestCase {
         }
     }
 
+    /// The Mighty 12K takes `.prz`: the GOO format, with the screen and motion of CHITUBOX 1.4.1's own profile for it.
+    func testMighty12KWritesPRZ() throws {
+        let profile = try PrinterProfile.named("Phrozen Sonic Mighty 12K")
+        guard case .goo(let printer, _) = profile.format else { return XCTFail("Not .prz") }
+        XCTAssertEqual(profile.fileExtension, "prz")
+        XCTAssertEqual(try profile.materials().map(\.exposure), [2.5])
+        let data = try PlateExport.export([part()], printer: profile)
+        XCTAssertEqual(try GooWriter.verify(data, printer: printer), 40)
+        let b = [UInt8](data), facts = 12 + 32 + 24 + 24 + 96 + 6 + 116 * 116 * 2 + 2 + 290 * 290 * 2 + 2
+        func be(_ o: Int, _ n: Int) -> UInt32 { b[o..<(o + n)].reduce(0) { $0 << 8 | UInt32($1) } }
+        func float(_ o: Int) -> Float { Float(bitPattern: be(o, 4)) }
+        XCTAssertEqual(be(facts, 4), 40)
+        XCTAssertEqual([be(facts + 4, 2), be(facts + 6, 2)], [11520, 5120])
+        XCTAssertEqual(Array(b[(facts + 8)..<(facts + 10)]), [1, 0]) // Mirrored left to right.
+        XCTAssertEqual((0..<5).map { float(facts + 10 + 4 * $0) }, [218.88, 123.12, 235, 0.05, 2.5])
+        // Bottom then normal: lift 4 at 90, retract 6 at 230; then lift 4 more at 150, retract the last 2 at 120.
+        let motion = facts + 10 + 20 + 1 + 32 + 4
+        XCTAssertEqual((0..<16).map { float(motion + 4 * $0) }, [4, 90, 4, 90, 6, 230, 6, 230, 4, 150, 4, 150, 2, 120, 2, 120])
+        // Phrozen's variant has no "change from the last value" runs (type 2).
+        var pixels = [UInt8](repeating: 0, count: 40 * 20); for i in 0..<400 { pixels[i] = UInt8(i % 16) * 17 }
+        let small = GooWriter.Printer(name: "T", resolutionX: 40, resolutionY: 20, size: [4, 2, 5], mirrorX: true, topRowIsBack: true)
+        let layer = [UInt8](try GooWriter.encode(PW0.encode(pixels), printer: small))
+        var i = 1
+        while i < layer.count - 1 { let type = layer[i] >> 6; XCTAssertNotEqual(type, 2); i += 1 + (type == 1 ? 1 : 0) + Int(layer[i] >> 4 & 3) }
+    }
+
     func testOrientation() throws {
         for mirror in [false, true] {
             let printer = CTBWriter.Printer(model: "T", resolutionX: 40, resolutionY: 20, size: [4, 2, 5], mirrorX: mirror, topRowIsBack: true)
