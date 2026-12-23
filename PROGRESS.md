@@ -2933,3 +2933,8 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - No ID to compare (Halot, ChiTu, or never connected since this build): a toast and the printer's Settings card ask "Is this your …?". Another ID never moves it, and a printer with another ID at the saved address isn't connected to without asking. No search during a send, after Disconnect, or when macOS blocks the network. Typing another address forgets the ID.
 - 479 tests, 0 failures. `Scripts/check-printer-move.swift` (commands at its top), `check-printer-controls.swift` and `check-printer-outcome.swift` passed, and `bash Scripts/build.sh` succeeded. The P1 gave the same ID twice in a row. Not confirmed: that the ID survives a restart, Elegoo hardware, and how the prompt looks. Not in public 1.2.
 - Tried in the real app with the P1: with the old address put back in its settings, it found the printer at .108 and saved that 19 s after opening, with no clicks.
+
+## 2026-12-23 — Second 12K test file, an unencrypted `.ctb`
+
+- The 12K user is asked to open both `F_test_12K_9.5s.prz` and `F_test_12K_9.5s.ctb` (LocalModels/Mighty 12K test, not in Git) and say for which PRINT lights up. No printing. The `.ctb` was made with a temporary copy of the 12K definition using `chitubox-ctb`; the shipped definition still writes `.prz`. UVtools reads it with the right settings.
+- Phrozen lists `.ctb` and `.prz` for the 12K but only `.ctb` for the 12K Upgrade Kit, so the user is also asked which one it is and its firmware (newest listed: V107). A Lychee `.prz` that printed on a Mini 8K S (attached to UVtools issue 810) has the same layout as ours.
