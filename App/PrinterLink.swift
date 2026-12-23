@@ -450,6 +450,10 @@ final class PrinterLink: ObservableObject {
     }
 
     private(set) var wantsConnection = false
+    /// The saved printer's own ID. A printer answering with another one isn't connected to: its address was reused.
+    var expectedID: String?
+    /// The printer is online, with its ID if it gives one; and an attempt to connect that failed (not a dropped connection).
+    var identified: ((String?) -> Void)?, attemptFailed: (() -> Void)?
     private var handshake: Task<Void, Never>?
     private var connection: NWConnection?
     private var parser = MQTT.Parser()
@@ -535,6 +539,7 @@ final class PrinterLink: ObservableObject {
                 do {
                     let printer = try await PrinterDiscovery.askElegoo(host: host)
                     guard generation == revision else { return }
+                    guard isExpected(printer.mainboardID) else { fail(Self.otherPrinter, revision: revision); return }
                     openElegoo(host: host, mainboardID: printer.mainboardID, revision: revision)
                 } catch {
                     guard generation == revision, !Task.isCancelled else { return }
@@ -548,6 +553,7 @@ final class PrinterLink: ObservableObject {
             do {
                 let credentials = try await Self.requestCredentials(host: host)
                 guard generation == revision else { return }
+                guard isExpected(credentials.deviceId) else { fail(Self.otherPrinter, revision: revision); return }
                 self.credentials = credentials
                 open(address: address, credentials: credentials, revision: revision)
             } catch {
@@ -557,6 +563,9 @@ final class PrinterLink: ObservableObject {
             }
         }
     }
+
+    private static let otherPrinter = "Another printer is using this address."
+    private func isExpected(_ id: String) -> Bool { expectedID == nil || expectedID == id }
 
     /// True when an open session should flush a clean disconnect (or camera stop) before the app terminates.
     var hasActiveConnection: Bool {
@@ -657,6 +666,7 @@ final class PrinterLink: ObservableObject {
 
     private func fail(_ message: String, revision: UUID) {
         guard generation == revision else { return }
+        let attempting = phase == .connecting
         stop()
         let delay = retryPolicy.failed()
         lastError = message
@@ -669,11 +679,12 @@ final class PrinterLink: ObservableObject {
             guard let self, self.generation == retry, self.wantsConnection else { return }
             self.beginConnectionAttempt()
         }
+        if attempting { attemptFailed?() }
     }
 
     // MARK: Handshake
 
-    private static func requestCredentials(host: String) async throws -> AnycubicLAN.Credentials {
+    static func requestCredentials(host: String) async throws -> AnycubicLAN.Credentials {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 6; configuration.urlCache = nil
         let session = URLSession(configuration: configuration)
@@ -787,6 +798,7 @@ final class PrinterLink: ObservableObject {
             guard codes.contains(where: { $0 != 0x80 }) else { fail("Printer refused status updates.", revision: revision); return }
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
             phase = .online; lastUpdate = Date(); lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            identified?(credentials.deviceId)
             queryStatus(); refreshPrint(); queryLight()
             timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -939,6 +951,7 @@ final class PrinterLink: ObservableObject {
         if phase != .online {
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
             phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            identified?(mainboardID)
             timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }
@@ -1028,6 +1041,7 @@ final class PrinterLink: ObservableObject {
         if phase != .online {
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
             phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            identified?(nil)
             timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }
@@ -1120,6 +1134,7 @@ final class PrinterLink: ObservableObject {
         if phase != .online {
             connectionDeadline?.cancel(); connectionDeadline = nil; retryPolicy.reset()
             phase = .online; lastError = nil; nextAttempt = nil; localNetworkBlocked = false; finishedAttempts += 1
+            identified?(nil)
             timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }

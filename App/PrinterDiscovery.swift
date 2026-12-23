@@ -86,6 +86,34 @@ final class PrinterDiscovery: ObservableObject {
         return Found(host: host, model: found.model, name: found.name, note: found.note)
     }
 
+    /// Every printer on the network that could be `model`, with its ID where it gives one, for finding a saved printer
+    /// whose address changed.
+    static func candidates(for model: PrinterModel) async -> [PrinterMatch.Candidate] {
+        let hosts = OSAllocatedUnfairLock(initialState: [String]())
+        // One that needs something done on it first (LAN Mode) can't be connected to anyway.
+        let collect: @Sendable (Found) -> Void = { printer in
+            if printer.matches(model), printer.note == nil || printer.choose != nil { hosts.withLock { $0.append(printer.host) } }
+        }
+        switch model.connection {
+        case .elegooSDCP:
+            return await Task.detached { elegooQuery(to: broadcastAddresses(), wait: 3) }.value
+                .filter { describe($0).model == model }.map { .init(host: $0.host, id: $0.mainboardID) }
+        case .anycubicLAN:
+            _ = await findP1s(collect)
+            var found: [PrinterMatch.Candidate] = []
+            for host in hosts.withLock({ $0 }) where !Task.isCancelled {
+                found.append(.init(host: host, id: try? await PrinterLink.requestCredentials(host: host).deviceId))
+            }
+            return found
+        case .crealityHalot:
+            await findHalots(collect)
+        case .chituNetwork:
+            return await Task.detached { chituQuery(to: broadcastAddresses(), wait: 2) }.value.map { .init(host: $0.host, id: nil) }
+        default: return []
+        }
+        return hosts.withLock { $0 }.map { .init(host: $0, id: nil) }
+    }
+
     // MARK: Creality HALOT
 
     nonisolated static func halotFound(_ host: String) -> Found {

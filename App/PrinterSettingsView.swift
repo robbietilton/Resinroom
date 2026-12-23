@@ -94,6 +94,9 @@ struct PrinterSettingsView: View {
             .interfaceFont(12)
             if inUse && !config.host.isEmpty {
                 PrinterConnectionDetails(printer: printer).padding(.top,12)
+                if let suggestion = store.suggestion, suggestion.printer == config.id {
+                    PrinterSuggestionRow(store: store, suggestion: suggestion).padding(.top,12)
+                }
             }
             Divider().overlay(AppTheme.propertySeparator).padding(.top,12).padding(.bottom,10)
             HStack(spacing:8) {

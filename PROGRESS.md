@@ -2921,3 +2921,14 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - Replacing the `.saveItem` menu group had also removed the standard Close item, so ⌘W did nothing. `App/WindowCloser.swift` adds File > Close (⌘W), enabled only while a window marked `closesWithCommandW` is in front. The workspace isn't marked, so ⌘W can't close a project.
 - `Scripts/check-window-close.swift` (commands at its top) and `bash Scripts/build.sh` passed. `ResinroomCore` is unchanged, so its tests weren't rerun. No UI automation, so try ⌘W by hand in both windows and the workspace. Not in public 1.2.
+
+## 2026-12-23 — Rare crash in 1.2 while making supports, fixed
+
+- One test run stopped with "non-escaping closure has escaped" in `Parallel.pair`, new in 1.2 (6e7d343). `DispatchWorkItem.wait` can return while the queue still holds the finished block, and `withoutActuallyEscaping` stops the process if it does. Public 1.2 can crash this way when making supports. No Resinroom crash report was found on this Mac.
+- The block now lets go of the closure before signalling. A stress run of the 1.2 version crashed 3 of 3 times; the fixed one finished 3 of 3 (400,000 pairs each, correct results). `ParallelPairTests` keeps this covered. What's computed is unchanged. Timing on heavy plates wasn't measured again.
+
+## 2026-12-23 — Printers followed to a new address
+
+- The user's P1 got a new address from the router (192.168.4.21 → .108) and the app kept trying the old one. `PrinterConfig.deviceID` now saves the printer's own ID when it connects (Anycubic device ID, Elegoo mainboard ID). When an attempt fails, `PrinterStore` searches: at once after launch, a click or a new selection, then at most every 5 minutes. An exact ID match changes the saved address and connects (`PrinterMatch`).
+- No ID to compare (Halot, ChiTu, or never connected since this build): a toast and the printer's Settings card ask "Is this your …?". Another ID never moves it, and a printer with another ID at the saved address isn't connected to without asking. No search during a send, after Disconnect, or when macOS blocks the network. Typing another address forgets the ID.
+- 479 tests, 0 failures. `Scripts/check-printer-move.swift` (commands at its top), `check-printer-controls.swift` and `check-printer-outcome.swift` passed, and `bash Scripts/build.sh` succeeded. The P1 gave the same ID twice in a row. Not confirmed: that the ID survives a restart, Elegoo hardware, and how the prompt looks. Not in public 1.2.

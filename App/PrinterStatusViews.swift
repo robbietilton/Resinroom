@@ -35,7 +35,11 @@ struct HeaderSendControl: View {
         .onChange(of: status.showsStatus) { _, shows in if !shows { popoverOpen = false } }
         .onChange(of: store.link.finishedAttempts) { _, _ in
             if store.link.phase == .online { tryingNow = false; model.localNetworkHelp = nil } // Allowed and connected: nothing left to fix.
-            else if tryingNow { finishTry(blocked: store.link.localNetworkBlocked) }
+            else if tryingNow, !store.searching { finishTry(blocked: store.link.localNetworkBlocked) }
+        }
+        // Not at its address: "Connecting…" stays while Resinroom looks for it at another one.
+        .onChange(of: store.searching) { _, searching in
+            if tryingNow, !searching, store.link.phase != .connecting { finishTry(blocked: false) }
         }
     }
 
@@ -54,7 +58,7 @@ struct HeaderSendControl: View {
             if model.status.isDebug { finishTry(blocked: model.debug == .offlineBlocked); return }
             store.link.connect()
             // Belt and braces: an attempt always ends in online or failed, but never leave the spinner up.
-            DispatchQueue.main.asyncAfter(deadline: .now() + ConnectionRetry.attemptTimeout + 2) { if triedAt == started { tryingNow = false } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + ConnectionRetry.attemptTimeout + 2) { if triedAt == started, !store.searching { tryingNow = false } }
         } label: {
             HStack(spacing: 7) {
                 if tryingNow { ProgressView().controlSize(.mini) }

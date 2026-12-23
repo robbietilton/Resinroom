@@ -48,6 +48,8 @@ struct PrinterConfig: Codable, Identifiable, Equatable {
     var model: PrinterModel
     var name: String
     var host: String
+    /// The printer's own ID, learned when it connects (Anycubic, Elegoo), to recognise it at a new address.
+    var deviceID: String?
 }
 
 /// Saved printers and which one is selected. The selected printer drives the shared `PrinterLink`.
@@ -59,6 +61,15 @@ final class PrinterStore: ObservableObject {
     /// What the header shows about the printer. Set up in `init`.
     private(set) var status: PrinterStatusModel!
     private let key = "printers.v1", selectedKey = "printers.selected"
+
+    /// A search for the selected printer, which stopped answering at its saved address, is running.
+    @Published private(set) var searching = false
+    /// A printer of the same model at another address, which only the user can say is the same one.
+    struct Suggestion: Equatable { let printer: UUID, name: String, host: String }
+    @Published private(set) var suggestion: Suggestion?
+    private var declined: Set<String> = [], search: Task<Void, Never>?, searchedAt = Date.distantPast
+    /// How often to search again while the printer stays away (usually it's just off).
+    private static let searchInterval: TimeInterval = 300
 
     var selected: PrinterConfig? { printers.first { $0.id == selectedID } }
 
@@ -72,6 +83,8 @@ final class PrinterStore: ObservableObject {
             ?? printers.first?.id
         save()
         status = PrinterStatusModel(link: link) { [weak self] in self?.selected }
+        link.identified = { [weak self] id in self?.learn(id) }
+        link.attemptFailed = { [weak self] in self?.findMovedPrinter() }
     }
 
     /// An empty address is fine: the printer is then only used for exporting files.
@@ -96,6 +109,9 @@ final class PrinterStore: ObservableObject {
         guard let i = printers.firstIndex(where: { $0.id == printer.id }) else { return }
         var changed = printers[i].host != printer.host || printers[i].model != printer.model
         if let password, password != PrinterPasswords.get(printer.id) { PrinterPasswords.set(password, for: printer.id); changed = true }
+        // Another address may be another printer: its ID is learned again.
+        var printer = printer
+        printer.deviceID = printers[i].host == printer.host ? printers[i].deviceID : nil
         printers[i] = printer; save()
         if printer.id == selectedID, changed { select(printer.id) }
     }
@@ -116,11 +132,12 @@ final class PrinterStore: ObservableObject {
 
     /// The selected printer is always being connected to: the app keeps trying in the background until it answers.
     func select(_ id: UUID?) {
-        link.disconnect()
+        stopSearching(); link.disconnect()
         selectedID = id; UserDefaults.standard.set(id?.uuidString, forKey: selectedKey)
         usePlate()
-        guard let printer = selected else { link.host = ""; link.password = nil; return }
+        guard let printer = selected else { link.host = ""; link.password = nil; link.expectedID = nil; return }
         link.model = printer.model; link.host = printer.host; link.password = printer.model.needsPassword ? PrinterPasswords.get(printer.id) : nil
+        link.expectedID = printer.deviceID
         if !printer.host.isEmpty { link.connect() } // No address: export only, nothing to connect to.
     }
 
@@ -129,6 +146,7 @@ final class PrinterStore: ObservableObject {
         usePlate()
         if let printer = selected {
             link.model = printer.model; link.host = printer.host; link.password = printer.model.needsPassword ? PrinterPasswords.get(printer.id) : nil
+            link.expectedID = printer.deviceID
             if !printer.host.isEmpty { link.connect() }
         }
     }
@@ -144,7 +162,59 @@ final class PrinterStore: ObservableObject {
     /// Try again now, without waiting for the next background try.
     func connect() { link.connect() }
     /// Leave the printer alone until the next launch or until it's picked again (Settings only).
-    func disconnect() { link.disconnect() }
+    func disconnect() { stopSearching(); link.disconnect() }
+
+    // MARK: A printer that moved to another address
+
+    private func learn(_ id: String?) {
+        stopSearching()
+        guard let id, let i = printers.firstIndex(where: { $0.id == selectedID }), printers[i].host == link.host, printers[i].deviceID != id else { return }
+        printers[i].deviceID = id; link.expectedID = id; save()
+    }
+
+    private func stopSearching() {
+        search?.cancel(); search = nil; suggestion = nil
+        if searching { searching = false }
+    }
+
+    /// Searches after the first failed attempt the user or the launch asked for, then now and then.
+    private func findMovedPrinter() {
+        guard search == nil, let printer = selected, !printer.host.isEmpty, link.sending == nil, !link.localNetworkBlocked,
+              link.attempts == 1 || Date().timeIntervalSince(searchedAt) > Self.searchInterval else { return }
+        searchedAt = Date(); searching = true
+        search = Task { [weak self] in
+            let candidates = await PrinterDiscovery.candidates(for: printer.model)
+            guard let self, !Task.isCancelled else { return }
+            search = nil; searching = false
+            // It may have answered, or been changed, meanwhile.
+            guard let now = selected, now == printer, link.wantsConnection, link.phase != .online, link.sending == nil else { return }
+            let others = printers.filter { $0.id != printer.id }
+            switch PrinterMatch.decide(id: printer.deviceID, host: printer.host, candidates: candidates,
+                                       otherHosts: Set(others.map(\.host)), otherIDs: Set(others.compactMap(\.deviceID))) {
+            case .move(let host): move(printer.id, to: host, keepingID: true)
+            case .ask(let host): if !declined.contains(host) { suggestion = .init(printer: printer.id, name: printer.name, host: host) }
+            case .none: suggestion = nil
+            }
+        }
+    }
+
+    private func move(_ id: UUID, to host: String, keepingID: Bool) {
+        guard let i = printers.firstIndex(where: { $0.id == id }) else { return }
+        printers[i].host = host
+        if !keepingID { printers[i].deviceID = nil }
+        save(); select(id)
+    }
+
+    /// "Is this your printer?" Yes.
+    func acceptSuggestion() {
+        guard let suggestion else { return }
+        move(suggestion.printer, to: suggestion.host, keepingID: false)
+    }
+    /// No: not asked again about that address until the next launch.
+    func declineSuggestion() {
+        guard let suggestion else { return }
+        declined.insert(suggestion.host); self.suggestion = nil
+    }
     private func save() { UserDefaults.standard.set(try? JSONEncoder().encode(printers), forKey: key) }
 }
 

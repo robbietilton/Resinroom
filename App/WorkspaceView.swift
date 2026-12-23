@@ -321,7 +321,10 @@ struct WorkspaceView: View {
                             }
                     }
                     // Its own view so it watches the printer status itself (this view doesn't redraw for it).
-                    LocalNetworkToastHost(model: printers.status)
+                    VStack(spacing: 8) {
+                        PrinterSuggestionToast(store: printers)
+                        LocalNetworkToastHost(model: printers.status)
+                    }
                         .padding(.bottom, prepareMessageBottomInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     if let message = workspace.busyMessage ?? workspace.savingMessage {
@@ -3179,9 +3182,12 @@ private struct EditPrinterSheet: View {
 
     private func commit() {
         guard PrinterStore.validate(host: host) == nil, passwordOK else { return }
-        var printer = editing
+        // The address may have been updated by itself while this was open: only a typed one replaces it.
+        var printer = store.printers.first { $0.id == editing.id } ?? editing
         printer.name = name.trimmingCharacters(in: .whitespaces).isEmpty ? model.defaultName : name
-        printer.host = host.trimmingCharacters(in: .whitespaces); store.update(printer, password: model.needsPassword ? password : nil)
+        let address = host.trimmingCharacters(in: .whitespaces)
+        if address != editing.host { printer.host = address }
+        store.update(printer, password: model.needsPassword ? password : nil)
         dismiss()
     }
 }

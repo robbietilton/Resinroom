@@ -91,6 +91,37 @@ struct LocalNetworkToastHost: View {
     }
 }
 
+/// The printer stopped answering and one of its model was found at another address, but it can't say it's the same one.
+struct PrinterSuggestionToast: View {
+    @ObservedObject var store: PrinterStore
+    var body: some View {
+        if let suggestion = store.suggestion {
+            PrinterSuggestionRow(store: store, suggestion: suggestion)
+                .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 11)
+                .background(AppTheme.panelBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppTheme.propertySeparator, lineWidth: 1) }
+                .themedText()
+                .transition(.opacity)
+        }
+    }
+}
+/// The question itself, also shown on the printer's card in Settings.
+struct PrinterSuggestionRow: View {
+    @ObservedObject var store: PrinterStore
+    let suggestion: PrinterStore.Suggestion
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Is this your \(suggestion.name)?").interfaceFont(12).lineLimit(1)
+                Text("Found at \(suggestion.host)").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel)
+            }
+            DialogActionButton(title: "Connect", kind: .plain, action: store.acceptSuggestion)
+            Button(action: store.declineSuggestion) { Image(systemName: "xmark").interfaceFont(11).foregroundStyle(AppTheme.secondaryLabel) }
+                .buttonStyle(.plain).help("Not my printer")
+        }
+    }
+}
+
 /// A toolbar icon that can't be used right now looks it (Arrange with one part, Auto-Prepare on an empty plate).
 struct DimmedWhenDisabled: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
