@@ -2938,3 +2938,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 
 - The 12K user is asked to open both `F_test_12K_9.5s.prz` and `F_test_12K_9.5s.ctb` (LocalModels/Mighty 12K test, not in Git) and say for which PRINT lights up. No printing. The `.ctb` was made with a temporary copy of the 12K definition using `chitubox-ctb`; the shipped definition still writes `.prz`. UVtools reads it with the right settings.
 - Phrozen lists `.ctb` and `.prz` for the 12K but only `.ctb` for the 12K Upgrade Kit, so the user is also asked which one it is and its firmware (newest listed: V107). A Lychee `.prz` that printed on a Mini 8K S (attached to UVtools issue 810) has the same layout as ours.
+
+## 2026-12-28 — Sonic Mighty 12K writes `.ctb`
+
+- The 12K user never replied, so neither test file is confirmed. The user chose `.ctb`: people expect it, and it matches the other Phrozen printers. The definition now uses `chitubox-ctb` (unencrypted version 4) instead of `.prz`. CHITUBOX's own 12K files are encrypted, so whether a 12K accepts ours is unknown.
+- Exposure and rest are still CHITUBOX's profile. It lifts in two stages (4 mm at 90, 4 at 150) and retracts in two (6 at 230, 2 at 120). `CTBWriter` has one stage, so it's 8 mm at 90 up and 120 down, slower than the profile.
+- 480 tests, 0 failures, and `bash Scripts/build.sh` succeeded. If a 12K refuses the `.ctb`, `.prz` is the next thing to try (see 69bcda9). Not in public 1.2.

@@ -9,10 +9,10 @@
   ],
   "rank": 1,
   "file": {
-    "format": "elegoo-goo",
-    "extension": "prz",
-    "goo": {
-      "name": "Phrozen Sonic Mighty 12K",
+    "format": "chitubox-ctb",
+    "extension": "ctb",
+    "ctb": {
+      "model": "Phrozen Sonic Mighty 12K",
       "resolutionX": 11520,
       "resolutionY": 5120,
       "size": [
@@ -29,16 +29,13 @@
       "bottomExposure": 35.0,
       "bottomLayers": 6,
       "transitionLayers": 6,
-      "waitAfterRetract": 3.0,
-      "liftDistance": 4.0,
-      "liftSpeed": 90.0,
-      "retractDistance": 6.0,
-      "retractSpeed": 230.0,
-      "secondLiftDistance": 4.0,
-      "secondLiftSpeed": 150.0,
-      "secondRetractDistance": 2.0,
-      "secondRetractSpeed": 120.0,
-      "profileName": "Aqua Resin Gray 8K"
+      "bottomLiftHeight": 8,
+      "bottomLiftSpeed": 90,
+      "liftHeight": 8,
+      "liftSpeed": 90,
+      "bottomRetractSpeed": 120,
+      "retractSpeed": 120,
+      "restAfterRetract": 3
     }
   },
   "resins": {
