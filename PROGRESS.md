@@ -2944,3 +2944,9 @@ Move panel numbers (2026-11-05, user's report): after rotating, X and Y read 0 w
 - The 12K user never replied, so neither test file is confirmed. The user chose `.ctb`: people expect it, and it matches the other Phrozen printers. The definition now uses `chitubox-ctb` (unencrypted version 4) instead of `.prz`. CHITUBOX's own 12K files are encrypted, so whether a 12K accepts ours is unknown.
 - Exposure and rest are still CHITUBOX's profile. It lifts in two stages (4 mm at 90, 4 at 150) and retracts in two (6 at 230, 2 at 120). `CTBWriter` has one stage, so it's 8 mm at 90 up and 120 down, slower than the profile.
 - 480 tests, 0 failures, and `bash Scripts/build.sh` succeeded. If a 12K refuses the `.ctb`, `.prz` is the next thing to try (see 69bcda9). Not in public 1.2.
+
+## 2026-12-28 — Resinroom 1.2.1 (9) signed installer
+
+- App and Finder thumbnail extension set to 1.2.1 (9) on top of 67d570f. Only the version changed since that 480-test run.
+- The 1.2 packaging drivers in /tmp were gone. New ones in `~/Library/Caches/ResinroomPackage121` (`archive.sh`, `package.sh`) follow Scripts/release.sh and swap the app into the 1.2 installer's layout with hdiutil, no Finder automation. Apple accepted the app and the DMG (resinroom-notary). Stapling, Gatekeeper, disk image, signature, version, bundle ID, team, Sparkle key and feed URL checks passed on the mounted copy. arm64.
+- Installer `dist/Resinroom-1.2.1.dmg` is 8,198,658 bytes, SHA-256 `b84e9a805f001b44ce39640ac15c1e63cc9d94b6e76f1b43243cda3dc6575859`. Don't rebuild it, its signature covers these exact bytes.
